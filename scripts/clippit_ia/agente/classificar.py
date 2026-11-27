@@ -8,13 +8,21 @@ from typing import Optional
 from .. import erros, rede
 
 _RE_AUTH = re.compile(
-    r"(/login\b|not logged in|authenticate|authentication required|fa[cç]a login|entrar com)",
+    r"(/login\b|not logged in|please log in|authenticate|authentication required|fa[cç]a login|entrar com)",
     re.I,
 )
 _RE_LIMITE = re.compile(
     r"(usage limit|usage_limit|rate limit|limit reached|five.hour|quota|\blimit\b)",
     re.I,
 )
+_RE_SEM_APP = re.compile(
+    r"(unrecognized subcommand|unknown command|no such subcommand)",
+    re.I,
+)
+
+
+def stderr_sem_app_server(texto: str) -> bool:
+    return bool(_RE_SEM_APP.search(texto or ""))
 
 
 def classificar_saida(

@@ -8,7 +8,8 @@ from typing import Callable, Optional
 
 from .. import base, erros
 from ..adaptadores import cli_modelos
-from . import acesso, classificar, passos, processo, sessao
+from . import acesso, classificar, passos, processo, sessao, sessao_processo
+from .evento import EfeitoEvento, FimTurno
 
 _EDIT_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
 
@@ -51,27 +52,14 @@ def _tipo_aprovacao(tool_name: str) -> str:
     return "ferramenta"
 
 
-class SessaoClaude(sessao.SessaoAgente):
+class SessaoClaude(sessao_processo.SessaoProcesso):
     def __init__(self, params: sessao.ParametrosSessao):
-        self.params = params
-        self._proc: Optional[processo.ProcessoLinhas] = None
-        self._passos = passos.RegistroPassos()
-        self._texto = ""
-        self._texto_final = ""
-        self._uso: Optional[dict] = None
-        self._modelo: Optional[str] = None
-        self._pensando = False
-        self._aprovacao: Optional[sessao.Aprovacao] = None
+        super().__init__(params)
+        self._texto_final_str = ""
         self._pedido_ctrl: Optional[dict] = None
-        self._em_turno = False
         self._req_n = 0
         self._pendentes_ctrl: dict = {}
         self._lock_ctrl = threading.Lock()
-        self._ferramentas_abertas: dict = {}
-
-    @property
-    def aberta(self) -> bool:
-        return self._proc is not None and self._proc.aberta
 
     def _validar_modelo_esforco(self) -> tuple:
         modelo = (self.params.modelo or "").strip()
@@ -83,8 +71,7 @@ class SessaoClaude(sessao.SessaoAgente):
                 )
         else:
             modelo = ""
-        esforco = base.esforco_valido(self.params.esforco)
-        return modelo, esforco
+        return modelo, base.esforco_valido(self.params.esforco)
 
     def _argv(self) -> list:
         modelo, esforco = self._validar_modelo_esforco()
@@ -116,31 +103,8 @@ class SessaoClaude(sessao.SessaoAgente):
             argv += ["--append-system-prompt", self.params.instrucoes]
         return argv
 
-    def _pedir_controle(self, subtype: str, extra: Optional[dict] = None, timeout: float = 30.0) -> dict:
-        assert self._proc
-        self._req_n += 1
-        req_id = f"req_{self._req_n}"
-        evento = threading.Event()
-        with self._lock_ctrl:
-            self._pendentes_ctrl[req_id] = {"evento": evento, "resposta": None}
-        corpo = {"subtype": subtype}
-        if extra:
-            corpo.update(extra)
-        self._proc.escrever(
-            {"type": "control_request", "request_id": req_id, "request": corpo}
-        )
-        if not evento.wait(timeout):
-            with self._lock_ctrl:
-                self._pendentes_ctrl.pop(req_id, None)
-            raise erros.ErroRede(
-                f"O {self.params.nome} demorou demais para responder.",
-                provedor=self.params.provedor,
-            )
-        with self._lock_ctrl:
-            caixa = self._pendentes_ctrl.pop(req_id, None)
-        if not caixa or caixa.get("resposta") is None:
-            raise erros.ErroServidor(f"O {self.params.nome} respondeu de forma inesperada.", provedor=self.params.provedor)
-        return caixa["resposta"]
+    def _texto_final(self) -> str:
+        return (self._texto_final_str or self._texto_vivo).strip()
 
     def _resolver_controle(self, msg: dict) -> bool:
         if msg.get("type") != "control_response":
@@ -156,27 +120,63 @@ class SessaoClaude(sessao.SessaoAgente):
                 caixa["evento"].set()
         return True
 
-    def _iniciar(self) -> None:
+    def _pedir_controle(self, subtype: str, extra: Optional[dict] = None, timeout: float = 30.0) -> dict:
+        assert self._proc
+        self._req_n += 1
+        req_id = f"req_{self._req_n}"
+        evento = threading.Event()
+        with self._lock_ctrl:
+            self._pendentes_ctrl[req_id] = {"evento": evento, "resposta": None}
+        corpo = {"subtype": subtype}
+        if extra:
+            corpo.update(extra)
+        self._proc.escrever({"type": "control_request", "request_id": req_id, "request": corpo})
+        try:
+            self._proc.esperar_evento(evento, timeout)
+        except erros.ErroProvedor:
+            with self._lock_ctrl:
+                self._pendentes_ctrl.pop(req_id, None)
+            raise
+        with self._lock_ctrl:
+            caixa = self._pendentes_ctrl.pop(req_id, None)
+        if not caixa or caixa.get("resposta") is None:
+            raise erros.ErroServidor(f"O {self.params.nome} respondeu de forma inesperada.", provedor=self.params.provedor)
+        return caixa["resposta"]
+
+    def _garantir_processo(self) -> None:
         if self._proc and self._proc.aberta:
             return
-        self._proc = processo.ProcessoLinhas(
-            self.params, self._argv(), interceptar=self._resolver_controle
-        )
+        self._proc = processo.ProcessoLinhas(self.params, self._argv(), interceptar=self._resolver_controle)
         self._proc.abrir()
-        self._pedir_controle("initialize")
+        if self._proc._proc and self._proc._proc.poll() is not None:
+            self._proc._levantar_morte()
+
+    def _preparar_turno(self, texto: str) -> None:
+        self.fechar()
+        self._texto_final_str = ""
+        self._pedido_ctrl = None
+        self._garantir_processo()
+        self._pedir_controle("initialize", timeout=10)
+        self._proc.escrever(
+            {
+                "type": "user",
+                "parent_tool_use_id": None,
+                "session_id": "",
+                "message": {"role": "user", "content": [{"type": "text", "text": texto}]},
+            }
+        )
 
     def _detalhe_aprovacao(self, pedido: dict) -> str:
         nome = pedido.get("tool_name") or ""
         entrada = pedido.get("input") or {}
-        if nome == "Bash":
-            return str(entrada.get("command") or entrada)
+        if nome == "AskUserQuestion":
+            return ""
         if nome in _EDIT_TOOLS:
-            return str(entrada.get("file_path") or entrada.get("path") or entrada)
-        return json.dumps(entrada, ensure_ascii=False)[:2000]
+            return passos.detalhe_edicao_aprovacao(nome, entrada)
+        return passos.detalhe_ferramenta_claude(nome, entrada)
 
     def _resposta_permissao(self, decisao: str, pedido: dict) -> dict:
         req_id = self._pedido_ctrl.get("request_id")
-        nome = self.params.nome
         entrada = pedido.get("input") or {}
         tool_id = pedido.get("tool_use_id")
         base_resp = {
@@ -214,235 +214,123 @@ class SessaoClaude(sessao.SessaoAgente):
         base_resp["response"]["response"] = allow
         return base_resp
 
-    def _processar(self, msg: dict) -> Optional[str]:
+    def _apos_aprovacao(self, decisao: str) -> None:
+        if not self._proc or not self._pedido_ctrl:
+            raise ValueError("Aprovação desconhecida.")
+        pedido = self._pedido_ctrl.get("request") or {}
+        self._proc.escrever(self._resposta_permissao(decisao, pedido))
+        self._pedido_ctrl = None
+
+    def responder(self, aprovacao_id: str, decisao: str, ao_mudar: Callable) -> sessao.Resultado:
+        if not self._proc or not self._pedido_ctrl:
+            raise ValueError("Aprovação desconhecida.")
+        return super().responder(aprovacao_id, decisao, ao_mudar)
+
+    def _processar_evento(self, msg: dict) -> EfeitoEvento:
         if self._resolver_controle(msg):
-            return None
+            return EfeitoEvento()
         tipo = msg.get("type")
         if tipo == "control_request":
-            req = msg.get("request") or {}
-            sub = req.get("subtype")
-            if sub == "interrupt":
-                self._em_turno = False
-                return "completo"
-            if sub == "can_use_tool":
-                tool = req.get("tool_name") or ""
-                if tool == "AskUserQuestion":
-                    self._proc.escrever(self._resposta_permissao("negar", req))
-                    return "atualizar"
-                self._pedido_ctrl = msg
-                ferr, tit = _mapear_ferramenta(tool)
-                self._aprovacao = sessao.nova_aprovacao(
-                    _tipo_aprovacao(tool),
-                    f"O {self.params.nome} quer {tit.lower()}",
-                    self._detalhe_aprovacao(req),
-                )
-                self._proc.set_aprovacao(True)
-                return "aprovacao"
-            return None
+            return self._processar_controle(msg)
         if tipo == "stream_event":
             evento = msg.get("event") or {}
             delta = evento.get("delta") or {}
             if delta.get("type") == "text_delta":
                 parte = delta.get("text") or ""
-                self._texto += parte
-                return f"texto:{self._texto}"
+                self._texto_ref[0] = self._texto_ref[0] + parte
+                return EfeitoEvento(texto_vivo=self._texto_ref[0], publicar=True)
             if delta.get("type") == "thinking_delta":
-                return "pensando:on"
-            return None
+                return EfeitoEvento(pensando=True, publicar=True)
+            return EfeitoEvento()
         if tipo == "assistant":
-            blocos = (msg.get("message") or {}).get("content") or []
-            for bloco in blocos:
-                if isinstance(bloco, dict) and bloco.get("type") == "tool_use":
-                    tid = bloco.get("id") or ""
-                    nome = bloco.get("name") or ""
-                    ferr, tit = _mapear_ferramenta(nome)
-                    det = ""
-                    entrada = bloco.get("input") or {}
-                    if nome == "Bash":
-                        det = str(entrada.get("command") or "")
-                    self._passos.iniciar(tid, ferr, tit, det)
-                    self._ferramentas_abertas[tid] = nome
-            return "atualizar"
+            return self._assistant(msg)
         if tipo == "user":
-            blocos = (msg.get("message") or {}).get("content") or []
-            for bloco in blocos:
-                if isinstance(bloco, dict) and bloco.get("type") == "tool_result":
-                    tid = bloco.get("tool_use_id") or ""
-                    erro = bloco.get("is_error")
-                    cont = bloco.get("content") or ""
-                    if isinstance(cont, list):
-                        cont = " ".join(
-                            (c.get("text") or "") for c in cont if isinstance(c, dict)
-                        )
-                    estado = "erro" if erro else "feito"
-                    resumo = passos.truncar(str(cont), 140, quebrar_palavra=False)
-                    self._passos.concluir(tid, estado=estado, resumo=resumo)
-            return "atualizar"
+            return self._tool_results(msg)
         if tipo == "system":
             sub = msg.get("subtype") or (msg.get("message") or {}).get("subtype")
             if sub == "init":
                 dados = msg.get("message") or msg
                 self._modelo = dados.get("model") or self._modelo
-            return None
+            return EfeitoEvento()
         if tipo == "result":
-            sub = msg.get("subtype") or ""
-            if sub.startswith("error"):
-                texto = msg.get("result") or msg.get("error") or ""
-                espec = classificar.classificar_saida(
-                    str(texto), provedor=self.params.provedor, dica_login=self.params.dica_login
-                )
-                if espec:
-                    raise espec
-                raise classificar.erro_servidor(str(texto), provedor=self.params.provedor, nome=self.params.nome)
-            if msg.get("is_error"):
-                texto = msg.get("result") or ""
-                espec = classificar.classificar_saida(
-                    str(texto), provedor=self.params.provedor, dica_login=self.params.dica_login
-                )
-                if espec:
-                    raise espec
-                raise classificar.erro_servidor(str(texto), provedor=self.params.provedor, nome=self.params.nome)
-            self._texto_final = str(msg.get("result") or self._texto)
-            uso = msg.get("usage") or {}
-            self._uso = {
-                "tokens_entrada": int(uso.get("input_tokens") or uso.get("inputTokens") or 0),
-                "tokens_saida": int(uso.get("output_tokens") or uso.get("outputTokens") or 0),
-            }
+            return self._resultado(msg)
+        return EfeitoEvento()
+
+    def _processar_controle(self, msg: dict) -> EfeitoEvento:
+        req = msg.get("request") or {}
+        sub = req.get("subtype")
+        if sub == "interrupt":
+            if self._interrompido_por_nos:
+                self._em_turno = False
+                return EfeitoEvento(fim=FimTurno.COMPLETO)
             self._em_turno = False
-            return "completo"
-        return None
-
-    def _drenar_restantes(self) -> None:
-        if not self._proc:
-            return
-        for _ in range(80):
-            msg = self._proc.consumir(timeout=0.02)
-            if msg in (None, "__timeout__"):
-                break
-            if not isinstance(msg, dict):
-                continue
-            self._processar(msg)
-
-    def _enviar_mensagem(self, texto: str) -> None:
-        assert self._proc
-        self._proc.escrever(
-            {
-                "type": "user",
-                "parent_tool_use_id": None,
-                "session_id": "",
-                "message": {"role": "user", "content": [{"type": "text", "text": texto}]},
-            }
-        )
-
-    def _rodar_turno(self, texto: str, ao_mudar: Callable) -> sessao.Resultado:
-        try:
-            self._iniciar()
-            self._passos = passos.RegistroPassos()
-            self._texto = ""
-            self._texto_final = ""
-            self._aprovacao = None
-            self._pedido_ctrl = None
-            self._em_turno = True
-            self._enviar_mensagem(texto)
-
-            while self._em_turno:
-                fim = self._proc.processar_ciclo(
-                    ao_mudar=ao_mudar,
-                    passos=self._passos.passos,
-                    texto_parcial=self._texto,
-                    pensando=self._pensando,
-                    em_turno=lambda: self._em_turno,
-                    processar=self._processar,
-                )
-                if fim == "aprovacao":
-                    return sessao.Resultado(
-                        fim="aprovacao",
-                        texto=self._texto,
-                        aprovacao=self._aprovacao,
-                        passos=list(self._passos.passos),
-                        uso=self._uso,
-                        modelo=self._modelo,
-                    )
-                if fim in ("completo", "interrompido") or not self._em_turno:
-                    break
-            self._drenar_restantes()
-            texto_out = (self._texto_final or self._texto).strip()
-            return sessao.Resultado(
-                fim="completo",
-                texto=texto_out,
-                aprovacao=None,
-                passos=list(self._passos.passos),
-                uso=self._uso,
-                modelo=self._modelo,
+            raise erros.ErroServidor("O Claude Code interrompeu o turno.", provedor=self.params.provedor)
+        if sub == "can_use_tool":
+            tool = req.get("tool_name") or ""
+            if tool == "AskUserQuestion":
+                self._proc.escrever(self._resposta_permissao("negar", req))
+                return EfeitoEvento(publicar=True)
+            self._pedido_ctrl = msg
+            ferr, tit = _mapear_ferramenta(tool)
+            self._aprovacao = sessao.nova_aprovacao(
+                _tipo_aprovacao(tool),
+                f"O {self.params.nome} quer {tit.lower()}",
+                self._detalhe_aprovacao(req),
             )
-        finally:
-            if self._aprovacao is None:
-                self.fechar()
+            self._proc.set_aprovacao(True)
+            return EfeitoEvento(fim=FimTurno.APROVACAO)
+        return EfeitoEvento()
 
-    def enviar(self, texto: str, ao_mudar: Callable) -> sessao.Resultado:
-        try:
-            return self._rodar_turno(texto, ao_mudar)
-        except erros.ErroProvedor:
-            self.fechar()
-            raise
-        except Exception:
-            self.fechar()
-            raise
+    def _assistant(self, msg: dict) -> EfeitoEvento:
+        usou_ferramenta = False
+        blocos = (msg.get("message") or {}).get("content") or []
+        for bloco in blocos:
+            if isinstance(bloco, dict) and bloco.get("type") == "tool_use":
+                usou_ferramenta = True
+                tid = bloco.get("id") or ""
+                nome = bloco.get("name") or ""
+                ferr, tit = _mapear_ferramenta(nome)
+                det = passos.detalhe_ferramenta_claude(nome, bloco.get("input") or {})
+                self._passos.iniciar(tid, ferr, tit, det)
+        if usou_ferramenta:
+            self._texto_ref[0] = ""
+            return EfeitoEvento(texto_vivo="", publicar=True, ferramenta_iniciou=True)
+        return EfeitoEvento(publicar=True)
 
-    def responder(self, aprovacao_id: str, decisao: str, ao_mudar: Callable) -> sessao.Resultado:
-        if self._aprovacao is None or self._aprovacao.id != aprovacao_id:
-            raise ValueError("Aprovação desconhecida.")
-        if decisao not in {o["id"] for o in self._aprovacao.opcoes}:
-            raise ValueError("Opção de aprovação inválida.")
-        if not self._proc or not self._pedido_ctrl:
-            raise ValueError("Aprovação desconhecida.")
-        try:
-            pedido = self._pedido_ctrl.get("request") or {}
-            self._proc.escrever(self._resposta_permissao(decisao, pedido))
-            self._proc.set_aprovacao(False)
-            self._aprovacao = None
-            self._pedido_ctrl = None
-            self._em_turno = True
-            while self._em_turno:
-                fim = self._proc.processar_ciclo(
-                    ao_mudar=ao_mudar,
-                    passos=self._passos.passos,
-                    texto_parcial=self._texto,
-                    pensando=self._pensando,
-                    em_turno=lambda: self._em_turno,
-                    processar=self._processar,
-                )
-                if fim == "aprovacao":
-                    return sessao.Resultado(
-                        fim="aprovacao",
-                        texto=self._texto,
-                        aprovacao=self._aprovacao,
-                        passos=list(self._passos.passos),
-                        uso=self._uso,
-                        modelo=self._modelo,
-                    )
-                if fim in ("completo", "interrompido") or not self._em_turno:
-                    break
-            self._drenar_restantes()
-            texto_out = (self._texto_final or self._texto).strip()
-            res = sessao.Resultado(
-                fim="completo",
-                texto=texto_out,
-                aprovacao=None,
-                passos=list(self._passos.passos),
-                uso=self._uso,
-                modelo=self._modelo,
+    def _tool_results(self, msg: dict) -> EfeitoEvento:
+        for bloco in (msg.get("message") or {}).get("content") or []:
+            if isinstance(bloco, dict) and bloco.get("type") == "tool_result":
+                tid = bloco.get("tool_use_id") or ""
+                erro = bloco.get("is_error")
+                cont = bloco.get("content") or ""
+                if isinstance(cont, list):
+                    cont = " ".join((c.get("text") or "") for c in cont if isinstance(c, dict))
+                estado = "erro" if erro else "feito"
+                resumo = passos.truncar(str(cont), 140, quebrar_palavra=False)
+                self._passos.concluir(tid, estado=estado, resumo=resumo)
+        return EfeitoEvento(publicar=True, ferramenta_concluiu=True)
+
+    def _resultado(self, msg: dict) -> EfeitoEvento:
+        sub = msg.get("subtype") or ""
+        if sub.startswith("error") or msg.get("is_error"):
+            texto = msg.get("result") or msg.get("error") or ""
+            espec = classificar.classificar_saida(
+                str(texto), provedor=self.params.provedor, dica_login=self.params.dica_login
             )
-            self.fechar()
-            return res
-        except erros.ErroProvedor:
-            self.fechar()
-            raise
-        except Exception:
-            self.fechar()
-            raise
+            if espec:
+                raise espec
+            raise classificar.erro_servidor(str(texto), provedor=self.params.provedor, nome=self.params.nome)
+        self._texto_final_str = str(msg.get("result") or self._texto_ref[0])
+        uso = msg.get("usage") or {}
+        self._uso = {
+            "tokens_entrada": int(uso.get("input_tokens") or uso.get("inputTokens") or 0),
+            "tokens_saida": int(uso.get("output_tokens") or uso.get("outputTokens") or 0),
+        }
+        self._em_turno = False
+        return EfeitoEvento(fim=FimTurno.COMPLETO)
 
     def interromper(self) -> None:
+        self._interrompido_por_nos = True
         if self._proc:
             self._proc.interromper()
             try:
@@ -450,10 +338,3 @@ class SessaoClaude(sessao.SessaoAgente):
             except erros.ErroProvedor:
                 pass
             self._em_turno = False
-
-    def fechar(self) -> None:
-        if self._proc:
-            self._proc.fechar()
-            self._proc = None
-        self._em_turno = False
-        self._aprovacao = None

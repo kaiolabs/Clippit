@@ -5,18 +5,19 @@ from __future__ import annotations
 import json
 import os
 import queue
-import select
 import subprocess
 import threading
 import time
-from typing import Any, Callable, Optional
+from typing import Callable, Optional
 
 from .. import erros, programas, rede
 from . import classificar
+from .evento import TIMEOUT_FILA, EfeitoEvento, FimTurno
 
 _LIMITE_LINHA = 4 * 1024 * 1024
 _LIMITE_STDERR = 64 * 1024
 _POLL = 0.25
+_ESPERA_RPC = 0.1
 _TEMPO_PARADA = 3.0
 
 
@@ -77,6 +78,7 @@ class ProcessoLinhas:
         self._thr_out: Optional[threading.Thread] = None
         self._thr_err: Optional[threading.Thread] = None
         self._proximo_rpc = 1
+        self._lock_rpc = threading.Lock()
         self._pendentes: dict = {}
         self._lock_pendentes = threading.Lock()
         self._lock_escrita = threading.Lock()
@@ -100,7 +102,6 @@ class ProcessoLinhas:
         self._ultimo_evento = time.monotonic()
 
     def _encaminhar(self, msg: dict) -> None:
-        # Respostas JSON-RPC vão direto para `pedir()`; o resto fica na fila do turno.
         if isinstance(msg, dict) and "id" in msg and "method" not in msg and ("result" in msg or "error" in msg):
             self._resolver_rpc(msg)
             return
@@ -134,13 +135,52 @@ class ProcessoLinhas:
                 provedor=self.params.provedor,
             ) from None
         self._parar_leitores.clear()
-        self._thr_out = threading.Thread(target=_ler_stdout, args=(self._proc, self, self._parar_leitores),
-                                         daemon=True)
-        self._thr_err = threading.Thread(target=_ler_stderr, args=(self._proc, self._stderr, self._parar_leitores),
-                                          daemon=True)
+        self._thr_out = threading.Thread(target=_ler_stdout, args=(self._proc, self, self._parar_leitores), daemon=True)
+        self._thr_err = threading.Thread(target=_ler_stderr, args=(self._proc, self._stderr, self._parar_leitores), daemon=True)
         self._thr_out.start()
         self._thr_err.start()
         self.marcar_evento()
+
+    def _checar_vivo_durante_espera(self) -> None:
+        if self._interromper.is_set():
+            return
+        if self.params.cancel_check:
+            try:
+                self.params.cancel_check()
+            except Exception:
+                self.fechar()
+                raise
+        if self._proc and self._proc.poll() is not None:
+            self._levantar_morte()
+
+    def _levantar_morte(self) -> None:
+        from .sessao import ProtocoloIndisponivel
+
+        texto = self.stderr_texto()
+        if classificar.stderr_sem_app_server(texto):
+            self.fechar()
+            raise ProtocoloIndisponivel(
+                f"Esta versão do {self.params.nome} não tem o modo de chat com ferramentas. Atualize o programa.",
+                provedor=self.params.provedor,
+            )
+        espec = classificar.classificar_saida(
+            texto, provedor=self.params.provedor, dica_login=self.params.dica_login
+        )
+        self.fechar()
+        if espec:
+            raise espec
+        raise classificar.erro_servidor(texto, provedor=self.params.provedor, nome=self.params.nome)
+
+    def esperar_evento(self, evento: threading.Event, timeout: float) -> None:
+        fim = time.monotonic() + timeout
+        while time.monotonic() < fim:
+            self._checar_vivo_durante_espera()
+            if evento.wait(_ESPERA_RPC):
+                return
+        raise erros.ErroRede(
+            f"O {self.params.nome} demorou demais para responder.",
+            provedor=self.params.provedor,
+        )
 
     def escrever(self, obj: dict) -> None:
         if self._fechado or self._proc is None or self._proc.stdin is None:
@@ -160,19 +200,19 @@ class ProcessoLinhas:
         self.escrever(msg)
 
     def pedir(self, method: str, params: dict, timeout: float = 30.0) -> dict:
-        rpc_id = self._proximo_rpc
-        self._proximo_rpc += 1
+        with self._lock_rpc:
+            rpc_id = self._proximo_rpc
+            self._proximo_rpc += 1
         evento = threading.Event()
         with self._lock_pendentes:
             self._pendentes[rpc_id] = {"evento": evento, "resultado": None, "erro": None}
         self.escrever({"id": rpc_id, "method": method, "params": params})
-        if not evento.wait(timeout):
+        try:
+            self.esperar_evento(evento, timeout)
+        except erros.ErroProvedor:
             with self._lock_pendentes:
                 self._pendentes.pop(rpc_id, None)
-            raise erros.ErroRede(
-                f"O {self.params.nome} demorou demais para responder.",
-                provedor=self.params.provedor,
-            )
+            raise
         with self._lock_pendentes:
             caixa = self._pendentes.pop(rpc_id, None)
         if caixa is None:
@@ -207,39 +247,27 @@ class ProcessoLinhas:
     def interromper(self) -> None:
         self._interromper.set()
 
-    def consumir(self, timeout: float = 0.0) -> Optional[dict]:
+    def consumir(self, timeout: float = 0.0):
         try:
-            return self._fila.get(timeout=timeout if timeout > 0 else None)
+            return self._fila.get(timeout=timeout if timeout > 0 else _POLL)
         except queue.Empty:
-            return "__timeout__"
+            return TIMEOUT_FILA
 
     def processar_ciclo(
         self,
         *,
-        ao_mudar: Callable,
-        passos: list,
-        texto_parcial: str,
-        pensando: bool,
+        publicar: Callable[[], None],
         em_turno: Callable[[], bool],
-        processar: Callable[[dict], Optional[str]],
-    ) -> Optional[str]:
-        """Retorna 'aprovacao', 'completo', 'interrompido' ou None para continuar."""
+        processar: Callable[[dict], EfeitoEvento],
+        pensando,
+        texto_ref: list,
+    ) -> FimTurno:
         inicio_turno = time.monotonic()
-        texto = texto_parcial
-        pens = pensando
-
-        def publicar():
-            ao_mudar(passos, pens, texto)
 
         while em_turno() and not self._fechado:
             if self._interromper.is_set():
-                return "interrompido"
-            if self.params.cancel_check:
-                try:
-                    self.params.cancel_check()
-                except Exception:
-                    self.fechar()
-                    raise
+                return FimTurno.INTERROMPIDO
+            self._checar_vivo_durante_espera()
             agora = time.monotonic()
             if not self._em_aprovacao:
                 if agora - self._ultimo_evento > self.params.timeout_inatividade:
@@ -256,20 +284,10 @@ class ProcessoLinhas:
                     )
             if self._proc and self._proc.poll() is not None:
                 if self._fila.empty():
-                    texto = self.stderr_texto()
-                    espec = classificar.classificar_saida(
-                        texto, provedor=self.params.provedor, dica_login=self.params.dica_login
-                    )
-                    if espec:
-                        self.fechar()
-                        raise espec
-                    self.fechar()
-                    raise classificar.erro_servidor(
-                        texto, provedor=self.params.provedor, nome=self.params.nome
-                    )
+                    self._levantar_morte()
                 break
             msg = self.consumir(timeout=_POLL)
-            if msg == "__timeout__":
+            if msg is TIMEOUT_FILA:
                 continue
             if msg is None:
                 break
@@ -277,29 +295,22 @@ class ProcessoLinhas:
                 self.fechar()
                 raise erros.ErroServidor(f"O {self.params.nome} mandou uma resposta enorme.", provedor=self.params.provedor)
             self.marcar_evento()
-            resultado = processar(msg)
-            if resultado == "aprovacao":
-                return "aprovacao"
-            if resultado == "completo":
-                return "completo"
-            if resultado and resultado.startswith("texto:"):
-                texto = resultado[6:]
+            efeito = processar(msg)
+            if efeito.texto_vivo is not None:
+                texto_ref[0] = efeito.texto_vivo
+            pensando.aplicar(efeito)
+            if (
+                efeito.texto_vivo is not None
+                or efeito.publicar
+                or efeito.ferramenta_iniciou
+                or efeito.ferramenta_concluiu
+            ):
                 publicar()
-            elif resultado == "pensando:on":
-                pens = True
-                publicar()
-            elif resultado == "pensando:off":
-                pens = False
-                publicar()
-            elif resultado == "atualizar":
-                publicar()
-        if self._proc and self._proc.poll() is not None:
-            espec = classificar.classificar_saida(
-                self.stderr_texto(), provedor=self.params.provedor, dica_login=self.params.dica_login
-            )
-            if espec:
-                raise espec
-        return None
+            if efeito.fim != FimTurno.CONTINUAR:
+                return efeito.fim
+        if self._proc and self._proc.poll() is not None and self._fila.empty():
+            self._levantar_morte()
+        return FimTurno.CONTINUAR
 
     def fechar(self) -> None:
         if self._fechado:

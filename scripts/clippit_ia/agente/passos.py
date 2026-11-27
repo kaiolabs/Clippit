@@ -115,3 +115,110 @@ class RegistroPassos:
 
 
 _RE_MCP = re.compile(r"^mcp__([^_]+)__")
+
+
+def caminhos_mudanca(changes) -> str:
+    if not isinstance(changes, list):
+        return truncar(str(changes or ""), _MAX_DETALHE)
+    paths = []
+    for c in changes:
+        if isinstance(c, dict):
+            p = c.get("path")
+            if p:
+                paths.append(str(p))
+        elif c:
+            paths.append(str(c))
+    if not paths:
+        return ""
+    if len(paths) <= 5:
+        return ", ".join(paths)
+    return ", ".join(paths[:5]) + f" e mais {len(paths) - 5}"
+
+
+def concluir_execucao(status, exit_code, saida: str = "") -> tuple:
+    st = str(status or "").lower()
+    if st == "declined":
+        return "erro", "negado por você"
+    if st == "failed":
+        return "erro", truncar((saida or "").strip(), _MAX_RESUMO, quebrar_palavra=False)
+    if st == "completed" or not st:
+        if exit_code not in (None, 0):
+            return "erro", resumo_comando(exit_code, saida)
+        return "feito", resumo_comando(exit_code, saida)
+    if st == "inprogress":
+        return "rodando", ""
+    if exit_code not in (None, 0):
+        return "erro", resumo_comando(exit_code, saida)
+    return "feito", resumo_comando(exit_code, saida)
+
+
+def concluir_arquivo(status) -> tuple:
+    st = str(status or "").lower()
+    if st == "declined":
+        return "erro", "negado por você"
+    if st == "failed":
+        return "erro", ""
+    return "feito", ""
+
+
+def concluir_mcp(status, error: str = "") -> tuple:
+    st = str(status or "").lower()
+    if st in ("failed", "error") or error:
+        return "erro", truncar(str(error or ""), _MAX_RESUMO, quebrar_palavra=False)
+    if st == "declined":
+        return "erro", "negado por você"
+    return "feito", ""
+
+
+def detalhe_ferramenta_claude(nome: str, entrada: dict) -> str:
+    if not isinstance(entrada, dict):
+        return truncar(str(entrada or ""), _MAX_DETALHE)
+    nome = nome or ""
+    if nome == "Bash":
+        return truncar(str(entrada.get("command") or ""), _MAX_DETALHE)
+    if nome in ("Read", "Edit", "Write", "MultiEdit", "NotebookEdit"):
+        cam = entrada.get("file_path") or entrada.get("path") or entrada.get("notebook_path") or ""
+        base = truncar(str(cam), _MAX_DETALHE)
+        extra = entrada.get("new_string") or entrada.get("content") or ""
+        if nome != "Read" and extra:
+            trecho = truncar(str(extra), 80, quebrar_palavra=False)
+            return truncar(f"{base}\n{trecho}" if base else trecho, _MAX_DETALHE)
+        return base
+    if nome == "Glob":
+        det = str(entrada.get("pattern") or "")
+        if entrada.get("path"):
+            det += f" em {entrada.get('path')}"
+        return truncar(det, _MAX_DETALHE)
+    if nome == "Grep":
+        det = str(entrada.get("pattern") or "")
+        if entrada.get("path"):
+            det += f" · {entrada.get('path')}"
+        return truncar(det, _MAX_DETALHE)
+    if nome == "LS":
+        return truncar(str(entrada.get("path") or ""), _MAX_DETALHE)
+    if nome in ("WebSearch",):
+        return truncar(str(entrada.get("query") or ""), _MAX_DETALHE)
+    if nome == "WebFetch":
+        return truncar(str(entrada.get("url") or ""), _MAX_DETALHE)
+    if nome.startswith("mcp__"):
+        partes = nome.split("__")
+        return truncar(partes[-1] if len(partes) > 2 else nome, _MAX_DETALHE)
+    if nome in ("Task", "Agent"):
+        return truncar(str(entrada.get("description") or ""), _MAX_DETALHE)
+    for v in entrada.values():
+        if isinstance(v, str) and v.strip():
+            return truncar(v, _MAX_DETALHE)
+    return truncar(str(entrada)[:200], _MAX_DETALHE)
+
+
+def detalhe_edicao_aprovacao(nome: str, entrada: dict) -> str:
+    caminho = detalhe_ferramenta_claude(nome, entrada)
+    if nome not in ("Edit", "Write", "MultiEdit"):
+        return caminho
+    extra = entrada.get("new_string") or entrada.get("content") or ""
+    if extra:
+        trecho = str(extra)[:300]
+        if len(str(extra)) > 300:
+            trecho += "…"
+        return (caminho + "\n" + trecho).strip()[:2000]
+    return caminho

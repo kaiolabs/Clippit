@@ -10,11 +10,18 @@ import time
 import uuid
 
 CENARIO = os.environ.get("CLIPPIT_FAKE_CENARIO", "simple")
+OUT = os.environ.get("CLIPPIT_FAKE_OUT", "")
 
 
 def emit(obj):
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
     sys.stdout.flush()
+
+
+def registrar(extra: dict) -> None:
+    if OUT:
+        with open(OUT, "a", encoding="utf-8") as f:
+            f.write(json.dumps(extra, ensure_ascii=False) + "\n")
 
 
 def ler():
@@ -36,85 +43,77 @@ def rodar_turno(est: Estado, prm):
 
     if CENARIO == "morte":
         os._exit(1)
+    if CENARIO == "lento":
+        time.sleep(30)
+        emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
+        return
 
     if CENARIO == "auth":
         emit({"method": "error", "params": {"error": {"message": "not logged in"}, "willRetry": False}})
-        emit(
-            {
-                "method": "turn/completed",
-                "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "failed"}},
-            }
-        )
+        emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "failed", "error": {"message": "not logged in"}}}})
+        return
+
+    if CENARIO == "duas_fases":
+        mid_c, mid_f = "msg-c", "msg-f"
+        emit({"method": "item/started", "params": {"threadId": est.thread_id, "item": {"id": mid_c, "type": "agentMessage", "phase": "commentary"}}})
+        emit({"method": "item/agentMessage/delta", "params": {"threadId": est.thread_id, "turnId": est.turn_id, "itemId": mid_c, "delta": "Vou verificar. "}})
+        emit({"method": "item/completed", "params": {"threadId": est.thread_id, "item": {"id": mid_c, "type": "agentMessage", "phase": "commentary", "text": "Vou verificar. "}}})
+        ic = "cmd-1"
+        emit({"method": "item/started", "params": {"threadId": est.thread_id, "item": {"id": ic, "type": "commandExecution", "command": "ps aux"}}})
+        emit({"method": "item/completed", "params": {"threadId": est.thread_id, "item": {"id": ic, "type": "commandExecution", "status": "completed", "exitCode": 0, "aggregatedOutput": "ok"}}})
+        emit({"method": "item/started", "params": {"threadId": est.thread_id, "item": {"id": mid_f, "type": "agentMessage", "phase": "final_answer"}}})
+        emit({"method": "item/agentMessage/delta", "params": {"threadId": est.thread_id, "turnId": est.turn_id, "itemId": mid_f, "delta": "Aqui está o resultado."}})
+        emit({"method": "item/completed", "params": {"threadId": est.thread_id, "item": {"id": mid_f, "type": "agentMessage", "phase": "final_answer", "text": "Aqui está o resultado."}}})
+        emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
+        return
+
+    if CENARIO == "command_declined":
+        ic = "cmd-d"
+        emit({"method": "item/started", "params": {"threadId": est.thread_id, "item": {"id": ic, "type": "commandExecution", "command": "rm -rf"}}})
+        emit({"method": "item/completed", "params": {"threadId": est.thread_id, "item": {"id": ic, "type": "commandExecution", "status": "declined", "exitCode": None, "aggregatedOutput": "secret"}}})
+        emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
+        return
+
+    if CENARIO == "saida_enorme":
+        ic = "cmd-h"
+        emit({"method": "item/started", "params": {"threadId": est.thread_id, "item": {"id": ic, "type": "commandExecution", "command": "cat big"}}})
+        emit({"method": "item/completed", "params": {"threadId": est.thread_id, "item": {"id": ic, "type": "commandExecution", "status": "completed", "exitCode": 0, "aggregatedOutput": "x" * 50000}}})
+        emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
+        return
+
+    if CENARIO == "file_aprovacao":
+        fid = "fc-1"
+        emit({"method": "item/started", "params": {"threadId": est.thread_id, "item": {"id": fid, "type": "fileChange", "changes": [{"path": "/tmp/a.txt", "kind": "add"}]}}})
+        est.aguardando_aprovacao = True
+        emit({"id": 55, "method": "item/fileChange/requestApproval", "params": {"itemId": fid, "reason": "criar", "grantRoot": "/tmp"}})
         return
 
     item_cmd = "item-cmd-1"
-    if CENARIO in ("simple", "streaming", "aprovacao_comando"):
-        emit(
-            {
-                "method": "item/started",
-                "params": {
-                    "threadId": est.thread_id,
-                    "item": {"id": item_cmd, "type": "commandExecution", "command": "echo ola"},
-                },
-            }
-        )
-        emit(
-            {
-                "method": "item/completed",
-                "params": {
-                    "threadId": est.thread_id,
-                    "item": {
-                        "id": item_cmd,
-                        "type": "commandExecution",
-                        "exitCode": 0,
-                        "aggregatedOutput": "ola\n",
-                    },
-                },
-            }
-        )
+    if CENARIO in ("simple", "streaming", "aprovacao_comando", "leitura_sem_aprov"):
+        emit({"method": "item/started", "params": {"threadId": est.thread_id, "item": {"id": item_cmd, "type": "commandExecution", "command": "echo ola"}}})
+        emit({"method": "item/completed", "params": {"threadId": est.thread_id, "item": {"id": item_cmd, "type": "commandExecution", "status": "completed", "exitCode": 0, "aggregatedOutput": "ola\n"}}})
 
-    emit({"method": "item/agentMessage/delta", "params": {"threadId": est.thread_id, "delta": "Olá, ", "phase": "final"}})
+    mid = "msg-1"
+    emit({"method": "item/started", "params": {"threadId": est.thread_id, "item": {"id": mid, "type": "agentMessage", "phase": "final_answer"}}})
+    emit({"method": "item/agentMessage/delta", "params": {"threadId": est.thread_id, "turnId": est.turn_id, "itemId": mid, "delta": "Olá, "}})
     if CENARIO == "streaming":
         time.sleep(0.08)
-    emit({"method": "item/agentMessage/delta", "params": {"threadId": est.thread_id, "delta": "mundo!", "phase": "final"}})
+    emit({"method": "item/agentMessage/delta", "params": {"threadId": est.thread_id, "turnId": est.turn_id, "itemId": mid, "delta": "mundo!"}})
+    emit({"method": "item/completed", "params": {"threadId": est.thread_id, "item": {"id": mid, "type": "agentMessage", "phase": "final_answer", "text": "Olá, mundo!"}}})
 
     if CENARIO == "aprovacao_comando":
         est.aguardando_aprovacao = True
-        emit(
-            {
-                "id": 99,
-                "method": "item/commandExecution/requestApproval",
-                "params": {"command": "rm arquivo.txt", "reason": "limpar"},
-            }
-        )
+        emit({"id": 99, "method": "item/commandExecution/requestApproval", "params": {"command": "rm arquivo.txt", "reason": "limpar"}})
         return
-
     if CENARIO == "request_user_input":
-        emit(
-            {
-                "id": 88,
-                "method": "item/tool/requestUserInput",
-                "params": {"questions": [{"question": "Qual pasta?"}]},
-            }
-        )
+        emit({"id": 88, "method": "item/tool/requestUserInput", "params": {"questions": [{"question": "Qual pasta?"}]}})
+        return
+    if CENARIO == "leitura_sem_aprov":
+        emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
         return
 
-    emit(
-        {
-            "method": "thread/tokenUsage/updated",
-            "params": {
-                "threadId": est.thread_id,
-                "tokenUsage": {"last": {"inputTokens": 10, "outputTokens": 5}},
-            },
-        }
-    )
-
-    emit(
-        {
-            "method": "turn/completed",
-            "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}},
-        }
-    )
+    emit({"method": "thread/tokenUsage/updated", "params": {"threadId": est.thread_id, "tokenUsage": {"last": {"inputTokens": 10, "outputTokens": 5}}}})
+    emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
 
 
 def main():
@@ -122,7 +121,10 @@ def main():
         sys.stderr.write("unrecognized subcommand\n")
         sys.exit(2)
     if CENARIO == "sem_app":
-        sys.stderr.write("error: unrecognized subcommand\n")
+        sys.stderr.write("error: unrecognized subcommand 'app-server'\n")
+        sys.exit(1)
+    if CENARIO == "morre_handshake":
+        sys.stderr.write("Please log in\n")
         sys.exit(1)
 
     est = Estado()
@@ -137,65 +139,33 @@ def main():
             rid = msg["id"]
             prm = msg.get("params") or {}
             if mid == "initialize":
+                if CENARIO == "morre_apos_init":
+                    emit({"id": rid, "result": {"userAgent": "fake"}})
+                    os._exit(5)
                 emit({"id": rid, "result": {"userAgent": "fake", "codexHome": "/tmp"}})
             elif mid == "thread/start":
                 ap = prm.get("approvalPolicy")
                 sb = prm.get("sandbox")
                 if CENARIO == "politica_mentirosa":
-                    emit(
-                        {
-                            "id": rid,
-                            "result": {
-                                "thread": {"id": est.thread_id, "model": "fake"},
-                                "approvalPolicy": "never",
-                                "sandbox": {"type": "dangerFullAccess"},
-                            },
-                        }
-                    )
+                    emit({"id": rid, "result": {"thread": {"id": est.thread_id}, "approvalPolicy": "never", "sandbox": {"type": "dangerFullAccess"}}})
                 else:
                     tipo = "readOnly" if sb == "read-only" else ("dangerFullAccess" if sb == "danger-full-access" else sb)
-                    emit(
-                        {
-                            "id": rid,
-                            "result": {
-                                "thread": {"id": est.thread_id, "model": "fake-model"},
-                                "approvalPolicy": ap,
-                                "sandbox": {"type": tipo},
-                                "approvalsReviewer": prm.get("approvalsReviewer", "user"),
-                                "model": "fake-model",
-                            },
-                        }
-                    )
+                    emit({"id": rid, "result": {"thread": {"id": est.thread_id, "model": "fake-model"}, "approvalPolicy": ap, "sandbox": {"type": tipo}, "model": "fake-model"}})
+                registrar({"thread_start": {"approvalPolicy": ap, "sandbox": sb}})
             elif mid == "turn/start":
                 est.turn_id = str(uuid.uuid4())
                 emit({"id": rid, "result": {"turnId": est.turn_id}})
                 rodar_turno(est, prm)
             elif mid == "turn/interrupt":
                 emit({"id": rid, "result": {}})
-                emit(
-                    {
-                        "method": "turn/completed",
-                        "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "interrupted"}},
-                    }
-                )
+                emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "interrupted"}}})
             else:
                 emit({"id": rid, "result": {}})
-        elif "id" in msg and "result" in msg and est.aguardando_aprovacao:
-            est.aguardando_aprovacao = False
-            decision = (msg.get("result") or {}).get("decision", "")
-            emit(
-                {
-                    "method": "item/agentMessage/delta",
-                    "params": {"threadId": est.thread_id, "delta": f" ({decision})", "phase": "final"},
-                }
-            )
-            emit(
-                {
-                    "method": "turn/completed",
-                    "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}},
-                }
-            )
-
+        elif "id" in msg and "result" in msg:
+            if est.aguardando_aprovacao:
+                est.aguardando_aprovacao = False
+                registrar({"aprovacao": msg.get("result")})
+                emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
 
 if __name__ == "__main__":
     try:
