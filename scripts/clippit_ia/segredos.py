@@ -95,7 +95,11 @@ class Segredos:
         return val or None
 
     def _descobrir(self, provedor) -> tuple:
-        """Retorna (chave ou None, fonte: keyring|arquivo|env|nenhuma)."""
+        """Retorna (chave ou None, fonte: keyring|externo|arquivo|env|nenhuma).
+
+        `externo` é o `auth.arquivo` do JSON do provedor (agenix, sops…): o arquivo é de quem configurou,
+        o Clippit só lê e nunca apaga. `arquivo` é o que o próprio Clippit guardou em `segredos/`.
+        """
         if not provedor.precisa_chave:
             return None, "nenhuma"
 
@@ -107,7 +111,7 @@ class Segredos:
         if auth_arq:
             chave = self._ler_arquivo(os.path.expanduser(auth_arq))
             if chave:
-                return chave, "arquivo"
+                return chave, "externo"
 
         chave = self._ler_arquivo(self._arquivo_gerenciado(provedor.id))
         if chave:

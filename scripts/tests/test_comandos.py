@@ -173,6 +173,29 @@ class ComandosTest(unittest.TestCase):
         self.assertTrue(out["apenas_sugeridos"])
         self.assertIn("Salve a chave", out["erro"])
 
+    def test_sugeridos_sem_chave_ficam_na_ordem_do_catalogo(self):
+        sugeridos = list((self.reg.obter("groq").modelos or {}).get("sugeridos") or [])
+        self.assertNotEqual(sugeridos, sorted(sugeridos), "o teste só vale se o catálogo não estiver em ordem alfabética")
+        out = comandos.modelos(self.cliente, "groq")
+        self.assertTrue(out["apenas_sugeridos"])
+        self.assertEqual([m["id"] for m in out["modelos"]], sugeridos)
+
+    def test_modelos_do_programa_da_assinatura_ficam_na_ordem_escolhida(self):
+        # O padrão da assinatura vem antes dos outros, não depois do "H" de Haiku.
+        escolhidos = [base.modelo_info("padrao", nome="Padrão da assinatura"),
+                      base.modelo_info("sonnet", nome="Sonnet"), base.modelo_info("haiku", nome="Haiku")]
+        self.cliente.criar_adaptador = lambda p: AdaptadorFalso(p, modelos=escolhidos)
+        out = comandos.modelos(self.cliente, "cli-claude")
+        self.assertEqual([m["id"] for m in out["modelos"]], ["padrao", "sonnet", "haiku"])
+
+    def test_lista_longa_do_provedor_sai_em_ordem_alfabetica(self):
+        self.seg.salvar(self.reg.obter("openai"), "sk-x", permitir_arquivo=True)
+        desordenados = [base.modelo_info("z1", nome="Zeta"), base.modelo_info("a1", nome="Alpha"),
+                        base.modelo_info("m1", nome="Mu")]
+        self.cliente.criar_adaptador = lambda p: AdaptadorFalso(p, modelos=desordenados)
+        out = comandos.modelos(self.cliente, "openai")
+        self.assertEqual([m["id"] for m in out["modelos"]], ["a1", "m1", "z1"])
+
     def test_modelos_com_chave_e_filtro(self):
         p = self.reg.obter("openai")
         self.seg.salvar(p, "sk-x", permitir_arquivo=True)

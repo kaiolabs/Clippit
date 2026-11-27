@@ -300,6 +300,8 @@ def adicionar_personalizado(config_dir: str, dados: dict) -> base.Provedor:
     protocolo = dados.get("protocolo") or "openai"
     base_url = (dados.get("base_url") or "").strip()
     if protocolo in ("openai", "anthropic"):
+        if not base_url:
+            raise erros.ErroConfiguracao("Informe o endereço do provedor (https://… ou http://localhost…).")
         # Com o nome digitado, a mensagem de erro fala do provedor certo ("Casa precisa de https…").
         rede.validar_url(base_url, SimpleNamespace(nome=nome, id=None))
     precisa = dados.get("precisa_chave", True)

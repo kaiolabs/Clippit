@@ -123,7 +123,10 @@ def _sugeridos_como_modelos(p) -> list:
     return [base.modelo_info(mid) for mid in (p.modelos or {}).get("sugeridos") or []]
 
 
-def _filtrar_modelos(modelos, *, gratis, tools, visao, busca):
+def _filtrar_modelos(modelos, *, gratis, tools, visao, busca, ordenar=True):
+    """Aplica os filtros. A lista que o provedor devolve (centenas de modelos) sai em ordem alfabética; a
+    lista curta que o catálogo sugere (ou a do programa de uma assinatura) mantém a ordem de quem a escolheu,
+    com o padrão em primeiro."""
     saida = list(modelos)
     if gratis:
         saida = [m for m in saida if m.get("gratis")]
@@ -139,7 +142,8 @@ def _filtrar_modelos(modelos, *, gratis, tools, visao, busca):
             if all(p in texto for p in palavras):
                 filtrados.append(m)
         saida = filtrados
-    saida.sort(key=lambda m: (m.get("nome") or m.get("id") or "").lower())
+    if ordenar:
+        saida.sort(key=lambda m: (m.get("nome") or m.get("id") or "").lower())
     return saida
 
 
@@ -160,7 +164,8 @@ def modelos(cliente, id, gratis=False, tools=False, visao=False, busca="", atual
     lista_publica = bool((p.modelos or {}).get("publico"))  # OpenRouter lista sem chave
     if p.precisa_chave and not lista_publica and cliente.segredos.fonte(p) == "nenhuma":
         sugeridos = _sugeridos_como_modelos(p)
-        base_resp["modelos"] = _filtrar_modelos(sugeridos, gratis=gratis, tools=tools, visao=visao, busca=busca)
+        base_resp["modelos"] = _filtrar_modelos(
+            sugeridos, gratis=gratis, tools=tools, visao=visao, busca=busca, ordenar=False)
         base_resp["total"] = len(base_resp["modelos"])
         base_resp["apenas_sugeridos"] = True
         base_resp["erro"] = f"Salve a chave de {p.nome} para ver todos os modelos."
@@ -192,7 +197,9 @@ def modelos(cliente, id, gratis=False, tools=False, visao=False, busca="", atual
     if lista is None:
         lista = []
 
-    filtrados = _filtrar_modelos(lista, gratis=gratis, tools=tools, visao=visao, busca=busca)
+    lista_curta = p.protocolo == "cli" or base_resp["apenas_sugeridos"]
+    filtrados = _filtrar_modelos(
+        lista, gratis=gratis, tools=tools, visao=visao, busca=busca, ordenar=not lista_curta)
     base_resp["modelos"] = filtrados
     base_resp["total"] = len(filtrados)
     base_resp["do_cache"] = do_cache

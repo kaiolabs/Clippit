@@ -98,6 +98,20 @@ class SegredosTest(unittest.TestCase):
         self.assertEqual(self.s().ler(p), "arq")
         self.assertEqual(self.s().fonte(p), "arquivo")
 
+    def test_arquivo_declarado_no_provedor_e_externo_e_nao_se_apaga(self):
+        """`auth.arquivo` (agenix, sops…) é de quem configurou: o Clippit lê, mas não o trata como seu."""
+        externo = os.path.join(self.config_dir, "agenix.key")
+        with open(externo, "w") as f:
+            f.write("chave-do-agenix\n")
+        p = provedor_api(auth={"tipo": "bearer", "arquivo": externo})
+        self._chaveiro = {}
+        s = self.s()
+        self.assertEqual(s.ler(p), "chave-do-agenix")
+        self.assertEqual(s.fonte(p), "externo")
+        s.apagar(p)
+        self.assertTrue(os.path.isfile(externo))
+        self.assertEqual(self.s().ler(p), "chave-do-agenix")
+
     def test_salvar_arquivo_permissoes(self):
         def falha_store(cmd, **kw):
             if cmd[1] == "store":

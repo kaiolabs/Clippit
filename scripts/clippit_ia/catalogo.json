@@ -4,7 +4,7 @@
     "nome": "OpenRouter",
     "protocolo": "openai",
     "base_url": "https://openrouter.ai/api/v1",
-    "descricao": "Um acesso a centenas de modelos, inclusive gratuitos (os que terminam em :free).",
+    "descricao": "Centenas de modelos, inclusive gratuitos (os que terminam em :free).",
     "auth": {
       "tipo": "bearer",
       "env": ["OPENROUTER_API_KEY"],
@@ -59,7 +59,7 @@
     "nome": "Anthropic (Claude)",
     "protocolo": "anthropic",
     "base_url": "https://api.anthropic.com",
-    "descricao": "Chave de API da Anthropic (Claude). A assinatura Claude Pro/Max não vale aqui: use a ponte do Claude Code.",
+    "descricao": "Chave de API da Anthropic. Quem tem Claude Pro ou Max usa o Claude Code, em Assinaturas.",
     "auth": {
       "tipo": "header",
       "cabecalho": "x-api-key",
@@ -195,7 +195,7 @@
     "protocolo": "cli",
     "nuvem": true,
     "experimental": true,
-    "descricao": "Use a sua assinatura Claude (Pro ou Max) pelo Claude Code, o programa oficial da Anthropic.",
+    "descricao": "Sua assinatura Claude (Pro ou Max), pelo Claude Code.",
     "auth": {"tipo": "nenhuma"},
     "cli": {
       "comando": "claude",
@@ -238,7 +238,7 @@
     "protocolo": "cli",
     "nuvem": true,
     "experimental": true,
-    "descricao": "Use a sua assinatura ChatGPT pelo Codex, o programa oficial da OpenAI.",
+    "descricao": "Sua assinatura ChatGPT, pelo Codex.",
     "auth": {"tipo": "nenhuma"},
     "cli": {
       "comando": "codex",

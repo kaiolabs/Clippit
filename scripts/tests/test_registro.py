@@ -142,6 +142,15 @@ class RegistroTest(unittest.TestCase):
         self.assertTrue(str(ctx.exception).startswith("Ruim precisa de https"), str(ctx.exception))
         self.assertFalse(os.path.exists(os.path.join(self.config_dir, "provedores.d", "ruim.json")))
 
+    def test_nome_e_endereco_vazios_pedem_o_que_falta(self):
+        with self.assertRaises(erros.ErroConfiguracao) as ctx:
+            registro.adicionar_personalizado(self.config_dir, {"nome": "  ", "base_url": "http://127.0.0.1:1/v1"})
+        self.assertEqual(str(ctx.exception), "Informe o nome do provedor.")
+        with self.assertRaises(erros.ErroConfiguracao) as ctx:
+            registro.adicionar_personalizado(self.config_dir, {"nome": "Casa", "base_url": "  "})
+        self.assertTrue(str(ctx.exception).startswith("Informe o endereço do provedor"), str(ctx.exception))
+        self.assertFalse(os.path.exists(os.path.join(self.config_dir, "provedores.d", "casa.json")))
+
     def test_nao_remove_embutido(self):
         with self.assertRaises(erros.ErroConfiguracao):
             registro.remover_personalizado(self.config_dir, "openai")
