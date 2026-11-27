@@ -119,6 +119,9 @@ class Guarda:
             return self._normalizar_dia(dados)
 
     def verificar(self, provedor, tarefa) -> None:
+        """Confere a nuvem e o limite do dia e já conta o pedido: o limite existe para segurar laço de
+        erro e gasto, e um pedido que falha no meio pode ter sido cobrado. Quem sabe que o pedido nem
+        saiu do computador chama `devolver`."""
         if not provedor.nuvem:
             return
         if not self.nuvem_ligada():
@@ -146,6 +149,25 @@ class Guarda:
 
         with self._lock:
             self._com_flock(contar)
+
+    def devolver(self, provedor, tarefa) -> None:
+        """Desfaz a contagem de um pedido que não chegou ao provedor (sem conexão, endereço inválido):
+        quem está offline não gasta o limite do dia tentando."""
+        if not provedor.nuvem:
+            return
+
+        def tirar():
+            dados = self._normalizar_dia(self._ler_estado())
+            dados["pedidos"] = max(0, dados["pedidos"] - 1)
+            pp = dados["por_provedor"].get(provedor.id)
+            if pp:
+                pp["pedidos"] = max(0, pp.get("pedidos", 0) - 1)
+            if dados["por_tarefa"].get(tarefa):
+                dados["por_tarefa"][tarefa] -= 1
+            self._gravar_estado(dados)
+
+        with self._lock:
+            self._com_flock(tirar)
 
     def registrar_uso(self, provedor, usage) -> None:
         if not provedor.nuvem or not usage:

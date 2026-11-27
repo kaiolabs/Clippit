@@ -66,6 +66,27 @@ class GuardaTest(unittest.TestCase):
         with self.assertRaises(erros.ErroLimiteDia):
             g.verificar(provedor_nuvem(), "b")
 
+    def test_devolver_desfaz_a_contagem_do_pedido_que_nao_saiu(self):
+        g = self.g({"nuvem": "true"})
+        g.verificar(provedor_nuvem(), "chat")
+        g.verificar(provedor_nuvem(), "chat")
+        g.devolver(provedor_nuvem(), "chat")
+        uso = g.uso_hoje()
+        self.assertEqual(uso["pedidos"], 1)
+        self.assertEqual(uso["por_provedor"]["openrouter"]["pedidos"], 1)
+        self.assertEqual(uso["por_tarefa"]["chat"], 1)
+
+    def test_devolver_nunca_deixa_a_contagem_negativa(self):
+        g = self.g({"nuvem": "true"})
+        g.devolver(provedor_nuvem(), "chat")
+        uso = g.uso_hoje()
+        self.assertEqual((uso["pedidos"], uso["por_provedor"], uso["por_tarefa"]), (0, {}, {}))
+
+    def test_devolver_local_ignora(self):
+        g = self.g({"nuvem": "true"})
+        g.devolver(provedor_local(), "chat")
+        self.assertFalse(os.path.exists(os.path.join(self.state_dir, "uso-nuvem.json")))
+
     def test_registrar_uso(self):
         g = self.g({"nuvem": "true"})
         g.registrar_uso(provedor_nuvem(), {"prompt_tokens": 10, "completion_tokens": 5})

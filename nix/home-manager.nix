@@ -51,6 +51,54 @@ let
     || lib.hasSuffix "_API_KEY" k
   ) (lib.attrNames cfg.settings);
 
+  # A provider drop-in is copied as JSON into the world-readable /nix/store, so it may point at a
+  # secret (`auth.arquivo` = path of an agenix/sops file, `auth.env` = name of an environment
+  # variable) but never carry one. Reported: any attribute named like a secret, and any string
+  # shaped like the keys the providers hand out (sk-..., gsk_..., AIza...).
+  secretFieldNames = [
+    "chave"
+    "key"
+    "api_key"
+    "apikey"
+    "api-key"
+    "x-api-key"
+    "x-goog-api-key"
+    "token"
+    "access_token"
+    "secret"
+    "client_secret"
+    "senha"
+    "password"
+    "authorization"
+    "proxy-authorization"
+  ];
+
+  looksLikeKey =
+    value:
+    lib.isString value
+    && builtins.match "(.*[^A-Za-z0-9])?(sk-|gsk_|xai-|pplx-|AIza)[A-Za-z0-9_-]{8,}.*" value != null;
+
+  inlineSecrets =
+    prefix: attrs:
+    lib.concatLists (
+      lib.mapAttrsToList (
+        name: value:
+        let
+          path = prefix ++ [ name ];
+        in
+        if lib.elem (lib.toLower name) secretFieldNames || looksLikeKey value then
+          [ (lib.concatStringsSep "." path) ]
+        else if lib.isAttrs value then
+          inlineSecrets path value
+        else
+          [ ]
+      ) attrs
+    );
+
+  secretsInProviders = lib.concatLists (
+    lib.mapAttrsToList (id: body: inlineSecrets [ id ] body) cfg.providers
+  );
+
   plan = pkgs.writeText "clippit-settings.json" (
     builtins.toJSON {
       inherit (cfg) settings historySettings;
@@ -194,6 +242,8 @@ in
         `auth.arquivo` at an agenix or sops secret path so the API key never enters the Nix
         store (only the file path is stored). Keys themselves belong in GNOME Keyring, that
         file, or `~/.config/clippit/segredos/` — never in `programs.clippit.settings`.
+        The evaluation fails if a provider carries a key inline (an attribute named like
+        `token`, `key` or `authorization`, or a string shaped like `sk-...`).
         See `docs/configuration.md` (AI providers).
       '';
     };
@@ -222,6 +272,14 @@ in
           in `programs.clippit.providers`, or in ~/.config/clippit/segredos/ after you allow it
           in the app. The Brave Search key is the same: set it in the app or in
           ~/.config/clippit/corretor.conf, not in Nix.
+        '';
+      }
+      {
+        assertion = secretsInProviders == [ ];
+        message = ''
+          programs.clippit.providers must not contain API keys or tokens (${lib.concatStringsSep ", " secretsInProviders}):
+          they would be copied to the world-readable /nix/store. Point `auth.arquivo` at a secret
+          file (agenix, sops) or `auth.env` at the name of an environment variable instead.
         '';
       }
     ];

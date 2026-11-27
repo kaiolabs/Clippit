@@ -176,6 +176,22 @@ class RemotoTest(ClienteTestBase):
             c.completar("chat", CORPO, stream=False)
         self.assertEqual(len(self.nuvem.pedidos), 1)
 
+    def test_sem_rede_nao_gasta_o_limite_do_dia(self):
+        c = self.usar_nuvem(base_url="http://127.0.0.1:9/v1")  # ninguém escuta: conexão recusada
+        for _ in range(3):
+            with self.assertRaises(erros.ErroRede):
+                c.completar("chat", CORPO, stream=False)
+        uso = c.guarda.uso_hoje()
+        self.assertEqual((uso["pedidos"], uso["por_provedor"]["nuvem"]["pedidos"]), (0, 0))
+
+    def test_pedido_que_o_provedor_recusou_conta_como_um_so(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", erro_resp(500, "caiu"))
+        c = self.usar_nuvem()
+        with self.assertRaises(erros.ErroServidor):
+            c.completar("chat", CORPO, stream=False)
+        self.assertEqual(len(self.nuvem.pedidos), cliente_mod.TENTATIVAS)  # as tentativas não contam em dobro
+        self.assertEqual(c.guarda.uso_hoje()["pedidos"], 1)
+
     def test_negar_coleta_so_quando_ligado(self):
         self.nuvem.rota("POST", "/v1/chat/completions", ok())
         c = self.usar_nuvem(compat={"negar_coleta": {"provider": {"data_collection": "deny"}}})

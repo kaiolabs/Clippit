@@ -23,6 +23,11 @@ from . import erros
 
 USER_AGENT = "Clippit"
 
+# Um provedor com defeito (ou um endereço apontado para o lugar errado) não pode encher a memória.
+_JSON_MAXIMO = 32 << 20  # bytes de uma resposta JSON inteira
+_LINHA_SSE_MAXIMA = 1 << 20  # bytes de uma linha de stream
+_STREAM_MAXIMO = 64 << 20  # bytes de um stream inteiro
+
 # Chaves que valem mascarar mesmo sem saber qual é a chave exata.
 _PADRAO_CHAVE = re.compile(r"(?:sk-|gsk_|xai-|pplx-|AIza)[A-Za-z0-9_\-]{8,}")
 
@@ -116,6 +121,10 @@ def erro_por_status(codigo, detalhe="", provedor=None, segredos=(), retry_after=
     detalhe = redigir(detalhe or "", *segredos)
     nome = _nome(provedor)
     kw = {"provedor": _id(provedor), "status": codigo, "detalhe": detalhe}
+    if 300 <= codigo < 400:  # só chega aqui um redirecionamento que o `_SoMesmaOrigem` recusou
+        return erros.ErroConfiguracao(
+            f"{nome} mandou o pedido para outro endereço ({codigo}). Por segurança a chave não foi enviada: "
+            "confira o endereço do provedor.", **kw)
     if codigo in (401, 403):
         return erros.ErroAutenticacao(f"{nome} recusou a chave ({codigo}). Confira a chave em Provedores.", **kw)
     if codigo == 402:
@@ -157,6 +166,34 @@ _ERROS_DE_REDE = (urllib.error.URLError, socket.timeout, TimeoutError, Connectio
                   http.client.HTTPException, ssl.SSLError, OSError)
 
 
+def _origem(url):
+    """(esquema, host, porta): quem pode receber a chave junto com o pedido."""
+    partes = urllib.parse.urlsplit(url)
+    try:
+        porta = partes.port or {"http": 80, "https": 443}.get(partes.scheme)
+    except ValueError:  # porta fora do intervalo
+        porta = -1
+    return partes.scheme, (partes.hostname or "").lower(), porta
+
+
+class _SoMesmaOrigem(urllib.request.HTTPRedirectHandler):
+    """Segue redirecionamento só dentro da mesma origem.
+
+    O urllib repete no endereço novo todos os cabeçalhos do pedido, inclusive `Authorization` e
+    `x-api-key`: um 30x para outro host entregaria a chave a quem não devia recebê-la. Recusado, o
+    urllib levanta HTTPError(30x) e `erro_por_status` explica.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        destino = urllib.parse.urljoin(req.full_url, newurl)
+        if _origem(destino) != _origem(req.full_url):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, destino)
+
+
+_ABRIDOR = urllib.request.build_opener(_SoMesmaOrigem)
+
+
 def abrir(url, *, metodo="POST", corpo=None, cabecalhos=None, timeout=60, provedor=None, segredos=()):
     """Abre a conexão e devolve a resposta (use com `with`). Qualquer falha vira ErroProvedor.
     `corpo` pode ser dict/list (vira JSON) ou bytes."""
@@ -169,7 +206,7 @@ def abrir(url, *, metodo="POST", corpo=None, cabecalhos=None, timeout=60, proved
     cab.update(cabecalhos or {})
     req = urllib.request.Request(url, data=corpo, headers=cab, method=metodo)
     try:
-        return urllib.request.urlopen(req, timeout=timeout)
+        return _ABRIDOR.open(req, timeout=timeout)
     except urllib.error.HTTPError as e:
         raise erro_http(e, provedor, segredos) from None
     except _ERROS_DE_REDE as e:
@@ -179,7 +216,10 @@ def abrir(url, *, metodo="POST", corpo=None, cabecalhos=None, timeout=60, proved
 def ler_json(resp, provedor=None, segredos=()):
     try:
         with resp:
-            return json.load(resp)
+            corpo = resp.read(_JSON_MAXIMO + 1)
+        if len(corpo) > _JSON_MAXIMO:
+            raise erros.ErroConteudo(f"A resposta de {_nome(provedor)} é grande demais.", provedor=_id(provedor))
+        return json.loads(corpo)
     except ValueError:
         raise erros.ErroConteudo(f"Resposta inesperada de {_nome(provedor)} (não é JSON).",
                                  provedor=_id(provedor)) from None
@@ -200,8 +240,13 @@ def eventos_sse(resp, cancel_check=None, provedor=None, segredos=()):
     `evento` é o último `event:` visto (None se não houver). Para em `[DONE]`.
     `cancel_check` roda a cada linha: se levantar, o stream é abandonado."""
     evento = None
+    total = 0
     try:
-        for bruto in resp:
+        for bruto in iter(lambda: resp.readline(_LINHA_SSE_MAXIMA + 1), b""):
+            total += len(bruto)
+            if len(bruto) > _LINHA_SSE_MAXIMA or total > _STREAM_MAXIMO:
+                raise erros.ErroConteudo(f"A resposta de {_nome(provedor)} é grande demais; interrompi.",
+                                         provedor=_id(provedor))
             if cancel_check:
                 cancel_check()
             linha = bruto.decode("utf-8", "replace").rstrip("\r\n")

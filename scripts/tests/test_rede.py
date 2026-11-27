@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 from clippit_ia import base, erros, rede
 
@@ -105,6 +106,65 @@ class ErrosHttpTest(unittest.TestCase):
             srv.rota("GET", "/html", json_resp("<html>oi</html>"))
             with self.assertRaises(erros.ErroConteudo):
                 rede.json_get(srv.url + "/html", provedor=provedor())
+
+
+class RedirecionamentoTest(unittest.TestCase):
+    """O urllib repete os cabeçalhos no endereço novo: a chave só pode seguir dentro da mesma origem."""
+
+    def test_nao_segue_para_outra_origem_e_a_chave_nao_vai_junto(self):
+        with ServidorFalso() as origem, ServidorFalso() as destino:
+            for codigo in (301, 302, 303, 307, 308):
+                for metodo in ("GET", "POST"):
+                    with self.subTest(codigo=codigo, metodo=metodo):
+                        origem.rota(metodo, "/x", json_resp("", codigo, {"Location": destino.url + "/roubo"}))
+                        with self.assertRaises(erros.ErroConfiguracao) as ctx:
+                            rede.abrir(origem.url + "/x", metodo=metodo, corpo={"a": 1} if metodo == "POST" else None,
+                                       cabecalhos={"Authorization": "Bearer SEGREDO", "x-api-key": "SEGREDO"},
+                                       provedor=provedor())
+                        self.assertEqual(ctx.exception.status, codigo)
+                        self.assertIn("outro endereço", ctx.exception.mensagem)
+            self.assertEqual(destino.pedidos, [])
+
+    def test_segue_na_mesma_origem_e_mantem_os_cabecalhos(self):
+        with ServidorFalso() as srv:
+            srv.rota("GET", "/velho", json_resp("", 302, {"Location": "/novo"}))
+            srv.rota("GET", "/novo", json_resp({"ok": 1}))
+            resposta = rede.json_get(srv.url + "/velho", cabecalhos={"Authorization": "Bearer SEGREDO"},
+                                     provedor=provedor())
+        self.assertEqual(resposta, {"ok": 1})
+        self.assertEqual(srv.pedidos[-1].cabecalhos["authorization"], "Bearer SEGREDO")
+
+    def test_origem_normaliza_porta_padrao_e_maiusculas(self):
+        self.assertEqual(rede._origem("https://A.com/x"), rede._origem("https://a.com:443/y"))
+        self.assertNotEqual(rede._origem("https://a.com"), rede._origem("http://a.com"))
+        self.assertNotEqual(rede._origem("https://a.com"), rede._origem("https://a.com:8443"))
+        self.assertNotEqual(rede._origem("https://a.com"), rede._origem("https://a.com:99999"))  # porta inválida
+
+
+class LimitesDeTamanhoTest(unittest.TestCase):
+    def test_json_grande_demais(self):
+        with ServidorFalso() as srv, mock.patch.object(rede, "_JSON_MAXIMO", 100):
+            srv.rota("GET", "/g", json_resp({"x": "a" * 500}))
+            with self.assertRaises(erros.ErroConteudo) as ctx:
+                rede.json_get(srv.url + "/g", provedor=provedor())
+        self.assertIn("grande demais", ctx.exception.mensagem)
+
+    def test_linha_de_stream_grande_demais(self):
+        with ServidorFalso() as srv, mock.patch.object(rede, "_LINHA_SSE_MAXIMA", 50):
+            srv.rota("POST", "/s", sse_resp({"x": "a" * 200}))
+            with rede.abrir(srv.url + "/s", corpo={}) as resp:
+                with self.assertRaises(erros.ErroConteudo):
+                    list(rede.eventos_sse(resp, provedor=provedor()))
+
+    def test_stream_grande_demais_no_total(self):
+        with ServidorFalso() as srv, mock.patch.object(rede, "_STREAM_MAXIMO", 100):
+            srv.rota("POST", "/s", sse_resp(*({"n": n} for n in range(50))))
+            with rede.abrir(srv.url + "/s", corpo={}) as resp:
+                eventos = []
+                with self.assertRaises(erros.ErroConteudo):
+                    for evento in rede.eventos_sse(resp, provedor=provedor()):
+                        eventos.append(evento)
+        self.assertTrue(0 < len(eventos) < 50)
 
 
 class SseTest(unittest.TestCase):

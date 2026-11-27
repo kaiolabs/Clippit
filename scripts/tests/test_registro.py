@@ -40,6 +40,30 @@ class RegistroTest(unittest.TestCase):
         self.assertTrue(p.personalizado)
         self.assertFalse(p.nuvem)
 
+    def drop_in(self, nome, dados):
+        prov_dir = os.path.join(self.config_dir, "provedores.d")
+        os.makedirs(prov_dir, exist_ok=True)
+        with open(os.path.join(prov_dir, nome), "w") as f:
+            json.dump(dados, f)
+
+    def test_nuvem_false_com_endereco_da_internet_conta_como_nuvem(self):
+        self.drop_in("meu.json", {"id": "meu", "nome": "Meu", "protocolo": "openai",
+                                  "base_url": "https://ia.exemplo.com/v1", "nuvem": False})
+        self.drop_in("openrouter.json", {"id": "openrouter", "nuvem": False})  # sobre um embutido
+        r = registro.carregar(self.config_dir, self.url)
+        self.assertTrue(r.obter("meu").nuvem)
+        self.assertTrue(r.obter("openrouter").nuvem)
+        self.assertEqual(sum("nuvem: false ignorado" in a for a in r.avisos), 2)
+
+    def test_nuvem_false_vale_para_este_computador_e_a_rede_local(self):
+        for pid, url in (("casa", "http://192.168.1.10:8080/v1"), ("aqui", "http://localhost:11434/v1")):
+            self.drop_in(f"{pid}.json", {"id": pid, "nome": pid, "protocolo": "openai", "base_url": url,
+                                         "nuvem": False})
+        r = registro.carregar(self.config_dir, self.url)
+        self.assertFalse(r.obter("casa").nuvem)
+        self.assertFalse(r.obter("aqui").nuvem)
+        self.assertEqual(r.avisos, [])
+
     def test_sobrescreve_embutido_sem_personalizado(self):
         prov_dir = os.path.join(self.config_dir, "provedores.d")
         os.makedirs(prov_dir)
@@ -108,6 +132,15 @@ class RegistroTest(unittest.TestCase):
         registro.remover_personalizado(self.config_dir, "proxy-casa")
         r = registro.carregar(self.config_dir, self.url)
         self.assertIsNone(r.obter("proxy-casa"))
+
+    def test_endereco_http_da_internet_e_recusado_com_o_nome_do_provedor(self):
+        with self.assertRaises(erros.ErroConfiguracao) as ctx:
+            registro.adicionar_personalizado(self.config_dir, {
+                "nome": "Ruim",
+                "base_url": "http://exemplo.com/v1",
+            })
+        self.assertTrue(str(ctx.exception).startswith("Ruim precisa de https"), str(ctx.exception))
+        self.assertFalse(os.path.exists(os.path.join(self.config_dir, "provedores.d", "ruim.json")))
 
     def test_nao_remove_embutido(self):
         with self.assertRaises(erros.ErroConfiguracao):

@@ -174,7 +174,11 @@ class Cliente:
             alternativos=list(alvo.alternativos),
             timeout=TIMEOUT_RAPIDO if rapida else (timeout or TIMEOUT_PADRAO))
 
-        resposta = self._com_modelos_reserva(adaptador, req, provedor, 1 if rapida else TENTATIVAS)
+        try:
+            resposta = self._com_modelos_reserva(adaptador, req, provedor, 1 if rapida else TENTATIVAS)
+        except (erros.ErroRede, erros.ErroConfiguracao):
+            self.guarda.devolver(provedor, tarefa)  # sem rede o pedido não foi atendido: não gasta o limite do dia
+            raise
         if usa_ferramentas and not aceita_ferramentas:
             resposta["sem_ferramentas"] = True
         self.guarda.registrar_uso(provedor, resposta.get("usage"))

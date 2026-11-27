@@ -63,14 +63,15 @@ Any GGUF model that `llama-server` can run works. In **Settings → Modelos de I
 repository name.
 
 In **Settings → Provedores de IA** you can turn cloud use on, pick remote models per task, and manage
-API keys. The same keys can be set in `corretor.conf` (see below).
+API keys. The cloud switch and its limits are keys of `corretor.conf` (table below); API keys are
+**not** — they never go in that file (see "API keys" below).
 
 ### Cloud consent and limits
 
 | Key | Default | Meaning |
 |---|---|---|
 | `nuvem` | `false` | Global consent for cloud AI. While `false`, **nothing** is sent to the internet for providers (except what you already asked for separately, such as a web search). |
-| `nuvem_limite_dia` | `500` | Maximum cloud **requests** per calendar day (local midnight). `0` = no limit. |
+| `nuvem_limite_dia` | `500` | Maximum cloud **requests** per calendar day (local midnight). `0` = no limit. A request counts when it is sent (retries and fallback models count once); one that fails for lack of connection is given back. |
 | `nuvem_fallback_local` | `true` | If a cloud call fails and a local model could handle the task, try the local model. |
 | `openrouter_negar_coleta` | `false` | When `true`, OpenRouter requests include `provider.data_collection = deny`. |
 
@@ -84,7 +85,10 @@ uses. Same `id` as a built-in entry **merges** over the built-in; a new `id` add
 
 Each file follows the same fields as the catalog (`id`, `nome`, `protocolo` `openai` \| `anthropic` \|
 `cli`, `base_url` with `https` required except `localhost`/LAN, `auth`, `modelos`, `capacidades`,
-`compat`, …). Validation errors appear in **Settings → Provedores de IA**.
+`compat`, …). Validation errors appear in **Settings → Provedores de IA**. `"nuvem": false` only
+holds for this computer and the local network (`localhost`, `192.168.x.x`, `10.x.x.x`…): a provider
+whose address is on the internet always counts as cloud, whatever the file says, so it cannot get around
+the cloud switch and the daily limit.
 
 Example — private OpenAI-compatible server, key in a secrets file (agenix, sops, etc.), never in
 `corretor.conf`:

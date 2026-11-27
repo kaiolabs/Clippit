@@ -7,6 +7,7 @@ import json
 import os
 import re
 import tempfile
+from types import SimpleNamespace
 from typing import Optional
 
 from . import base, erros, rede
@@ -84,6 +85,11 @@ def _validar_entrada(dados: dict, avisos: list, origem: str) -> Optional[dict]:
         saida["capacidades"] = dict(base.CAPACIDADES_PADRAO)
     if "nuvem" not in saida:
         saida["nuvem"] = _inferir_nuvem(saida)
+    elif not saida["nuvem"] and protocolo in ("openai", "anthropic") and not rede.host_local(saida["base_url"]):
+        # `nuvem: false` só vale para este computador e a rede local: senão um arquivo em provedores.d
+        # contornaria o interruptor da nuvem e o limite do dia.
+        saida["nuvem"] = True
+        avisos.append(f"{origem}: '{pid}' fala com a internet, então conta como nuvem (nuvem: false ignorado).")
     return saida
 
 
@@ -289,7 +295,8 @@ def adicionar_personalizado(config_dir: str, dados: dict) -> base.Provedor:
     protocolo = dados.get("protocolo") or "openai"
     base_url = (dados.get("base_url") or "").strip()
     if protocolo in ("openai", "anthropic"):
-        rede.validar_url(base_url, None)
+        # Com o nome digitado, a mensagem de erro fala do provedor certo ("Casa precisa de https…").
+        rede.validar_url(base_url, SimpleNamespace(nome=nome, id=None))
     precisa = dados.get("precisa_chave", True)
     auth = {"tipo": "bearer"} if precisa else {"tipo": "nenhuma"}
 

@@ -10,7 +10,6 @@ import secrets
 import shutil
 import subprocess
 import tempfile
-import threading
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -161,7 +160,6 @@ class _ServidorRetorno:
                     self.wfile.write(corpo)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
-                threading.Thread(target=self.server.shutdown, daemon=True).start()
 
         try:
             self._httpd = HTTPServer((self._host_bind, self._porta), Handler)
@@ -193,6 +191,10 @@ class _ServidorRetorno:
 
 
 class FluxoOpenRouter:
+    """PKCE puro, sem `state`: o fluxo da OpenRouter não o leva. Quem protege o retorno é o verifier,
+    que só existe neste processo (e no arquivo 0600 do modo colar): um código que outro site empurre
+    para a porta local não troca por chave."""
+
     origem_auth = "https://openrouter.ai/auth"
 
     def url_autorizacao(self, callback_url: str | None, challenge: str, _provedor) -> str:

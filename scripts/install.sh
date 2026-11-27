@@ -13,7 +13,6 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$HOME/.local/bin"
-LIB="$HOME/.local/lib/clippit"
 EXT_UUID="clippit-corretor@clippit"
 EXT_DIR="$HOME/.local/share/gnome-shell/extensions"
 UNITS="$HOME/.config/systemd/user"
@@ -117,8 +116,6 @@ for s in clippit-correct clippit-busca clippit-historico clippit-doutor clippit-
     chmod +x "$ROOT/scripts/$s"
     ln -sfn "$ROOT/scripts/$s" "$BIN/$s"
 done
-mkdir -p "$LIB"
-ln -sfn "$ROOT/scripts/clippit_ia" "$LIB/clippit_ia"
 ok "binaries and scripts"
 case ":$PATH:" in *":$BIN:"*) ;; *) warn "$BIN is not in your PATH (add it to ~/.profile)";; esac
 
