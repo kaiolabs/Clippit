@@ -17,6 +17,22 @@ _TTL_ACHADO = 300
 _TTL_NAO_ACHADO = 5
 _TTL_KEYRING_CHECK = 30
 _MAX_CHAVE = 4096
+_MASCARA = "*" * 8
+
+
+def mascarar(chave: Optional[str]) -> str:
+    """A chave abreviada para a tela: o começo, asteriscos e o fim ("sk-or-********3f9a"). Serve para a
+    pessoa reconhecer qual chave está salva sem que ela apareça: chave curta demais para mostrar pedaços
+    ganha só os asteriscos. "" quando não há chave."""
+    chave = (chave or "").strip()
+    n = len(chave)
+    if n == 0:
+        return ""
+    if n < 12:
+        return _MASCARA
+    if n < 24:
+        return chave[:2] + _MASCARA + chave[-2:]
+    return chave[:6] + _MASCARA + chave[-4:]
 
 
 class Segredos:

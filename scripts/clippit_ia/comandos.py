@@ -6,12 +6,13 @@ import json
 import os
 import time
 
-from . import base, erros, registro as registro_mod
+from . import base, erros, instalador, registro as registro_mod, segredos
 
 _CACHE_TTL = 3600
 
 
 def _provedor_resumo(p, cliente) -> dict:
+    chave = cliente.segredos.ler(p)  # antes de `fonte`: um só lookup no chaveiro (o resultado fica no cache)
     fonte = cliente.segredos.fonte(p)
     tem_chave = fonte != "nenhuma" if p.precisa_chave else False
     item = {
@@ -23,6 +24,7 @@ def _provedor_resumo(p, cliente) -> dict:
         "precisa_chave": p.precisa_chave,
         "tem_chave": tem_chave,
         "fonte_chave": fonte if p.precisa_chave else "nenhuma",
+        "chave_mascara": segredos.mascarar(chave),
         "chave_url": p.chave_url or "",
         "oauth": bool(p.oauth),
         "capacidades": dict(p.capacidades or {}),
@@ -38,23 +40,34 @@ def _provedor_resumo(p, cliente) -> dict:
 
 
 def _cli_status(cliente, p) -> dict:
-    base_cli = {
+    """O que o painel mostra de um programa de linha de comando: se está instalado (onde, que versão), se a
+    pessoa já entrou na conta e se o Clippit sabe instalá-lo (com o comando que será executado)."""
+    cli = p.cli or {}
+    receita = instalador.receita(p)
+    resumo = {
         "instalado": False,
         "logado": False,
-        "comando": (p.cli or {}).get("comando", ""),
-        "dica_login": (p.cli or {}).get("entrar", ""),
+        "comando": cli.get("comando", ""),
+        "caminho": "",
+        "origem": "",
+        "versao": "",
+        "conta": "",
+        "dica_login": cli.get("entrar", ""),
+        "instalavel": receita is not None,
+        "instalar_comando": receita["comando"] if receita else "",
+        "docs_url": receita["docs"] if receita else "",
     }
     try:
-        adaptador = cliente.criar_adaptador(p)
-        status = adaptador.status()
-        if status:
-            base_cli["instalado"] = bool(status.get("instalado"))
-            base_cli["logado"] = bool(status.get("logado"))
-            if status.get("comando"):
-                base_cli["comando"] = status["comando"]
-    except Exception:
-        pass
-    return base_cli
+        status = cliente.criar_adaptador(p).status()
+    except Exception:  # noqa: BLE001 — sem o status o painel mostra "não instalado" em vez de quebrar
+        status = None
+    if status:
+        resumo["instalado"] = bool(status.get("instalado"))
+        resumo["logado"] = bool(status.get("logado"))
+        for campo in ("comando", "caminho", "origem", "versao", "conta"):
+            if status.get(campo):
+                resumo[campo] = str(status[campo])
+    return resumo
 
 
 def provedores(cliente) -> dict:

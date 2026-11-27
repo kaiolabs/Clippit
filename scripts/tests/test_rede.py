@@ -1,4 +1,5 @@
 import unittest
+import urllib.request
 from unittest import mock
 
 from clippit_ia import base, erros, rede
@@ -139,6 +140,58 @@ class RedirecionamentoTest(unittest.TestCase):
         self.assertNotEqual(rede._origem("https://a.com"), rede._origem("http://a.com"))
         self.assertNotEqual(rede._origem("https://a.com"), rede._origem("https://a.com:8443"))
         self.assertNotEqual(rede._origem("https://a.com"), rede._origem("https://a.com:99999"))  # porta inválida
+
+
+class DownloadPublicoTest(unittest.TestCase):
+    """Os sites dos instaladores redirecionam para outro host (claude.ai -> downloads.claude.ai). Sem chave
+    no pedido isso é seguro, desde que o destino seja https e não seja este computador nem a rede local."""
+
+    def redireciona(self, origem, destino):
+        pedido = urllib.request.Request(origem)
+        return rede._SoHttps().redirect_request(pedido, None, 302, "Found", {}, destino)
+
+    def test_segue_para_outro_host_https(self):
+        novo = self.redireciona("https://claude.ai/install.sh",
+                                "https://downloads.claude.ai/claude-code-releases/bootstrap.sh")
+        self.assertEqual(novo.full_url, "https://downloads.claude.ai/claude-code-releases/bootstrap.sh")
+
+    def test_caminho_relativo_fica_no_mesmo_host(self):
+        novo = self.redireciona("https://chatgpt.com/codex/install.sh", "/outro/install.sh")
+        self.assertEqual(novo.full_url, "https://chatgpt.com/outro/install.sh")
+
+    def test_nao_desce_para_http(self):
+        self.assertIsNone(self.redireciona("https://claude.ai/i.sh", "http://downloads.claude.ai/i.sh"))
+
+    def test_nao_aponta_para_este_computador_nem_para_a_rede_local(self):
+        for destino in ("https://localhost/i.sh", "https://127.0.0.1:8443/i.sh", "https://192.168.0.5/i.sh",
+                        "https://10.0.0.1/i.sh", "https://[::1]/i.sh", "https://app.localhost/i.sh"):
+            with self.subTest(destino):
+                self.assertIsNone(self.redireciona("https://claude.ai/i.sh", destino))
+
+    def test_outros_esquemas_nao_servem(self):
+        for destino in ("file:///etc/passwd", "ftp://x.com/i.sh", "javascript:alert(1)", "data:text/plain,oi"):
+            with self.subTest(destino):
+                self.assertIsNone(self.redireciona("https://claude.ai/i.sh", destino))
+
+    def test_pedido_publico_nao_leva_credencial(self):
+        for cabecalho in ("Authorization", "x-api-key", "X-API-KEY", "Cookie", "Proxy-Authorization"):
+            with self.subTest(cabecalho):
+                with self.assertRaises(ValueError):
+                    rede.abrir("https://exemplo.com/i.sh", metodo="GET", cabecalhos={cabecalho: "segredo"},
+                               publico=True)
+
+    def test_pedido_com_chave_continua_sem_seguir_para_outro_host(self):
+        # O modo público não vaza para os pedidos com chave: eles usam o abridor de sempre.
+        pedido = urllib.request.Request("https://api.exemplo.com/v1")
+        self.assertIsNone(rede._SoMesmaOrigem().redirect_request(
+            pedido, None, 302, "Found", {}, "https://outro.exemplo.com/v1"))
+
+    def test_o_modo_publico_usa_o_abridor_proprio(self):
+        with mock.patch.object(rede, "_ABRIDOR_PUBLICO") as publico, mock.patch.object(rede, "_ABRIDOR") as comum:
+            rede.abrir("https://exemplo.com/i.sh", metodo="GET", publico=True)
+            rede.abrir("https://exemplo.com/api", metodo="GET")
+        self.assertEqual(publico.open.call_count, 1)
+        self.assertEqual(comum.open.call_count, 1)
 
 
 class LimitesDeTamanhoTest(unittest.TestCase):

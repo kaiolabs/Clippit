@@ -162,5 +162,40 @@ class SegredosTest(unittest.TestCase):
         self.assertIsNone(s2.ler(p))
 
 
+class MascaraTest(unittest.TestCase):
+    def test_chave_longa_mostra_o_comeco_e_o_fim(self):
+        chave = "sk-or-v1-" + "0123456789abcdef" * 4
+        self.assertEqual(segredos.mascarar(chave), "sk-or-********cdef")
+
+    def test_chave_media_mostra_menos(self):
+        self.assertEqual(segredos.mascarar("abcdefghijkl"), "ab********kl")  # 12
+        self.assertEqual(segredos.mascarar("a" * 23), "aa********aa")
+
+    def test_o_limite_entre_as_faixas(self):
+        self.assertEqual(segredos.mascarar("x" * 24), "xxxxxx********xxxx")
+        self.assertEqual(segredos.mascarar("x" * 11), "********")
+
+    def test_chave_curta_so_ganha_os_asteriscos(self):
+        for chave in ("a", "senha", "123456789ab"):
+            with self.subTest(chave):
+                resultado = segredos.mascarar(chave)
+                self.assertEqual(resultado, "********")
+                self.assertNotIn(chave, resultado)
+
+    def test_sem_chave_nao_ha_o_que_mostrar(self):
+        for vazio in (None, "", "   ", "\n"):
+            self.assertEqual(segredos.mascarar(vazio), "")
+
+    def test_espacos_das_pontas_nao_contam(self):
+        self.assertEqual(segredos.mascarar("  abcdefghijkl\n"), "ab********kl")
+
+    def test_nunca_devolve_a_chave_inteira(self):
+        for n in range(1, 80):
+            chave = "".join(chr(33 + (i * 7) % 90) for i in range(n))
+            with self.subTest(n=n):
+                self.assertNotEqual(segredos.mascarar(chave), chave)
+                self.assertNotIn(chave, segredos.mascarar(chave))
+
+
 if __name__ == "__main__":
     unittest.main()

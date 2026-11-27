@@ -191,12 +191,29 @@ class _SoMesmaOrigem(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, destino)
 
 
+class _SoHttps(urllib.request.HTTPRedirectHandler):
+    """Para baixar algo público (sem chave): segue o redirecionamento para outro host, que é o que os sites
+    dos instaladores fazem (claude.ai -> downloads.claude.ai), mas só para https e nunca para este
+    computador ou a rede local."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        destino = urllib.parse.urljoin(req.full_url, newurl)
+        partes = urllib.parse.urlsplit(destino)
+        if partes.scheme != "https" or not partes.hostname or host_local(destino):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, destino)
+
+
 _ABRIDOR = urllib.request.build_opener(_SoMesmaOrigem)
+_ABRIDOR_PUBLICO = urllib.request.build_opener(_SoHttps)
+_CABECALHOS_DE_CREDENCIAL = ("authorization", "x-api-key", "cookie", "proxy-authorization")
 
 
-def abrir(url, *, metodo="POST", corpo=None, cabecalhos=None, timeout=60, provedor=None, segredos=()):
+def abrir(url, *, metodo="POST", corpo=None, cabecalhos=None, timeout=60, provedor=None, segredos=(),
+          publico=False):
     """Abre a conexão e devolve a resposta (use com `with`). Qualquer falha vira ErroProvedor.
-    `corpo` pode ser dict/list (vira JSON) ou bytes."""
+    `corpo` pode ser dict/list (vira JSON) ou bytes. `publico=True` é para baixar algo aberto a todos:
+    segue o redirecionamento para outro host (https) e, por isso, recusa levar qualquer credencial."""
     validar_url(url, provedor)
     if isinstance(corpo, (dict, list)):
         corpo = json.dumps(corpo).encode()
@@ -204,9 +221,11 @@ def abrir(url, *, metodo="POST", corpo=None, cabecalhos=None, timeout=60, proved
     if corpo is not None:
         cab["Content-Type"] = "application/json"
     cab.update(cabecalhos or {})
+    if publico and any(nome.lower() in _CABECALHOS_DE_CREDENCIAL for nome in cab):
+        raise ValueError("pedido público não pode levar credencial")
     req = urllib.request.Request(url, data=corpo, headers=cab, method=metodo)
     try:
-        return _ABRIDOR.open(req, timeout=timeout)
+        return (_ABRIDOR_PUBLICO if publico else _ABRIDOR).open(req, timeout=timeout)
     except urllib.error.HTTPError as e:
         raise erro_http(e, provedor, segredos) from None
     except _ERROS_DE_REDE as e:
@@ -225,6 +244,18 @@ def ler_json(resp, provedor=None, segredos=()):
                                  provedor=_id(provedor)) from None
     except _ERROS_DE_REDE as e:
         raise erro_rede(e, provedor, segredos) from None
+
+
+def ler_bytes(resp, limite, provedor=None, segredos=()):
+    """O corpo da resposta, no máximo `limite` bytes: passou disso, ErroConteudo (nada de encher a memória)."""
+    try:
+        with resp:
+            corpo = resp.read(limite + 1)
+    except _ERROS_DE_REDE as e:
+        raise erro_rede(e, provedor, segredos) from None
+    if len(corpo) > limite:
+        raise erros.ErroConteudo(f"A resposta de {_nome(provedor)} é grande demais.", provedor=_id(provedor))
+    return corpo
 
 
 def json_post(url, corpo, **kw):

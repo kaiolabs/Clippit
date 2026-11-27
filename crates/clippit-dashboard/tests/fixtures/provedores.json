@@ -46,6 +46,7 @@
       "precisa_chave": true,
       "tem_chave": false,
       "fonte_chave": "nenhuma",
+      "chave_mascara": "",
       "chave_url": "https://openrouter.ai/keys",
       "oauth": true,
       "capacidades": {
@@ -63,6 +64,32 @@
       ]
     },
     {
+      "id": "openai",
+      "nome": "OpenAI",
+      "descricao": "GPT e outros modelos da OpenAI, com a sua chave de API.",
+      "protocolo": "openai",
+      "nuvem": true,
+      "precisa_chave": true,
+      "tem_chave": true,
+      "fonte_chave": "keyring",
+      "chave_mascara": "sk-pro********a1b2",
+      "chave_url": "https://platform.openai.com/api-keys",
+      "oauth": false,
+      "capacidades": {
+        "stream": true,
+        "tools": true,
+        "visao": true,
+        "rapido": true
+      },
+      "aviso": "",
+      "experimental": false,
+      "personalizado": false,
+      "cli": null,
+      "sugeridos": [
+        "gpt-4o-mini"
+      ]
+    },
+    {
       "id": "groq",
       "nome": "Groq",
       "descricao": "Inferência muito rápida (tem plano gratuito).",
@@ -71,6 +98,7 @@
       "precisa_chave": true,
       "tem_chave": true,
       "fonte_chave": "env",
+      "chave_mascara": "gsk_Ab********9f2c",
       "chave_url": "https://console.groq.com/keys",
       "oauth": false,
       "capacidades": {
@@ -97,6 +125,7 @@
       "precisa_chave": false,
       "tem_chave": false,
       "fonte_chave": "nenhuma",
+      "chave_mascara": "",
       "chave_url": "",
       "oauth": false,
       "capacidades": {
@@ -114,12 +143,13 @@
     {
       "id": "cli-claude",
       "nome": "Claude Code (sua assinatura)",
-      "descricao": "Sua assinatura Claude (Pro/Max) pelo Claude Code oficial que já está instalado.",
+      "descricao": "Use a sua assinatura Claude (Pro ou Max) pelo Claude Code, o programa oficial da Anthropic.",
       "protocolo": "cli",
       "nuvem": true,
       "precisa_chave": false,
       "tem_chave": false,
       "fonte_chave": "nenhuma",
+      "chave_mascara": "",
       "chave_url": "",
       "oauth": false,
       "capacidades": {
@@ -128,20 +158,65 @@
         "visao": false,
         "rapido": false
       },
-      "aviso": "O Clippit só executa o programa oficial que você já instalou e no qual já entrou; ele não lê o seu login. Confira os termos da Anthropic sobre uso automatizado da assinatura. Não usa as ferramentas do Clippit.",
+      "aviso": "O Clippit só executa o programa oficial e nunca lê o seu login: quem entra na conta é o próprio Claude Code. Confira os termos da Anthropic sobre uso automatizado da assinatura. Não usa as ferramentas do Clippit.",
       "experimental": true,
       "personalizado": false,
       "cli": {
         "instalado": true,
         "logado": true,
-        "comando": "/usr/bin/claude",
-        "dica_login": "claude auth login"
+        "comando": "claude",
+        "caminho": "/home/ana/.local/bin/claude",
+        "origem": "~/.local/bin",
+        "versao": "2.1.330",
+        "conta": "claude.ai",
+        "dica_login": "claude auth login",
+        "instalavel": true,
+        "instalar_comando": "curl -fsSL https://claude.ai/install.sh | bash",
+        "docs_url": "https://docs.anthropic.com/en/docs/claude-code/setup"
       },
       "sugeridos": [
         "padrao",
         "sonnet",
         "opus",
         "haiku"
+      ]
+    },
+    {
+      "id": "cli-codex",
+      "nome": "Codex (sua assinatura ChatGPT)",
+      "descricao": "Use a sua assinatura ChatGPT pelo Codex, o programa oficial da OpenAI.",
+      "protocolo": "cli",
+      "nuvem": true,
+      "precisa_chave": false,
+      "tem_chave": false,
+      "fonte_chave": "nenhuma",
+      "chave_mascara": "",
+      "chave_url": "",
+      "oauth": false,
+      "capacidades": {
+        "stream": true,
+        "tools": false,
+        "visao": false,
+        "rapido": false
+      },
+      "aviso": "O Clippit só executa o programa oficial e nunca lê o seu login: quem entra na conta é o próprio Codex. Confira os termos da OpenAI sobre uso automatizado da assinatura. Não usa as ferramentas do Clippit.",
+      "experimental": true,
+      "personalizado": false,
+      "cli": {
+        "instalado": false,
+        "logado": false,
+        "comando": "codex",
+        "caminho": "",
+        "origem": "",
+        "versao": "",
+        "conta": "",
+        "dica_login": "codex login",
+        "instalavel": true,
+        "instalar_comando": "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        "docs_url": "https://developers.openai.com/codex/cli"
+      },
+      "sugeridos": [
+        "padrao"
       ]
     },
     {
@@ -153,6 +228,7 @@
       "precisa_chave": false,
       "tem_chave": false,
       "fonte_chave": "nenhuma",
+      "chave_mascara": "",
       "chave_url": "",
       "oauth": false,
       "capacidades": {

@@ -27,7 +27,10 @@ Uso:
     clippit-correct --chave-apagar <id>         → apaga a chave guardada
     echo '{json}' | clippit-correct --provedor-adicionar → cadastra uma API compatível com a da OpenAI
     clippit-correct --provedor-remover <id>     → tira um provedor cadastrado por você
-    clippit-correct --provedor-entrar <id> [--codigo C] → "Entrar com…" (progresso em linhas JSON)
+    clippit-correct --provedor-entrar <id> [--codigo C] → "Entrar com…" (progresso em linhas JSON); nos
+                                                  programas (Claude Code, Codex) roda o login deles
+    clippit-correct --provedor-instalar <id>    → instala o Claude Code ou o Codex pelo instalador oficial
+                                                  (só depois do OK da pessoa; progresso em linhas JSON)
 
 Como corrige:
  1. O dicionário pt_BR (hunspell) marca as palavras que não existem.
@@ -87,7 +90,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 # `python3 -I` ignora o PYTHONPATH e a pasta do script: o pacote clippit_ia (provedores de IA) é achado pelo
 # caminho real do script (a instalação é por link) ou por CLIPPIT_IA_DIR (o pacote do Nix copia cada script).
 sys.path.insert(0, os.environ.get("CLIPPIT_IA_DIR") or os.path.dirname(os.path.realpath(__file__)))
-from clippit_ia import cliente as ia_cliente, comandos as ia_comandos, erros as ia_erros, oauth as ia_oauth  # noqa: E402
+from clippit_ia import cliente as ia_cliente, comandos as ia_comandos, erros as ia_erros  # noqa: E402
+from clippit_ia import instalador as ia_instalador, oauth as ia_oauth  # noqa: E402
 
 HOME = os.path.expanduser("~")
 DATA = os.path.join(HOME, ".local/share/clippit")
@@ -4445,7 +4449,7 @@ def export_training():
 
 # ---- Comandos dos provedores de IA (o painel chama e lê o JSON) -------------------
 PROVIDER_COMMANDS = ("--provedores", "--provedor-modelos", "--provedor-testar", "--chave-salvar", "--chave-apagar",
-                     "--provedor-adicionar", "--provedor-remover", "--provedor-entrar")
+                     "--provedor-adicionar", "--provedor-remover", "--provedor-entrar", "--provedor-instalar")
 
 
 def _opcao(args, nome):
@@ -4455,12 +4459,18 @@ def _opcao(args, nome):
 
 
 def run_provider_command(arg, args):
-    """Imprime o resultado em JSON; o --provedor-entrar imprime uma linha JSON por etapa. A chave de API vem
-    pela entrada padrão, nunca pela linha de comando (aparece na lista de processos)."""
+    """Imprime o resultado em JSON; o --provedor-entrar e o --provedor-instalar imprimem uma linha JSON por
+    etapa. A chave de API vem pela entrada padrão, nunca pela linha de comando (aparece na lista de processos)."""
     ident = args[0] if args and not args[0].startswith("--") else ""
     try:
-        if arg == "--provedor-entrar":
-            ia_oauth.entrar(IA, ident, codigo=_opcao(args, "--codigo") if "--codigo" in args else None)
+        if arg in ("--provedor-entrar", "--provedor-instalar"):
+            provedor = IA.registro.obter(ident)
+            if arg == "--provedor-instalar":
+                ia_instalador.instalar(IA, ident)
+            elif provedor is not None and provedor.protocolo == "cli":  # Claude Code, Codex: o login é do programa
+                ia_instalador.entrar(IA, ident)
+            else:
+                ia_oauth.entrar(IA, ident, codigo=_opcao(args, "--codigo") if "--codigo" in args else None)
             return
         if arg == "--provedores":
             out = ia_comandos.provedores(IA)
@@ -4483,6 +4493,11 @@ def run_provider_command(arg, args):
                 out = {"ok": False, "erro": "O cadastro do provedor não é um JSON válido."}
     except ia_erros.ErroProvedor as erro:
         out = {"ok": False, "erro": erro.mensagem}
+    except BrokenPipeError:
+        # O painel fechou no meio do "Entrar"/"Instalar": ninguém mais lê. Aponta a saída para o vazio
+        # para o Python não reclamar ao sair (receita da documentação do módulo signal).
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        sys.exit(1)
     print(json.dumps(out, ensure_ascii=False))
 
 

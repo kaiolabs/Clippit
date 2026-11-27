@@ -14,9 +14,10 @@ LIDO_EM_PROVEDORES = {"nuvem": bool, "limite_dia": int, "fallback_local": bool, 
                       "uso_hoje": dict, "provedores": list, "avisos": list}
 LIDO_EM_USO = {"pedidos": int, "tokens_entrada": int, "tokens_saida": int}
 LIDO_EM_PROVEDOR = {"id": str, "nome": str, "descricao": str, "nuvem": bool, "precisa_chave": bool, "tem_chave": bool,
-                    "chave_url": str, "oauth": bool, "capacidades": dict, "aviso": str, "experimental": bool,
-                    "personalizado": bool}
-LIDO_EM_CLI = {"instalado": bool, "logado": bool, "comando": str, "dica_login": str}
+                    "fonte_chave": str, "chave_mascara": str, "chave_url": str, "oauth": bool, "capacidades": dict,
+                    "aviso": str, "experimental": bool, "personalizado": bool}
+LIDO_EM_CLI = {"instalado": bool, "logado": bool, "comando": str, "caminho": str, "origem": str, "versao": str,
+               "conta": str, "dica_login": str, "instalavel": bool, "instalar_comando": str, "docs_url": str}
 LIDO_EM_MODELOS = {"provedor": str, "modelos": list, "total": int, "do_cache": bool, "apenas_sugeridos": bool}
 LIDO_EM_MODELO = {"id": str, "nome": str, "contexto": (int, type(None)), "gratis": bool}
 
@@ -112,6 +113,50 @@ class ComandosTest(unittest.TestCase):
                     if p["cli"] is not None:
                         self.confere(p["cli"], LIDO_EM_CLI)
                 self.assertTrue(any(p["cli"] is not None for p in dados["provedores"]))
+
+    def test_chave_abreviada_para_a_tela(self):
+        chave = "sk-proj-" + "Zq9" * 12 + "a1b2"
+        self.seg.salvar(self.reg.obter("openai"), chave, permitir_arquivo=True)
+        saida = comandos.provedores(self._cliente())
+        por_id = {p["id"]: p for p in saida["provedores"]}
+        self.assertEqual(por_id["openai"]["chave_mascara"], "sk-pro********a1b2")
+        self.assertTrue(por_id["openai"]["tem_chave"])
+        # Quem não tem chave, ou não usa chave, não ganha abreviação.
+        self.assertEqual(por_id["openrouter"]["chave_mascara"], "")
+        self.assertEqual(por_id["ollama"]["chave_mascara"], "")
+        self.assertEqual(por_id["cli-claude"]["chave_mascara"], "")
+        # A chave inteira nunca vai para o painel.
+        self.assertNotIn(chave, json.dumps(saida))
+        self.assertNotIn("Zq9" * 12, json.dumps(saida))
+
+    def test_programas_dizem_se_o_clippit_sabe_instalar(self):
+        saida = comandos.provedores(self.cliente)
+        clis = {p["id"]: p["cli"] for p in saida["provedores"] if p["cli"] is not None}
+        self.assertEqual(set(clis), {"cli-claude", "cli-codex"})
+        self.assertTrue(clis["cli-claude"]["instalavel"])
+        self.assertEqual(clis["cli-claude"]["instalar_comando"], "curl -fsSL https://claude.ai/install.sh | bash")
+        self.assertEqual(clis["cli-codex"]["instalar_comando"], "curl -fsSL https://chatgpt.com/codex/install.sh | sh")
+        for cli in clis.values():
+            self.assertTrue(cli["docs_url"].startswith("https://"))
+            self.assertTrue(cli["dica_login"])
+
+    def test_status_do_programa_chega_ao_painel(self):
+        self.cliente.criar_adaptador = lambda p: AdaptadorFalso(p, status={
+            "instalado": True, "logado": True, "comando": "claude", "caminho": "/home/ana/.local/bin/claude",
+            "origem": "~/.local/bin", "versao": "2.1.330", "conta": "claude.ai", "dica_login": "claude auth login"})
+        cli = {p["id"]: p["cli"] for p in comandos.provedores(self.cliente)["provedores"] if p["cli"]}["cli-claude"]
+        self.assertTrue(cli["instalado"] and cli["logado"])
+        self.assertEqual((cli["comando"], cli["caminho"], cli["origem"], cli["versao"], cli["conta"]),
+                         ("claude", "/home/ana/.local/bin/claude", "~/.local/bin", "2.1.330", "claude.ai"))
+
+    def test_programa_que_falha_ao_dizer_o_status_aparece_como_nao_instalado(self):
+        def quebra(p):
+            raise RuntimeError("falhou")
+        self.cliente.criar_adaptador = quebra
+        cli = {p["id"]: p["cli"] for p in comandos.provedores(self.cliente)["provedores"] if p["cli"]}["cli-codex"]
+        self.assertFalse(cli["instalado"])
+        self.assertEqual(cli["caminho"], "")
+        self.assertEqual(cli["comando"], "codex")
 
     def test_modelos_tem_o_que_o_painel_le(self):
         self.seg.salvar(self.reg.obter("openai"), "sk-x", permitir_arquivo=True)

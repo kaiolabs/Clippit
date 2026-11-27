@@ -195,7 +195,53 @@ class RoteamentoTest(ClippitCorrectNuvemTest):
         self.assertEqual(dados["escolhas"]["chat"], "nuvem:modelo-a")
         nuvem = next(p for p in dados["provedores"] if p["id"] == "nuvem")
         self.assertTrue(nuvem["tem_chave"])
+        self.assertEqual(nuvem["chave_mascara"], "sk-int********7890")
         self.assertNotIn(CHAVE, r.stdout)
+
+    def test_programas_das_assinaturas_no_painel(self):
+        r = self.executar("--provedores")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        clis = {p["id"]: p["cli"] for p in json.loads(r.stdout)["provedores"] if p["cli"]}
+        self.assertEqual(set(clis), {"cli-claude", "cli-codex"})
+        for cli in clis.values():
+            self.assertTrue(cli["instalavel"])
+            self.assertIn("curl -fsSL https://", cli["instalar_comando"])
+
+    def eventos(self, resultado):
+        """Cada linha da saída é um evento JSON."""
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        return [json.loads(linha) for linha in resultado.stdout.splitlines()]
+
+    def test_instalar_o_que_nao_e_programa_nao_baixa_nada(self):
+        # Sem rede e sem tocar a máquina: o erro vem antes de qualquer download.
+        self.assertEqual(self.eventos(self.executar("--provedor-instalar", "nuvem")), [
+            {"estado": "erro", "erro": "'nuvem' não é um programa que dê para instalar."}])
+        eventos = self.eventos(self.executar("--provedor-instalar", "fantasma"))
+        self.assertEqual([e["estado"] for e in eventos], ["erro"])
+
+    def test_entrar_num_programa_que_nao_esta_instalado(self):
+        # Um programa de linha de comando que o usuário cadastrou à mão: o login é o do próprio programa.
+        arquivo = os.path.join(self.pasta_conf, "provedores.d", "meu-cli.json")
+        self.addCleanup(os.remove, arquivo)  # a pasta é da classe inteira: o próximo teste não pode ver isto
+        with open(arquivo, "w", encoding="utf-8") as f:
+            json.dump({"id": "meu-cli", "nome": "Meu CLI", "protocolo": "cli", "nuvem": True,
+                       "auth": {"tipo": "nenhuma"},
+                       "cli": {"comando": "clippit-cli-que-nao-existe", "login": ["status"],
+                               "entrar": "clippit-cli-que-nao-existe login", "formato": "codex-json"}}, f)
+        eventos = self.eventos(self.executar("--provedor-entrar", "meu-cli"))
+        self.assertEqual([e["estado"] for e in eventos], ["erro"])
+        self.assertIn("ainda não está instalado", eventos[0]["erro"])
+        # E, sendo do usuário, nunca ganha o botão de instalar um script da internet.
+        cli = next(p["cli"] for p in json.loads(self.executar("--provedores").stdout)["provedores"]
+                   if p["id"] == "meu-cli")
+        self.assertFalse(cli["instalavel"])
+        self.assertEqual(self.eventos(self.executar("--provedor-instalar", "meu-cli"))[0]["estado"], "erro")
+
+    def test_entrar_por_oauth_continua_como_antes(self):
+        # O despacho novo não pode tirar o "Entrar" dos provedores de chave: sem OAuth, o erro de sempre.
+        eventos = self.eventos(self.executar("--provedor-entrar", "nuvem"))
+        self.assertEqual(eventos, [{"estado": "erro", "erro": "Nuvem Falsa não oferece entrada por OAuth nesta versão.",
+                                    "codigo": None}])
 
 
 class SemChaveTest(ClippitCorrectNuvemTest):
