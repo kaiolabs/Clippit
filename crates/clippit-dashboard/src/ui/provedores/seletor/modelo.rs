@@ -19,6 +19,13 @@ pub struct Modelo {
     /// US$ por 1 milhão de tokens.
     pub entrada: Option<f64>,
     pub saida: Option<f64>,
+    /// Uma frase do próprio provedor sobre o modelo (vazia quando ele não diz nada).
+    pub descricao: String,
+    /// Os níveis de esforço de raciocínio que o modelo aceita, do menor para o maior: é o programa
+    /// (Claude Code, Codex) quem diz. Vazio = o modelo não tem essa escolha.
+    pub esforcos: Vec<String>,
+    /// O nível que o modelo usa sozinho, quando o programa diz qual é.
+    pub esforco_padrao: Option<String>,
     /// Posição na resposta do backend: alfabética nas listas longas, a do catálogo nas curtas.
     pub posicao: usize,
     /// `id` e `nome` em minúsculas, prontos para a busca e para a ordem por nome.
@@ -39,6 +46,19 @@ impl Modelo {
             visao: v["visao"].as_bool(),
             entrada: preco(&v["preco"]["entrada"]),
             saida: preco(&v["preco"]["saida"]),
+            descricao: v["descricao"].as_str().unwrap_or("").trim().to_string(),
+            esforcos: v["esforcos"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|n| !n.is_empty())
+                .map(str::to_string)
+                .collect(),
+            esforco_padrao: v["esforco_padrao"]
+                .as_str()
+                .filter(|n| !n.is_empty())
+                .map(str::to_string),
             posicao,
             busca: format!("{id} {nome}").to_lowercase(),
             nome_minusculo: nome.to_lowercase(),
@@ -218,10 +238,14 @@ pub fn aviso_da_lista(impedimento: Option<&str>, resposta: &Value) -> String {
         };
     }
     // `do_cache` com `erro` é a lista de uma consulta antiga, usada porque a nova falhou; `do_cache`
-    // sozinho é uma lista de menos de uma hora e não precisa de aviso.
+    // sozinho é uma lista de menos de uma hora e não precisa de aviso. `apenas_sugeridos` com `erro` é a
+    // consulta que falhou sem nenhuma lista guardada: a pessoa vê só a curta, do catálogo.
     match resposta["erro"].as_str().filter(|e| !e.is_empty()) {
         Some(erro) if resposta["do_cache"].as_bool() == Some(true) => {
             format!("{erro} Mostrando a última lista guardada.")
+        }
+        Some(erro) if resposta["apenas_sugeridos"].as_bool() == Some(true) => {
+            format!("{erro} Abaixo, só os modelos sugeridos.")
         }
         Some(erro) => erro.to_string(),
         None => String::new(),
@@ -310,6 +334,11 @@ mod tests {
     use serde_json::json;
 
     const MODELOS: &str = include_str!("../../../../tests/fixtures/provedor_modelos.json");
+    // As listas do Claude Code e do Codex: com descrição e níveis de esforço, sem contexto nem preço.
+    const MODELOS_CLAUDE: &str =
+        include_str!("../../../../tests/fixtures/provedor_modelos_cli.json");
+    const MODELOS_CODEX: &str =
+        include_str!("../../../../tests/fixtures/provedor_modelos_codex.json");
 
     fn modelo(v: Value) -> Modelo {
         Modelo::do_json(&v, 0).expect("modelo de teste com id")
@@ -343,6 +372,60 @@ mod tests {
             lista.iter().map(|m| m.posicao).collect::<Vec<_>>(),
             [0, 1, 2]
         );
+    }
+
+    #[test]
+    fn versao_e_esforco_como_o_programa_manda() {
+        let claude = lista_do_json(&serde_json::from_str(MODELOS_CLAUDE).unwrap());
+        assert_eq!(claude.len(), 4);
+        assert_eq!(claude[0].nome, "Padrão da assinatura");
+        assert_eq!(
+            claude[0].descricao,
+            "Opus 5.5 · Best for everyday, complex tasks"
+        );
+        let opus = &claude[1];
+        assert_eq!(opus.nome, "Opus 5.5 (mais recente)");
+        assert_eq!(opus.esforcos, ["low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(opus.esforco_padrao, None);
+        // Opus 4.6 não tem `xhigh`; Haiku 4.5 não tem esforço nenhum.
+        assert_eq!(claude[2].esforcos, ["low", "medium", "high", "max"]);
+        assert!(claude[3].esforcos.is_empty());
+
+        let codex = lista_do_json(&serde_json::from_str(MODELOS_CODEX).unwrap());
+        assert_eq!(codex[1].id, "gpt-6-luna");
+        assert_eq!(codex[1].esforco_padrao.as_deref(), Some("medium"));
+        assert_eq!(codex[2].esforcos.last().map(String::as_str), Some("ultra"));
+    }
+
+    #[test]
+    fn programa_que_so_diz_nome_e_esforco_nao_tem_colunas() {
+        // Sem contexto, preço, ferramentas ou visão: o painel mostra a descrição e o esforço no lugar.
+        for fixture in [MODELOS_CLAUDE, MODELOS_CODEX] {
+            let lista = lista_do_json(&serde_json::from_str(fixture).unwrap());
+            assert_eq!(Colunas::de(&lista), Colunas::default());
+        }
+    }
+
+    #[test]
+    fn lista_de_backend_antigo_nao_tem_esforco() {
+        // Uma lista guardada antes de existir esforço não traz os campos novos: nada quebra.
+        let m = modelo(json!({"id": "a"}));
+        assert!(m.descricao.is_empty());
+        assert!(m.esforcos.is_empty());
+        assert_eq!(m.esforco_padrao, None);
+    }
+
+    #[test]
+    fn esforco_com_lixo_no_json_e_ignorado() {
+        let m = modelo(json!({
+            "id": "a",
+            "descricao": "  Rápido  ",
+            "esforcos": ["low", "", 5, null, "high"],
+            "esforco_padrao": ""
+        }));
+        assert_eq!(m.esforcos, ["low", "high"]);
+        assert_eq!(m.esforco_padrao, None);
+        assert_eq!(m.descricao, "Rápido");
     }
 
     #[test]
@@ -436,6 +519,18 @@ mod tests {
                 &json!({"erro": "Sem conexão com X.", "do_cache": true})
             ),
             "Sem conexão com X. Mostrando a última lista guardada."
+        );
+        // A consulta falhou e não há lista guardada: a pessoa vê só a curta, e o aviso diz isso.
+        assert_eq!(
+            aviso_da_lista(
+                None,
+                &json!({
+                    "erro": "Não consegui perguntar ao Claude Code quais modelos a sua conta tem.",
+                    "apenas_sugeridos": true,
+                    "do_cache": false
+                })
+            ),
+            "Não consegui perguntar ao Claude Code quais modelos a sua conta tem. Abaixo, só os modelos sugeridos."
         );
         assert_eq!(aviso_da_lista(None, &Value::Null), "");
     }

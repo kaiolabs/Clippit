@@ -3,7 +3,7 @@
 //! Funções puras: dá para testar sem abrir janela.
 
 use super::modelo::Modelo;
-use crate::ui::ia_ref::{parse_referencia_nuvem, rotulo_referencia_nuvem, TAREFAS};
+use crate::ui::ia_ref::{parse_referencia_nuvem, rotulo_referencia_nuvem_com_esforco, TAREFAS};
 
 /// `(id, nome, chave do corretor.conf)`, como em `ia_ref::TAREFAS`.
 pub type Tarefa = (&'static str, &'static str, &'static str);
@@ -30,14 +30,15 @@ pub fn inicial(tarefas: &[Tarefa], de_origem: Option<&str>) -> usize {
         .unwrap_or(0)
 }
 
-/// O que a tarefa usa hoje (o valor dela no `corretor.conf`), para a linha "Hoje:" do rodapé.
-pub fn descrever_atual(valor: &str) -> String {
+/// O que a tarefa usa hoje (o valor dela no `corretor.conf`, e o esforço que ela guarda, se houver), para a
+/// linha "Hoje:" do rodapé.
+pub fn descrever_atual(valor: &str, esforco: Option<&str>) -> String {
     let valor = valor.trim();
     if valor.is_empty() {
         return "o modelo padrão do Clippit".to_string();
     }
     if parse_referencia_nuvem(valor).is_some() {
-        return rotulo_referencia_nuvem(valor);
+        return rotulo_referencia_nuvem_com_esforco(valor, esforco);
     }
     let arquivo = valor.rsplit('/').next().unwrap_or(valor);
     format!("modelo local {}", arquivo.trim_end_matches(".gguf"))
@@ -109,17 +110,38 @@ mod tests {
 
     #[test]
     fn o_que_a_tarefa_usa_hoje() {
-        assert_eq!(descrever_atual(""), "o modelo padrão do Clippit");
-        assert_eq!(descrever_atual("  "), "o modelo padrão do Clippit");
+        assert_eq!(descrever_atual("", None), "o modelo padrão do Clippit");
+        assert_eq!(descrever_atual("  ", None), "o modelo padrão do Clippit");
         assert_eq!(
-            descrever_atual("openrouter:meta-llama/llama-3.3-70b-instruct:free"),
+            descrever_atual("openrouter:meta-llama/llama-3.3-70b-instruct:free", None),
             "Nuvem · openrouter: meta-llama/llama-3.3-70b-instruct:free"
         );
         assert_eq!(
-            descrever_atual("/home/ana/modelos/Qwen3.5-4B-Q4_K_M.gguf"),
+            descrever_atual("/home/ana/modelos/Qwen3.5-4B-Q4_K_M.gguf", None),
             "modelo local Qwen3.5-4B-Q4_K_M"
         );
-        assert_eq!(descrever_atual("~/m/x.gguf"), "modelo local x");
+        assert_eq!(descrever_atual("~/m/x.gguf", None), "modelo local x");
+    }
+
+    #[test]
+    fn o_esforco_que_a_tarefa_usa_aparece_junto_do_modelo() {
+        assert_eq!(
+            descrever_atual("cli-claude:claude-opus-4-7", Some("xhigh")),
+            "Nuvem · cli-claude: claude-opus-4-7 · esforço Extra alto"
+        );
+        assert_eq!(
+            descrever_atual("cli-claude:opus", None),
+            "Nuvem · cli-claude: opus"
+        );
+        // Modelo local ou padrão do Clippit não têm esforço, mesmo que sobre um valor guardado.
+        assert_eq!(
+            descrever_atual("~/m/x.gguf", Some("high")),
+            "modelo local x"
+        );
+        assert_eq!(
+            descrever_atual("", Some("high")),
+            "o modelo padrão do Clippit"
+        );
     }
 
     #[test]

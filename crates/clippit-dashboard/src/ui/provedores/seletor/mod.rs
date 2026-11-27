@@ -1,10 +1,13 @@
 //! Seletor de modelos: a janela onde a pessoa escolhe o provedor e o modelo e diz em qual tarefa usar.
 //!
 //! - `modelo`, `provedor`, `tarefas`: o que se sabe de cada coisa, em funções puras (com testes);
-//! - `lista`, `detalhes`, `montagem`: os widgets;
+//! - `lista`, `detalhes`, `esforco`, `montagem`: os widgets;
 //! - `janela`: junta tudo e fala com o `clippit-correct`.
+//!
+//! O nome dos níveis de esforço e o que cada um quer dizer ficam em `crate::ui::esforco`.
 
 mod detalhes;
+mod esforco;
 mod janela;
 mod lista;
 mod modelo;

@@ -4,8 +4,9 @@
 
 use super::backend::{corrector, run_async, stream};
 use super::conf;
+use super::esforco;
 use super::ia_ref::{
-    chave_e_tarefa_modelo, is_referencia_nuvem, rotulo_referencia_nuvem, OPCAO_NUVEM,
+    chave_e_tarefa_modelo, is_referencia_nuvem, rotulo_referencia_nuvem_com_esforco, OPCAO_NUVEM,
 };
 use super::provedores;
 use super::style;
@@ -17,6 +18,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 const PICK: &str = "__escolher__";
+/// Largura (em caracteres) da linha fechada de uma escolha de modelo: acima disso o nome é cortado no meio.
+const MAX_CHARS_COMPACTO: i32 = 30;
+/// A mesma, para um modelo de nuvem, que leva o provedor, o modelo e o esforço.
+const MAX_CHARS_NUVEM: i32 = 42;
 
 pub use super::backend::restart_ai;
 
@@ -78,7 +83,14 @@ impl ModelChoice {
             cur.clone()
         };
         if is_referencia_nuvem(&cur) {
-            opts.push((rotulo_referencia_nuvem(&cur), cur.clone()));
+            // O nível de esforço que a tarefa guarda vai no rótulo: dá para ver o que ela usa sem abrir o
+            // seletor.
+            let nivel = chave_e_tarefa_modelo(self.key)
+                .and_then(|(tarefa, _)| conf::get(&esforco::chave(tarefa)));
+            opts.push((
+                rotulo_referencia_nuvem_com_esforco(&cur, nivel.as_deref()),
+                cur.clone(),
+            ));
         } else if !cur.is_empty() && !opts.iter().any(|o| o.1 == cur || o.1 == cur_full) {
             let name = std::path::Path::new(&cur_full)
                 .file_name()
@@ -100,6 +112,25 @@ impl ModelChoice {
         self.row.set_selected(sel as u32);
         *self.options.borrow_mut() = opts;
         self.filling.set(false);
+    }
+
+    /// `fill` com os modelos que a página já conhece (`data` é a resposta do `--modelos`).
+    fn fill_de(&self, data: &Value, fallback: &str) {
+        let lista = |chave: &str| data[chave].as_array().cloned().unwrap_or_default();
+        self.fill(&lista("locais"), &lista("catalogo"), fallback);
+    }
+}
+
+/// Trocou o modelo de uma tarefa por um local (ou pelo padrão): o nível de esforço guardado era do modelo
+/// de nuvem de antes, e só o seletor sabe quais níveis um modelo novo aceita. Quem nunca usou esforço não
+/// ganha uma linha vazia no `corretor.conf`.
+fn esquecer_esforco(key: &str) {
+    let Some((tarefa, _)) = chave_e_tarefa_modelo(key) else {
+        return;
+    };
+    let chave = esforco::chave(tarefa);
+    if conf::get(&chave).is_some_and(|v| !v.trim().is_empty()) {
+        conf::set(&chave, "");
     }
 }
 
@@ -132,7 +163,7 @@ fn label_factory(compact: bool) -> gtk::SignalListItemFactory {
         label.set_xalign(if compact { 1.0 } else { 0.0 });
         if compact {
             label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-            label.set_max_width_chars(30);
+            label.set_max_width_chars(MAX_CHARS_COMPACTO);
         } else {
             label.set_hexpand(true);
         }
@@ -154,6 +185,15 @@ fn label_factory(compact: bool) -> gtk::SignalListItemFactory {
         let label = bx.first_child().and_downcast::<gtk::Label>().unwrap();
         label.set_text(&text);
         label.set_tooltip_text(Some(&text));
+        if compact {
+            // O rótulo de um modelo de nuvem ("Nuvem · cli-claude: opus · esforço Extra alto") leva o nome
+            // do modelo no meio: cortar o meio esconderia justo o que importa. Ganha mais largura.
+            label.set_max_width_chars(if text.starts_with("Nuvem · ") {
+                MAX_CHARS_NUVEM
+            } else {
+                MAX_CHARS_COMPACTO
+            });
+        }
         if let Some(check) = bx.last_child().and_downcast::<gtk::Image>() {
             check.set_opacity(if item.is_selected() { 1.0 } else { 0.0 });
         }
@@ -172,16 +212,8 @@ pub fn create_page() -> gtk::Widget {
     let preencher: Rc<dyn Fn()> = {
         let (data, choices) = (data.clone(), choices.clone());
         Rc::new(move || {
-            let locals = data.borrow()["locais"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            let catalog = data.borrow()["catalogo"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
             for (c, fallback) in choices.borrow().iter() {
-                c.fill(&locals, &catalog, fallback);
+                c.fill_de(&data.borrow(), fallback);
             }
         })
     };
@@ -217,18 +249,9 @@ pub fn create_page() -> gtk::Widget {
             options: RefCell::new(Vec::new()),
             filling: Cell::new(false),
         });
-        c.fill(
-            &data.borrow()["locais"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default(),
-            &data.borrow()["catalogo"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default(),
-            &fallback,
-        );
+        c.fill_de(&data.borrow(), &fallback);
         let (c2, refresh2) = (c.clone(), refresh.clone());
+        let (data2, fallback2) = (data.clone(), fallback.clone());
         row.connect_selected_notify(move |r| {
             if c2.filling.get() {
                 return;
@@ -271,7 +294,12 @@ pub fn create_page() -> gtk::Widget {
             }
             if conf::get(key).unwrap_or_default() != value {
                 conf::set(key, &value);
+                esquecer_esforco(key);
                 restart_ai();
+                // A linha de nuvem de antes (com o esforço que ela mostrava) já não vale: o menu é refeito
+                // com o que ficou gravado, fora deste aviso, que ainda está tratando a escolha.
+                let (c3, data3, fallback3) = (c2.clone(), data2.clone(), fallback2.clone());
+                gtk::glib::idle_add_local_once(move || c3.fill_de(&data3.borrow(), &fallback3));
             }
         });
         group.add(&row);

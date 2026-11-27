@@ -6,6 +6,7 @@
 use super::super::dialogos::consentir_nuvem;
 use super::super::SEM_RESPOSTA;
 use super::detalhes::{Cenario, Detalhes};
+use super::esforco::Esforco;
 use super::lista::Lista;
 use super::modelo::{aviso_da_lista, lista_do_json, resumo, Colunas, Filtros, Modelo, Ordem};
 use super::montagem::{barra, definir_ordens, estados, rodape, Barra, Estados, Rodape};
@@ -13,6 +14,7 @@ use super::provedor::{indice_inicial, itens, ItemProvedor};
 use super::tarefas::{self, Tarefa};
 use crate::ui::backend::{restart_ai, run_async};
 use crate::ui::conf;
+use crate::ui::esforco::{acao, chave as chave_do_esforco, nivel_inicial, Acao, Uso};
 use crate::ui::ia_ref::{argv_provedor_modelos, parse_json_resposta, referencia_nuvem, TAREFAS};
 use adw::prelude::*;
 use gtk::glib;
@@ -62,12 +64,21 @@ struct Janela {
     pilha: gtk::Stack,
     estados: Estados,
     lista: Lista,
+    /// A coluna da direita: os detalhes do modelo e, embaixo, o nível de esforço dele.
+    coluna: gtk::Box,
     detalhes: Detalhes,
+    esforco: Esforco,
     rodape: Rodape,
     dados: RefCell<Dados>,
     /// O último modelo que ficou selecionado nesta lista. Uma busca ou um filtro pode escondê-lo (e a
     /// seleção some junto): ele volta selecionado assim que a lista voltar a mostrá-lo.
     escolhido: RefCell<Option<String>>,
+    /// Para quem é o menu de esforço agora: (provedor, modelo, tarefa). Ele só é refeito quando isso
+    /// muda; senão cada atualização da janela apagaria a escolha da pessoa.
+    esforco_de: RefCell<Option<(String, String, &'static str)>>,
+    /// O último nível que a pessoa escolheu neste provedor. O próximo modelo abre nele (se o aceitar):
+    /// dá para comparar modelos sem refazer a escolha a cada um.
+    lembrado: RefCell<Option<String>>,
     /// Ligado enquanto o código mexe nos menus e nos filtros: os avisos de "mudou" não valem.
     montando: Cell<bool>,
     /// Cada carga ganha um número: a resposta de uma carga antiga não pode entrar na lista da nova.
@@ -108,6 +119,11 @@ fn chamar0(fraco: &Weak<Janela>, f: fn(&Rc<Janela>)) -> impl Fn() + 'static {
     }
 }
 
+/// A chave tem algum valor no `corretor.conf`?
+fn tem_valor(chave: &str) -> bool {
+    conf::get(chave).is_some_and(|v| !v.trim().is_empty())
+}
+
 impl Janela {
     fn nova(entrada: Entrada) -> Rc<Janela> {
         let win = adw::Window::new();
@@ -142,13 +158,21 @@ impl Janela {
         cartao.set_hexpand(true);
         cartao.append(&pilha);
         let detalhes = Detalhes::novo();
+        let esforco = Esforco::novo();
+        // Os detalhes ocupam a altura toda (e rolam se não couberem); o esforço, só para o modelo que
+        // tem essa escolha, fica embaixo deles.
+        let coluna = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        coluna.set_hexpand(false);
+        detalhes.raiz.set_vexpand(true);
+        coluna.append(&detalhes.raiz);
+        coluna.append(&esforco.raiz);
         let centro = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         centro.set_margin_start(16);
         centro.set_margin_end(16);
         centro.set_margin_bottom(12);
         centro.set_vexpand(true);
         centro.append(&cartao);
-        centro.append(&detalhes.raiz);
+        centro.append(&coluna);
 
         let rodape = rodape();
 
@@ -167,10 +191,14 @@ impl Janela {
             pilha,
             estados,
             lista,
+            coluna,
             detalhes,
+            esforco,
             rodape,
             dados: RefCell::new(Dados::novo()),
             escolhido: RefCell::new(None),
+            esforco_de: RefCell::new(None),
+            lembrado: RefCell::new(None),
             montando: Cell::new(false),
             geracao: Cell::new(0),
             entrada,
@@ -228,6 +256,8 @@ impl Janela {
         self.lista
             .ao_selecionar(chamar0(&fraco, Janela::atualizar_painel));
         self.lista.ao_ativar(chamar0(&fraco, Janela::usar));
+        self.esforco
+            .ao_mudar(chamar0(&fraco, Janela::esforco_mudou));
         self.rodape
             .usar
             .connect_clicked(chamar(&fraco, Janela::usar));
@@ -288,6 +318,14 @@ impl Janela {
         tarefas::em_uso(&self.valor_da_tarefa())
             .filter(|(provedor, _)| *provedor == item.id)
             .map(|(_, modelo)| modelo)
+    }
+
+    /// O nível de esforço que a tarefa escolhida tem guardado; `None` é o padrão do programa.
+    fn esforco_guardado(&self) -> Option<String> {
+        let tarefa = self.tarefa_atual()?;
+        conf::get(&chave_do_esforco(tarefa.0))
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
     }
 
     fn chip_ligado(chip: &gtk::ToggleButton) -> bool {
@@ -352,6 +390,8 @@ impl Janela {
             chip.set_active(false);
         }
         self.montando.set(false);
+        // Os níveis de um provedor não são os de outro: o que a pessoa escolheu lá não vale aqui.
+        self.lembrado.borrow_mut().take();
         self.refazer_tarefas();
         self.carregar_modelos(false);
     }
@@ -566,13 +606,13 @@ impl Janela {
 
     fn mostrar_lista(&self) {
         self.pilha.set_visible_child_name("lista");
-        self.detalhes.raiz.set_visible(true);
+        self.coluna.set_visible(true);
     }
 
     fn mostrar_carregando(&self, texto: &str) {
         self.estados.texto_carregando.set_text(texto);
         self.pilha.set_visible_child_name("carregando");
-        self.detalhes.raiz.set_visible(false);
+        self.coluna.set_visible(false);
     }
 
     fn mostrar_mensagem(&self, titulo: &str, texto: &str, tentar: bool, limpar: bool) {
@@ -581,13 +621,15 @@ impl Janela {
         self.estados.tentar.set_visible(tentar);
         self.estados.limpar.set_visible(limpar);
         self.pilha.set_visible_child_name("mensagem");
-        self.detalhes.raiz.set_visible(false);
+        self.coluna.set_visible(false);
     }
 
-    /// Os detalhes do modelo selecionado, o que a tarefa usa hoje e se dá para usar este.
+    /// Os detalhes do modelo selecionado, o nível de esforço dele, o que a tarefa usa hoje e se dá para
+    /// usar este.
     fn atualizar_painel(self: &Rc<Self>) {
         let (Some(item), Some(tarefa)) = (self.provedor_atual(), self.tarefa_atual()) else {
             self.rodape.usar.set_sensitive(false);
+            self.montar_esforco(None, None, Uso::Outro);
             return;
         };
         let modelo = self.lista.selecionado();
@@ -604,20 +646,75 @@ impl Janela {
         });
         self.detalhes.mostrar(modelo.as_ref(), cenario.as_ref());
 
-        let hoje = tarefas::descrever_atual(&self.valor_da_tarefa());
+        let guardado = self.esforco_guardado();
+        let de_quem = modelo
+            .as_ref()
+            .map(|m| (item.id.clone(), m.id.clone(), tarefa.0));
+        let uso = if em_uso {
+            Uso::Este(guardado.as_deref())
+        } else {
+            Uso::Outro
+        };
+        self.montar_esforco(de_quem, modelo.as_ref(), uso);
+
+        let hoje = tarefas::descrever_atual(&self.valor_da_tarefa(), guardado.as_deref());
         self.rodape.atual.set_text(&format!("Hoje: {hoje}"));
         self.rodape.atual.set_tooltip_text(Some(&hoje));
 
+        // Modelo em uso e só o nível mudou: o botão aplica o nível. Modelo em uso e nada mudou: não há o
+        // que gravar.
+        let tem_menu = modelo.as_ref().is_some_and(|m| !m.esforcos.is_empty());
+        let escolhido = self.esforco.escolhido();
+        let que_fazer = acao(em_uso, tem_menu, escolhido.as_deref(), guardado.as_deref());
         let impedimento = item.impedimento();
+        self.rodape.usar.set_label(match que_fazer {
+            Acao::AplicarEsforco => "Aplicar esforço",
+            Acao::JaEmUso | Acao::Usar => "Usar este modelo",
+        });
         self.rodape
             .usar
-            .set_sensitive(modelo.is_some() && impedimento.is_none() && !em_uso);
-        let dica = match (&impedimento, em_uso) {
+            .set_sensitive(modelo.is_some() && impedimento.is_none() && que_fazer != Acao::JaEmUso);
+        let dica = match (&impedimento, que_fazer) {
             (Some(motivo), _) => Some(motivo.as_str()),
-            (None, true) => Some("Esta tarefa já usa este modelo."),
-            (None, false) => None,
+            (None, Acao::JaEmUso) if tem_menu => {
+                Some("Esta tarefa já usa este modelo, com este nível de esforço.")
+            }
+            (None, Acao::JaEmUso) => Some("Esta tarefa já usa este modelo."),
+            (None, Acao::AplicarEsforco) => {
+                Some("Guarda o nível de esforço escolhido para esta tarefa.")
+            }
+            (None, Acao::Usar) => None,
         };
         self.rodape.usar.set_tooltip_text(dica);
+    }
+
+    /// O menu de esforço do modelo selecionado. Só é refeito quando muda o que ele descreve (outro
+    /// provedor, modelo ou tarefa): senão cada atualização da janela apagaria a escolha da pessoa.
+    fn montar_esforco(
+        &self,
+        de_quem: Option<(String, String, &'static str)>,
+        modelo: Option<&Modelo>,
+        uso: Uso<'_>,
+    ) {
+        if *self.esforco_de.borrow() == de_quem {
+            return;
+        }
+        match modelo {
+            Some(m) => {
+                let nivel = nivel_inicial(&m.esforcos, uso, self.lembrado.borrow().as_deref());
+                self.esforco
+                    .definir(&m.esforcos, m.esforco_padrao.as_deref(), nivel.as_deref());
+            }
+            None => self.esforco.definir(&[], None, None),
+        }
+        *self.esforco_de.borrow_mut() = de_quem;
+    }
+
+    /// A pessoa trocou o nível no menu: guarda a escolha (o próximo modelo abre nela) e refaz o botão e
+    /// o rodapé.
+    fn esforco_mudou(self: &Rc<Self>) {
+        *self.lembrado.borrow_mut() = self.esforco.escolhido();
+        self.atualizar_painel();
     }
 
     // ---- Usar
@@ -634,11 +731,21 @@ impl Janela {
             return;
         };
         let (chave, valor) = (tarefa.2, referencia_nuvem(&item.id, &modelo.id));
+        // O nível vai junto com o modelo: o `esforco_<tarefa>` é do modelo que está ao lado dele.
+        let chave_esforco = chave_do_esforco(tarefa.0);
+        let nivel = self.esforco.escolhido();
         let gravar: Rc<dyn Fn()> = Rc::new({
             let win = self.win.clone();
             let ao_terminar = self.entrada.ao_terminar.clone();
             move || {
                 conf::set(chave, &valor);
+                match &nivel {
+                    Some(n) => conf::set(&chave_esforco, n),
+                    // Sem nível (o padrão do programa, ou um modelo que não tem a escolha): só apaga o de
+                    // antes, que era de outro modelo. Quem nunca usou esforço não ganha uma linha vazia.
+                    None if tem_valor(&chave_esforco) => conf::set(&chave_esforco, ""),
+                    None => {}
+                }
                 restart_ai();
                 win.close();
                 ao_terminar(true);

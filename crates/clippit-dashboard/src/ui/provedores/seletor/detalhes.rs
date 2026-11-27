@@ -23,6 +23,7 @@ pub struct Detalhes {
     corpo: gtk::Box,
     nome: gtk::Label,
     id: gtk::Label,
+    descricao: gtk::Label,
     em_uso: gtk::Label,
     fatos: gtk::Grid,
     sem_dados: gtk::Label,
@@ -76,6 +77,12 @@ impl Detalhes {
         id.set_selectable(true);
         corpo.append(&id);
 
+        // A frase que o próprio programa dá ao modelo ("Best for everyday, complex tasks").
+        let descricao = gtk::Label::new(None);
+        descricao.set_wrap(true);
+        descricao.set_xalign(0.0);
+        corpo.append(&descricao);
+
         let acoes = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let copiar = botao("Copiar id");
         let em_uso = gtk::Label::new(Some("Em uso nesta tarefa"));
@@ -127,6 +134,7 @@ impl Detalhes {
             corpo,
             nome,
             id,
+            descricao,
             em_uso,
             fatos,
             sem_dados,
@@ -150,6 +158,8 @@ impl Detalhes {
         self.id.set_text(&m.id);
         // Provedor que só conhece o id: o nome já é o id, uma vez só.
         self.id.set_visible(m.nome != m.id);
+        self.descricao.set_text(&m.descricao);
+        self.descricao.set_visible(!m.descricao.is_empty());
         *self.para_copiar.borrow_mut() = m.id.clone();
         self.em_uso.set_visible(c.em_uso);
 
@@ -190,7 +200,8 @@ impl Detalhes {
             self.fatos.attach(&v, 1, i as i32, 1, 1);
         }
         self.fatos.set_visible(c.colunas.alguma());
-        self.sem_dados.set_visible(!c.colunas.alguma());
+        // "Só informa o nome" só vale quando nem a descrição nem os níveis de esforço dizem algo mais.
+        self.sem_dados.set_visible(sem_nada_a_mostrar(c.colunas, m));
 
         while let Some(filho) = self.avisos.first_child() {
             self.avisos.remove(&filho);
@@ -204,6 +215,11 @@ impl Detalhes {
         }
         self.avisos.set_visible(!c.avisos.is_empty());
     }
+}
+
+/// O provedor só deu o nome: nenhuma coluna da lista, nenhuma descrição, nenhum nível de esforço.
+fn sem_nada_a_mostrar(colunas: Colunas, m: &Modelo) -> bool {
+    !colunas.alguma() && m.descricao.is_empty() && m.esforcos.is_empty()
 }
 
 fn sim_ou_nao(v: Option<bool>) -> String {
@@ -224,5 +240,23 @@ mod tests {
         assert_eq!(sim_ou_nao(Some(true)), "Sim");
         assert_eq!(sim_ou_nao(Some(false)), "Não");
         assert_eq!(sim_ou_nao(None), "Não informado");
+    }
+
+    #[test]
+    fn so_diz_que_o_provedor_so_informa_o_nome_quando_e_verdade() {
+        let modelo = |v| Modelo::do_json(&v, 0).unwrap();
+        let so_nome = modelo(serde_json::json!({"id": "a"}));
+        assert!(sem_nada_a_mostrar(Colunas::default(), &so_nome));
+        // Uma descrição ou um nível de esforço já é o que mostrar: o aviso sai.
+        let com_frase = modelo(serde_json::json!({"id": "a", "descricao": "Rápido"}));
+        assert!(!sem_nada_a_mostrar(Colunas::default(), &com_frase));
+        let com_esforco = modelo(serde_json::json!({"id": "a", "esforcos": ["low"]}));
+        assert!(!sem_nada_a_mostrar(Colunas::default(), &com_esforco));
+        // Qualquer coluna da lista também.
+        let com_contexto = Colunas {
+            contexto: true,
+            ..Colunas::default()
+        };
+        assert!(!sem_nada_a_mostrar(com_contexto, &so_nome));
     }
 }

@@ -62,6 +62,18 @@ pub fn rotulo_referencia_nuvem(s: &str) -> String {
     }
 }
 
+/// O mesmo rótulo, com o esforço que a tarefa usa ("Nuvem · cli-claude: opus · esforço Alto"). Esforço
+/// vazio, ou um modelo que não é da nuvem, fica como `rotulo_referencia_nuvem`.
+pub fn rotulo_referencia_nuvem_com_esforco(s: &str, esforco: Option<&str>) -> String {
+    let rotulo = rotulo_referencia_nuvem(s);
+    match esforco.map(str::trim).filter(|e| !e.is_empty()) {
+        Some(nivel) if parse_referencia_nuvem(s).is_some() => {
+            format!("{rotulo} · esforço {}", super::esforco::rotulo(nivel))
+        }
+        _ => rotulo,
+    }
+}
+
 pub fn format_uso_hoje(u: &Value) -> String {
     let pedidos = u["pedidos"].as_u64().unwrap_or(0);
     let pedidos = if pedidos == 1 {
@@ -142,6 +154,31 @@ mod tests {
         assert_eq!(
             rotulo_referencia_nuvem("openrouter:llama"),
             "Nuvem · openrouter: llama"
+        );
+    }
+
+    #[test]
+    fn rotulo_nuvem_com_esforco() {
+        let ref_claude = "cli-claude:claude-opus-4-7";
+        assert_eq!(
+            rotulo_referencia_nuvem_com_esforco(ref_claude, Some("high")),
+            "Nuvem · cli-claude: claude-opus-4-7 · esforço Alto"
+        );
+        assert_eq!(
+            rotulo_referencia_nuvem_com_esforco(ref_claude, Some("xhigh")),
+            "Nuvem · cli-claude: claude-opus-4-7 · esforço Extra alto"
+        );
+        // Sem esforço guardado (ou só espaços): o rótulo de sempre.
+        for vazio in [None, Some(""), Some("  ")] {
+            assert_eq!(
+                rotulo_referencia_nuvem_com_esforco(ref_claude, vazio),
+                "Nuvem · cli-claude: claude-opus-4-7"
+            );
+        }
+        // Modelo local não tem esforço, mesmo que sobre um valor guardado.
+        assert_eq!(
+            rotulo_referencia_nuvem_com_esforco("/home/ana/m.gguf", Some("high")),
+            "/home/ana/m.gguf"
         );
     }
 
