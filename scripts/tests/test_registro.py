@@ -146,6 +146,18 @@ class RegistroTest(unittest.TestCase):
         with self.assertRaises(erros.ErroConfiguracao):
             registro.remover_personalizado(self.config_dir, "openai")
 
+    def test_nao_remove_o_local(self):
+        with self.assertRaises(erros.ErroConfiguracao) as ctx:
+            registro.remover_personalizado(self.config_dir, "local")
+        self.assertIn("embutido", str(ctx.exception))
+
+    def test_registro_sem_servidor_local_so_serve_para_consultar(self):
+        reg = registro.carregar(self.config_dir)
+        self.assertIsNotNone(reg.obter("openai"))
+        self.assertIsNone(reg.obter("fantasma"))
+        with self.assertRaises(erros.ErroConfiguracao):
+            reg.local()
+
 
 if __name__ == "__main__":
     unittest.main()

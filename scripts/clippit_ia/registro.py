@@ -119,8 +119,8 @@ def _dict_para_provedor(dados: dict, *, personalizado: bool, origem: str) -> bas
 
 class Registro:
 
-    def __init__(self, url_local: str, embutidos: dict, personalizados: dict, ordem_embutidos: list,
-                 avisos: list):
+    def __init__(self, url_local: Optional[str], embutidos: dict, personalizados: dict,
+                 ordem_embutidos: list, avisos: list):
         self._url_local = url_local
         self._embutidos = embutidos
         self._personalizados = personalizados
@@ -130,6 +130,9 @@ class Registro:
 
     def local(self) -> base.Provedor:
         if self._local is None:
+            if self._url_local is None:
+                raise erros.ErroConfiguracao("Este registro foi carregado só para consultar provedores, "
+                                             "sem o endereço do servidor local.")
             url = self._url_local.rstrip("/") + "/v1"
             self._local = base.Provedor(
                 id="local",
@@ -175,7 +178,9 @@ def _ler_json_arquivo(caminho: str, avisos: list) -> Optional[object]:
         return None
 
 
-def carregar(config_dir: str, url_local: str, catalogo_path: Optional[str] = None) -> Registro:
+def carregar(config_dir: str, url_local: Optional[str] = None, catalogo_path: Optional[str] = None) -> Registro:
+    """`url_local` é o servidor do modelo local (llama-server). Sem ele o registro só serve para
+    consultar e editar provedores (ids existentes, cadastro, remoção): `local()` recusa."""
     avisos: list = []
     if catalogo_path is None:
         catalogo_path = os.path.join(os.path.dirname(__file__), "catalogo.json")
@@ -301,7 +306,7 @@ def adicionar_personalizado(config_dir: str, dados: dict) -> base.Provedor:
     auth = {"tipo": "bearer"} if precisa else {"tipo": "nenhuma"}
 
     # Recarrega só para checar ids embutidos/personalizados existentes
-    reg = carregar(config_dir, "http://127.0.0.1:18089")
+    reg = carregar(config_dir)
     if reg.obter(pid) is not None:
         raise erros.ErroConfiguracao(f"Já existe um provedor com o id '{pid}'.")
 
@@ -339,7 +344,9 @@ def adicionar_personalizado(config_dir: str, dados: dict) -> base.Provedor:
 
 
 def remover_personalizado(config_dir: str, id: str) -> None:
-    reg = carregar(config_dir, "http://127.0.0.1:18089")
+    if id == "local":
+        raise erros.ErroConfiguracao("O provedor 'local' é embutido e não pode ser removido.")
+    reg = carregar(config_dir)
     p = reg.obter(id)
     if p is None:
         raise erros.ErroConfiguracao(f"O provedor '{id}' não existe.")
