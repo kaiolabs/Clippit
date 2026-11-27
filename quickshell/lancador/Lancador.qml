@@ -391,7 +391,7 @@ Scope {
         if (view === "ia" || q.startsWith("?")) {
             const question = view === "ia" ? q : q.slice(1).trim();
             items.push({id: "ia", section: "IA local", icon: "starred-symbolic", score: 1000,
-                title: question ? "Perguntar à IA: " + question : "Pergunte algo à IA (roda no seu computador)",
+                title: question ? "Perguntar à IA: " + question : "Pergunte algo à IA (local por padrão; nuvem só se você ligar)",
                 subtitle: "Enter envia · a resposta aparece aqui", hint: "Perguntar", keepOpen: true,
                 run: () => {
                     l.enterView("ia");
@@ -904,7 +904,7 @@ Scope {
         txPoll.target = t;
         txPoll.start();
         Sys.run(Sys.tool("clippit-correct").concat(["--transformar"]), JSON.stringify({acao, texto: selText, instrucao}), 240)
-            .then(out => t.text = out.trim()).catch(e => t.error = e.message).then(() => {
+            .then(out => t.text = out.trim()).catch(e => t.error = Sys.iaReason(e) || e.message).then(() => {
                 t.pending = false;
                 txPoll.stop();
                 if (l.tx === t)
@@ -1711,7 +1711,7 @@ Scope {
             const r = findReply();
             if (!r || r.stopped)
                 return;
-            l.updateMsg(r, {pending: false, text: "A IA não respondeu: " + e.message, steps: []});
+            l.updateMsg(r, {pending: false, text: "A IA não respondeu: " + (Sys.iaReason(e) || e.message), steps: []});
             l.saveChat();
         }).then(() => {
             if (livePoll.rid === replyId)

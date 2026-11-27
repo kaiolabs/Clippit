@@ -16,7 +16,7 @@ Item {
         visible: l.chat.length === 0
         icon: "sparkles"
         title: "Pergunte qualquer coisa"
-        sub: "A IA vê o seu computador, cotações, clima, notícias e a web, e lembra da conversa.\n@ anexa app, arquivo ou print · Alt+V para falar"
+        sub: "Por padrão a IA roda no seu computador; a nuvem só se você ligar em Provedores de IA. Ela vê o sistema, cotações, clima, notícias e a web, e lembra da conversa.\n@ anexa app, arquivo ou print · Alt+V para falar"
     }
 
     Flickable {

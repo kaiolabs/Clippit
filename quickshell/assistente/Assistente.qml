@@ -200,7 +200,7 @@ Scope {
         }).catch(e => {
             console.log("clippit: assistente falhou: " + e.message);
             if (g === a.gen)
-                a.setStatus("O modelo não respondeu. Tente de novo (" + Conf.label("assistente", "+") + ").", false);
+                a.setStatus(Sys.iaReason(e) || "O modelo não respondeu. Tente de novo (" + Conf.label("assistente", "+") + ").", false);
         });
     }
 
