@@ -1,0 +1,173 @@
+"""Consentimento e limites de nuvem; uso diário persistido com cadeado."""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import tempfile
+import threading
+import time
+from datetime import datetime
+from typing import Callable, Optional
+
+from . import erros
+
+_VERDADEIRO = frozenset({"true", "1", "sim", "yes", "on", "ligado"})
+_FALSO = frozenset({"false", "0", "nao", "não", "off", "desligado"})
+
+_ESTADO_VAZIO = {
+    "dia": "",
+    "pedidos": 0,
+    "tokens_entrada": 0,
+    "tokens_saida": 0,
+    "por_provedor": {},
+    "por_tarefa": {},
+}
+
+
+def _verdadeiro_texto(valor: Optional[str], padrao: bool) -> bool:
+    if valor is None or str(valor).strip() == "":
+        return padrao
+    v = str(valor).strip().lower()
+    if v in _VERDADEIRO:
+        return True
+    if v in _FALSO:
+        return False
+    return padrao
+
+
+def _inteiro_texto(valor: Optional[str], padrao: int) -> int:
+    if valor is None or str(valor).strip() == "":
+        return padrao
+    try:
+        return int(str(valor).strip())
+    except ValueError:
+        return padrao
+
+
+def _hoje_local(agora: float) -> str:
+    return datetime.fromtimestamp(agora).strftime("%Y-%m-%d")
+
+
+class Guarda:
+    def __init__(self, carregar_config, state_dir, agora=None):
+        self._carregar_config = carregar_config
+        self._state_dir = state_dir
+        self._agora = agora if agora is not None else time.time
+        self._lock = threading.Lock()
+        self._arquivo = os.path.join(state_dir, "uso-nuvem.json")
+        self._lock_arquivo = os.path.join(state_dir, "uso-nuvem.lock")
+
+    def nuvem_ligada(self) -> bool:
+        return _verdadeiro_texto(self._carregar_config().get("nuvem"), False)
+
+    def limite_dia(self) -> int:
+        return _inteiro_texto(self._carregar_config().get("nuvem_limite_dia"), 500)
+
+    def fallback_local(self) -> bool:
+        return _verdadeiro_texto(self._carregar_config().get("nuvem_fallback_local"), True)
+
+    def negar_coleta(self) -> bool:
+        return _verdadeiro_texto(self._carregar_config().get("openrouter_negar_coleta"), False)
+
+    def _com_flock(self, callback):
+        os.makedirs(self._state_dir, exist_ok=True)
+        with open(self._lock_arquivo, "a") as lf:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+            try:
+                return callback()
+            finally:
+                fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+
+    def _ler_estado(self) -> dict:
+        try:
+            with open(self._arquivo, encoding="utf-8") as f:
+                dados = json.load(f)
+            if not isinstance(dados, dict):
+                return dict(_ESTADO_VAZIO)
+            return dados
+        except (OSError, json.JSONDecodeError):
+            return dict(_ESTADO_VAZIO)
+
+    def _gravar_estado(self, dados: dict) -> None:
+        os.makedirs(self._state_dir, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=self._state_dir, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(dados, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+            os.replace(tmp, self._arquivo)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+
+    def _normalizar_dia(self, dados: dict) -> dict:
+        hoje = _hoje_local(self._agora())
+        if dados.get("dia") != hoje:
+            saida = dict(_ESTADO_VAZIO)
+            saida["dia"] = hoje
+            return saida
+        dados.setdefault("pedidos", 0)
+        dados.setdefault("tokens_entrada", 0)
+        dados.setdefault("tokens_saida", 0)
+        dados.setdefault("por_provedor", {})
+        dados.setdefault("por_tarefa", {})
+        return dados
+
+    def uso_hoje(self) -> dict:
+        with self._lock:
+            dados = self._com_flock(self._ler_estado)
+            return self._normalizar_dia(dados)
+
+    def verificar(self, provedor, tarefa) -> None:
+        if not provedor.nuvem:
+            return
+        if not self.nuvem_ligada():
+            raise erros.ErroNuvemDesligada(
+                "A nuvem está desligada: nada sai do seu computador. Ligue em Configurações -> Provedores de IA.",
+                provedor=provedor.id,
+            )
+        limite = self.limite_dia()
+
+        def contar():
+            dados = self._normalizar_dia(self._ler_estado())
+            if limite > 0 and dados["pedidos"] >= limite:
+                raise erros.ErroLimiteDia(
+                    f"Você chegou ao limite de {limite} pedidos de hoje para a nuvem. "
+                    "Ele zera à meia-noite; ajuste em Provedores de IA.",
+                    provedor=provedor.id,
+                )
+            dados["pedidos"] += 1
+            pp = dados["por_provedor"].setdefault(provedor.id, {
+                "pedidos": 0, "tokens_entrada": 0, "tokens_saida": 0,
+            })
+            pp["pedidos"] += 1
+            dados["por_tarefa"][tarefa] = dados["por_tarefa"].get(tarefa, 0) + 1
+            self._gravar_estado(dados)
+
+        with self._lock:
+            self._com_flock(contar)
+
+    def registrar_uso(self, provedor, usage) -> None:
+        if not provedor.nuvem or not usage:
+            return
+        entrada = int(usage.get("prompt_tokens") or 0)
+        saida = int(usage.get("completion_tokens") or 0)
+
+        def somar():
+            dados = self._normalizar_dia(self._ler_estado())
+            dados["tokens_entrada"] += entrada
+            dados["tokens_saida"] += saida
+            pp = dados["por_provedor"].setdefault(provedor.id, {
+                "pedidos": 0, "tokens_entrada": 0, "tokens_saida": 0,
+            })
+            pp["tokens_entrada"] += entrada
+            pp["tokens_saida"] += saida
+            self._gravar_estado(dados)
+
+        with self._lock:
+            self._com_flock(somar)

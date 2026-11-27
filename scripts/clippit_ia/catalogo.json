@@ -1,0 +1,220 @@
+[
+  {
+    "id": "openrouter",
+    "nome": "OpenRouter",
+    "protocolo": "openai",
+    "base_url": "https://openrouter.ai/api/v1",
+    "descricao": "Um acesso a centenas de modelos, inclusive gratuitos (os que terminam em :free).",
+    "auth": {
+      "tipo": "bearer",
+      "env": ["OPENROUTER_API_KEY"],
+      "teste": {"metodo": "GET", "caminho": "/key"}
+    },
+    "chave_url": "https://openrouter.ai/keys",
+    "oauth": "openrouter",
+    "cabecalhos": {
+      "HTTP-Referer": "https://github.com/kaiolabs/Clippit",
+      "X-Title": "Clippit"
+    },
+    "modelos": {
+      "fonte": {"metodo": "GET", "caminho": "/models"},
+      "formato": "openrouter",
+      "sugeridos": ["openrouter/auto"]
+    },
+    "capacidades": {"stream": true, "tools": true, "visao": true, "rapido": true},
+    "compat": {"models_array": true, "stream_usage": true},
+    "aviso": "Modelos gratuitos tem limite de pedidos (cerca de 20 por minuto e 50 por dia sem creditos) e alguns provedores guardam o que voce envia."
+  },
+  {
+    "id": "openai",
+    "nome": "OpenAI",
+    "protocolo": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "descricao": "Chave da OpenAI (GPT).",
+    "auth": {
+      "tipo": "bearer",
+      "env": ["OPENAI_API_KEY"],
+      "teste": {"metodo": "GET", "caminho": "/models"}
+    },
+    "chave_url": "https://platform.openai.com/api-keys",
+    "modelos": {
+      "fonte": {"metodo": "GET", "caminho": "/models"},
+      "formato": "openai",
+      "sugeridos": ["gpt-4o-mini", "gpt-4o"]
+    },
+    "capacidades": {"stream": true, "tools": true, "visao": true, "rapido": true},
+    "compat": {
+      "max_tokens_param": "max_completion_tokens",
+      "temperatura_ignorar": "^(o[0-9]|gpt-5)",
+      "stream_usage": true
+    }
+  },
+  {
+    "id": "anthropic",
+    "nome": "Anthropic (Claude)",
+    "protocolo": "anthropic",
+    "base_url": "https://api.anthropic.com",
+    "descricao": "Chave de API da Anthropic (Claude). A assinatura Claude Pro/Max nao vale aqui: use a ponte do Claude Code.",
+    "auth": {
+      "tipo": "header",
+      "cabecalho": "x-api-key",
+      "env": ["ANTHROPIC_API_KEY"]
+    },
+    "chave_url": "https://console.anthropic.com/settings/keys",
+    "modelos": {
+      "fonte": {"metodo": "GET", "caminho": "/v1/models"},
+      "formato": "anthropic",
+      "sugeridos": ["claude-sonnet-4-5", "claude-haiku-4-5"]
+    },
+    "capacidades": {"stream": true, "tools": true, "visao": true, "rapido": true}
+  },
+  {
+    "id": "gemini",
+    "nome": "Google Gemini",
+    "protocolo": "openai",
+    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "descricao": "Chave do Google AI Studio (tem plano gratuito).",
+    "auth": {
+      "tipo": "bearer",
+      "env": ["GEMINI_API_KEY", "GOOGLE_API_KEY"]
+    },
+    "chave_url": "https://aistudio.google.com/apikey",
+    "modelos": {
+      "fonte": {"metodo": "GET", "caminho": "/models"},
+      "formato": "gemini",
+      "sugeridos": ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
+    },
+    "capacidades": {"stream": true, "tools": true, "visao": true, "rapido": true}
+  },
+  {
+    "id": "groq",
+    "nome": "Groq",
+    "protocolo": "openai",
+    "base_url": "https://api.groq.com/openai/v1",
+    "descricao": "Inferencia muito rapida (tem plano gratuito).",
+    "auth": {
+      "tipo": "bearer",
+      "env": ["GROQ_API_KEY"]
+    },
+    "chave_url": "https://console.groq.com/keys",
+    "modelos": {
+      "fonte": {"metodo": "GET", "caminho": "/models"},
+      "formato": "openai",
+      "sugeridos": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
+    },
+    "capacidades": {"stream": true, "tools": true, "visao": false, "rapido": true}
+  },
+  {
+    "id": "together",
+    "nome": "Together AI",
+    "protocolo": "openai",
+    "base_url": "https://api.together.ai/v1",
+    "auth": {
+      "tipo": "bearer",
+      "env": ["TOGETHER_API_KEY"]
+    },
+    "chave_url": "https://api.together.ai/settings/api-keys",
+    "modelos": {
+      "fonte": {"metodo": "GET", "caminho": "/models"},
+      "formato": "openai",
+      "sugeridos": ["meta-llama/Llama-3.3-70B-Instruct-Turbo"]
+    },
+    "capacidades": {"stream": true, "tools": true, "visao": false, "rapido": true}
+  },
+  {
+    "id": "mistral",
+    "nome": "Mistral AI",
+    "protocolo": "openai",
+    "base_url": "https://api.mistral.ai/v1",
+    "auth": {
+      "tipo": "bearer",
+      "env": ["MISTRAL_API_KEY"]
+    },
+    "chave_url": "https://console.mistral.ai/api-keys",
+    "modelos": {
+      "fonte": {"metodo": "GET", "caminho": "/models"},
+      "formato": "openai",
+      "sugeridos": ["mistral-small-latest", "mistral-large-latest"]
+    },
+    "capacidades": {"stream": true, "tools": true, "visao": false, "rapido": true}
+  },
+  {
+    "id": "deepseek",
+    "nome": "DeepSeek",
+    "protocolo": "openai",
+    "base_url": "https://api.deepseek.com",
+    "auth": {
+      "tipo": "bearer",
+      "env": ["DEEPSEEK_API_KEY"]
+    },
+    "chave_url": "https://platform.deepseek.com/api_keys",
+    "modelos": {
+      "fonte": {"metodo": "GET", "caminho": "/models"},
+      "formato": "openai",
+      "sugeridos": ["deepseek-chat"]
+    },
+    "capacidades": {"stream": true, "tools": true, "visao": false, "rapido": true}
+  },
+  {
+    "id": "ollama",
+    "nome": "Ollama",
+    "protocolo": "openai",
+    "base_url": "http://localhost:11434/v1",
+    "descricao": "Modelos que rodam no Ollama, neste computador ou na rede.",
+    "auth": {"tipo": "nenhuma"},
+    "modelos": {
+      "fonte": {"metodo": "GET", "caminho": "/models"},
+      "formato": "openai"
+    },
+    "capacidades": {"stream": true, "tools": true, "visao": false, "rapido": true}
+  },
+  {
+    "id": "lmstudio",
+    "nome": "LM Studio",
+    "protocolo": "openai",
+    "base_url": "http://localhost:1234/v1",
+    "descricao": "Modelos que rodam no LM Studio (servidor local).",
+    "auth": {"tipo": "nenhuma"},
+    "modelos": {
+      "fonte": {"metodo": "GET", "caminho": "/models"},
+      "formato": "openai"
+    },
+    "capacidades": {"stream": true, "tools": true, "visao": false, "rapido": true}
+  },
+  {
+    "id": "cli-claude",
+    "nome": "Claude Code (sua assinatura)",
+    "protocolo": "cli",
+    "nuvem": true,
+    "experimental": true,
+    "descricao": "Sua assinatura Claude (Pro/Max) pelo Claude Code oficial que ja esta instalado.",
+    "auth": {"tipo": "nenhuma"},
+    "cli": {
+      "comando": "claude",
+      "login": ["auth", "status"],
+      "entrar": "claude auth login",
+      "remover_env": ["ANTHROPIC_API_KEY"]
+    },
+    "modelos": {"sugeridos": ["padrao", "sonnet", "opus", "haiku"]},
+    "capacidades": {"stream": true, "tools": false, "visao": false, "rapido": false},
+    "aviso": "O Clippit so executa o programa oficial que voce ja instalou e entrou; ele nao le o seu login. Confira os termos da Anthropic sobre uso automatizado da assinatura. Nao usa as ferramentas do Clippit."
+  },
+  {
+    "id": "cli-codex",
+    "nome": "Codex (sua assinatura ChatGPT)",
+    "protocolo": "cli",
+    "nuvem": true,
+    "experimental": true,
+    "descricao": "Sua assinatura ChatGPT pelo Codex CLI oficial que ja esta instalado.",
+    "auth": {"tipo": "nenhuma"},
+    "cli": {
+      "comando": "codex",
+      "login": ["login", "status"],
+      "entrar": "codex login",
+      "remover_env": ["OPENAI_API_KEY"]
+    },
+    "modelos": {"sugeridos": ["padrao"]},
+    "capacidades": {"stream": true, "tools": false, "visao": false, "rapido": false},
+    "aviso": "O Clippit so executa o programa oficial que voce ja instalou e entrou; ele nao le o seu login. Confira os termos da OpenAI sobre uso automatizado da assinatura. Nao usa as ferramentas do Clippit."
+  }
+]

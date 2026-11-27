@@ -1,0 +1,244 @@
+"""Respostas JSON para o painel (--provedores, --modelos, etc.)."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+
+from . import base, erros, registro as registro_mod
+
+_CACHE_TTL = 3600
+
+
+def _provedor_resumo(p, cliente) -> dict:
+    fonte = cliente.segredos.fonte(p)
+    tem_chave = fonte != "nenhuma" if p.precisa_chave else False
+    item = {
+        "id": p.id,
+        "nome": p.nome,
+        "descricao": p.descricao or "",
+        "protocolo": p.protocolo,
+        "nuvem": p.nuvem,
+        "precisa_chave": p.precisa_chave,
+        "tem_chave": tem_chave,
+        "fonte_chave": fonte if p.precisa_chave else "nenhuma",
+        "chave_url": p.chave_url or "",
+        "oauth": bool(p.oauth),
+        "capacidades": dict(p.capacidades or {}),
+        "aviso": p.aviso or "",
+        "experimental": p.experimental,
+        "personalizado": p.personalizado,
+        "cli": None,
+        "sugeridos": list((p.modelos or {}).get("sugeridos") or []),
+    }
+    if p.protocolo == "cli":
+        item["cli"] = _cli_status(cliente, p)
+    return item
+
+
+def _cli_status(cliente, p) -> dict:
+    base_cli = {
+        "instalado": False,
+        "logado": False,
+        "comando": (p.cli or {}).get("comando", ""),
+        "dica_login": (p.cli or {}).get("entrar", ""),
+    }
+    try:
+        adaptador = cliente.criar_adaptador(p)
+        status = adaptador.status()
+        if status:
+            base_cli["instalado"] = bool(status.get("instalado"))
+            base_cli["logado"] = bool(status.get("logado"))
+            if status.get("comando"):
+                base_cli["comando"] = status["comando"]
+    except Exception:
+        pass
+    return base_cli
+
+
+def provedores(cliente) -> dict:
+    cfg = cliente.carregar_config()
+    tarefas = []
+    escolhas = {}
+    for tid, meta in (cliente.tarefas or {}).items():
+        tarefas.append({"id": tid, "nome": meta.get("nome", tid), "rapida": bool(meta.get("rapida"))})
+        escolhas[tid] = (cfg.get(f"modelo_{tid}") or "").strip()
+
+    lista = [_provedor_resumo(p, cliente) for p in cliente.registro.todos()]
+    return {
+        "nuvem": cliente.guarda.nuvem_ligada(),
+        "limite_dia": cliente.guarda.limite_dia(),
+        "fallback_local": cliente.guarda.fallback_local(),
+        "negar_coleta": cliente.guarda.negar_coleta(),
+        "keyring": cliente.segredos.keyring_disponivel(),
+        "uso_hoje": cliente.guarda.uso_hoje(),
+        "tarefas": tarefas,
+        "escolhas": escolhas,
+        "provedores": lista,
+        "avisos": list(cliente.registro.avisos),
+    }
+
+
+def _caminho_cache(cliente, provedor_id: str) -> str:
+    return os.path.join(cliente.cache_dir, f"modelos-{provedor_id}.json")
+
+
+def _ler_cache(cliente, provedor_id: str, ignorar_ttl: bool = False):
+    caminho = _caminho_cache(cliente, provedor_id)
+    try:
+        with open(caminho, encoding="utf-8") as f:
+            dados = json.load(f)
+        if not ignorar_ttl and time.time() - float(dados.get("quando") or 0) > _CACHE_TTL:
+            return None
+        return dados.get("modelos") or []
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return None
+
+
+def _gravar_cache(cliente, provedor_id: str, modelos: list) -> None:
+    os.makedirs(cliente.cache_dir, exist_ok=True)
+    caminho = _caminho_cache(cliente, provedor_id)
+    tmp = caminho + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"quando": time.time(), "modelos": modelos}, f, ensure_ascii=False)
+        f.write("\n")
+    os.replace(tmp, caminho)
+
+
+def _sugeridos_como_modelos(p) -> list:
+    return [base.modelo_info(mid) for mid in (p.modelos or {}).get("sugeridos") or []]
+
+
+def _filtrar_modelos(modelos, *, gratis, tools, visao, busca):
+    saida = list(modelos)
+    if gratis:
+        saida = [m for m in saida if m.get("gratis")]
+    if tools:
+        saida = [m for m in saida if m.get("tools") is True]
+    if visao:
+        saida = [m for m in saida if m.get("visao") is True]
+    if busca and busca.strip():
+        palavras = busca.strip().lower().split()
+        filtrados = []
+        for m in saida:
+            texto = f"{m.get('id', '')} {m.get('nome', '')}".lower()
+            if all(p in texto for p in palavras):
+                filtrados.append(m)
+        saida = filtrados
+    saida.sort(key=lambda m: (m.get("nome") or m.get("id") or "").lower())
+    return saida
+
+
+def modelos(cliente, id, gratis=False, tools=False, visao=False, busca="", atualizar=False) -> dict:
+    p = cliente.registro.obter(id)
+    base_resp = {
+        "provedor": id,
+        "modelos": [],
+        "total": 0,
+        "do_cache": False,
+        "apenas_sugeridos": False,
+        "erro": None,
+    }
+    if p is None:
+        base_resp["erro"] = f"O provedor '{id}' não existe."
+        return base_resp
+
+    if p.precisa_chave and cliente.segredos.fonte(p) == "nenhuma":
+        sugeridos = _sugeridos_como_modelos(p)
+        base_resp["modelos"] = _filtrar_modelos(sugeridos, gratis=gratis, tools=tools, visao=visao, busca=busca)
+        base_resp["total"] = len(base_resp["modelos"])
+        base_resp["apenas_sugeridos"] = True
+        base_resp["erro"] = f"Salve a chave de {p.nome} para ver todos os modelos."
+        return base_resp
+
+    lista = None
+    do_cache = False
+    if not atualizar:
+        lista = _ler_cache(cliente, id)
+        if lista is not None:
+            do_cache = True
+
+    erro_msg = None
+    if lista is None:
+        try:
+            adaptador = cliente.criar_adaptador(p)
+            lista = adaptador.listar_modelos()
+            _gravar_cache(cliente, id, lista)
+        except erros.ErroProvedor as e:
+            erro_msg = e.mensagem
+            velho = _ler_cache(cliente, id, ignorar_ttl=True)
+            if velho:
+                lista = velho
+                do_cache = True
+            else:
+                lista = _sugeridos_como_modelos(p)
+                base_resp["apenas_sugeridos"] = True
+
+    if lista is None:
+        lista = []
+
+    filtrados = _filtrar_modelos(lista, gratis=gratis, tools=tools, visao=visao, busca=busca)
+    base_resp["modelos"] = filtrados
+    base_resp["total"] = len(filtrados)
+    base_resp["do_cache"] = do_cache
+    base_resp["erro"] = erro_msg
+    return base_resp
+
+
+def testar(cliente, id) -> dict:
+    p = cliente.registro.obter(id)
+    if p is None:
+        return base.teste(False, f"O provedor '{id}' não existe.")
+    if p.precisa_chave and not cliente.segredos.ler(p):
+        return base.teste(False, f"Salve a chave de {p.nome} antes de testar.")
+    try:
+        adaptador = cliente.criar_adaptador(p)
+        return adaptador.testar()
+    except erros.ErroProvedor as e:
+        return base.teste(False, e.mensagem)
+    except erros.ErroConfiguracao as e:
+        return base.teste(False, e.mensagem)
+
+
+def salvar_chave(cliente, id, chave, permitir_arquivo=False) -> dict:
+    p = cliente.registro.obter(id)
+    if p is None:
+        return {"ok": False, "erro": f"O provedor '{id}' não existe.", "codigo": None}
+    if not p.precisa_chave:
+        return {"ok": False, "erro": f"{p.nome} não usa chave de API.", "codigo": None}
+    try:
+        onde = cliente.segredos.salvar(p, chave, permitir_arquivo=permitir_arquivo)
+        return {"ok": True, "onde": onde}
+    except erros.ErroConfiguracao as e:
+        codigo = "sem_keyring" if getattr(e, "detalhe", None) == "sem_keyring" else None
+        return {"ok": False, "erro": e.mensagem, "codigo": codigo}
+
+
+def apagar_chave(cliente, id) -> dict:
+    p = cliente.registro.obter(id)
+    if p is None:
+        return {"ok": False, "erro": f"O provedor '{id}' não existe."}
+    cliente.segredos.apagar(p)
+    return {"ok": True}
+
+
+def adicionar(cliente, dados) -> dict:
+    try:
+        p = registro_mod.adicionar_personalizado(cliente.config_dir, dados)
+        cliente.recarregar_registro()
+        return {"ok": True, "id": p.id}
+    except erros.ErroConfiguracao as e:
+        return {"ok": False, "erro": e.mensagem}
+
+
+def remover(cliente, id) -> dict:
+    p = cliente.registro.obter(id)
+    try:
+        registro_mod.remover_personalizado(cliente.config_dir, id)
+        if p:
+            cliente.segredos.apagar(p)
+        cliente.recarregar_registro()
+        return {"ok": True}
+    except erros.ErroConfiguracao as e:
+        return {"ok": False, "erro": e.mensagem}
