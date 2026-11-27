@@ -23,7 +23,11 @@
       "sugeridos": ["openrouter/auto"]
     },
     "capacidades": {"stream": true, "tools": true, "visao": true, "rapido": true},
-    "compat": {"models_array": true, "stream_usage": true},
+    "compat": {
+      "models_array": true,
+      "stream_usage": true,
+      "negar_coleta": {"provider": {"data_collection": "deny"}}
+    },
     "aviso": "Modelos gratuitos têm limite de pedidos (cerca de 20 por minuto e 50 por dia sem créditos) e alguns provedores guardam o que você envia."
   },
   {

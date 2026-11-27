@@ -32,7 +32,8 @@ class Provedor:
       capacidades: {"stream", "tools", "visao", "rapido"} (rapido=False: pouco serve para o corretor)
       compat: peculiaridades do protocolo openai: max_tokens_param ("max_tokens"|"max_completion_tokens"),
               enviar_modelo (False no llama-server), extras_locais (True só no local), stream_usage,
-              temperatura_ignorar (regex de modelos que não aceitam temperature), models_array (OpenRouter)
+              temperatura_ignorar (regex de modelos que não aceitam temperature), models_array (OpenRouter),
+              negar_coleta (campos extras enviados quando `openrouter_negar_coleta=true`)
       cli:    só protocolo "cli" (comando, saida, modelos, login, entrar, remover_env)
       extras: campos mesclados no corpo de todo pedido (ex.: {"provider": {"data_collection": "deny"}})
     """

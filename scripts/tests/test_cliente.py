@@ -1,0 +1,324 @@
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+from clippit_ia import base, cliente as cliente_mod, erros
+from clippit_ia.adaptadores.openai import AdaptadorOpenAI
+
+from .servidor_falso import ServidorFalso, erro_resp, json_resp, sse_resp
+
+CHAVE = "sk-nuvem-SEGREDO1234567890"
+CORPO = {"messages": [{"role": "user", "content": "oi"}], "temperature": 0.2, "max_tokens": 50,
+         "chat_template_kwargs": {"enable_thinking": False}, "id_slot": 1, "cache_prompt": True}
+
+
+def ok(texto="ola", entrada=3, saida=2):
+    return json_resp({"model": "m", "choices": [{"message": {"content": texto}, "finish_reason": "stop"}],
+                      "usage": {"prompt_tokens": entrada, "completion_tokens": saida}})
+
+
+def sem_chaveiro(*_args, **_kw):
+    return subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="")
+
+
+class ClienteTestBase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.config = {"nuvem": "true"}
+        self.esperas = []
+        self.preparados = []
+        self.pode_assumir = False
+        self.local = ServidorFalso().__enter__()
+        self.addCleanup(self.local.__exit__, None, None, None)
+        self.nuvem = ServidorFalso().__enter__()
+        self.addCleanup(self.nuvem.__exit__, None, None, None)
+        self.local.rota("POST", "/v1/chat/completions", ok("do local"))
+
+    def provedor(self, **kw):
+        dados = {"id": "nuvem", "nome": "Nuvem Falsa", "protocolo": "openai", "nuvem": True,
+                 "base_url": self.nuvem.url + "/v1", "auth": {"tipo": "bearer", "env": ["NUVEM_KEY"]}}
+        dados.update(kw)
+        pasta = os.path.join(self.tmp.name, "config", "provedores.d")
+        os.makedirs(pasta, exist_ok=True)
+        with open(os.path.join(pasta, f"{dados['id']}.json"), "w", encoding="utf-8") as f:
+            json.dump(dados, f)
+
+    def cliente(self, ambiente=None, tarefas=None, **kw):
+        return cliente_mod.Cliente(
+            os.path.join(self.tmp.name, "config"), os.path.join(self.tmp.name, "state"),
+            os.path.join(self.tmp.name, "cache"), self.local.url, lambda: self.config, tarefas,
+            ambiente={"NUVEM_KEY": CHAVE} if ambiente is None else ambiente, executar=sem_chaveiro,
+            dormir=self.esperas.append,
+            preparar_local=self.preparados.append, local_pode_assumir=lambda tarefa: self.pode_assumir, **kw)
+
+    def usar_nuvem(self, referencia="nuvem:modelo-a", tarefa="chat", ambiente=None, **provedor):
+        self.provedor(**provedor)
+        self.config[f"modelo_{tarefa}"] = referencia
+        return self.cliente(ambiente=ambiente, tarefas={"corretor": {"nome": "Corretor", "rapida": True},
+                                                        "chat": {"nome": "Chat"}})
+
+
+class AlvoTest(ClienteTestBase):
+    def test_sem_modelo_e_caminho_de_arquivo_sao_locais(self):
+        c = self.cliente()
+        self.assertTrue(c.alvo("chat").local)
+        self.config["modelo_chat"] = "/modelos/a.gguf"
+        alvo = c.alvo("chat")
+        self.assertTrue(alvo.local)
+        self.assertEqual(alvo.modelo, "/modelos/a.gguf")
+
+    def test_referencia_com_reservas(self):
+        self.provedor()
+        self.config["modelo_chat"] = "nuvem:modelo-a|modelo-b|modelo-c"
+        alvo = self.cliente().alvo("chat")
+        self.assertEqual((alvo.provedor.id, alvo.modelo, alvo.alternativos), ("nuvem", "modelo-a", ["modelo-b", "modelo-c"]))
+
+    def test_provedor_que_nao_existe(self):
+        self.config["modelo_chat"] = "fantasma:x"
+        with self.assertRaises(erros.ErroConfiguracao):
+            self.cliente().alvo("chat")
+
+    def test_precisa_local_e_preparar(self):
+        c = self.usar_nuvem()
+        self.assertFalse(c.precisa_local(["chat"]))
+        self.assertTrue(c.precisa_local(["chat", "acoes"]))
+        c.preparar("chat")
+        self.assertEqual(self.preparados, [])
+        c.preparar("acoes")
+        self.assertEqual(self.preparados, ["acoes"])
+
+    def test_precisa_local_ignora_referencia_quebrada(self):
+        self.config["modelo_chat"] = "fantasma:x"
+        self.assertFalse(self.cliente().precisa_local(["chat"]))
+
+    def test_tem_visao(self):
+        c = self.usar_nuvem(capacidades={"visao": True})
+        self.assertTrue(c.tem_visao("chat"))
+        self.assertFalse(self.usar_nuvem(capacidades={"visao": False}).tem_visao("chat"))
+        local = self.cliente(visao_local=lambda: True)
+        self.assertTrue(local.tem_visao("acoes"))
+        self.assertFalse(self.cliente().tem_visao("acoes"))
+
+
+class LocalTest(ClienteTestBase):
+    def test_local_leva_os_campos_do_llama_e_nao_envia_modelo(self):
+        resposta = self.cliente().completar("chat", CORPO, stream=False)
+        corpo = self.local.pedidos[0].json
+        self.assertEqual(resposta["content"], "do local")
+        self.assertEqual((corpo["id_slot"], corpo["cache_prompt"]), (1, True))
+        self.assertEqual(corpo["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertNotIn("model", corpo)
+
+    def test_local_nao_passa_pela_guarda(self):
+        self.config["nuvem"] = "false"
+        self.assertEqual(self.cliente().completar("chat", CORPO, stream=False)["content"], "do local")
+
+
+class RemotoTest(ClienteTestBase):
+    def test_remoto_manda_a_chave_sem_os_campos_do_llama_e_conta_o_uso(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", ok("da nuvem", 10, 4))
+        c = self.usar_nuvem()
+        resposta = c.completar("chat", {**CORPO, "top_p": 0.5}, stream=False)
+        pedido = self.nuvem.pedidos[0]
+        self.assertEqual(resposta["content"], "da nuvem")
+        self.assertEqual(pedido.cabecalhos["authorization"], f"Bearer {CHAVE}")
+        self.assertEqual(pedido.json["model"], "modelo-a")
+        self.assertEqual(pedido.json["top_p"], 0.5)
+        for so_do_llama in ("id_slot", "cache_prompt", "chat_template_kwargs"):
+            self.assertNotIn(so_do_llama, pedido.json)
+        uso = c.guarda.uso_hoje()
+        self.assertEqual((uso["pedidos"], uso["tokens_entrada"], uso["tokens_saida"]), (1, 10, 4))
+        self.assertEqual(uso["por_tarefa"], {"chat": 1})
+
+    def test_stream_remoto_entrega_o_texto(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", sse_resp(
+            {"choices": [{"delta": {"content": "a"}}]}, {"choices": [{"delta": {"content": "b"}}]}, "[DONE]"))
+        textos = []
+        resposta = self.usar_nuvem().completar("chat", CORPO, on_text=textos.append)
+        self.assertEqual(resposta["content"], "ab")
+        self.assertEqual(textos[-1], "ab")
+
+    def test_nuvem_desligada_nada_sai(self):
+        self.config["nuvem"] = "false"
+        with self.assertRaises(erros.ErroNuvemDesligada):
+            self.usar_nuvem().completar("chat", CORPO, stream=False)
+        self.assertEqual(self.nuvem.pedidos, [])
+
+    def test_falta_de_chave_nao_gasta_o_limite_nem_cai_para_o_local(self):
+        self.pode_assumir = True
+        c = self.usar_nuvem(ambiente={})
+        with self.assertRaises(erros.ErroConfiguracao):
+            c.completar("chat", CORPO, stream=False)
+        self.assertEqual(self.nuvem.pedidos + self.local.pedidos, [])
+        self.assertEqual(c.guarda.uso_hoje()["pedidos"], 0)
+
+    def test_limite_do_dia(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", ok())
+        self.config["nuvem_limite_dia"] = "1"
+        c = self.usar_nuvem()
+        c.completar("chat", CORPO, stream=False)
+        with self.assertRaises(erros.ErroLimiteDia):
+            c.completar("chat", CORPO, stream=False)
+        self.assertEqual(len(self.nuvem.pedidos), 1)
+
+    def test_negar_coleta_so_quando_ligado(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", ok())
+        c = self.usar_nuvem(compat={"negar_coleta": {"provider": {"data_collection": "deny"}}})
+        c.completar("chat", CORPO, stream=False)
+        self.assertNotIn("provider", self.nuvem.pedidos[0].json)
+        self.config["openrouter_negar_coleta"] = "true"
+        c.completar("chat", CORPO, stream=False)
+        self.assertEqual(self.nuvem.pedidos[1].json["provider"], {"data_collection": "deny"})
+
+
+class TentativasTest(ClienteTestBase):
+    def test_repete_o_que_passa_sozinho_e_respeita_o_retry_after(self):
+        self.nuvem.rota("POST", "/v1/chat/completions",
+                        [erro_resp(500, "caiu"), erro_resp(429, "devagar", {"Retry-After": "3"}), ok("enfim")])
+        resposta = self.usar_nuvem().completar("chat", CORPO, stream=False)
+        self.assertEqual(resposta["content"], "enfim")
+        self.assertEqual(self.esperas, [1.0, 3.0])
+
+    def test_espera_nunca_passa_do_maximo(self):
+        self.nuvem.rota("POST", "/v1/chat/completions",
+                        [erro_resp(429, "devagar", {"Retry-After": "600"}), ok()])
+        self.usar_nuvem().completar("chat", CORPO, stream=False)
+        self.assertEqual(self.esperas, [cliente_mod.ESPERA_MAXIMA])
+
+    def test_desiste_depois_das_tentativas(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", erro_resp(500, "caiu"))
+        with self.assertRaises(erros.ErroServidor):
+            self.usar_nuvem().completar("chat", CORPO, stream=False)
+        self.assertEqual(len(self.nuvem.pedidos), cliente_mod.TENTATIVAS)
+        self.assertEqual(self.esperas, [1.0, 2.0])
+
+    def test_chave_recusada_nao_repete(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", erro_resp(401, "chave ruim"))
+        with self.assertRaises(erros.ErroAutenticacao):
+            self.usar_nuvem().completar("chat", CORPO, stream=False)
+        self.assertEqual((len(self.nuvem.pedidos), self.esperas), (1, []))
+
+    def test_cancelar_antes_de_esperar_nao_repete(self):
+        class Parou(BaseException):
+            pass
+
+        def cancelar():
+            if self.nuvem.pedidos:
+                raise Parou()
+
+        self.nuvem.rota("POST", "/v1/chat/completions", erro_resp(500, "caiu"))
+        with self.assertRaises(Parou):
+            self.usar_nuvem().completar("chat", CORPO, stream=False, cancel_check=cancelar)
+        self.assertEqual((len(self.nuvem.pedidos), self.esperas), (1, []))
+
+
+class ModelosReservaTest(ClienteTestBase):
+    def test_proximo_modelo_quando_o_primeiro_nao_existe(self):
+        self.nuvem.rota("POST", "/v1/chat/completions",
+                        lambda p: erro_resp(404, "sem modelo") if p.json["model"] == "a" else ok("do b"))
+        resposta = self.usar_nuvem("nuvem:a|b").completar("chat", CORPO, stream=False)
+        self.assertEqual(resposta["content"], "do b")
+        self.assertEqual([p.json["model"] for p in self.nuvem.pedidos], ["a", "b"])
+
+    def test_todos_falham_levanta_o_ultimo_erro(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", erro_resp(404, "sem modelo"))
+        with self.assertRaises(erros.ErroModelo):
+            self.usar_nuvem("nuvem:a|b").completar("chat", CORPO, stream=False)
+        self.assertEqual([p.json["model"] for p in self.nuvem.pedidos], ["a", "b"])
+
+    def test_chave_recusada_nao_troca_de_modelo(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", erro_resp(401, "chave ruim"))
+        with self.assertRaises(erros.ErroAutenticacao):
+            self.usar_nuvem("nuvem:a|b").completar("chat", CORPO, stream=False)
+        self.assertEqual(len(self.nuvem.pedidos), 1)
+
+    def test_array_models_quando_o_provedor_faz_a_troca(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", ok())
+        self.usar_nuvem("nuvem:a|b", compat={"models_array": True}).completar("chat", CORPO, stream=False)
+        corpo = self.nuvem.pedidos[0].json
+        self.assertEqual((corpo["model"], corpo["models"], len(self.nuvem.pedidos)), ("a", ["a", "b"], 1))
+
+
+class FerramentasTest(ClienteTestBase):
+    FERRAMENTAS = [{"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}]
+
+    def test_provedor_sem_ferramentas_recebe_so_texto(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", ok())
+        c = self.usar_nuvem(capacidades={"tools": False})
+        resposta = c.completar("chat", {**CORPO, "tools": self.FERRAMENTAS}, stream=False)
+        self.assertNotIn("tools", self.nuvem.pedidos[0].json)
+        self.assertTrue(resposta["sem_ferramentas"])
+
+    def test_modelo_que_recusa_ferramentas_repete_sem_elas(self):
+        self.nuvem.rota("POST", "/v1/chat/completions",
+                        [erro_resp(404, "No endpoints found that support tool use"), ok("so texto")])
+        resposta = self.usar_nuvem().completar("chat", {**CORPO, "tools": self.FERRAMENTAS}, stream=False)
+        self.assertIn("tools", self.nuvem.pedidos[0].json)
+        self.assertNotIn("tools", self.nuvem.pedidos[1].json)
+        self.assertEqual((resposta["content"], resposta["sem_ferramentas"]), ("so texto", True))
+
+    def test_com_ferramentas_aceitas_nada_e_avisado(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", ok())
+        resposta = self.usar_nuvem().completar("chat", {**CORPO, "tools": self.FERRAMENTAS}, stream=False)
+        self.assertIn("tools", self.nuvem.pedidos[0].json)
+        self.assertNotIn("sem_ferramentas", resposta)
+
+
+class CorretorTest(ClienteTestBase):
+    def test_corretor_remoto_tem_timeout_curto_e_uma_tentativa(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", erro_resp(500, "caiu"))
+        with self.assertRaises(erros.ErroServidor):
+            self.usar_nuvem("nuvem:modelo-a", tarefa="corretor").completar("corretor", CORPO, stream=False)
+        self.assertEqual((len(self.nuvem.pedidos), self.esperas), (1, []))
+
+    def test_timeout_do_corretor_nao_passa_do_limite(self):
+        c = self.usar_nuvem("nuvem:modelo-a", tarefa="corretor")
+        with mock.patch.object(AdaptadorOpenAI, "executar", autospec=True, return_value=base.resultado("ok")) as ex:
+            c.completar("corretor", CORPO, timeout=60, stream=False)
+        self.assertEqual(ex.call_args[0][1].timeout, cliente_mod.TIMEOUT_RAPIDO)
+
+    def test_provedor_lento_nao_serve_para_o_corretor(self):
+        c = self.usar_nuvem("nuvem:modelo-a", tarefa="corretor", capacidades={"rapido": False})
+        with self.assertRaises(erros.ErroConfiguracao):
+            c.completar("corretor", CORPO, stream=False)
+        self.assertEqual(self.nuvem.pedidos, [])
+
+
+class ReservaLocalTest(ClienteTestBase):
+    def test_nuvem_desligada_com_local_disponivel(self):
+        self.config["nuvem"] = "false"
+        self.pode_assumir = True
+        resposta = self.usar_nuvem().completar("chat", CORPO, stream=False)
+        self.assertEqual(resposta["content"], "do local")
+        self.assertIn("nuvem está desligada", resposta["aviso"])
+        self.assertEqual(self.preparados, ["chat"])
+        self.assertEqual(self.nuvem.pedidos, [])
+
+    def test_falha_da_nuvem_com_local_disponivel(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", erro_resp(401, "chave ruim"))
+        self.pode_assumir = True
+        resposta = self.usar_nuvem().completar("chat", CORPO, stream=False)
+        self.assertEqual(resposta["content"], "do local")
+        self.assertIn("recusou a chave", resposta["aviso"])
+
+    def test_sem_local_disponivel_o_erro_sobe(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", erro_resp(401, "chave ruim"))
+        with self.assertRaises(erros.ErroAutenticacao):
+            self.usar_nuvem().completar("chat", CORPO, stream=False)
+        self.assertEqual(self.local.pedidos, [])
+
+    def test_fallback_desligado_na_configuracao(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", erro_resp(401, "chave ruim"))
+        self.config["nuvem_fallback_local"] = "false"
+        self.pode_assumir = True
+        with self.assertRaises(erros.ErroAutenticacao):
+            self.usar_nuvem().completar("chat", CORPO, stream=False)
+        self.assertEqual(self.local.pedidos, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
