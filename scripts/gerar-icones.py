@@ -24,11 +24,11 @@ volume-1 sun alarm-clock panel-left panel-right maximize-2 minimize-2 square-das
 arrow-down-to-line square-x globe youtube github book-open map-pin languages calculator pencil plus file-text pin
 eraser case-upper case-lower wrap-text braces link list reply
 type image check triangle-alert circle-help search clock app-window folder file terminal camera mic copy
-history chevron-left""".split()
+history chevron-left info""".split()
 
 COLORS = {"w": "#ffffff", "g": "#a1a1aa", "ok": "#4ade80", "err": "#ff6b6b", "acc": "#4c9dff"}
 # Só alguns precisam das cores de estado.
-EXTRA = {"check": ["ok"], "triangle-alert": ["err"], "circle-help": ["acc"], "pin": ["acc"]}
+EXTRA = {"check": ["ok"], "triangle-alert": ["err"], "circle-help": ["acc"], "pin": ["acc"], "info": ["acc"]}
 
 
 def node_list(name):

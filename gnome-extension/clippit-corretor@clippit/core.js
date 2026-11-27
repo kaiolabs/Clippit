@@ -390,6 +390,8 @@ function makeFooter() {
     const bar = new St.BoxLayout({style: UI.footer});
     const icon = new St.Icon({icon_size: 14, y_align: Clutter.ActorAlign.CENTER});
     const where = new St.Label({style: TX.small, y_align: Clutter.ActorAlign.CENTER});
+    // Nome comprido ("Codex · gpt-6-luna · esforço Baixo") encolhe com "…" em vez de empurrar as ações para fora.
+    where.clutter_text.ellipsize = Pango.EllipsizeMode.END;
     const right = new St.BoxLayout({style: 'spacing: 8px;', x_expand: true, x_align: Clutter.ActorAlign.END});
     bar.add_child(icon);
     bar.add_child(where);
@@ -907,6 +909,32 @@ function runProcess(argv, input = null, timeoutS = 120) {
 function iaReason(e) {
     return /\[IA\]\s*([\s\S]+)$/.exec(e?.message ?? '')?.[1].trim() ?? '';
 }
+
+// Quem atende cada tarefa de IA, com o nome que a pessoa lê ("Codex · gpt-6-luna · esforço Baixo"), em vez de
+// um "IA local" fixo. Quem sabe é o `clippit-correct --ia-rotulos` (ele conhece os provedores): roda na primeira
+// vez e de novo só quando o corretor.conf muda; `aoChegar` redesenha a tela quando a resposta vem.
+// Devolve o rótulo da tarefa ({curto, completo, local, ferramentas, apresentacao...}) ou null enquanto não chegou.
+// @ia-rotulo:begin (o scripts/test-ia-rotulo.mjs testa este trecho)
+const _iaRotulos = {stamp: undefined, valores: null, carregando: false};
+
+function iaRotulo(tarefa, aoChegar = null) {
+    confValue('', null); // só renova o carimbo do corretor.conf (_confCache.stamp)
+    if (_iaRotulos.stamp !== _confCache.stamp && !_iaRotulos.carregando) {
+        _iaRotulos.stamp = _confCache.stamp;
+        _iaRotulos.carregando = true;
+        runProcess([CORRECTOR_CMD, '--ia-rotulos'], null, 15)
+            .then(texto => {
+                _iaRotulos.valores = JSON.parse(texto);
+            })
+            .catch(e => console.log(`${TAG} rótulos da IA: ${e.message}`))
+            .finally(() => {
+                _iaRotulos.carregando = false;
+                aoChegar?.();
+            });
+    }
+    return _iaRotulos.valores?.[tarefa] ?? null;
+}
+// @ia-rotulo:end
 
 // Aprendizado: roda em segundo plano e nunca atrapalha se falhar.
 function learn(args, input = null) {
@@ -1973,7 +2001,7 @@ const LSTYLE = {
 const KIND = {
     'Apps': 'Aplicativo', 'Mais usados': 'Aplicativo', 'Janelas abertas': 'Janela', 'Comandos': 'Comando',
     'Calculadora': 'Calculadora', 'Web': 'Web', 'Arquivos': 'Arquivo', 'Histórico do Clippit': 'Histórico',
-    'IA local': 'IA', 'Atalhos': 'Atalho', 'Sugestões': 'Comando',
+    'Atalhos': 'Atalho', 'Sugestões': 'Comando',
 };
 const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
@@ -3335,7 +3363,7 @@ class Lancador {
             .filter(x => x.s >= 40)
             .map(({tf, s}) => ({
                 id: `cbtx:${tf.id}`, data: h, icon: tf.icon, score: s, title: tf.title,
-                subtitle: tf.ai ? 'IA local' : '', hint: 'Colar', keepOpen: true,
+                subtitle: tf.ai ? this._iaNome('acoes') ?? 'IA' : '', hint: 'Colar', keepOpen: true,
                 run: () => this._applyCbTransform(tf, text),
                 alt: () => this._applyCbTransform(tf, text, true),
             }));
@@ -5225,8 +5253,9 @@ class Lancador {
         if (this._view === 'ia' || q.startsWith('?')) {
             const question = this._view === 'ia' ? q : q.slice(1).trim();
             items.push({
-                id: 'ia', section: 'IA local', icon: 'starred-symbolic', score: 1000,
-                title: question ? `Perguntar à IA: ${question}` : 'Pergunte algo à IA (local por padrão; nuvem só se você ligar)',
+                // O cabeçalho diz quem vai responder (o modelo local ou o da nuvem que você escolheu).
+                id: 'ia', section: this._iaNome('chat', 'completo') ?? 'IA', kind: 'IA', icon: 'starred-symbolic', score: 1000,
+                title: question ? `Perguntar à IA: ${question}` : 'Pergunte algo à IA',
                 subtitle: 'Enter envia · a resposta aparece aqui', hint: 'Perguntar', keepOpen: true,
                 run: () => {
                     this._enterView('ia');
@@ -5563,9 +5592,9 @@ class Lancador {
         this._stepsBox = null;
         if (!this._chat.length) {
             this._chatEmpty.get_child()?.destroy();
+            // O que a tela promete vem do modelo escolhido (um que só conversa não "vê o sistema").
             this._chatEmpty.set_child(emptyState('sparkles', '#3b82f6', 'Pergunte qualquer coisa',
-                'Por padrão a IA roda no seu computador; a nuvem só se você ligar em Provedores de IA. ' +
-                'Ela vê o sistema, cotações, clima, notícias e a web, e lembra da conversa.\n' +
+                `${this._iaNome('chat', 'apresentacao') ?? 'Escreva sua pergunta e aperte Enter. Ela lembra da conversa.'}\n` +
                 `@ anexa app, arquivo ou print · ${keyLabel('ditado', '+')} para falar`));
             this._answerScroll.hide();
             this._chatEmpty.show();
@@ -5625,7 +5654,7 @@ class Lancador {
         const busy = this._chat.some(m => m.pending);
         const last = [...this._chat].reverse().find(m => m.role === 'assistant' && !m.pending);
         const asking = last?.confirm && !last.confirmState;
-        this._setFooter('IA local', 'starred-symbolic', busy ? [{label: 'Parar', key: keyLabel('fechar'), run: () => this._stopAsk()}]
+        this._setFooter(this._iaNome('chat', 'completo') ?? 'IA', 'starred-symbolic', busy ? [{label: 'Parar', key: keyLabel('fechar'), run: () => this._stopAsk()}]
             : asking ? [{label: 'Rodar', key: '↵'}, {label: 'Cancelar', key: keyLabel('fechar')}]
                 : [{label: 'Enviar', key: '↵'}, last?.sources?.length && {label: 'Abrir fonte', key: keyLabel('copiar')},
                     {label: 'Nova', key: keyLabel('nova_conversa')}, {label: 'Conversas', key: keyLabel('conversas')}, {label: 'Copiados', key: keyLabel('lado')}]);
@@ -5963,7 +5992,9 @@ class Lancador {
                 ring.start();
                 icon = ring.actor;
             } else {
-                const [n, c] = {erro: ['triangle-alert', 'err'], espera: ['circle-help', 'acc']}[p.estado] ?? ['check', 'ok'];
+                // `info`: um aviso que não é erro (ex.: o modelo só conversa, não usa as ferramentas).
+                const [n, c] = {erro: ['triangle-alert', 'err'], espera: ['circle-help', 'acc'], info: ['info', 'acc']}[p.estado]
+                    ?? ['check', 'ok'];
                 icon = new St.Icon({gicon: lucide(n, c), icon_size: 14});
             }
             icon.y_align = Clutter.ActorAlign.CENTER;
@@ -5997,6 +6028,15 @@ class Lancador {
         this._foot?.set(where, icon, actions);
     }
 
+    // Quem responde a tarefa de IA ("Codex · gpt-6-luna · esforço Baixo"; `tipo`: 'curto' ou 'completo'), ou null
+    // enquanto o nome não chegou (a tela se redesenha sozinha quando chega). Nunca um "IA local" chutado.
+    _iaNome(tarefa, tipo = 'curto') {
+        return iaRotulo(tarefa, () => {
+            if (this._panel)
+                this._render();
+        })?.[tipo] ?? null;
+    }
+
     _render() {
         if (!this._panel)
             return;
@@ -6028,7 +6068,7 @@ class Lancador {
         this._scroll.visible = !(cbMode && this._zoom);
         this._detailScroll.set_width(cbMode && this._zoom ? W : Math.round(W * 0.6));
         this._back.visible = this._view !== 'root' || cbMode;
-        this._modeLabel.text = cbMode ? 'Histórico' : {ia: 'IA local', conversas: 'Conversas', texto: 'Texto selecionado'}[this._view] ?? '';
+        this._modeLabel.text = cbMode ? 'Histórico' : {ia: 'IA', conversas: 'Conversas', texto: 'Texto selecionado'}[this._view] ?? '';
         this._list.destroy_all_children();
         this._rows = [];
         if (!this._shown.length) {
@@ -6071,7 +6111,7 @@ class Lancador {
             line.style = LSTYLE.title;
             row.add_child(line);
             if (!cbMode)
-                row.add_child(new St.Label({text: KIND[it.section] ?? '', style: LSTYLE.kind, y_align: Clutter.ActorAlign.CENTER}));
+                row.add_child(new St.Label({text: it.kind ?? KIND[it.section] ?? '', style: LSTYLE.kind, y_align: Clutter.ActorAlign.CENTER}));
             row.connect('motion-event', () => {
                 if (this._sel !== i) {
                     this._sel = i;
