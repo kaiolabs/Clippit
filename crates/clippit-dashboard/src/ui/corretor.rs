@@ -113,7 +113,7 @@ pub fn create_page() -> gtk::Widget {
     model.set_title("Modelo local");
     // Qual modelo usar e onde ele roda: página Modelos de IA.
     model.set_description(Some(
-        "Tudo roda no seu computador. O modelo sobe quando precisa e desliga sozinho depois de 1 minuto parado.",
+        "Por padrão roda no seu computador. O modelo sobe quando precisa e desliga sozinho depois de 1 minuto parado. Na nuvem, só se você ligar em Provedores de IA.",
     ));
 
     // Modo jogo: o mesmo que Ctrl+Shift+E.

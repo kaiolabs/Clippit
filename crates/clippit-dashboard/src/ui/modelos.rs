@@ -2,7 +2,12 @@
 //! tarefa, visão e busca, e baixar modelos (catálogo ou qualquer .gguf do
 //! Hugging Face). Quem sabe de tudo é o `clippit-correct --modelos` (JSON).
 
+use super::backend::{corrector, run_async, stream};
 use super::conf;
+use super::ia_ref::{
+    chave_e_tarefa_modelo, is_referencia_nuvem, rotulo_referencia_nuvem, OPCAO_NUVEM,
+};
+use super::provedores;
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
@@ -12,9 +17,7 @@ use std::rc::Rc;
 
 const PICK: &str = "__escolher__";
 
-fn corrector() -> std::path::PathBuf {
-    clippit_core::tools::tool("clippit-correct")
-}
+pub use super::backend::restart_ai;
 
 pub fn info() -> Value {
     std::process::Command::new(corrector())
@@ -37,70 +40,13 @@ pub fn gpus(info: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Desliga o modelo agora: a próxima tarefa sobe com a escolha nova.
-pub fn restart_ai() {
-    let _ = std::process::Command::new(corrector())
-        .arg("--stop")
-        .status();
-}
-
-/// Roda o clippit-correct e entrega cada linha da saída (para o progresso).
-fn stream(args: &[&str], on_line: impl Fn(&str) + 'static, on_end: impl Fn(bool) + 'static) {
-    let exe = corrector();
-    let mut argv: Vec<&std::ffi::OsStr> = vec![exe.as_os_str()];
-    argv.extend(args.iter().map(|a| std::ffi::OsStr::new(*a)));
-    let proc = match gtk::gio::Subprocess::newv(&argv, gtk::gio::SubprocessFlags::STDOUT_PIPE) {
-        Ok(p) => p,
-        Err(_) => return on_end(false),
-    };
-    let input = gtk::gio::DataInputStream::new(&proc.stdout_pipe().unwrap());
-    fn next(
-        input: gtk::gio::DataInputStream,
-        on_line: Rc<dyn Fn(&str)>,
-        on_end: Rc<dyn Fn(bool)>,
-        ok: bool,
-    ) {
-        let i2 = input.clone();
-        input.read_line_utf8_async(
-            gtk::glib::Priority::DEFAULT,
-            gtk::gio::Cancellable::NONE,
-            move |res| match res {
-                Ok(Some(line)) => {
-                    let ok = ok || line.starts_with("OK ");
-                    on_line(&line);
-                    next(i2, on_line, on_end, ok);
-                }
-                _ => on_end(ok),
-            },
-        );
-    }
-    next(input, Rc::new(on_line), Rc::new(on_end), false);
-}
-
-/// Saída inteira de um comando, sem travar a tela (ex.: listar um repositório).
-fn run_async(args: &[&str], done: impl Fn(String) + 'static) {
-    let exe = corrector();
-    let mut argv: Vec<&std::ffi::OsStr> = vec![exe.as_os_str()];
-    argv.extend(args.iter().map(|a| std::ffi::OsStr::new(*a)));
-    match gtk::gio::Subprocess::newv(&argv, gtk::gio::SubprocessFlags::STDOUT_PIPE) {
-        Ok(p) => p.communicate_utf8_async(None, gtk::gio::Cancellable::NONE, move |r| {
-            done(
-                r.ok()
-                    .and_then(|(o, _)| o)
-                    .map(|g| g.to_string())
-                    .unwrap_or_default(),
-            )
-        }),
-        Err(_) => done(String::new()),
-    }
-}
-
 /// Uma lista de modelos ligada a uma chave do corretor.conf.
 struct ModelChoice {
     row: adw::ComboRow,
     key: &'static str,
     kind: &'static str,                  // texto, visao ou embed
     default_label: Option<&'static str>, // opção sem arquivo (valor vazio)
+    permite_nuvem: bool,
     options: RefCell<Vec<(String, String)>>,
     filling: Cell<bool>,
 }
@@ -130,12 +76,17 @@ impl ModelChoice {
         } else {
             cur.clone()
         };
-        if !cur.is_empty() && !opts.iter().any(|o| o.1 == cur || o.1 == cur_full) {
+        if is_referencia_nuvem(&cur) {
+            opts.push((rotulo_referencia_nuvem(&cur), cur.clone()));
+        } else if !cur.is_empty() && !opts.iter().any(|o| o.1 == cur || o.1 == cur_full) {
             let name = std::path::Path::new(&cur_full)
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
             opts.push((format!("{name} (arquivo escolhido)"), cur.clone()));
+        }
+        if self.permite_nuvem {
+            opts.push(("Nuvem…".into(), OPCAO_NUVEM.into()));
         }
         opts.push(("Escolher arquivo…".into(), PICK.into()));
         self.filling.set(true);
@@ -241,7 +192,8 @@ pub fn create_page() -> gtk::Widget {
                       key: &'static str,
                       kind: &'static str,
                       default_label: Option<&'static str>,
-                      fallback: String| {
+                      fallback: String,
+                      permite_nuvem: bool| {
         let row = adw::ComboRow::new();
         row.set_title(title);
         row.set_subtitle(subtitle);
@@ -253,6 +205,7 @@ pub fn create_page() -> gtk::Widget {
             key,
             kind,
             default_label,
+            permite_nuvem,
             options: RefCell::new(Vec::new()),
             filling: Cell::new(false),
         });
@@ -282,6 +235,34 @@ pub fn create_page() -> gtk::Widget {
                 pick_file(r, key, refresh2.clone());
                 return;
             }
+            if value == OPCAO_NUVEM {
+                let prev = conf::get(key).unwrap_or_default();
+                let tarefa = chave_e_tarefa_modelo(key).map(|(id, _)| id);
+                let parent = r.root().and_downcast::<gtk::Window>();
+                let (c3, refresh3) = (c2.clone(), refresh2.clone());
+                c2.filling.set(true);
+                let idx = c2
+                    .options
+                    .borrow()
+                    .iter()
+                    .position(|o| o.1 == prev)
+                    .unwrap_or(0);
+                c2.row.set_selected(idx as u32);
+                c2.filling.set(false);
+                provedores::escolher_modelo_nuvem(
+                    parent,
+                    None,
+                    tarefa,
+                    true,
+                    Rc::new(move |ok| {
+                        if ok {
+                            refresh3();
+                        }
+                        c3.filling.set(false);
+                    }),
+                );
+                return;
+            }
             if conf::get(key).unwrap_or_default() != value {
                 conf::set(key, &value);
                 restart_ai();
@@ -297,7 +278,7 @@ pub fn create_page() -> gtk::Widget {
     let run = adw::PreferencesGroup::new();
     run.set_title("Onde roda");
     run.set_description(Some(
-        "Tudo roda no seu computador. O modelo sobe quando precisa e desliga sozinho depois de 1 minuto parado.",
+        "Os modelos locais rodam no seu computador. A nuvem só é usada se você ligar em Provedores de IA.",
     ));
     if d["llama"].is_null() {
         run.add(&download_row(
@@ -348,6 +329,7 @@ pub fn create_page() -> gtk::Widget {
         "texto",
         None,
         esc["gpu"].as_str().unwrap_or("").into(),
+        false,
     );
     add_choice(
         &def,
@@ -357,6 +339,7 @@ pub fn create_page() -> gtk::Widget {
         "texto",
         None,
         esc["cpu"].as_str().unwrap_or("").into(),
+        false,
     );
     page.add(&def);
 
@@ -381,6 +364,7 @@ pub fn create_page() -> gtk::Widget {
             "texto",
             Some("Padrão"),
             String::new(),
+            true,
         );
     }
     page.add(&tasks);
@@ -396,6 +380,7 @@ pub fn create_page() -> gtk::Widget {
         "visao",
         Some("Automático"),
         String::new(),
+        false,
     );
     add_choice(
         &extra,
@@ -405,6 +390,7 @@ pub fn create_page() -> gtk::Widget {
         "embed",
         Some("Padrão (Qwen3 Embedding)"),
         String::new(),
+        false,
     );
     page.add(&extra);
 

@@ -2,8 +2,8 @@
 
 **A local-first clipboard manager, launcher and AI assistant for GNOME.** Everything runs on your
 computer: clipboard history, a Raycast-style launcher, a spell checker for any text field, a reply
-assistant and an AI chat that can actually use your system. Nothing goes to the cloud unless you ask
-for a web search.
+assistant and an AI chat that can actually use your system. By default nothing leaves your machine —
+only when you ask for a web search or turn on a provider under **AI Providers**.
 
 🇧🇷 [Leia em português](README.pt-BR.md)
 
@@ -139,10 +139,19 @@ Notes for Nix:
   load it.
 - Voice dictation needs `faster-whisper`, which is not in the package.
 
+## AI providers
+
+In **Settings → AI Providers** you can enable cloud models (OpenRouter, OpenAI, Anthropic, Gemini,
+Groq…), point at an OpenAI-compatible URL or use official CLIs (Claude Code, Codex). API keys live in
+the system keyring (or a protected file if no keyring is available). Cloud use stays **off** until you
+opt in.
+
 ## Privacy
 
-- History, AI, spell checking, voice dictation and OCR run locally.
-- The internet is only used when you ask (web search, news, exchange rates, weather) and to download
+- History, spell checking, voice dictation and OCR run on your computer; chat AI uses local models by
+  default.
+- Cloud providers are only used if you enable them under AI Providers and assign them to a task.
+- The internet is also used when you ask (web search, news, exchange rates, weather) and to download
   models.
 - The AI never reads files that look like keys or passwords, and anything that changes your system
   (moving files, killing a program, running a command) waits for you to press **Rodar**.

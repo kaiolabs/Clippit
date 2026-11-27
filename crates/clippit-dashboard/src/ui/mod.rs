@@ -1,11 +1,14 @@
 mod assistente;
 mod atalhos;
+mod backend;
 mod conf;
 mod corretor;
 mod funcionalidades;
 mod general;
 mod hotkeys;
+mod ia_ref;
 mod modelos;
+mod provedores;
 pub mod style;
 
 use gtk::prelude::*;
@@ -27,17 +30,35 @@ pub fn create_content() -> gtk::Widget {
     sidebar.add_css_class("clip-sidebar");
     sidebar.set_width_request(210);
 
-    // Create menu items with icons
-    let items = vec![
-        ("Geral", "preferences-system-symbolic"),
-        ("Funcionalidades", "view-app-grid-symbolic"),
-        ("Modelos de IA", "starred-symbolic"),
-        ("Corretor", "tools-check-spelling-symbolic"),
-        ("Assistente", "mail-reply-sender-symbolic"),
-        ("Atalhos", "input-keyboard-symbolic"),
+    type Pagina = (&'static str, &'static str, fn() -> gtk::Widget);
+    // Uma tabela evita desencontro entre rótulo da barra e página no stack.
+    let paginas: &[Pagina] = &[
+        ("Geral", "preferences-system-symbolic", general::create_page),
+        (
+            "Funcionalidades",
+            "view-app-grid-symbolic",
+            funcionalidades::create_page,
+        ),
+        ("Modelos de IA", "starred-symbolic", modelos::create_page),
+        (
+            "Provedores de IA",
+            "network-server-symbolic",
+            provedores::create_page,
+        ),
+        (
+            "Corretor",
+            "tools-check-spelling-symbolic",
+            corretor::create_page,
+        ),
+        (
+            "Assistente",
+            "mail-reply-sender-symbolic",
+            assistente::create_page,
+        ),
+        ("Atalhos", "input-keyboard-symbolic", hotkeys::create_page),
     ];
 
-    for (label, icon) in items {
+    for (label, icon, _) in paginas {
         let row = gtk::ListBoxRow::new();
         let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         hbox.set_margin_start(10);
@@ -62,12 +83,9 @@ pub fn create_content() -> gtk::Widget {
     stack.set_hexpand(true);
     stack.set_vexpand(true);
 
-    stack.add_named(&general::create_page(), Some("0"));
-    stack.add_named(&funcionalidades::create_page(), Some("1"));
-    stack.add_named(&modelos::create_page(), Some("2"));
-    stack.add_named(&corretor::create_page(), Some("3"));
-    stack.add_named(&assistente::create_page(), Some("4"));
-    stack.add_named(&hotkeys::create_page(), Some("5"));
+    for (i, (_, _, build)) in paginas.iter().enumerate() {
+        stack.add_named(&build(), Some(&i.to_string()));
+    }
 
     // Connect sidebar selection to stack
     let stack_clone = stack.clone();

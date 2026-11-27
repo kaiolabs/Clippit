@@ -2,8 +2,8 @@
 
 **Gerenciador de área de transferência, lançador e assistente com IA para o GNOME, tudo rodando no seu
 computador.** Histórico do que você copia, um lançador no estilo Raycast, corretor de texto em qualquer
-campo, assistente de resposta e um chat com IA que mexe de verdade no sistema. Nada vai para a nuvem,
-a não ser quando você pede uma pesquisa na web.
+campo, assistente de resposta e um chat com IA que mexe de verdade no sistema. Por padrão nada vai
+para a nuvem — só quando você pede uma pesquisa na web ou liga um provedor em Provedores de IA.
 
 🇺🇸 [Read in English](README.md)
 
@@ -138,10 +138,19 @@ Observações no Nix:
   recusar carregá-la.
 - O ditado por voz precisa do `faster-whisper`, que não vem no pacote.
 
+## Provedores de IA
+
+Em **Configurações → Provedores de IA** você pode ligar modelos na nuvem (OpenRouter, OpenAI,
+Anthropic, Gemini, Groq…), apontar para uma URL compatível com a OpenAI ou usar CLIs oficiais (Claude
+Code, Codex). As chaves ficam no chaveiro do sistema (ou em arquivo protegido, se o chaveiro não
+existir). A nuvem vem **desligada** até você consentir.
+
 ## Privacidade
 
-- Histórico, IA, corretor, ditado e leitura de imagens rodam localmente.
-- A internet só é usada quando você pede (pesquisa, notícias, cotação, clima) e para baixar modelos.
+- Histórico, corretor, ditado e leitura de imagens rodam no seu computador; a IA de chat usa modelos
+  locais por padrão.
+- A nuvem só entra se você ligar em Provedores de IA e escolher um provedor para uma tarefa.
+- A internet também é usada quando você pede (pesquisa, notícias, cotação, clima) e para baixar modelos.
 - A IA nunca lê arquivos que pareçam chaves ou senhas, e tudo que muda o seu sistema (mover arquivos,
   fechar um programa, rodar um comando) espera você apertar **Rodar**.
 

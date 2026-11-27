@@ -101,7 +101,7 @@ const GRUPOS: &[(&str, &[Feature])] = &[
     ("IA local", &[
         Feature {
             titulo: "Chat com a IA",
-            resumo: "Roda no seu computador; nada vai para a nuvem",
+            resumo: "Por padrão roda no seu computador; a nuvem só com seu consentimento",
             teclas: &["{ia}"],
             passos: &[
                 "{ia} abre o chat (ou digite ? no lançador).",
@@ -204,11 +204,12 @@ const GRUPOS: &[(&str, &[Feature])] = &[
         },
         Feature {
             titulo: "Privacidade",
-            resumo: "Tudo fica no seu computador",
+            resumo: "Local por padrão; nuvem só se você quiser",
             teclas: &[],
             passos: &[
-                "Histórico, IA, corretor, voz e leitura de imagens rodam localmente.",
-                "A internet só é usada quando você pede (pesquisa, notícias, cotação, clima).",
+                "Histórico, corretor, voz e leitura de imagens rodam no seu computador.",
+                "A IA de chat e tarefas usa modelos locais por padrão; provedores na nuvem ficam em Provedores de IA (desligados até você ligar).",
+                "A internet só é usada quando você pede (pesquisa, notícias, cotação, clima) ou quando escolhe um provedor na nuvem.",
                 "Arquivos com senhas e chaves não são lidos pela IA.",
                 "Dá para desligar a IA toda, ou só algumas funções, em Geral → Inteligência artificial.",
             ],

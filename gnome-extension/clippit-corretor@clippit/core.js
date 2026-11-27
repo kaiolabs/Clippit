@@ -5220,7 +5220,7 @@ class Lancador {
             const question = this._view === 'ia' ? q : q.slice(1).trim();
             items.push({
                 id: 'ia', section: 'IA local', icon: 'starred-symbolic', score: 1000,
-                title: question ? `Perguntar à IA: ${question}` : 'Pergunte algo à IA (roda no seu computador)',
+                title: question ? `Perguntar à IA: ${question}` : 'Pergunte algo à IA (local por padrão; nuvem só se você ligar)',
                 subtitle: 'Enter envia · a resposta aparece aqui', hint: 'Perguntar', keepOpen: true,
                 run: () => {
                     this._enterView('ia');
@@ -5558,7 +5558,8 @@ class Lancador {
         if (!this._chat.length) {
             this._chatEmpty.get_child()?.destroy();
             this._chatEmpty.set_child(emptyState('sparkles', '#3b82f6', 'Pergunte qualquer coisa',
-                'A IA vê o seu computador, cotações, clima, notícias e a web, e lembra da conversa.\n' +
+                'Por padrão a IA roda no seu computador; a nuvem só se você ligar em Provedores de IA. ' +
+                'Ela vê o sistema, cotações, clima, notícias e a web, e lembra da conversa.\n' +
                 `@ anexa app, arquivo ou print · ${keyLabel('ditado', '+')} para falar`));
             this._answerScroll.hide();
             this._chatEmpty.show();
