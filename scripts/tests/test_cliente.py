@@ -132,6 +132,68 @@ class AlvoTest(ClienteTestBase):
         self.assertTrue(local.tem_visao("acoes"))
         self.assertFalse(self.cliente().tem_visao("acoes"))
 
+    def test_aceita_ferramentas(self):
+        self.assertTrue(self.cliente().aceita_ferramentas("chat"))  # o modelo local sempre
+        self.assertTrue(self.usar_nuvem().aceita_ferramentas("chat"))
+        self.assertFalse(self.usar_nuvem(capacidades={"tools": False}).aceita_ferramentas("chat"))
+
+    def test_aceita_ferramentas_com_referencia_quebrada(self):
+        self.config["modelo_chat"] = "fantasma:x"
+        with self.assertRaises(erros.ErroConfiguracao):
+            self.cliente().aceita_ferramentas("chat")
+
+
+class RotuloTest(ClienteTestBase):
+    """O nome que a pessoa lê no rodapé do chat: quem de fato atende a tarefa."""
+
+    def test_local(self):
+        rotulo = self.cliente().rotulo("chat")
+        self.assertEqual((rotulo["curto"], rotulo["completo"]), ("IA local", "IA local"))
+        self.assertTrue(rotulo["local"] and rotulo["valido"] and rotulo["ferramentas"])
+        self.assertFalse(rotulo["nuvem"])
+        self.config["modelo_chat"] = "/modelos/a.gguf"  # um .gguf é o modelo local, com outro arquivo
+        self.assertEqual(self.cliente().rotulo("chat")["curto"], "IA local")
+
+    def test_nuvem_com_modelo_e_esforco(self):
+        c = self.usar_nuvem("nuvem:modelo-a")
+        self.config["esforco_chat"] = "xhigh"
+        rotulo = c.rotulo("chat")
+        self.assertEqual(rotulo["curto"], "Nuvem Falsa · modelo-a")
+        self.assertEqual(rotulo["completo"], "Nuvem Falsa · modelo-a · esforço Extra alto")
+        self.assertEqual((rotulo["provedor"], rotulo["modelo"], rotulo["esforco"]),
+                         ("Nuvem Falsa", "modelo-a", "Extra alto"))
+        self.assertTrue(rotulo["nuvem"] and rotulo["valido"] and rotulo["ferramentas"])
+        self.assertFalse(rotulo["local"])
+
+    def test_sem_esforco_o_completo_e_o_curto(self):
+        rotulo = self.usar_nuvem("nuvem:modelo-a").rotulo("chat")
+        self.assertEqual(rotulo["completo"], rotulo["curto"])
+        self.assertEqual(rotulo["esforco"], "")
+
+    def test_o_que_vem_entre_parenteses_no_nome_do_provedor_fica_de_fora(self):
+        c = self.usar_nuvem("nuvem:gpt-6-luna", nome="Codex (sua assinatura ChatGPT)", capacidades={"tools": False})
+        rotulo = c.rotulo("chat")
+        self.assertEqual(rotulo["curto"], "Codex · gpt-6-luna")
+        self.assertFalse(rotulo["ferramentas"])
+
+    def test_modelo_padrao_do_programa(self):
+        self.assertEqual(self.usar_nuvem("nuvem:padrao").rotulo("chat")["curto"], "Nuvem Falsa · modelo padrão")
+
+    def test_modelos_de_reserva_nao_entram_no_rotulo(self):
+        self.assertEqual(self.usar_nuvem("nuvem:modelo-a|modelo-b").rotulo("chat")["curto"], "Nuvem Falsa · modelo-a")
+
+    def test_provedor_que_nao_existe_mostra_o_texto_da_configuracao(self):
+        self.config["modelo_chat"] = "fantasma:x"
+        rotulo = self.cliente().rotulo("chat")
+        self.assertFalse(rotulo["valido"])
+        self.assertEqual((rotulo["curto"], rotulo["completo"]), ("fantasma:x", "fantasma:x"))
+
+    def test_cada_tarefa_tem_o_seu(self):
+        c = self.usar_nuvem("nuvem:modelo-a", tarefa="chat")
+        self.config["esforco_chat"] = "low"
+        self.assertEqual(c.rotulo("chat")["completo"], "Nuvem Falsa · modelo-a · esforço Baixo")
+        self.assertEqual(c.rotulo("corretor")["curto"], "IA local")  # o corretor segue no modelo local
+
 
 class LocalTest(ClienteTestBase):
     def test_local_leva_os_campos_do_llama_e_nao_envia_modelo(self):

@@ -3683,6 +3683,19 @@ def ask_question(question, history=None, confirmed=None, attachments=None):
         AFTER_ANSWER.clear()
 
 
+def _system_so_texto(names):
+    """O assistente quando o modelo não usa as ferramentas do Clippit (Claude Code, Codex): só conversa, e diz
+    isso em vez de prometer o que não faz (o texto com ferramentas manda "usar a ferramenta certa")."""
+    return (
+        "Você é o assistente do computador do usuário (Linux, GNOME), dentro do Clippit. "
+        + (f"O usuário se chama {names[0]}. " if names else "") + "Responda em português do Brasil, curto e prático. "
+        "Aqui você só conversa: não consegue ler a tela, abrir programas, mexer em arquivos, rodar comandos nem "
+        "pesquisar na internet. Se o pedido depender disso, diga em uma frase e, se der, explique como a pessoa "
+        "faz sozinha. NUNCA invente números, previsões, preços ou fatos: se não souber, diga que não sabe. "
+        f"Agora: {tool_data_hora({})}."
+    )
+
+
 def _ask_question(question, history=None, confirmed=None, attachments=None):
     """Agente: pergunta livre → usa ferramentas quando precisa → resposta + passos.
     `history`: a conversa até aqui ([{role, content}]), para perguntas de seguimento.
@@ -3694,8 +3707,9 @@ def _ask_question(question, history=None, confirmed=None, attachments=None):
     PENDING.clear()
     CONFIRMED.clear()
     names = my_names(load_config())
-    system = (
-        "Você é o assistente do computador do usuário (Linux, GNOME), rodando localmente no Clippit. "
+    # Provedor sem ferramentas (Claude Code, Codex): um texto curto e honesto, em vez do que manda usá-las.
+    system = _system_so_texto(names) if not IA.aceita_ferramentas("chat") else (
+        "Você é o assistente do computador do usuário (Linux, GNOME), dentro do Clippit. "
         + (f"O usuário se chama {names[0]}. " if names else "") + "Responda em português do Brasil, curto e prático. "
         "Você TEM ferramentas: use-as sempre que a resposta depender do computador (memória, processos, "
         "arquivos, bateria), da internet (fatos atuais, preços, notícias, documentação), da data/hora ou do "
@@ -3814,14 +3828,17 @@ def _ask_question(question, history=None, confirmed=None, attachments=None):
                            "confirmar": PENDING[0] if PENDING else None}, ensure_ascii=False)
 
     avisados = set()
+    primeira = not history  # o que é só informação aparece uma vez, na primeira pergunta da conversa
 
     def avisar(msg):
-        """O modelo não usa ferramentas, ou a nuvem falhou e o local assumiu: aparece como um passo na tela."""
-        for chave, titulo, detalhe in (("sem_ferramentas", "Este modelo não usa ferramentas", "respondi só com texto"),
-                                       ("aviso", "A nuvem falhou", msg.get("aviso") or "")):
-            if msg.get(chave) and chave not in avisados:
+        """O modelo não usa ferramentas (informação, só na primeira pergunta), ou a nuvem falhou e o local
+        assumiu (problema, sempre): aparece como um passo na tela."""
+        for chave, titulo, detalhe, estado in (
+                ("sem_ferramentas", "Este modelo não usa ferramentas", "respondi só com texto", "info"),
+                ("aviso", "A nuvem falhou", msg.get("aviso") or "", "erro")):
+            if msg.get(chave) and chave not in avisados and (estado != "info" or primeira):
                 avisados.add(chave)
-                live.append({"ferramenta": "aviso", "titulo": titulo, "detalhe": detalhe, "estado": "erro"})
+                live.append({"ferramenta": "aviso", "titulo": titulo, "detalhe": detalhe, "estado": estado})
 
     plan = None if (confirmed or attachments) else _window_plan(question)
     if plan:
@@ -4552,7 +4569,8 @@ def export_training():
 
 # ---- Comandos dos provedores de IA (o painel chama e lê o JSON) -------------------
 PROVIDER_COMMANDS = ("--provedores", "--provedor-modelos", "--provedor-testar", "--chave-salvar", "--chave-apagar",
-                     "--provedor-adicionar", "--provedor-remover", "--provedor-entrar", "--provedor-instalar")
+                     "--provedor-adicionar", "--provedor-remover", "--provedor-entrar", "--provedor-instalar",
+                     "--ia-rotulos")
 
 
 def _opcao(args, nome):
@@ -4577,6 +4595,8 @@ def run_provider_command(arg, args):
             return
         if arg == "--provedores":
             out = ia_comandos.provedores(IA)
+        elif arg == "--ia-rotulos":
+            out = ia_comandos.rotulos(IA)
         elif arg == "--provedor-modelos":
             out = ia_comandos.modelos(IA, ident, gratis="--gratis" in args, tools="--tools" in args,
                                       visao="--visao" in args, busca=_opcao(args, "--busca"),

@@ -1,3 +1,5 @@
+import os
+import re
 import unittest
 
 from clippit_ia import base
@@ -13,6 +15,31 @@ class EsforcoValidoTest(unittest.TestCase):
         # Vazio, opção de linha de comando, espaço, aspas, número no começo, comprido demais, outro tipo.
         for lixo in ("", None, "   ", "-x", "--effort", "a b", 'a"b', "high;ls", "1abc", "x" * 21, 5, ["high"], {}):
             self.assertEqual(base.esforco_valido(lixo), "", repr(lixo))
+
+
+class RotuloEsforcoTest(unittest.TestCase):
+    def test_niveis_conhecidos(self):
+        for nivel, rotulo in (("none", "Nenhum"), ("minimal", "Mínimo"), ("low", "Baixo"), ("medium", "Médio"),
+                              ("high", "Alto"), ("xhigh", "Extra alto"), ("max", "Máximo"), (" HIGH ", "Alto")):
+            self.assertEqual(base.rotulo_esforco(nivel), rotulo)
+
+    def test_nivel_desconhecido_aparece_com_o_nome_do_programa(self):
+        self.assertEqual(base.rotulo_esforco("ultra"), "Ultra")
+        self.assertEqual(base.rotulo_esforco("sem_raciocinio"), "Sem raciocinio")
+
+    def test_o_que_nao_e_nivel_fica_vazio(self):
+        for lixo in ("", None, "-x", "a b", 5):
+            self.assertEqual(base.rotulo_esforco(lixo), "", repr(lixo))
+
+    def test_mesmos_nomes_do_painel(self):
+        # O painel (Rust) mostra os níveis com estes nomes; o lançador (por aqui) tem de falar igual.
+        raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        fonte = os.path.join(raiz, "crates", "clippit-dashboard", "src", "ui", "esforco.rs")
+        if not os.path.exists(fonte):
+            self.skipTest("o código do painel não está junto")
+        with open(fonte, encoding="utf-8") as f:
+            do_painel = dict(re.findall(r'"(\w+)" => "([^"]+)"\.to_string\(\)', f.read()))
+        self.assertEqual(do_painel, base._ROTULOS_ESFORCO)
 
 
 class ModeloInfoTest(unittest.TestCase):

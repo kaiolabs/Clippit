@@ -96,6 +96,33 @@ def provedores(cliente) -> dict:
     }
 
 
+_LEMBRA = "Ela lembra da conversa."
+
+
+def _apresentacao_do_chat(r) -> str:
+    """O que a tela vazia do chat diz: só o que o modelo escolhido de fato faz (um modelo que não usa as
+    ferramentas do Clippit não vê o sistema nem a web, e a tela não pode prometer isso)."""
+    if not r["valido"]:
+        return (f"O modelo do chat está como \"{r['curto']}\", e esse provedor não existe. "
+                "Escolha outro em Provedores de IA.")
+    if r["local"]:
+        return f"Responde com a IA do seu computador. Ela vê o sistema, cotações, clima, notícias e a web. {_LEMBRA}"
+    if r["ferramentas"]:
+        return f"Responde com {r['completo']}. Ela vê o sistema, cotações, clima, notícias e a web. {_LEMBRA}"
+    return (f"Responde com {r['completo']}, só com texto: não abre programas nem vê o sistema. "
+            f"Para isso, escolha o modelo local em Provedores de IA. {_LEMBRA}")
+
+
+def rotulos(cliente) -> dict:
+    """Quem atende cada tarefa, com o nome que a pessoa lê (a interface mostra "Codex · gpt-6-luna" no rodapé do
+    chat em vez de um "IA local" fixo); o do chat leva também o texto da tela vazia (`apresentacao`). Só lê a
+    configuração: não sobe servidor nem fala com nenhum provedor."""
+    saida = {tid: cliente.rotulo(tid) for tid in (cliente.tarefas or {})}
+    if "chat" in saida:
+        saida["chat"]["apresentacao"] = _apresentacao_do_chat(saida["chat"])
+    return saida
+
+
 def _caminho_cache(cliente, provedor_id: str) -> str:
     return os.path.join(cliente.cache_dir, f"modelos-{provedor_id}.json")
 

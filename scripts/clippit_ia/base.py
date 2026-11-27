@@ -30,6 +30,21 @@ def esforco_valido(valor) -> str:
     return texto if _ESFORCO.match(texto) else ""
 
 
+# Os nomes que o painel (`ui/esforco.rs`) usa para os níveis; um teste confere que os dois não se afastam.
+_ROTULOS_ESFORCO = {"none": "Nenhum", "minimal": "Mínimo", "low": "Baixo", "medium": "Médio", "high": "Alto",
+                    "xhigh": "Extra alto", "max": "Máximo"}
+
+
+def rotulo_esforco(nivel) -> str:
+    """O nível de esforço como a pessoa lê ("xhigh" → "Extra alto"). Um nível que não conhecemos (o programa
+    pode ganhar um amanhã) aparece com o nome que ele deu, com a primeira letra maiúscula."""
+    nivel = esforco_valido(nivel)
+    if nivel in _ROTULOS_ESFORCO:
+        return _ROTULOS_ESFORCO[nivel]
+    texto = nivel.replace("_", " ")
+    return texto[:1].upper() + texto[1:]
+
+
 @dataclass
 class Provedor:
     """Um provedor do catálogo (catalogo.json), de um arquivo em provedores.d ou o modelo local.

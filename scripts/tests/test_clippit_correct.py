@@ -244,6 +244,104 @@ class RoteamentoTest(ClippitCorrectNuvemTest):
                                     "codigo": None}])
 
 
+class SemFerramentasTest(ClippitCorrectNuvemTest):
+    """Provedor que só conversa (o Claude Code e o Codex): o chat diz isso em vez de prometer ferramentas, e a
+    interface mostra quem de fato responde (nunca um "IA local" fixo)."""
+
+    def setUp(self):
+        super().setUp()
+        arquivo = os.path.join(self.pasta_conf, "provedores.d", "so-texto.json")
+        self.addCleanup(os.remove, arquivo)  # a pasta é da classe inteira: o próximo teste não pode ver isto
+        with open(arquivo, "w", encoding="utf-8") as f:
+            json.dump({"id": "so-texto", "nome": "Só Texto (sua assinatura)", "protocolo": "openai", "nuvem": True,
+                       "base_url": self.nuvem.url + "/v1", "auth": {"tipo": "bearer", "env": ["NUVEM_KEY"]},
+                       "capacidades": {"tools": False}}, f)
+        self.nuvem.rota("POST", "/v1/chat/completions", em_pedacos("Oii!"))
+
+    def perguntar(self, pergunta="oii", historico=()):
+        r = self.executar("--perguntar", entrada=json.dumps({"pergunta": pergunta, "historico": list(historico)}))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def passos_na_tela(self):
+        """O que a interface leu do agente-status na última pergunta."""
+        caminho = os.path.join(self.env["XDG_RUNTIME_DIR"], "clippit-correct", "agente-status")
+        with open(caminho, encoding="utf-8") as f:
+            return json.load(f)["passos"]
+
+    def test_os_rotulos_dizem_quem_responde(self):
+        self.configurar(modelo_chat="so-texto:modelo-z", esforco_chat="low")
+        r = self.executar("--ia-rotulos")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rotulos = json.loads(r.stdout)
+        self.assertEqual(set(rotulos), set(TAREFAS))
+        chat = rotulos["chat"]
+        self.assertEqual(chat["curto"], "Só Texto · modelo-z")
+        self.assertEqual(chat["completo"], "Só Texto · modelo-z · esforço Baixo")
+        self.assertFalse(chat["ferramentas"] or chat["local"])
+        self.assertEqual(rotulos["corretor"]["curto"], "Nuvem Falsa · modelo-a")  # cada tarefa tem o seu
+        self.assertNotIn("apresentacao", rotulos["corretor"])  # a tela vazia é só do chat
+        self.assertEqual(self.nuvem.pedidos, [], "só lê a configuração: não pode falar com provedor nenhum")
+
+    def test_rotulo_local_quando_nada_foi_escolhido(self):
+        self.configurar(modelo_chat="")
+        chat = json.loads(self.executar("--ia-rotulos").stdout)["chat"]
+        self.assertEqual(chat["curto"], "IA local")
+        self.assertTrue(chat["local"] and chat["ferramentas"])
+        self.assertIn("IA do seu computador", chat["apresentacao"])
+
+    def test_rotulo_de_provedor_que_nao_existe_mostra_o_texto_da_configuracao(self):
+        self.configurar(modelo_chat="fantasma:x")
+        rotulo = json.loads(self.executar("--ia-rotulos").stdout)["chat"]
+        self.assertEqual((rotulo["curto"], rotulo["valido"]), ("fantasma:x", False))
+        self.assertIn('"fantasma:x"', rotulo["apresentacao"])
+        self.assertIn("não existe", rotulo["apresentacao"])
+
+    def test_a_tela_vazia_so_promete_o_que_o_modelo_faz(self):
+        self.configurar(modelo_chat="so-texto:modelo-z", esforco_chat="low")
+        sem = json.loads(self.executar("--ia-rotulos").stdout)["chat"]["apresentacao"]
+        self.assertIn("Responde com Só Texto · modelo-z · esforço Baixo, só com texto", sem)
+        self.assertIn("escolha o modelo local", sem)
+        self.assertNotIn("Ela vê o sistema", sem)  # ele não usa as ferramentas: não pode prometer isso
+        self.configurar(modelo_chat="nuvem:modelo-a")
+        com = json.loads(self.executar("--ia-rotulos").stdout)["chat"]["apresentacao"]
+        self.assertIn("Responde com Nuvem Falsa · modelo-a.", com)
+        self.assertIn("Ela vê o sistema", com)
+        self.assertNotIn("só com texto", com)
+
+    def test_o_prompt_nao_promete_ferramentas_nem_diz_que_roda_local(self):
+        self.configurar(modelo_chat="so-texto:modelo-z")
+        self.assertEqual(self.perguntar()["resposta"], "Oii!")
+        corpo = self.pedido_unico().json
+        self.assertNotIn("tools", corpo)  # o provedor não aceita: nem sai
+        sistema = corpo["messages"][0]["content"]
+        self.assertIn("só conversa", sistema)
+        self.assertNotIn("Você TEM ferramentas", sistema)
+        self.assertNotIn("localmente", sistema)
+
+    def test_primeira_pergunta_avisa_como_informacao_e_nao_como_erro(self):
+        self.configurar(modelo_chat="so-texto:modelo-z")
+        self.perguntar()
+        avisos = [p for p in self.passos_na_tela() if p["ferramenta"] == "aviso"]
+        self.assertEqual([(p["titulo"], p["estado"]) for p in avisos],
+                         [("Este modelo não usa ferramentas", "info")])
+
+    def test_pergunta_de_seguimento_nao_repete_o_aviso(self):
+        self.configurar(modelo_chat="so-texto:modelo-z")
+        self.perguntar("e amanhã?", historico=[{"role": "user", "content": "oii"},
+                                               {"role": "assistant", "content": "Oii!"}])
+        self.assertEqual([p for p in self.passos_na_tela() if p["ferramenta"] == "aviso"], [])
+
+    def test_com_ferramentas_o_prompt_e_o_de_sempre_e_nada_e_avisado(self):
+        self.perguntar()  # modelo_chat = nuvem:modelo-a, que aceita ferramentas
+        corpo = self.pedido_unico().json
+        self.assertTrue(corpo["tools"])
+        sistema = corpo["messages"][0]["content"]
+        self.assertIn("Você TEM ferramentas", sistema)
+        self.assertNotIn("localmente", sistema)  # o provedor pode ser da nuvem: o texto não afirma onde roda
+        self.assertEqual([p for p in self.passos_na_tela() if p["ferramenta"] == "aviso"], [])
+
+
 class SemChaveTest(ClippitCorrectNuvemTest):
     chave_no_ambiente = False
 

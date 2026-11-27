@@ -121,6 +121,35 @@ class Cliente:
             return bool(self._visao_local and self._visao_local())
         return alvo.provedor.capacidade("visao")
 
+    def aceita_ferramentas(self, tarefa) -> bool:
+        """A tarefa consegue usar as ferramentas do Clippit (ler a tela, abrir programas, rodar comandos)? O
+        modelo local sim. Na nuvem só se o provedor aceita: o Claude Code e o Codex são programas inteiros, com
+        ferramentas próprias, e aqui só respondem com texto."""
+        alvo = self.alvo(tarefa)
+        return alvo.local or alvo.provedor.capacidade("tools", True)
+
+    def rotulo(self, tarefa) -> dict:
+        """Quem atende a tarefa, com o nome que a pessoa lê: "IA local" ou "Codex · gpt-6-luna" (`curto`) e
+        "Codex · gpt-6-luna · esforço Baixo" (`completo`). `valido` é falso quando o `modelo_<tarefa>` aponta
+        para um provedor que não existe: aí o rótulo é o texto da configuração, como está."""
+        try:
+            alvo = self.alvo(tarefa)
+        except erros.ErroConfiguracao:
+            cru = str(self.carregar_config().get(f"modelo_{tarefa}", "")).strip()
+            return {"valido": False, "local": False, "nuvem": True, "provedor": "", "modelo": cru, "esforco": "",
+                    "ferramentas": True, "curto": cru, "completo": cru}
+        if alvo.local:
+            return {"valido": True, "local": True, "nuvem": False, "provedor": "IA local", "modelo": alvo.modelo,
+                    "esforco": "", "ferramentas": True, "curto": "IA local", "completo": "IA local"}
+        # "Codex (sua assinatura ChatGPT)" → "Codex": o que vem entre parênteses é explicação do painel.
+        nome = alvo.provedor.nome.split("(")[0].strip() or alvo.provedor.id
+        modelo = "modelo padrão" if alvo.modelo in ("", "padrao") else alvo.modelo
+        curto = f"{nome} · {modelo}"
+        nivel = base.rotulo_esforco(alvo.esforco) if alvo.esforco else ""
+        return {"valido": True, "local": False, "nuvem": alvo.provedor.nuvem, "provedor": nome,
+                "modelo": alvo.modelo, "esforco": nivel, "ferramentas": alvo.provedor.capacidade("tools", True),
+                "curto": curto, "completo": f"{curto} · esforço {nivel}" if nivel else curto}
+
     # ---- pedidos
 
     def completar(self, tarefa, corpo, on_text=None, timeout=None, stream=True, cancel_check=None):
