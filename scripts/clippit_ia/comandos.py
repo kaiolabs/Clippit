@@ -7,6 +7,7 @@ import os
 import time
 
 from . import base, erros, instalador, registro as registro_mod, segredos
+from .agente import acesso as agente_acesso
 
 _CACHE_TTL = 3600
 # Muda quando a lista de modelos ganha campos: o cache de uma versão antiga não tem os novos (esforço) e
@@ -35,6 +36,8 @@ def _provedor_resumo(p, cliente) -> dict:
         "experimental": p.experimental,
         "personalizado": p.personalizado,
         "cli": None,
+        # O que o programa faz no chat com as ferramentas dele (níveis de acesso, terminal); None se não faz.
+        "agente": agente_acesso.descrever(p.cli) if p.protocolo == "cli" else None,
         "sugeridos": list((p.modelos or {}).get("sugeridos") or []),
     }
     if p.protocolo == "cli":

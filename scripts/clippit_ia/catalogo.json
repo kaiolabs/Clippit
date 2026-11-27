@@ -245,6 +245,11 @@
           "--setting-sources",
           ""
         ]
+      },
+      "agente": {
+        "formato": "claude-controle",
+        "acessos": ["perguntar", "leitura", "edicoes", "total"],
+        "terminal": true
       }
     },
     "modelos": {"sugeridos": ["padrao", "opus", "sonnet", "fable", "haiku"]},
@@ -285,7 +290,12 @@
       ],
       "args_modelo": ["-m", "{modelo}"],
       "args_esforco": ["-c", "model_reasoning_effort=\"{esforco}\""],
-      "sonda": {"formato": "codex-modelos", "args": ["debug", "models"]}
+      "sonda": {"formato": "codex-modelos", "args": ["debug", "models"]},
+      "agente": {
+        "formato": "codex-app-server",
+        "acessos": ["perguntar", "leitura", "total"],
+        "terminal": true
+      }
     },
     "modelos": {"sugeridos": ["padrao"]},
     "capacidades": {"stream": true, "tools": false, "visao": false, "rapido": false},

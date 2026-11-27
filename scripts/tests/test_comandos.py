@@ -19,6 +19,9 @@ LIDO_EM_PROVEDOR = {"id": str, "nome": str, "descricao": str, "nuvem": bool, "pr
                     "aviso": str, "experimental": bool, "personalizado": bool}
 LIDO_EM_CLI = {"instalado": bool, "logado": bool, "comando": str, "caminho": str, "origem": str, "versao": str,
                "conta": str, "dica_login": str, "instalavel": bool, "instalar_comando": str, "docs_url": str}
+# O modo agente (o programa usa as ferramentas dele no chat): None para quem não tem.
+LIDO_EM_AGENTE = {"formato": str, "acessos": list, "padrao": str, "terminal": bool}
+LIDO_EM_ACESSO = {"id": str, "nome": str, "descricao": str, "risco": bool}
 LIDO_EM_MODELOS = {"provedor": str, "modelos": list, "total": int, "do_cache": bool, "apenas_sugeridos": bool}
 LIDO_EM_MODELO = {"id": str, "nome": str, "contexto": (int, type(None)), "gratis": bool, "descricao": str,
                   "esforcos": list, "esforco_padrao": (str, type(None))}
@@ -114,7 +117,25 @@ class ComandosTest(unittest.TestCase):
                     self.confere(p, LIDO_EM_PROVEDOR)
                     if p["cli"] is not None:
                         self.confere(p["cli"], LIDO_EM_CLI)
+                    self.assertIn("agente", p)
+                    if p["agente"] is not None:
+                        self.confere(p["agente"], LIDO_EM_AGENTE)
+                        self.assertTrue(p["agente"]["acessos"])
+                        for acesso in p["agente"]["acessos"]:
+                            self.confere(acesso, LIDO_EM_ACESSO)
+                        self.assertIn(p["agente"]["padrao"], [a["id"] for a in p["agente"]["acessos"]])
                 self.assertTrue(any(p["cli"] is not None for p in dados["provedores"]))
+                self.assertTrue(any(p["agente"] is not None for p in dados["provedores"]))
+
+    def test_programas_com_agente_dizem_os_niveis_de_acesso(self):
+        por_id = {p["id"]: p for p in comandos.provedores(self.cliente)["provedores"]}
+        niveis = lambda pid: [a["id"] for a in por_id[pid]["agente"]["acessos"]]  # noqa: E731
+        self.assertEqual(niveis("cli-codex"), ["perguntar", "leitura", "total"])  # o Codex não tem "aceitar edições"
+        self.assertEqual(niveis("cli-claude"), ["perguntar", "leitura", "edicoes", "total"])
+        self.assertEqual(por_id["cli-codex"]["agente"]["padrao"], "perguntar")
+        self.assertIsNone(por_id["openrouter"]["agente"])
+        total = {a["id"]: a for a in por_id["cli-claude"]["agente"]["acessos"]}["total"]
+        self.assertTrue(total["risco"])  # o acesso total aparece com o aviso de risco
 
     def test_chave_abreviada_para_a_tela(self):
         chave = "sk-proj-" + "Zq9" * 12 + "a1b2"

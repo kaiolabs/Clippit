@@ -59,6 +59,7 @@
       "experimental": false,
       "personalizado": false,
       "cli": null,
+      "agente": null,
       "sugeridos": [
         "openrouter/auto"
       ]
@@ -85,6 +86,7 @@
       "experimental": false,
       "personalizado": false,
       "cli": null,
+      "agente": null,
       "sugeridos": [
         "gpt-4o-mini"
       ]
@@ -111,6 +113,7 @@
       "experimental": false,
       "personalizado": false,
       "cli": null,
+      "agente": null,
       "sugeridos": [
         "llama-3.3-70b-versatile",
         "llama-3.1-8b-instant"
@@ -138,6 +141,7 @@
       "experimental": false,
       "personalizado": false,
       "cli": null,
+      "agente": null,
       "sugeridos": []
     },
     {
@@ -173,6 +177,37 @@
         "instalavel": true,
         "instalar_comando": "curl -fsSL https://claude.ai/install.sh | bash",
         "docs_url": "https://docs.anthropic.com/en/docs/claude-code/setup"
+      },
+      "agente": {
+        "formato": "claude-controle",
+        "acessos": [
+          {
+            "id": "perguntar",
+            "nome": "Pedir aprovação",
+            "descricao": "Consulta o computador à vontade (lê arquivos, vê processos). Antes de mudar algo, pergunta a você no chat.",
+            "risco": false
+          },
+          {
+            "id": "leitura",
+            "nome": "Só ler",
+            "descricao": "Consulta o computador, mas nunca muda nada e não pergunta: o que exigir uma mudança é recusado.",
+            "risco": false
+          },
+          {
+            "id": "edicoes",
+            "nome": "Aceitar edições",
+            "descricao": "Edita arquivos da sua pasta pessoal sem perguntar. O resto (comandos, outros lugares) ainda pede a sua aprovação.",
+            "risco": false
+          },
+          {
+            "id": "total",
+            "nome": "Acesso total",
+            "descricao": "Faz tudo o que quiser, sem perguntar: instala, apaga e mexe em qualquer arquivo seu. Só use se confia no que está pedindo.",
+            "risco": true
+          }
+        ],
+        "padrao": "perguntar",
+        "terminal": true
       },
       "sugeridos": [
         "padrao",
@@ -215,6 +250,31 @@
         "instalar_comando": "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
         "docs_url": "https://developers.openai.com/codex/cli"
       },
+      "agente": {
+        "formato": "codex-app-server",
+        "acessos": [
+          {
+            "id": "perguntar",
+            "nome": "Pedir aprovação",
+            "descricao": "Consulta o computador à vontade (lê arquivos, vê processos). Antes de mudar algo, pergunta a você no chat.",
+            "risco": false
+          },
+          {
+            "id": "leitura",
+            "nome": "Só ler",
+            "descricao": "Consulta o computador, mas nunca muda nada e não pergunta: o que exigir uma mudança é recusado.",
+            "risco": false
+          },
+          {
+            "id": "total",
+            "nome": "Acesso total",
+            "descricao": "Faz tudo o que quiser, sem perguntar: instala, apaga e mexe em qualquer arquivo seu. Só use se confia no que está pedindo.",
+            "risco": true
+          }
+        ],
+        "padrao": "perguntar",
+        "terminal": true
+      },
       "sugeridos": [
         "padrao"
       ]
@@ -241,6 +301,7 @@
       "experimental": false,
       "personalizado": true,
       "cli": null,
+      "agente": null,
       "sugeridos": []
     }
   ],

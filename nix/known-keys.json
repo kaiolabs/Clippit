@@ -1,5 +1,6 @@
 {
   "corretor": [
+    "acesso_chat",
     "aprender",
     "atalho_acoes",
     "atalho_ajuste",
@@ -53,6 +54,7 @@
     "modelo_chat",
     "modelo_corretor",
     "modelo_doutor",
+    "modo_chat",
     "nomes",
     "nuvem",
     "nuvem_fallback_local",
