@@ -14,6 +14,14 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   servers, experimental CLI bridges), per-task `provedor:modelo` references, system keyring and file-based API
   keys, daily cloud usage limits, and the **Provedores de IA** settings page. See
   [docs/configuration.md](docs/configuration.md).
+  - The page is split into **Assinaturas** (Claude Code, Codex), **Chaves de API** and **No seu computador**,
+    with the app's usual buttons and status pills. Each subscription shows its next step as a single button:
+    **Instalar** (shows the exact command and asks first), **Entrar** or **Escolher modelos…**.
+  - Claude Code and Codex are found wherever they live (`~/.local/bin`, npm/bun/nvm/volta folders, Cursor and
+    VS Code extensions), not only in the `PATH` of the graphical session. `clippit-correct --provedor-instalar`
+    runs the vendor's official installer and nothing else.
+  - A saved API key is shown abbreviated (first and last characters around stars) with where it is kept; the
+    whole key never goes back to the app. **Trocar** and **Remover…** act only on what Clippit stored.
 - Settings → Atalhos: the shortcuts used inside the launcher (close/stop, back, clipboard beside, copy only,
   dictation, new/previous conversation, transform, pin, delete, enlarge preview, emoji category) can now be
   changed too. New global shortcuts open the emoji picker (Alt+E) and the snippets list (Alt+;) directly.

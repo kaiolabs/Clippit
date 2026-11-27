@@ -120,6 +120,13 @@ Then set e.g. `modelo_chat = interno:meu-modelo` in `corretor.conf`.
 4. Environment — names in `auth.env` from the catalog (e.g. `OPENROUTER_API_KEY`), or
    `CLIPPIT_<ID>_API_KEY` with the id in uppercase and `-` replaced by `_`.
 
+The settings app never gets the whole key back: a saved key is shown shortened, with its first and last
+characters around stars (`sk-or-********9f2c`; a very short key shows only stars), together with where it
+came from (keyring, the file Clippit keeps, your own `auth.arquivo`, or the environment). **Trocar**
+replaces it (a key saved in the app wins over the others) and **Remover…** deletes what Clippit stored
+(keyring or its file). A key that comes from `auth.arquivo` or from the environment is yours: Clippit only
+reads it, so there is no **Remover…** for it.
+
 **Usage and caches** (not in `corretor.conf`):
 
 - ~/.local/state/clippit/uso-nuvem.json — daily cloud usage (requests and tokens per provider/task);
@@ -134,9 +141,25 @@ and `nuvem_fallback_local` is on.
 text only.
 
 **CLI bridges (experimental):** `cli-claude` and `cli-codex` run the official `claude` and `codex`
-binaries you installed and signed into; Clippit does not read their tokens. No Clippit tools and no
-images on this path. Check the provider terms before automated use. Claude Pro/Max and ChatGPT Plus
-subscriptions do **not** include API keys.
+programs you signed into with your subscription; Clippit does not read their tokens. No Clippit tools
+and no images on this path. Check the provider terms before automated use. Claude Pro/Max and ChatGPT
+Plus subscriptions do **not** include API keys.
+
+In **Settings → Provedores de IA → Assinaturas** each program shows its next step as one button:
+
+- **Instalar** — shows the exact command first and runs it only after you agree. It runs the vendor's
+  own installer (`curl -fsSL https://claude.ai/install.sh | bash`, `curl -fsSL
+  https://chatgpt.com/codex/install.sh | sh`); nothing else is ever executed: the addresses are fixed
+  in the catalog, the script must start with `#!` and stay small, it needs no `sudo`, and it is
+  stopped after 15 minutes. Progress and errors appear on the row.
+- **Entrar** — runs the program's own login (`claude auth login`, `codex login`) and opens the browser.
+- **Escolher modelos…** — once it is installed and signed in.
+
+The session that starts the settings app rarely has `~/.local/bin` in `PATH`, so Clippit also looks in
+the usual places: `PATH`, `~/.local/bin`, npm/bun/volta/cargo/pnpm folders, every `nvm`/`fnm` node
+version, Homebrew, and the Claude Code and Codex extensions of Cursor and VS Code. The row says where
+it found the program and which version it is. `clippit-correct --provedor-instalar <id>` and
+`--provedor-entrar <id>` are the same actions for the terminal.
 
 With Home Manager, use `programs.clippit.providers.<id>` instead of hand-written files (the attribute
 name is the `id`). Point `auth.arquivo` at a secret path — the key itself stays out of the store.
