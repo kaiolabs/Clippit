@@ -572,7 +572,7 @@ Scope {
         if (l.view === "ia") {
             const lastA = l.chat.slice().reverse().find(m => m.role === "assistant" && !m.pending);
             const asking = lastA && lastA.confirm && !lastA.confirmState;
-            return {where: "IA local", icon: "sparkles", actions: l.busyChat ? [{label: "Parar", key: Conf.label("fechar"), run: () => l.stopAsk()}]
+            return {where: IaRotulos.nome("chat", "completo"), icon: "sparkles", actions: l.busyChat ? [{label: "Parar", key: Conf.label("fechar"), run: () => l.stopAsk()}]
                 : asking ? [{label: "Rodar", key: "↵"}, {label: "Cancelar", key: Conf.label("fechar")}]
                 : [{label: "Enviar", key: "↵"}, lastA && lastA.sources && lastA.sources.length ? {label: "Abrir fonte", key: Conf.label("copiar")} : null,
                     {label: "Nova", key: Conf.label("nova_conversa")}, {label: "Conversas", key: Conf.label("conversas")}, {label: "Copiados", key: Conf.label("lado")}]};

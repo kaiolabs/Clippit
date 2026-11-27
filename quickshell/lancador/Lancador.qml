@@ -297,7 +297,16 @@ Scope {
         texto: "O que fazer com o texto? Escolha abaixo ou escreva…", emoji: "Buscar emoji e símbolos…",
     })[view] || ""
 
-    readonly property string modeLabel: isHistory ? "Histórico" : ({ia: "IA local", conversas: "Conversas", texto: "Texto selecionado"})[view] || ""
+    // The AI screen says who answers ("Codex · gpt-6-luna"), not a fixed "IA local".
+    readonly property string modeLabel: isHistory ? "Histórico" : ({ia: IaRotulos.nome("chat"), conversas: "Conversas", texto: "Texto selecionado"})[view] || ""
+
+    // The names arrive after the launcher may already be drawn: collect the list again when they do.
+    Connections {
+        target: IaRotulos
+        function onRotulosChanged() {
+            l.refresh(true);
+        }
+    }
 
     // ---- Usage (most used first) --------------------------------------------
 
@@ -390,8 +399,9 @@ Scope {
                 subtitle: "Configurações do Clippit → Geral → Inteligência artificial", keepOpen: true, run: () => {}}];
         if (view === "ia" || q.startsWith("?")) {
             const question = view === "ia" ? q : q.slice(1).trim();
-            items.push({id: "ia", section: "IA local", icon: "starred-symbolic", score: 1000,
-                title: question ? "Perguntar à IA: " + question : "Pergunte algo à IA (local por padrão; nuvem só se você ligar)",
+            // The header says who will answer (the local model or the cloud one you picked).
+            items.push({id: "ia", section: IaRotulos.nome("chat", "completo"), kind: "IA", icon: "starred-symbolic", score: 1000,
+                title: question ? "Perguntar à IA: " + question : "Pergunte algo à IA",
                 subtitle: "Enter envia · a resposta aparece aqui", hint: "Perguntar", keepOpen: true,
                 run: () => {
                     l.enterView("ia");
@@ -795,7 +805,7 @@ Scope {
         const text = h.tipo === "image" ? (h.ocr || "").trim() : h.texto || "";
         const items = Busca.TEXT_TRANSFORMS.map(tf => ({tf, s: q ? Busca.matchScore(q, tf.title) : 100})).filter(x => x.s >= 40)
             .map(x => ({id: "cbtx:" + x.tf.id, data: h, icon: x.tf.icon, score: x.s, title: x.tf.title,
-                subtitle: x.tf.ai ? "IA local" : "", hint: "Colar", keepOpen: true,
+                subtitle: x.tf.ai ? IaRotulos.nome("acoes") : "", hint: "Colar", keepOpen: true,
                 run: () => l.applyCbTransform(x.tf, text, false), alt: () => l.applyCbTransform(x.tf, text, true)}));
         items.push({id: "cbtx:pin", data: h, icon: "view-pin-symbolic", score: 0,
             title: h.fixado ? "Desafixar do topo" : "Fixar no topo (não some com o tempo)", subtitle: "Ctrl+P", hint: "Aplicar",

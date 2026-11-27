@@ -77,7 +77,7 @@ Rectangle {
         }
         Txt {
             visible: !row.cb && text !== ""
-            text: Busca.KIND[row.it.section] || ""
+            text: row.it.kind || Busca.KIND[row.it.section] || ""
             size: "tiny"
         }
     }

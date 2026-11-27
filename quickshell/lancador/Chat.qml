@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import "../components"
+import "../services"
 import ".."
 import "../lib/busca.js" as Busca
 
@@ -16,7 +17,9 @@ Item {
         visible: l.chat.length === 0
         icon: "sparkles"
         title: "Pergunte qualquer coisa"
-        sub: "Por padrão a IA roda no seu computador; a nuvem só se você ligar em Provedores de IA. Ela vê o sistema, cotações, clima, notícias e a web, e lembra da conversa.\n@ anexa app, arquivo ou print · Alt+V para falar"
+        // What the screen promises comes from the chosen model (one that only chats does not "see the system").
+        sub: IaRotulos.nome("chat", "apresentacao", "Escreva sua pergunta e aperte Enter. Ela lembra da conversa.")
+            + "\n@ anexa app, arquivo ou print · " + Conf.label("ditado", "+") + " para falar"
     }
 
     Flickable {
@@ -117,8 +120,10 @@ Item {
                         Icon {
                             visible: modelData.estado !== "rodando"
                             size: 14
-                            name: modelData.estado === "erro" ? "triangle-alert" : modelData.estado === "espera" ? "circle-help" : "check"
-                            tone: modelData.estado === "erro" ? "err" : modelData.estado === "espera" ? "acc" : "ok"
+                            // "info": a notice that is not an error (e.g. the model only chats, no tools).
+                            name: modelData.estado === "erro" ? "triangle-alert" : modelData.estado === "espera" ? "circle-help"
+                                : modelData.estado === "info" ? "info" : "check"
+                            tone: modelData.estado === "erro" ? "err" : modelData.estado === "espera" || modelData.estado === "info" ? "acc" : "ok"
                         }
                         Txt {
                             text: modelData.titulo
