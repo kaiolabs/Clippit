@@ -296,6 +296,58 @@ label.clip-comando {
     font-size: 9pt; color: @clip_text; background-color: alpha(white, 0.06); background-image: none;
     border-radius: 6px; padding: 8px 10px; margin-top: 6px;
 }
+
+/* Seletor de modelos: cartões, lista em colunas, filtros em pílula e o rodapé da janela. */
+window.clippit-dashboard .clip-card {
+    background-color: alpha(white, 0.04); background-image: none;
+    border-radius: 8px;
+}
+window.clippit-dashboard label.clip-muted { color: @clip_muted; font-size: 9pt; }
+window.clippit-dashboard label.clip-titulo { color: @clip_text; font-size: 11pt; font-weight: 600; }
+window.clippit-dashboard label.clip-nome { color: @clip_text; font-size: 10pt; font-weight: 600; }
+window.clippit-dashboard label.clip-mono { color: @clip_muted; font-family: monospace; font-size: 8pt; }
+window.clippit-dashboard label.clip-col { color: @clip_faint; font-size: 8pt; font-weight: 600; }
+window.clippit-dashboard label.clip-num { color: @clip_muted; font-size: 9pt; font-feature-settings: "tnum"; }
+window.clippit-dashboard label.clip-num.gratis,
+window.clippit-dashboard label.clip-gratis { color: #4ade80; font-weight: 600; }
+label.clip-pill.accent { color: @clip_accent; background-color: alpha(@clip_accent, 0.14); background-image: none; }
+window.clippit-dashboard label.clip-aviso {
+    color: #f5b14c; font-size: 9pt;
+    background-color: alpha(#f5b14c, 0.10); background-image: none;
+    border-radius: 6px; padding: 8px 12px;
+}
+window.clippit-dashboard box.clip-rodape {
+    padding: 12px 16px;
+    border-top: 1px solid alpha(white, 0.06);
+}
+window.clippit-dashboard button.clip-chip {
+    background-color: alpha(white, 0.06); background-image: none;
+    color: @clip_muted;
+    border: 1px solid transparent; border-radius: 999px;
+    padding: 2px 12px; min-height: 0;
+    box-shadow: none; font-weight: 500;
+}
+window.clippit-dashboard button.clip-chip:hover { background-color: alpha(white, 0.10); background-image: none; color: @clip_text; }
+window.clippit-dashboard button.clip-chip:checked {
+    background-color: alpha(@clip_accent, 0.16); background-image: none;
+    color: @clip_accent; border-color: alpha(@clip_accent, 0.55);
+}
+window.clippit-dashboard listview.clip-modelos { background-color: transparent; background-image: none; }
+window.clippit-dashboard listview.clip-modelos > row {
+    margin: 1px 4px; padding: 0; min-height: 0;
+    border-radius: 6px; outline: none; box-shadow: none;
+    background-color: transparent; background-image: none;
+    color: @clip_text;
+}
+window.clippit-dashboard listview.clip-modelos > row:hover { background-color: alpha(white, 0.05); background-image: none; }
+window.clippit-dashboard listview.clip-modelos > row:selected {
+    background-color: alpha(@clip_accent, 0.16); background-image: none;
+    color: @clip_text;
+}
+/* Itens dos menus (provedor, ordem, tarefa) */
+popover listview > row { border-radius: 6px; margin: 1px 4px; padding: 4px 8px; min-height: 0; }
+popover listview > row:hover { background-color: alpha(white, 0.06); background-image: none; }
+popover listview > row:selected { background-color: alpha(@clip_accent, 0.16); background-image: none; color: @clip_text; }
 "#;
 
 pub fn install() {

@@ -62,19 +62,6 @@ pub fn rotulo_referencia_nuvem(s: &str) -> String {
     }
 }
 
-/// Tamanho da janela de contexto como os provedores a anunciam (131072 → "131 mil").
-pub fn format_contexto(tokens: u64) -> String {
-    if tokens >= 1_000_000 {
-        let milhoes = format!("{:.1}", tokens as f64 / 1_000_000.0);
-        let milhoes = milhoes.trim_end_matches(".0").replace('.', ",");
-        format!("{milhoes} M de contexto")
-    } else if tokens >= 1000 {
-        format!("{} mil de contexto", (tokens + 500) / 1000)
-    } else {
-        format!("{tokens} de contexto")
-    }
-}
-
 pub fn format_uso_hoje(u: &Value) -> String {
     let pedidos = u["pedidos"].as_u64().unwrap_or(0);
     let pedidos = if pedidos == 1 {
@@ -124,47 +111,6 @@ pub fn argv_provedor_modelos(
     v
 }
 
-/// Linha de um modelo na lista. `contexto` vem `null` quando o provedor não informa (a maioria só lista os ids).
-pub fn subtitulo_modelo_lista(m: &Value) -> String {
-    let id = m["id"].as_str().unwrap_or("");
-    let mut parts = vec![id.to_string()];
-    if let Some(ctx) = m["contexto"].as_u64().filter(|c| *c > 0) {
-        parts.push(format_contexto(ctx));
-    }
-    if m["gratis"].as_bool() == Some(true) {
-        parts.push("grátis".into());
-    }
-    parts.join(" · ")
-}
-
-/// Linhas que a lista de modelos mostra de uma vez: o OpenRouter passa de quatrocentos modelos e criar
-/// todas as linhas trava a janela por alguns segundos.
-pub const MAXIMO_NA_LISTA: usize = 200;
-
-/// O texto sob a lista de modelos, a partir da resposta de `--provedor-modelos`.
-pub fn status_lista_modelos(v: &Value) -> String {
-    let total = v["modelos"].as_array().map_or(0, Vec::len);
-    // `do_cache` com `erro` é a lista de uma consulta antiga, usada porque a nova falhou; `do_cache`
-    // sozinho é uma lista de menos de uma hora e não precisa de aviso.
-    let mut texto = match v["erro"].as_str() {
-        Some(e) if v["do_cache"].as_bool() == Some(true) => {
-            format!("{e} Mostrando a última lista guardada.")
-        }
-        Some(e) => e.to_string(),
-        None if total == 0 => "Nenhum modelo encontrado".to_string(),
-        None => String::new(),
-    };
-    if total > MAXIMO_NA_LISTA {
-        if !texto.is_empty() {
-            texto.push(' ');
-        }
-        texto.push_str(&format!(
-            "Mostrando {MAXIMO_NA_LISTA} de {total}; use a busca ou os filtros para achar o resto."
-        ));
-    }
-    texto
-}
-
 pub fn parse_json_resposta(out: &str) -> Value {
     serde_json::from_str(out.trim()).unwrap_or(Value::Null)
 }
@@ -200,17 +146,6 @@ mod tests {
     }
 
     #[test]
-    fn formato_contexto() {
-        assert_eq!(format_contexto(512), "512 de contexto");
-        assert_eq!(format_contexto(8192), "8 mil de contexto");
-        assert_eq!(format_contexto(128_000), "128 mil de contexto");
-        assert_eq!(format_contexto(131_072), "131 mil de contexto");
-        assert_eq!(format_contexto(1_000_000), "1 M de contexto");
-        assert_eq!(format_contexto(1_048_576), "1 M de contexto");
-        assert_eq!(format_contexto(1_500_000), "1,5 M de contexto");
-    }
-
-    #[test]
     fn formato_uso_hoje() {
         let pouco = json!({"pedidos": 3, "tokens_entrada": 400, "tokens_saida": 99});
         assert_eq!(format_uso_hoje(&pouco), "Hoje: 3 pedidos, 499 tokens");
@@ -227,49 +162,10 @@ mod tests {
         assert!(v.contains(&"q".to_string()));
     }
 
-    #[test]
-    fn texto_sob_a_lista_de_modelos() {
-        let lista = |n: usize| {
-            (0..n)
-                .map(|i| json!({"id": format!("m{i}")}))
-                .collect::<Vec<_>>()
-        };
-        // Lista normal, ou do cache ainda válido: sem aviso.
-        assert_eq!(status_lista_modelos(&json!({"modelos": lista(3)})), "");
-        assert_eq!(
-            status_lista_modelos(&json!({"modelos": lista(3), "do_cache": true, "erro": null})),
-            ""
-        );
-        assert_eq!(
-            status_lista_modelos(&json!({"modelos": [], "erro": null})),
-            "Nenhum modelo encontrado"
-        );
-        // O provedor falhou: a mensagem dele; se veio do cache, diz que a lista é a guardada.
-        assert_eq!(
-            status_lista_modelos(&json!({"modelos": [], "erro": "Sem conexão com X."})),
-            "Sem conexão com X."
-        );
-        assert_eq!(
-            status_lista_modelos(
-                &json!({"modelos": lista(2), "do_cache": true, "erro": "Sem conexão com X."})
-            ),
-            "Sem conexão com X. Mostrando a última lista guardada."
-        );
-        // Lista maior que a janela aguenta: avisa que cortou.
-        assert_eq!(
-            status_lista_modelos(&json!({"modelos": lista(MAXIMO_NA_LISTA)})),
-            ""
-        );
-        assert_eq!(
-            status_lista_modelos(&json!({"modelos": lista(MAXIMO_NA_LISTA + 82)})),
-            "Mostrando 200 de 282; use a busca ou os filtros para achar o resto."
-        );
-    }
-
-    // Respostas reais do backend (`clippit-correct --provedores` e `--provedor-modelos`). O teste
-    // `scripts/tests/test_comandos.py` confere que o backend continua produzindo esta forma.
+    // Resposta real do backend (`clippit-correct --provedores`). O teste `scripts/tests/test_comandos.py`
+    // confere que o backend continua produzindo esta forma; a lista de modelos é testada em
+    // `provedores/seletor/modelo.rs`.
     const PROVEDORES: &str = include_str!("../../tests/fixtures/provedores.json");
-    const MODELOS: &str = include_str!("../../tests/fixtures/provedor_modelos.json");
 
     #[test]
     fn uso_de_hoje_como_o_backend_manda() {
@@ -277,26 +173,6 @@ mod tests {
         assert_eq!(
             format_uso_hoje(&dados["uso_hoje"]),
             "Hoje: 1 pedido, 1,5 mil tokens"
-        );
-    }
-
-    #[test]
-    fn lista_de_modelos_como_o_backend_manda() {
-        let dados = parse_json_resposta(MODELOS);
-        let linhas: Vec<String> = dados["modelos"]
-            .as_array()
-            .expect("o exemplo do backend traz a lista de modelos")
-            .iter()
-            .map(subtitulo_modelo_lista)
-            .collect();
-        assert_eq!(
-            linhas,
-            [
-                "openai/gpt-4o-mini · 128 mil de contexto",
-                "meta-llama/llama-3.3-70b-instruct:free · 131 mil de contexto · grátis",
-                // Só o id: o provedor não informa o contexto (vem null).
-                "gpt-4o-mini-2024-07-18",
-            ]
         );
     }
 }

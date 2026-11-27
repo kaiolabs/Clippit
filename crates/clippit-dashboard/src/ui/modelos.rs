@@ -259,10 +259,7 @@ pub fn create_page() -> gtk::Widget {
                 c2.filling.set(false);
                 provedores::escolher_modelo_nuvem(
                     parent,
-                    None,
                     tarefa,
-                    true,
-                    true,
                     Rc::new(move |ok| {
                         if ok {
                             refresh3();

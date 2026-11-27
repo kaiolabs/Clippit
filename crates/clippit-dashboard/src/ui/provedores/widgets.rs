@@ -17,6 +17,14 @@ pub(super) fn botao(rotulo: &str) -> gtk::Button {
     botao
 }
 
+/// Botão azul: a ação principal de uma janela (só uma por janela, como o "Salvar" ou o "Usar").
+pub(super) fn botao_primario(rotulo: &str) -> gtk::Button {
+    let botao = gtk::Button::with_label(rotulo);
+    botao.add_css_class("clip-primary");
+    botao.set_valign(gtk::Align::Center);
+    botao
+}
+
 /// Botão vermelho, para o que apaga algo. Quem usa pede confirmação antes.
 pub(super) fn botao_perigo(rotulo: &str) -> gtk::Button {
     let botao = gtk::Button::with_label(rotulo);
