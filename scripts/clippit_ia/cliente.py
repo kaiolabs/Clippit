@@ -159,7 +159,7 @@ class Cliente:
                 provedor=provedor.id)
         adaptador = self.criar_adaptador(provedor)
         adaptador.exigir_chave()  # sem chave o pedido nem sai: não gasta o limite do dia
-        self.guarda.verificar(provedor, tarefa)
+        dia_contado = self.guarda.verificar(provedor, tarefa)
 
         usa_ferramentas = bool(corpo.get("tools"))
         aceita_ferramentas = provedor.capacidade("tools", True)
@@ -177,7 +177,8 @@ class Cliente:
         try:
             resposta = self._com_modelos_reserva(adaptador, req, provedor, 1 if rapida else TENTATIVAS)
         except (erros.ErroRede, erros.ErroConfiguracao):
-            self.guarda.devolver(provedor, tarefa)  # sem rede o pedido não foi atendido: não gasta o limite do dia
+            # Sem rede o pedido não foi atendido: não gasta o limite do dia.
+            self.guarda.devolver(provedor, tarefa, dia_contado)
             raise
         if usa_ferramentas and not aceita_ferramentas:
             resposta["sem_ferramentas"] = True

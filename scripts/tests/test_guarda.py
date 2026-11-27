@@ -82,6 +82,25 @@ class GuardaTest(unittest.TestCase):
         uso = g.uso_hoje()
         self.assertEqual((uso["pedidos"], uso["por_provedor"], uso["por_tarefa"]), (0, {}, {}))
 
+    def test_verificar_diz_em_que_dia_contou(self):
+        g = self.g({"nuvem": "true"})
+        self.assertEqual(g.verificar(provedor_nuvem(), "chat"),
+                         datetime.datetime.fromtimestamp(self.t).strftime("%Y-%m-%d"))
+        self.assertIsNone(g.verificar(provedor_local(), "chat"))
+
+    def test_devolver_depois_da_virada_do_dia_nao_mexe_no_dia_novo(self):
+        t0 = self.t
+        g0 = guarda.Guarda(lambda: {"nuvem": "true"}, self.state_dir, agora=lambda: t0)
+        dia_do_pedido = g0.verificar(provedor_nuvem(), "chat")  # contado hoje; falha depois da meia-noite
+        t1 = t0 + 3600
+        while datetime.datetime.fromtimestamp(t1).strftime("%Y-%m-%d") == dia_do_pedido:
+            t1 += 3600
+        g1 = guarda.Guarda(lambda: {"nuvem": "true"}, self.state_dir, agora=lambda: t1)
+        g1.verificar(provedor_nuvem(), "chat")  # um pedido legítimo do dia novo
+        g1.devolver(provedor_nuvem(), "chat", dia_do_pedido)
+        uso = g1.uso_hoje()
+        self.assertEqual((uso["pedidos"], uso["por_tarefa"]["chat"]), (1, 1))
+
     def test_devolver_local_ignora(self):
         g = self.g({"nuvem": "true"})
         g.devolver(provedor_local(), "chat")

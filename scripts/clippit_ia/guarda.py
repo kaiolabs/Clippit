@@ -118,12 +118,13 @@ class Guarda:
             dados = self._com_flock(self._ler_estado)
             return self._normalizar_dia(dados)
 
-    def verificar(self, provedor, tarefa) -> None:
+    def verificar(self, provedor, tarefa) -> Optional[str]:
         """Confere a nuvem e o limite do dia e já conta o pedido: o limite existe para segurar laço de
-        erro e gasto, e um pedido que falha no meio pode ter sido cobrado. Quem sabe que o pedido nem
-        saiu do computador chama `devolver`."""
+        erro e gasto, e um pedido que falha no meio pode ter sido cobrado. Devolve o dia em que o pedido
+        foi contado (None para o modelo local, que não conta): quem sabe que o pedido nem saiu do
+        computador chama `devolver` com esse dia."""
         if not provedor.nuvem:
-            return
+            return None
         if not self.nuvem_ligada():
             raise erros.ErroNuvemDesligada(
                 "A nuvem está desligada: nada sai do seu computador. Ligue em Configurações -> Provedores de IA.",
@@ -146,18 +147,22 @@ class Guarda:
             pp["pedidos"] += 1
             dados["por_tarefa"][tarefa] = dados["por_tarefa"].get(tarefa, 0) + 1
             self._gravar_estado(dados)
+            return dados["dia"]
 
         with self._lock:
-            self._com_flock(contar)
+            return self._com_flock(contar)
 
-    def devolver(self, provedor, tarefa) -> None:
+    def devolver(self, provedor, tarefa, dia: Optional[str] = None) -> None:
         """Desfaz a contagem de um pedido que não chegou ao provedor (sem conexão, endereço inválido):
-        quem está offline não gasta o limite do dia tentando."""
+        quem está offline não gasta o limite do dia tentando. `dia` é o que `verificar` devolveu: se a
+        meia-noite passou no meio do pedido, a contagem dele já foi zerada e o dia novo não se mexe."""
         if not provedor.nuvem:
             return
 
         def tirar():
             dados = self._normalizar_dia(self._ler_estado())
+            if dia is not None and dados["dia"] != dia:
+                return
             dados["pedidos"] = max(0, dados["pedidos"] - 1)
             pp = dados["por_provedor"].get(provedor.id)
             if pp:
