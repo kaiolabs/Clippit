@@ -936,6 +936,68 @@ function iaRotulo(tarefa, aoChegar = null) {
 }
 // @ia-rotulo:end
 
+// Cartão de aprovação do chat com agente: normaliza o pedido do servidor, monta o JSON do --perguntar
+// e os rótulos depois da decisão (compartilhado com quickshell/lib/aprovacao.js, testado em Node).
+// @aprovacao:begin (o scripts/test-aprovacao.mjs testa este trecho)
+const CHAT_PERGUNTAR_TIMEOUT = 480;
+
+function parseAprovar(raw) {
+    if (raw == null || typeof raw !== 'object')
+        return null;
+    const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+    const titulo = typeof raw.titulo === 'string' ? raw.titulo : '';
+    const detalhe = typeof raw.detalhe === 'string' ? raw.detalhe : '';
+    const tipo = typeof raw.tipo === 'string' ? raw.tipo : 'permissao';
+    let opcoes = Array.isArray(raw.opcoes)
+        ? raw.opcoes.map(o => (o && typeof o === 'object'
+            ? {id: typeof o.id === 'string' ? o.id : '', rotulo: typeof o.rotulo === 'string' ? o.rotulo : ''}
+            : null)).filter(o => o && o.id)
+        : [];
+    if (!opcoes.length)
+        opcoes = [{id: 'negar', rotulo: 'Negar'}];
+    if (!id && !titulo && !detalhe)
+        return null;
+    return {id: id || 'sem-id', tipo, titulo: titulo || 'Permissão necessária', detalhe, opcoes};
+}
+
+function bodyPerguntar({pergunta, historico, confirmado = null, anexos = [], aprovacao = null}) {
+    return {pergunta, historico, confirmado, anexos, aprovacao};
+}
+
+function approveStateLabel(state) {
+    if (state === 'permitir')
+        return 'Permitido.';
+    if (state === 'sessao')
+        return 'Permitido nesta conversa.';
+    if (state === 'negar')
+        return 'Negado.';
+    if (state === 'no')
+        return 'Não respondido.';
+    return '';
+}
+
+function approveOffersButtons(m) {
+    return !!(m?.approve && !m.approveState);
+}
+
+function convMsgAprovacao(m) {
+    if (!m || typeof m !== 'object')
+        return m;
+    const approve = m.approve ? parseAprovar(m.approve) ?? m.approve : undefined;
+    let approveState = m.approveState;
+    if (approve && approveState == null)
+        approveState = 'no';
+    return {...m, approve, approveState};
+}
+
+function saveFieldsAprovacao(m) {
+    return {
+        approve: m.approve ?? undefined,
+        approveState: m.approveState ?? (m.approve ? 'no' : undefined),
+    };
+}
+// @aprovacao:end
+
 // Aprendizado: roda em segundo plano e nunca atrapalha se falhar.
 function learn(args, input = null) {
     runProcess([CORRECTOR_CMD, ...args], input, 20).catch(e =>
@@ -4317,7 +4379,8 @@ class Lancador {
             id: this._chatId, titulo: msgs.find(m => m.role === 'user').text.slice(0, 90), atualizado: Date.now(),
             mensagens: msgs.map(m => ({role: m.role, text: m.text, steps: m.steps, sources: m.sources,
                 outputs: m.outputs, attachments: m.attachments, confirm: m.confirm, choice: m.choice,
-                choiceAnswered: m.choice ? (m.choiceAnswered ?? 'texto') : undefined, confirmState: m.confirmState ?? (m.confirm ? 'no' : undefined)})),
+                choiceAnswered: m.choice ? (m.choiceAnswered ?? 'texto') : undefined, confirmState: m.confirmState ?? (m.confirm ? 'no' : undefined),
+                ...saveFieldsAprovacao(m)})),
         };
         try {
             GLib.mkdir_with_parents(this._convDir(), 0o700);
@@ -4363,7 +4426,7 @@ class Lancador {
                 title: c.titulo, subtitle: `${when(c.atualizado)} · ${(n => `${n} ${n === 1 ? 'pergunta' : 'perguntas'}`)(c.mensagens.filter(m => m.role === 'user').length)}`,
                 hint: 'Abrir', keepOpen: true, data: {conv: c},
                 run: () => {
-                    this._chat = c.mensagens.map(m => ({...m}));
+                    this._chat = c.mensagens.map(m => convMsgAprovacao({...m}));
                     this._chatId = c.id;
                     this._chatTime = GLib.get_monotonic_time();
                     this._enterView('ia');
@@ -5131,6 +5194,10 @@ class Lancador {
                 const last = [...(this._chat ?? [])].reverse().find(m => m.role === 'assistant' && !m.pending);
                 if (q) {
                     this._send(q);
+                } else if (last?.approve && !last.approveState) {
+                    const o0 = last.approve?.opcoes?.[0];
+                    if (o0)
+                        this._approve(last, o0.id);
                 } else if (last?.confirm && !last.confirmState) {
                     this._confirm(last, true);
                 } else if (last && copy && last.sources?.length) {
@@ -5645,6 +5712,8 @@ class Lancador {
                 block.add_child(text);
                 if (m.confirm)
                     block.add_child(this._confirmBox(m));
+                if (m.approve)
+                    block.add_child(this._approveBox(m));
                 if (m.choice)
                     block.add_child(this._choiceBox(m));
                 this._stepsBox = null;
@@ -5653,9 +5722,21 @@ class Lancador {
         }
         const busy = this._chat.some(m => m.pending);
         const last = [...this._chat].reverse().find(m => m.role === 'assistant' && !m.pending);
+        const askingApprove = approveOffersButtons(last);
         const asking = last?.confirm && !last.confirmState;
+        const footApprove = askingApprove && last.approve?.opcoes?.length
+            ? (() => {
+                const ops = last.approve.opcoes;
+                const row = [{label: ops[0].rotulo, key: '↵'}];
+                const neg = ops.find(o => o.id === 'negar');
+                if (neg && ops.length > 1)
+                    row.push({label: neg.rotulo, key: keyLabel('fechar')});
+                return row;
+            })()
+            : null;
         this._setFooter(this._iaNome('chat', 'completo') ?? 'IA', 'starred-symbolic', busy ? [{label: 'Parar', key: keyLabel('fechar'), run: () => this._stopAsk()}]
-            : asking ? [{label: 'Rodar', key: '↵'}, {label: 'Cancelar', key: keyLabel('fechar')}]
+            : footApprove ? footApprove
+                : asking ? [{label: 'Rodar', key: '↵'}, {label: 'Cancelar', key: keyLabel('fechar')}]
                 : [{label: 'Enviar', key: '↵'}, last?.sources?.length && {label: 'Abrir fonte', key: keyLabel('copiar')},
                     {label: 'Nova', key: keyLabel('nova_conversa')}, {label: 'Conversas', key: keyLabel('conversas')}, {label: 'Copiados', key: keyLabel('lado')}]);
         this._scrollChatToEnd();
@@ -5752,6 +5833,45 @@ class Lancador {
         return wrap;
     }
 
+    // Ferramenta/comando do agente: mostra o pedido e espera uma das opções (ou Enter na primeira).
+    _approveBox(m) {
+        const wrap = new St.BoxLayout({vertical: true, style: 'spacing: 6px;'});
+        const titulo = new St.Label({text: m.approve.titulo, style: `${LSTYLE.choiceText} font-weight: 600;`});
+        titulo.clutter_text.line_wrap = true;
+        wrap.add_child(titulo);
+        const box = new St.BoxLayout({vertical: true, style: LSTYLE.outBox});
+        const det = new St.Label({text: m.approve.detalhe || '', style: LSTYLE.outText});
+        det.clutter_text.line_wrap = true;
+        det.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        box.add_child(det);
+        wrap.add_child(box);
+        if (m.approveState) {
+            wrap.add_child(new St.Label({text: approveStateLabel(m.approveState), style: LSTYLE.outCode}));
+            return wrap;
+        }
+        const row = new St.BoxLayout({style: LSTYLE.confirmRow});
+        for (const [i, o] of (m.approve.opcoes ?? []).entries()) {
+            const primary = i === 0;
+            const label = primary ? `${o.rotulo}  ↵` : o.rotulo;
+            row.add_child(textButton(label,
+                primary ? LSTYLE.runBtn : LSTYLE.cancelBtn,
+                primary ? LSTYLE.runBtnHover : LSTYLE.cancelBtnHover,
+                () => this._approve(m, o.id)));
+        }
+        wrap.add_child(row);
+        return wrap;
+    }
+
+    _approve(m, decisao) {
+        if (m.approveState || this._chat.some(x => x.pending))
+            return;
+        m.approveState = decisao;
+        this._renderChat();
+        const i = this._chat.indexOf(m);
+        const asked = this._chat.slice(0, i).reverse().find(x => x.role === 'user');
+        this._send(asked?.text ?? '', {aprovacao: {id: m.approve.id, decisao}, upTo: this._chat.indexOf(asked)});
+    }
+
     _confirm(m, run) {
         if (m.confirmState || this._chat.some(x => x.pending))
             return;
@@ -5843,6 +5963,8 @@ class Lancador {
         for (const m of this._chat) {
             if (m.confirm && !m.confirmState && !opts.confirmed)
                 m.confirmState = 'no';
+            if (m.approve && !m.approveState && !opts.aprovacao)
+                m.approveState = 'no';
             if (m.choice && m.choiceAnswered === undefined)
                 m.choiceAnswered = opts.choiceIndex ?? 'texto';
         }
@@ -5850,22 +5972,23 @@ class Lancador {
             GLib.source_remove(this._debounceId);
             this._debounceId = 0;
         }
-        const upTo = opts.confirmed ? Math.max(0, opts.upTo ?? 0) : this._chat.length;
+        const continua = opts.confirmed != null || opts.aprovacao;
+        const upTo = continua ? Math.max(0, opts.upTo ?? 0) : this._chat.length;
         const history = this._chat.slice(0, upTo).filter(m => !m.pending && m.text)
             .map(m => ({role: m.role, content: m.choice
                 ? `${m.text}\n${m.choice.opcoes.map((o, i) => `${LETTERS[i]}) ${o}`).join('\n')}` : m.text}));
         // Anexos (@app, @arquivo) que continuam no texto da pergunta.
-        const asked = opts.confirmed ? this._chat[opts.upTo] : null;
-        const attachments = opts.confirmed ? (asked?.attachments ?? [])
+        const asked = continua ? this._chat[opts.upTo] : null;
+        const attachments = continua ? (asked?.attachments ?? [])
             : (this._attach ?? []).filter(a => question.includes(`@${a.nome}`));
-        if (!opts.confirmed) {
+        if (!continua) {
             this._attach = [];
             this._chat.push({role: 'user', text: question, attachments});
         }
         const reply = {role: 'assistant', pending: true, live: {passos: [], pensando: true}, elapsed: 0};
         this._chat.push(reply);
         this._chatTime = GLib.get_monotonic_time();
-        if (!opts.confirmed)
+        if (!continua)
             this._entry.text = ''; // a pergunta vai para a conversa
         this._renderChat();
 
@@ -5908,8 +6031,8 @@ class Lancador {
         });
         try {
             const raw = (await runProcess([CORRECTOR_CMD, '--perguntar'],
-                JSON.stringify({pergunta: question, historico: history, confirmado: opts.confirmed ?? null,
-                    anexos: attachments}), 240)).trim();
+                JSON.stringify(bodyPerguntar({pergunta: question, historico: history, confirmado: opts.confirmed ?? null,
+                    anexos: attachments, aprovacao: opts.aprovacao ?? null})), CHAT_PERGUNTAR_TIMEOUT)).trim();
             if (reply.stopped)
                 return; // você apertou Parar: a resposta que chegou depois não vale
             let data = {resposta: raw, passos: [], fontes: []};
@@ -5921,7 +6044,8 @@ class Lancador {
                 last = JSON.parse(new TextDecoder().decode(GLib.file_get_contents(statusFile)[1]).trim() || '{}');
             } catch (_e) {}
             Object.assign(reply, {pending: false, text: data.resposta, steps: last.passos ?? [], sources: data.fontes ?? [],
-                outputs: data.saidas ?? [], confirm: data.confirmar ?? null, choice: data.escolha ?? null, choiceSel: 0});
+                outputs: data.saidas ?? [], confirm: data.confirmar ?? null, approve: parseAprovar(data.aprovar),
+                choice: data.escolha ?? null, choiceSel: 0});
             this._saveChat();
             if (data.acoes?.length && this._runActions(data.acoes)) {
                 // Abriu um app/site: sai da frente para ele ganhar o foco

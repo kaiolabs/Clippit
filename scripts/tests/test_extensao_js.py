@@ -19,5 +19,14 @@ class RotulosDaExtensaoTest(unittest.TestCase):
         self.assertIn("ok", r.stdout)
 
 
+class AprovacaoDaExtensaoTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "sem node não dá para testar o JavaScript da extensão")
+    def test_trecho_da_aprovacao_no_node(self):
+        r = subprocess.run(["node", os.path.join(SCRIPTS, "test-aprovacao.mjs")], capture_output=True, text=True,
+                           timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("ok", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
