@@ -11,7 +11,7 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ### Added
 - **Provedores de IA:** cloud providers (OpenRouter, OpenAI, Anthropic, Gemini, Groq, custom OpenAI-compatible
-  servers, experimental CLI bridges), per-task `provedor:modelo` references, GNOME Keyring and file-based API
+  servers, experimental CLI bridges), per-task `provedor:modelo` references, system keyring and file-based API
   keys, daily cloud usage limits, and the **Provedores de IA** settings page. See
   [docs/configuration.md](docs/configuration.md).
 - Settings → Atalhos: the shortcuts used inside the launcher (close/stop, back, clipboard beside, copy only,

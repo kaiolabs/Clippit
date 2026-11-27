@@ -253,8 +253,9 @@ in
         Each attribute name becomes the provider `id` in the JSON file (overriding any `id`
         inside the value). Use this for OpenAI-compatible servers on your network: point
         `auth.arquivo` at an agenix or sops secret path so the API key never enters the Nix
-        store (only the file path is stored). Keys themselves belong in GNOME Keyring, that
-        file, or `~/.config/clippit/segredos/` — never in `programs.clippit.settings`.
+        store (only the file path is stored). Keys themselves belong in the system keyring (GNOME
+        Keyring, KWallet…), that file, or `~/.config/clippit/segredos/` — never in
+        `programs.clippit.settings`.
         The evaluation fails if a provider carries a key inline (an attribute named like
         `token`, `key` or `authorization`, or a string shaped like `sk-...`).
         See `docs/configuration.md` (AI providers).
@@ -280,8 +281,8 @@ in
         assertion = apiKeyInSettings == [ ];
         message = ''
           programs.clippit.settings must not contain API keys (${lib.concatStringsSep ", " apiKeyInSettings}):
-          they would be copied to the world-readable /nix/store. Store provider keys in GNOME
-          Keyring (Settings → Provedores de IA), in a secret file referenced by `auth.arquivo`
+          they would be copied to the world-readable /nix/store. Store provider keys in the system
+          keyring (Settings → Provedores de IA), in a secret file referenced by `auth.arquivo`
           in `programs.clippit.providers`, or in ~/.config/clippit/segredos/ after you allow it
           in the app. The Brave Search key is the same: set it in the app or in
           ~/.config/clippit/corretor.conf, not in Nix.

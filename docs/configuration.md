@@ -110,8 +110,10 @@ Then set e.g. `modelo_chat = interno:meu-modelo` in `corretor.conf`.
 
 **API keys** never belong in `corretor.conf`, logs, command lines, or the Nix store. Lookup order:
 
-1. GNOME Keyring (`secret-tool`; package `libsecret`) — attributes `application=clippit`,
-   `provider=<id>` (saved from the settings app).
+1. System keyring (Secret Service: GNOME Keyring, KWallet, KeePassXC…; through `secret-tool`, package
+   `libsecret`) — attributes `application=clippit`, `provider=<id>` (saved from the settings app).
+   Compositors without GNOME (Hyprland, Sway, niri) often have no Secret Service running: then the
+   settings app offers the file in step 3.
 2. `auth.arquivo` in the provider JSON — path to a file containing only the key (typical for agenix/sops).
 3. `~/.config/clippit/segredos/<id>.key` — created only when Keyring is unavailable and you allow file
    storage in the app (directory `0700`, file `0600`).

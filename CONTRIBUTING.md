@@ -109,7 +109,9 @@ clippit-doutor --relatorio                            # health of every part
 ### Everyone
 
 - **Privacy first.** Never send user data anywhere unless the user explicitly asked for it (a web
-  search). No telemetry. No personal data, keys, tokens or machine-specific paths in the repository.
+  search, or a cloud AI provider they turned on in Settings → Provedores de IA: the cloud stays off
+  until they consent, and it never reaches a task they didn't assign to it). No telemetry. No
+  personal data, keys, tokens or machine-specific paths in the repository.
 - **Nothing that changes the system runs without the user's OK.** In the AI backend, any tool that
   writes, moves, kills or runs commands must go through the confirmation flow (`PENDING` → the user
   presses *Rodar*). Read-only tools may run directly. Files matching `SECRET_PATH` are never read.
