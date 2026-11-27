@@ -10,6 +10,10 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 ## [Unreleased]
 
 ### Added
+- **Provedores de IA:** cloud providers (OpenRouter, OpenAI, Anthropic, Gemini, Groq, custom OpenAI-compatible
+  servers, experimental CLI bridges), per-task `provedor:modelo` references, GNOME Keyring and file-based API
+  keys, daily cloud usage limits, and the **Provedores de IA** settings page. See
+  [docs/configuration.md](docs/configuration.md).
 - Settings → Atalhos: the shortcuts used inside the launcher (close/stop, back, clipboard beside, copy only,
   dictation, new/previous conversation, transform, pin, delete, enlarge preview, emoji category) can now be
   changed too. New global shortcuts open the emoji picker (Alt+E) and the snippets list (Alt+;) directly.

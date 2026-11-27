@@ -16,6 +16,23 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+IA_DIR = ROOT / "scripts" / "clippit_ia"
+
+
+def ia_corretor_keys():
+    """Keys read from corretor.conf via Guarda._carregar_config() in clippit_ia."""
+    keys = set()
+    if not IA_DIR.is_dir():
+        return keys
+    for path in IA_DIR.rglob("*.py"):
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        keys.update(
+            re.findall(
+                r"""_carregar_config\(\)\.get\(\s*['"]([a-z][a-z0-9_]*)['"]""",
+                text,
+            )
+        )
+    return keys
 
 
 def doc_keys(section):
@@ -45,7 +62,11 @@ def main():
     failed = False
     code = "".join(
         p.read_text(encoding="utf-8", errors="ignore")
-        for p in [*(ROOT / "scripts").glob("clippit-*"), *(ROOT / "gnome-extension").rglob("*.js")]
+        for p in [
+            *(ROOT / "scripts").glob("clippit-*"),
+            *(ROOT / "gnome-extension").rglob("*.js"),
+            *(IA_DIR.rglob("*.py") if IA_DIR.is_dir() else []),
+        ]
         if p.is_file()
     )
     extension = (ROOT / "gnome-extension/clippit-corretor@clippit/core.js").read_text(encoding="utf-8")
@@ -72,6 +93,9 @@ def main():
             for key in sorted(set(known[kind]) - keys):
                 print(f"in nix/known-keys.json but not documented ({kind}): {key}")
                 failed = True
+    for key in sorted(ia_corretor_keys() - set(known["corretor"])):
+        print(f"read in scripts/clippit_ia but missing from nix/known-keys.json (corretor): {key}")
+        failed = True
     return 1 if failed else 0
 
 

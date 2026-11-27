@@ -13,6 +13,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$HOME/.local/bin"
+LIB="$HOME/.local/lib/clippit"
 EXT_UUID="clippit-corretor@clippit"
 EXT_DIR="$HOME/.local/share/gnome-shell/extensions"
 UNITS="$HOME/.config/systemd/user"
@@ -71,6 +72,28 @@ if ((${#MISSING[@]})); then
     fi
 fi
 ok "system packages"
+MISSING_OPT=()
+if command -v dpkg >/dev/null; then
+    dpkg -s libsecret-tools >/dev/null 2>&1 || MISSING_OPT+=(libsecret-tools)
+elif command -v rpm >/dev/null; then
+    rpm -q libsecret >/dev/null 2>&1 || MISSING_OPT+=(libsecret)
+elif command -v pacman >/dev/null; then
+    pacman -Q libsecret >/dev/null 2>&1 || MISSING_OPT+=(libsecret)
+fi
+if ((${#MISSING_OPT[@]})); then
+    warn "Opcional (guardar chaves de provedores no chaveiro GNOME): ${MISSING_OPT[*]}"
+    if ((WANT_DEPS)); then
+        if command -v apt-get >/dev/null; then
+            sudo apt-get install -y "${MISSING_OPT[@]}"
+        elif command -v dnf >/dev/null; then
+            sudo dnf install -y "${MISSING_OPT[@]}"
+        elif command -v pacman >/dev/null; then
+            sudo pacman -S --needed --noconfirm "${MISSING_OPT[@]}"
+        fi
+    else
+        warn "Sem isso, o painel pode guardar a chave em ~/.config/clippit/segredos/ (com sua permissão)."
+    fi
+fi
 if ! command -v cargo >/dev/null; then
     warn "Rust is not installed. Get it from https://rustup.rs and run this again."
     exit 1
@@ -94,6 +117,8 @@ for s in clippit-correct clippit-busca clippit-historico clippit-doutor clippit-
     chmod +x "$ROOT/scripts/$s"
     ln -sfn "$ROOT/scripts/$s" "$BIN/$s"
 done
+mkdir -p "$LIB"
+ln -sfn "$ROOT/scripts/clippit_ia" "$LIB/clippit_ia"
 ok "binaries and scripts"
 case ":$PATH:" in *":$BIN:"*) ;; *) warn "$BIN is not in your PATH (add it to ~/.profile)";; esac
 

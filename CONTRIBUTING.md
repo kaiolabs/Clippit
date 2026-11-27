@@ -29,6 +29,10 @@ and nothing is installed outside `~/.local`.
 |---|---|
 | `~/.config/clippit/config.toml` | Daemon and popup settings (history size, images, OCR, language, Alt+C). |
 | `~/.config/clippit/corretor.conf` | Extension and AI settings (`key = value`): models, GPU, shortcuts, names. See [docs/configuration.md](docs/configuration.md). |
+| `~/.config/clippit/provedores.d/` | Optional JSON drop-ins for cloud AI providers (merged with the built-in catalog). |
+| `~/.config/clippit/segredos/` | Provider API keys on disk only when Keyring is unavailable and the user allows it (`0600` files). |
+| `~/.local/state/clippit/uso-nuvem.json` | Daily cloud request/token counters (resets at local midnight). |
+| `~/.cache/clippit/modelos-<id>.json` | Cached remote model lists per provider (~1 hour). |
 | `~/.local/share/clippit/history.db` | Clipboard history (SQLite) and `images/`. |
 | `~/.local/share/clippit/models/` | AI models (`.gguf`). |
 | `~/.local/share/clippit/llama.cpp/` | The llama.cpp build downloaded by the installer. |
@@ -92,6 +96,7 @@ clippit-doutor --relatorio                            # health of every part
 | `scripts/install.sh` | Installs everything for the current user. `--deps` installs apt packages, `--ai` / `--no-ai` controls the AI download. |
 | `scripts/uninstall.sh` | Removes what the installer added; asks before deleting data. |
 | `scripts/clippit-correct` | AI backend and CLI: `--status`, `--stop`, `--modelos`, `--baixar <id>`, `--instalar-llama`, `--prova` (corrector benchmark), `--modo-jogo on\|off`. Run with `-h` for all. |
+| `scripts/clippit_ia/` | Cloud provider layer (catalog, adapters, keys, usage limits). Imported by `clippit-correct`. Unit tests: `python3 -W error -m unittest discover -s scripts/tests -t scripts`. |
 | `scripts/clippit-busca` | Queries used by the launcher: history, files (GNOME index), emoji, pin/unpin. |
 | `scripts/clippit-historico` | What Alt+C runs: opens the history in the launcher, or the old popup if the extension is off. |
 | `scripts/clippit-doutor` | The doctor: checks and fixes known problems; unknown errors go to the local AI. Run by `clippit-doutor.timer` every 2 minutes. |
@@ -159,7 +164,7 @@ English or Portuguese, but keep one language per commit. Example:
 
 ### Pull requests — what it takes to merge
 
-1. **CI is green** (format, clippy, tests, build, script and extension syntax).
+1. **CI is green** (format, clippy, tests, build, script and extension syntax, provider unit tests).
 2. **One approving review** from a code owner ([CODEOWNERS](.github/CODEOWNERS)).
 3. **All review conversations resolved.**
 4. The branch is **up to date with `master`**.

@@ -6,7 +6,8 @@ re-read automatically: no restart needed, except where noted.
 
 With the Home Manager module, set these keys in Nix instead: `programs.clippit.settings` for
 `corretor.conf` and `programs.clippit.historySettings` for `config.toml` (see the README, "Nix and
-NixOS").
+NixOS"). Cloud provider drop-ins (`~/.config/clippit/provedores.d/`) can be managed with
+`programs.clippit.providers` (see [AI providers](#ai-providers-provedores-de-ia) below).
 
 A `config.toml` may set only some keys; the rest takes the defaults below.
 
@@ -35,7 +36,7 @@ Same switches in the settings app: **Geral → Inteligência artificial**.
 | `model_gpu` | `~/.local/share/clippit/models/Qwen3.5-4B-Q4_K_M.gguf` | Model used on the GPU. |
 | `model_cpu` | `~/.local/share/clippit/models/Qwen3.5-0.8B-Q4_K_M.gguf` | Model used on the CPU (game mode, busy GPU, or no GPU). |
 | `model` | — | If set, overrides both of the above. |
-| `modelo_corretor`, `modelo_chat`, `modelo_assistente`, `modelo_acoes`, `modelo_doutor` | — (default model) | A model for one task. Switching between tasks with different models reloads the model (a few seconds). A model that doesn't fit in the free VRAM runs on the CPU. |
+| `modelo_corretor`, `modelo_chat`, `modelo_assistente`, `modelo_acoes`, `modelo_doutor` | — (default model) | Which model runs each AI feature. Empty, a path (`/…`, `~/…`, `.…`) or anything without `:` = **local** GGUF (default GPU/CPU models when empty). `provedor:modelo` = **remote** provider (only the first `:` splits; the provider id `local` is reserved for llama-server). `modeloA\|modeloB` after the colon lists fallbacks tried in order (on OpenRouter they become the `models` array). Switching between tasks with different local models reloads llama-server (a few seconds). Remote tasks do not load a local file for that job. |
 | `model_embed` | `Qwen3-Embedding-0.6B-Q8_0.gguf` | Embedding model for the reply assistant's similarity search. |
 | `pastas_modelos` | — | Extra folders (comma-separated) to look for `.gguf` files. Already searched: the Clippit models folder, `~/models`, LM Studio, the Hugging Face and llama.cpp caches. |
 | `model_visao` | the `mmproj-…-F16.gguf` matching `model_gpu` | Vision projector so the GPU model can read screenshots. |
@@ -61,6 +62,79 @@ Any GGUF model that `llama-server` can run works. In **Settings → Modelos de I
 "Escolher arquivo…" (any `.gguf` on your disk) and "Baixar modelos" accepts a Hugging Face link or
 repository name.
 
+In **Settings → Provedores de IA** you can turn cloud use on, pick remote models per task, and manage
+API keys. The same keys can be set in `corretor.conf` (see below).
+
+### Cloud consent and limits
+
+| Key | Default | Meaning |
+|---|---|---|
+| `nuvem` | `false` | Global consent for cloud AI. While `false`, **nothing** is sent to the internet for providers (except what you already asked for separately, such as a web search). |
+| `nuvem_limite_dia` | `500` | Maximum cloud **requests** per calendar day (local midnight). `0` = no limit. |
+| `nuvem_fallback_local` | `true` | If a cloud call fails and a local model could handle the task, try the local model. |
+| `openrouter_negar_coleta` | `false` | When `true`, OpenRouter requests include `provider.data_collection = deny`. |
+
+### AI providers (Provedores de IA)
+
+The built-in catalog lives in the package (`openrouter`, `openai`, `anthropic`, `gemini`, `groq`,
+`together`, `mistral`, `deepseek`, `ollama`, `lmstudio`, `cli-claude`, `cli-codex`, …). You can add
+or override providers with one JSON object per file in `~/.config/clippit/provedores.d/*.json`. The
+file name is only for your organisation; the provider `id` inside the file is what `provedor:modelo`
+uses. Same `id` as a built-in entry **merges** over the built-in; a new `id` adds a custom provider.
+
+Each file follows the same fields as the catalog (`id`, `nome`, `protocolo` `openai` \| `anthropic` \|
+`cli`, `base_url` with `https` required except `localhost`/LAN, `auth`, `modelos`, `capacidades`,
+`compat`, …). Validation errors appear in **Settings → Provedores de IA**.
+
+Example — private OpenAI-compatible server, key in a secrets file (agenix, sops, etc.), never in
+`corretor.conf`:
+
+```json
+{
+  "id": "interno",
+  "nome": "Servidor interno",
+  "protocolo": "openai",
+  "base_url": "https://ia.interno.exemplo/v1",
+  "auth": {
+    "tipo": "bearer",
+    "arquivo": "/run/agenix/clippit-interno.key"
+  }
+}
+```
+
+Then set e.g. `modelo_chat = interno:meu-modelo` in `corretor.conf`.
+
+**API keys** never belong in `corretor.conf`, logs, command lines, or the Nix store. Lookup order:
+
+1. GNOME Keyring (`secret-tool`; package `libsecret`) — attributes `application=clippit`,
+   `provider=<id>` (saved from the settings app).
+2. `auth.arquivo` in the provider JSON — path to a file containing only the key (typical for agenix/sops).
+3. `~/.config/clippit/segredos/<id>.key` — created only when Keyring is unavailable and you allow file
+   storage in the app (directory `0700`, file `0600`).
+4. Environment — names in `auth.env` from the catalog (e.g. `OPENROUTER_API_KEY`), or
+   `CLIPPIT_<ID>_API_KEY` with the id in uppercase and `-` replaced by `_`.
+
+**Usage and caches** (not in `corretor.conf`):
+
+- ~/.local/state/clippit/uso-nuvem.json — daily cloud usage (requests and tokens per provider/task);
+  resets at local midnight.
+- ~/.cache/clippit/modelos-<id>.json — cached model list per provider (about 1 hour).
+
+**Remote spell checker:** cloud corrector calls use a short timeout (~8 s), no automatic retries; on
+failure the result falls back to the dictionary only, or to the local model when it is already loaded
+and `nuvem_fallback_local` is on.
+
+**Tools:** if the model for a task does not support Clippit tools, the app warns and answers with plain
+text only.
+
+**CLI bridges (experimental):** `cli-claude` and `cli-codex` run the official `claude` and `codex`
+binaries you installed and signed into; Clippit does not read their tokens. No Clippit tools and no
+images on this path. Check the provider terms before automated use. Claude Pro/Max and ChatGPT Plus
+subscriptions do **not** include API keys.
+
+With Home Manager, use `programs.clippit.providers.<id>` instead of hand-written files (the attribute
+name is the `id`). Point `auth.arquivo` at a secret path — the key itself stays out of the store.
+
 ### Corrector and assistant
 
 | Key | Default | Meaning |
@@ -72,7 +146,7 @@ repository name.
 | `pastas_projetos` | — | Extra folders (comma-separated) where the AI looks for your git projects; your home folder is always searched. |
 | `voz_modelo` | `small` | faster-whisper model for dictation (`tiny`, `base`, `small`, `medium`…). |
 | `voz_idioma` | `pt` | Dictation language. |
-| `brave_api_key` | — | Optional Brave Search key for fuller web results (otherwise DuckDuckGo). |
+| `brave_api_key` | — | Optional Brave Search key for fuller web results (otherwise DuckDuckGo). Store here or in the app, **not** in `programs.clippit.settings` on Nix. |
 
 ### Shortcuts
 
