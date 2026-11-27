@@ -37,6 +37,7 @@ Same switches in the settings app: **Geral → Inteligência artificial**.
 | `model_cpu` | `~/.local/share/clippit/models/Qwen3.5-0.8B-Q4_K_M.gguf` | Model used on the CPU (game mode, busy GPU, or no GPU). |
 | `model` | — | If set, overrides both of the above. |
 | `modelo_corretor`, `modelo_chat`, `modelo_assistente`, `modelo_acoes`, `modelo_doutor` | — (default model) | Which model runs each AI feature. Empty, a path (`/…`, `~/…`, `.…`) or anything without `:` = **local** GGUF (default GPU/CPU models when empty). `provedor:modelo` = **remote** provider (only the first `:` splits; the provider id `local` is reserved for llama-server). `modeloA\|modeloB` after the colon lists fallbacks tried in order (on OpenRouter they become the `models` array). Switching between tasks with different local models reloads llama-server (a few seconds). Remote tasks do not load a local file for that job. |
+| `esforco_corretor`, `esforco_chat`, `esforco_assistente`, `esforco_acoes`, `esforco_doutor` | — (the program's own default) | Reasoning effort of each AI task when its model runs on a subscription program (Claude Code, Codex): `low`, `medium`, `high`, `xhigh`, `max`… — the levels a model accepts are the ones the program lists for it, shown in the model picker. Empty = the program decides. Only a plain lowercase word is ever sent (never an option); providers without the setting ignore it. Set it from the picker: a level the model does not accept makes the program fail. |
 | `model_embed` | `Qwen3-Embedding-0.6B-Q8_0.gguf` | Embedding model for the reply assistant's similarity search. |
 | `pastas_modelos` | — | Extra folders (comma-separated) to look for `.gguf` files. Already searched: the Clippit models folder, `~/models`, LM Studio, the Hugging Face and llama.cpp caches. |
 | `model_visao` | the `mmproj-…-F16.gguf` matching `model_gpu` | Vision projector so the GPU model can read screenshots. |
@@ -147,6 +148,19 @@ filtering never call the provider: the whole list is fetched once (**Atualizar l
 it is otherwise kept for about an hour). Models that have no fixed price, such as OpenRouter's routers,
 show "—". Nothing is written until **Usar este modelo**, and if cloud AI is still off that is when
 Clippit asks for your OK.
+
+**Model version and effort (Claude Code, Codex):** the list is not written by hand: Clippit asks the
+program you already have, the same way its own model menu is filled, so a new model shows up without
+updating Clippit. For Claude Code that is the `initialize` request of its `stream-json` mode (no prompt
+reaches the model, so it uses none of your quota; the account data in that answer is dropped on the spot);
+for Codex it is `codex debug models` (the catalog it keeps for your account, falling back to the one
+built in). Each model comes with the effort levels it accepts (for example `low`, `medium`, `high`,
+`xhigh`, `max`; Opus 4.6 has no `xhigh`, Haiku 4.5 has none at all), and the picker shows **Nível de esforço**
+for the selected model. Apelidos such as `opus` follow the newest version of the family ("mais recente");
+a fixed version such as `claude-opus-4-7` stays put. The level is saved per task as `esforco_<tarefa>` next
+to `modelo_<tarefa>` and reaches the program as `--effort <nível>` (Claude Code) or
+`-c model_reasoning_effort="<nível>"` (Codex). If the program does not answer, the picker shows the short list
+from the catalog and says so.
 
 **Tools:** if the model for a task does not support Clippit tools, the app warns and answers with plain
 text only.

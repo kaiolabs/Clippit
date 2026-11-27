@@ -16,7 +16,8 @@ import time
 from typing import Optional
 
 from .. import erros, programas, rede
-from ..base import Adaptador, Requisicao, adaptador, modelo_info, resultado, teste, uso
+from ..base import Adaptador, Requisicao, adaptador, esforco_valido, modelo_info, resultado, teste, uso
+from . import cli_modelos
 
 _INTERVALO_ON_TEXT = 0.12
 _LIMITE_STDERR = 65536
@@ -172,13 +173,19 @@ def _consultar_login(cli: dict, caminho: str) -> tuple:
     return True, conta
 
 
-def _argv_exec(cli: dict, modelo: str) -> list:
+def _argv_exec(cli: dict, modelo: str, esforco: str = "") -> list:
+    """Os argumentos do programa para um pedido. O modelo "padrao" (ou vazio) e o esforço vazio não mandam
+    nada: valem o modelo e o esforço que o próprio programa escolhe para a conta. O esforço só segue se o
+    catálogo diz como o programa o recebe (`args_esforco`) e se é um nível de verdade (palavra simples)."""
     args = list(cli.get("args") or [])
     mod = (modelo or "").strip()
     if mod and mod != "padrao":
-        fmt = cli.get("args_modelo") or []
-        for parte in fmt:
+        for parte in cli.get("args_modelo") or []:
             args.append(parte.replace("{modelo}", mod))
+    nivel = esforco_valido(esforco)
+    if nivel:
+        for parte in cli.get("args_esforco") or []:
+            args.append(parte.replace("{esforco}", nivel))
     return args
 
 
@@ -365,10 +372,17 @@ class AdaptadorCli(Adaptador):
                 provedor=self.provedor.id,
             )
 
+        modelo = (req.modelo or "").strip()
+        if modelo and modelo != "padrao" and not cli_modelos.ID_MODELO.match(modelo):
+            # O nome vai para a linha de comando do programa: nada que pareça outra opção.
+            raise erros.ErroConfiguracao(
+                f"O nome do modelo para o {_rotulo_app(self.provedor)} não é válido: {modelo[:60]!r}. "
+                "Escolha de novo em Provedores de IA.", provedor=self.provedor.id)
+
         limitador = _LimitadorOnText(req.on_text)
         interpretador = fab(limitador)
         prompt = _achatar_mensagens(req.mensagens)
-        argv = [comando, *_argv_exec(cli, req.modelo)]
+        argv = [comando, *_argv_exec(cli, req.modelo, req.esforco)]
         env = ambiente_cli(cli, comando)
         stderr_partes: list = []
         parar_stderr = threading.Event()
@@ -497,18 +511,35 @@ class AdaptadorCli(Adaptador):
                 if proc.poll() is None:
                     programas.matar_grupo(proc)
 
+    def sugeridos(self) -> list:
+        """Os modelos que o catálogo sugere, com nome legível (a lista do programa precisa dele rodando)."""
+        ids = (self.provedor.modelos or {}).get("sugeridos") or []
+        return [modelo_info(mid, nome=cli_modelos.NOMES_SUGERIDOS.get(mid, mid)) for mid in ids]
+
     def listar_modelos(self, timeout: float = 15) -> list:
-        nomes = {
-            "padrao": "Padrão da assinatura",
-            "sonnet": "Sonnet",
-            "opus": "Opus",
-            "haiku": "Haiku",
-        }
-        sugeridos = (self.provedor.modelos or {}).get("sugeridos") or []
-        return [
-            modelo_info(mid, nome=nomes.get(mid, mid.replace("_", " ").title()))
-            for mid in sugeridos
-        ]
+        """Os modelos e níveis de esforço que o programa oferece à conta, perguntados a ele (`cli.sonda` do
+        catálogo). Programa sem sonda: a lista sugerida do catálogo. Erro: programa não instalado ou que não
+        respondeu; quem chama cai para a lista sugerida."""
+        cli = self.provedor.cli or {}
+        sonda = cli.get("sonda") or {}
+        leitura = cli_modelos.SONDAS.get(sonda.get("formato") or "")
+        if leitura is None:
+            return self.sugeridos()
+        achado = programas.achar(self.provedor)
+        if achado is None:
+            raise erros.ErroConfiguracao(_mensagem_nao_instalado(self.provedor), provedor=self.provedor.id)
+        ler, converter = leitura
+        try:
+            modelos = converter(ler(achado.caminho, sonda.get("args") or [], ambiente_cli(cli, achado.caminho),
+                                    timeout))
+        except cli_modelos.SondaFalhou as e:
+            raise erros.ErroServidor(
+                f"Não consegui perguntar ao {_rotulo_app(self.provedor)} quais modelos a sua conta tem.",
+                provedor=self.provedor.id, detalhe=str(e)) from None
+        if not modelos:
+            raise erros.ErroServidor(
+                f"O {_rotulo_app(self.provedor)} não informou nenhum modelo.", provedor=self.provedor.id)
+        return modelos
 
     def status(self) -> Optional[dict]:
         """Se o programa está instalado (e onde), qual a versão e se a pessoa já entrou na conta.

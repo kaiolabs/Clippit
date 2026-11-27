@@ -1,6 +1,7 @@
 import json
 import os
 import tempfile
+import time
 import unittest
 from types import SimpleNamespace
 from clippit_ia import base, erros, comandos, registro, segredos, guarda
@@ -19,7 +20,8 @@ LIDO_EM_PROVEDOR = {"id": str, "nome": str, "descricao": str, "nuvem": bool, "pr
 LIDO_EM_CLI = {"instalado": bool, "logado": bool, "comando": str, "caminho": str, "origem": str, "versao": str,
                "conta": str, "dica_login": str, "instalavel": bool, "instalar_comando": str, "docs_url": str}
 LIDO_EM_MODELOS = {"provedor": str, "modelos": list, "total": int, "do_cache": bool, "apenas_sugeridos": bool}
-LIDO_EM_MODELO = {"id": str, "nome": str, "contexto": (int, type(None)), "gratis": bool}
+LIDO_EM_MODELO = {"id": str, "nome": str, "contexto": (int, type(None)), "gratis": bool, "descricao": str,
+                  "esforcos": list, "esforco_padrao": (str, type(None))}
 
 
 class AdaptadorFalso(base.Adaptador):
@@ -161,12 +163,54 @@ class ComandosTest(unittest.TestCase):
     def test_modelos_tem_o_que_o_painel_le(self):
         self.seg.salvar(self.reg.obter("openai"), "sk-x", permitir_arquivo=True)
         for origem, dados in (("backend", comandos.modelos(self.cliente, "openai")),
-                              ("exemplo do painel", self.exemplo_do_painel("provedor_modelos.json"))):
+                              ("exemplo do painel", self.exemplo_do_painel("provedor_modelos.json")),
+                              ("exemplo do Claude Code", self.exemplo_do_painel("provedor_modelos_cli.json")),
+                              ("exemplo do Codex", self.exemplo_do_painel("provedor_modelos_codex.json"))):
             with self.subTest(origem):
                 self.confere(dados, LIDO_EM_MODELOS)
                 self.assertTrue(dados["modelos"])
                 for m in dados["modelos"]:
                     self.confere(m, LIDO_EM_MODELO)
+                    self.assertTrue(all(isinstance(n, str) for n in m["esforcos"]), m["id"])
+
+    def test_esforcos_do_programa_chegam_ao_painel(self):
+        modelos = [base.modelo_info("padrao", nome="Padrão da assinatura", esforcos=["low", "high"]),
+                   base.modelo_info("gpt-6-luna", nome="GPT-6-Luna", descricao="Rápido",
+                                    esforcos=["low", "medium", "high"], esforco_padrao="medium")]
+        self.cliente.criar_adaptador = lambda p: AdaptadorFalso(p, modelos=modelos)
+        out = comandos.modelos(self.cliente, "cli-codex")
+        por_id = {m["id"]: m for m in out["modelos"]}
+        self.assertEqual(por_id["padrao"]["esforcos"], ["low", "high"])
+        self.assertEqual((por_id["gpt-6-luna"]["esforcos"], por_id["gpt-6-luna"]["esforco_padrao"],
+                          por_id["gpt-6-luna"]["descricao"]), (["low", "medium", "high"], "medium", "Rápido"))
+
+    def test_cache_de_uma_versao_antiga_nao_esconde_a_lista_nova(self):
+        # Guardado há um minuto, mas por uma versão que não sabia de esforço: não vale (sem a marca de formato).
+        caminho = os.path.join(self.cache_dir, "modelos-cli-claude.json")
+        with open(caminho, "w", encoding="utf-8") as f:
+            json.dump({"quando": time.time() - 60, "modelos": [base.modelo_info("sonnet", nome="Sonnet")]}, f)
+        novos = [base.modelo_info("opus", nome="Opus 5.5", esforcos=["low", "high"])]
+        self.cliente.criar_adaptador = lambda p: AdaptadorFalso(p, modelos=novos)
+        out = comandos.modelos(self.cliente, "cli-claude")
+        self.assertFalse(out["do_cache"])
+        self.assertEqual([m["id"] for m in out["modelos"]], ["opus"])
+        # A lista nova é guardada com a marca, e a seguinte vem do cache.
+        with open(caminho, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["formato"], 2)
+        self.assertTrue(comandos.modelos(self.cliente, "cli-claude")["do_cache"])
+
+    def test_programa_que_nao_respondeu_mostra_os_sugeridos_com_nome_legivel(self):
+        def quebra(p):
+            raise erros.ErroServidor("Não consegui perguntar ao Claude Code quais modelos a sua conta tem.",
+                                     provedor=p.id)
+        self.cliente.criar_adaptador = quebra
+        out = comandos.modelos(self.cliente, "cli-claude")
+        self.assertTrue(out["apenas_sugeridos"])
+        self.assertIn("Não consegui perguntar", out["erro"])
+        nomes = {m["id"]: m["nome"] for m in out["modelos"]}
+        self.assertEqual(nomes["padrao"], "Padrão da assinatura")
+        self.assertEqual(nomes["opus"], "Opus (mais recente)")
+        self.assertEqual([m["id"] for m in out["modelos"]][:2], ["padrao", "opus"])  # na ordem do catálogo
 
     def test_modelos_sem_chave(self):
         out = comandos.modelos(self.cliente, "openai")

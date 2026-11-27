@@ -10,12 +10,24 @@ Cada adaptador traduz isso para o protocolo do provedor e de volta. Nada aqui co
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from . import erros
 
 CAPACIDADES_PADRAO = {"stream": True, "tools": True, "visao": False, "rapido": True}
+
+# O nível de esforço de raciocínio é a palavra que o programa oficial usa ("low", "high", "xhigh", "max"...).
+_ESFORCO = re.compile(r"^[a-z][a-z0-9_]{0,19}$")
+
+
+def esforco_valido(valor) -> str:
+    """O nível de esforço pronto para ir numa linha de comando, ou "" se não for um. Só letras minúsculas,
+    números e `_`, começando por letra: nunca uma opção (`-x`), um espaço ou uma aspa. Vazio = o padrão
+    do programa (a opção nem é enviada)."""
+    texto = str(valor or "").strip().lower()
+    return texto if _ESFORCO.match(texto) else ""
 
 
 @dataclass
@@ -34,7 +46,9 @@ class Provedor:
               enviar_modelo (False no llama-server), extras_locais (True só no local), stream_usage,
               temperatura_ignorar (regex de modelos que não aceitam temperature), models_array (OpenRouter),
               negar_coleta (campos extras enviados quando `openrouter_negar_coleta=true`)
-      cli:    só protocolo "cli" (comando, saida, modelos, login, entrar, remover_env)
+      cli:    só protocolo "cli" (comando, login, entrar, remover_env, formato, args; `args_modelo` e
+              `args_esforco` dizem como o programa recebe o modelo (`{modelo}`) e o esforço (`{esforco}`);
+              `sonda` ({"formato", "args"}) diz como perguntar a ele os modelos e níveis de esforço da conta)
       extras: campos mesclados no corpo de todo pedido (ex.: {"provider": {"data_collection": "deny"}})
     """
 
@@ -68,11 +82,12 @@ class Provedor:
 
 @dataclass
 class Alvo:
-    """Para onde uma tarefa vai: o provedor, o modelo e os modelos de reserva."""
+    """Para onde uma tarefa vai: o provedor, o modelo, os modelos de reserva e o esforço de raciocínio."""
 
     provedor: Provedor
     modelo: str = ""  # id no provedor; no local, o caminho do .gguf ("" = o padrão)
     alternativos: list = field(default_factory=list)
+    esforco: str = ""  # nível de esforço do `esforco_<tarefa>` ("" = o padrão do programa)
 
     @property
     def local(self):
@@ -93,6 +108,7 @@ class Requisicao:
     extras: dict = field(default_factory=dict)  # mesclado no corpo (extras do provedor + da config)
     extras_locais: dict = field(default_factory=dict)  # só o servidor local usa (id_slot, cache_prompt...)
     alternativos: list = field(default_factory=list)  # modelos de reserva
+    esforco: str = ""  # nível de esforço de raciocínio ("" = o padrão do programa); só o cli usa por enquanto
 
 
 def resultado(content="", tool_calls=None, usage=None, modelo=None, finish_reason=None):
@@ -106,11 +122,21 @@ def uso(entrada=0, saida=0):
     return {"prompt_tokens": int(entrada or 0), "completion_tokens": int(saida or 0)}
 
 
-def modelo_info(id, nome=None, contexto=None, gratis=False, tools=None, visao=None, entrada=None, saida=None):
+def modelo_info(id, nome=None, contexto=None, gratis=False, tools=None, visao=None, entrada=None, saida=None,
+                descricao=None, esforcos=None, esforco_padrao=None):
     """Um item da lista de modelos mostrada no painel. tools/visao: True, False ou None (não sei).
-    entrada/saida: dólares por milhão de tokens (None = não sei)."""
+    entrada/saida: dólares por milhão de tokens (None = não sei). descricao: uma frase do próprio provedor.
+    esforcos: os níveis de esforço de raciocínio que o modelo aceita, do menor para o maior (vazio = o modelo
+    não tem essa escolha); esforco_padrao: o nível que o programa usa quando nada é pedido (None = não sei)."""
+    niveis = []
+    for nivel in esforcos or ():
+        nivel = esforco_valido(nivel)
+        if nivel and nivel not in niveis:
+            niveis.append(nivel)
     return {"id": id, "nome": nome or id, "contexto": contexto, "gratis": bool(gratis), "tools": tools,
-            "visao": visao, "preco": {"entrada": entrada, "saida": saida}}
+            "visao": visao, "preco": {"entrada": entrada, "saida": saida},
+            "descricao": str(descricao or "").strip(), "esforcos": niveis,
+            "esforco_padrao": esforco_valido(esforco_padrao) or None}
 
 
 def teste(ok, mensagem, **detalhes):
@@ -158,6 +184,11 @@ class Adaptador:
     def listar_modelos(self, timeout: float = 15) -> list:
         """Lista de `modelo_info(...)`. Sem fonte de modelos: lista vazia. Falha: ErroProvedor."""
         return []
+
+    def sugeridos(self) -> list:
+        """Os modelos que o catálogo sugere (`modelos.sugeridos`): o que o painel mostra quando a lista de
+        verdade não pôde ser pedida (sem chave, sem rede, programa que não respondeu)."""
+        return [modelo_info(mid) for mid in (self.provedor.modelos or {}).get("sugeridos") or []]
 
     def testar(self, timeout: float = 15) -> dict:
         """`teste(ok, mensagem, **detalhes)`: a chave/endereço funcionam? Não levanta por chave errada."""

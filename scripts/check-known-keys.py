@@ -98,7 +98,7 @@ def main():
     for key in known["corretor"]:
         if key.startswith("atalho_"):
             used = key.removeprefix("atalho_") in shortcut_ids or re.search(rf"\b{key}\b", code) is not None
-        elif key.startswith(("ia_", "modelo_")) and key.split("_", 1)[1] in ai_tasks:
+        elif key.startswith(("ia_", "modelo_", "esforco_")) and key.split("_", 1)[1] in ai_tasks:
             used = True
         else:
             used = re.search(rf"\b{re.escape(key)}\b", code) is not None

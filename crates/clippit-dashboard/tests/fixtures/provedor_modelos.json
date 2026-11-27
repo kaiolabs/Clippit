@@ -11,7 +11,10 @@
       "preco": {
         "entrada": 0.15,
         "saida": 0.6
-      }
+      },
+      "descricao": "",
+      "esforcos": [],
+      "esforco_padrao": null
     },
     {
       "id": "meta-llama/llama-3.3-70b-instruct:free",
@@ -23,7 +26,10 @@
       "preco": {
         "entrada": 0.0,
         "saida": 0.0
-      }
+      },
+      "descricao": "",
+      "esforcos": [],
+      "esforco_padrao": null
     },
     {
       "id": "gpt-4o-mini-2024-07-18",
@@ -35,7 +41,10 @@
       "preco": {
         "entrada": null,
         "saida": null
-      }
+      },
+      "descricao": "",
+      "esforcos": [],
+      "esforco_padrao": null
     }
   ],
   "total": 3,

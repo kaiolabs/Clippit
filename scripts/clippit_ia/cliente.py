@@ -88,8 +88,13 @@ class Cliente:
         return base.criar_adaptador(provedor, self.segredos.ler(provedor))
 
     def alvo(self, tarefa) -> base.Alvo:
-        """Para onde a tarefa vai. `ErroConfiguracao` se o `modelo_<tarefa>` aponta para um provedor que não existe."""
-        return registro_mod.parse_ref(self.carregar_config().get(f"modelo_{tarefa}", ""), self.registro)
+        """Para onde a tarefa vai (provedor, modelo e esforço). `ErroConfiguracao` se o `modelo_<tarefa>` aponta
+        para um provedor que não existe. O `esforco_<tarefa>` que não for um nível (texto solto, opção de linha
+        de comando) é ignorado: vale o padrão do programa."""
+        cfg = self.carregar_config()
+        alvo = registro_mod.parse_ref(cfg.get(f"modelo_{tarefa}", ""), self.registro)
+        alvo.esforco = base.esforco_valido(cfg.get(f"esforco_{tarefa}", ""))
+        return alvo
 
     def eh_local(self, tarefa) -> bool:
         return self.alvo(tarefa).local
@@ -171,7 +176,7 @@ class Cliente:
             max_tokens=corpo.get("max_tokens"),
             ferramentas=corpo["tools"] if usa_ferramentas and aceita_ferramentas else None,
             stream=stream, on_text=on_text, cancel_check=cancel_check, extras=extras,
-            alternativos=list(alvo.alternativos),
+            alternativos=list(alvo.alternativos), esforco=alvo.esforco,
             timeout=TIMEOUT_RAPIDO if rapida else (timeout or TIMEOUT_PADRAO))
 
         try:

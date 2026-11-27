@@ -9,6 +9,9 @@ import time
 from . import base, erros, instalador, registro as registro_mod, segredos
 
 _CACHE_TTL = 3600
+# Muda quando a lista de modelos ganha campos: o cache de uma versão antiga não tem os novos (esforço) e
+# não pode esconder a lista nova por uma hora.
+_FORMATO_CACHE = 2
 
 
 def _provedor_resumo(p, cliente) -> dict:
@@ -102,7 +105,8 @@ def _ler_cache(cliente, provedor_id: str, ignorar_ttl: bool = False):
     try:
         with open(caminho, encoding="utf-8") as f:
             dados = json.load(f)
-        if not ignorar_ttl and time.time() - float(dados.get("quando") or 0) > _CACHE_TTL:
+        if not ignorar_ttl and (dados.get("formato") != _FORMATO_CACHE
+                                or time.time() - float(dados.get("quando") or 0) > _CACHE_TTL):
             return None
         return dados.get("modelos") or []
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
@@ -114,13 +118,16 @@ def _gravar_cache(cliente, provedor_id: str, modelos: list) -> None:
     caminho = _caminho_cache(cliente, provedor_id)
     tmp = caminho + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"quando": time.time(), "modelos": modelos}, f, ensure_ascii=False)
+        json.dump({"formato": _FORMATO_CACHE, "quando": time.time(), "modelos": modelos}, f, ensure_ascii=False)
         f.write("\n")
     os.replace(tmp, caminho)
 
 
 def _sugeridos_como_modelos(p) -> list:
-    return [base.modelo_info(mid) for mid in (p.modelos or {}).get("sugeridos") or []]
+    try:
+        return base.criar_adaptador(p).sugeridos()  # o adaptador sabe o nome legível (assinaturas)
+    except erros.ErroProvedor:  # protocolo que esta versão não conhece
+        return [base.modelo_info(mid) for mid in (p.modelos or {}).get("sugeridos") or []]
 
 
 def _filtrar_modelos(modelos, *, gratis, tools, visao, busca, ordenar=True):

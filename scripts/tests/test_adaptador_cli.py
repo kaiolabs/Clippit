@@ -455,6 +455,92 @@ print(json.dumps({"type": "result", "result": "ok", "usage": {}}))
         self.assertIn("/usr/bin", env["PATH"].split(os.pathsep))
 
 
+ARGS_ESFORCO_CLAUDE = ["--effort", "{esforco}"]
+ARGS_ESFORCO_CODEX = ["-c", 'model_reasoning_effort="{esforco}"']
+
+
+class EsforcoNoArgvTest(unittest.TestCase):
+    """Como o nível de esforço chega na linha de comando do programa."""
+
+    def claude(self, **cli):
+        return _provedor_claude(cli={"args_esforco": ARGS_ESFORCO_CLAUDE, **cli}).cli
+
+    def codex(self):
+        return _provedor_codex(cli={"args_esforco": ARGS_ESFORCO_CODEX}).cli
+
+    def test_modelo_e_esforco_juntos(self):
+        argv = adaptador_cli._argv_exec(self.claude(), "opus", "high")
+        self.assertEqual(argv[-4:], ["--model", "opus", "--effort", "high"])
+
+    def test_modelo_padrao_nao_manda_modelo_mas_o_esforco_vale(self):
+        for padrao in ("padrao", "", None):
+            argv = adaptador_cli._argv_exec(self.claude(), padrao, "xhigh")
+            self.assertNotIn("--model", argv)
+            self.assertEqual(argv[-2:], ["--effort", "xhigh"])
+
+    def test_sem_esforco_nada_e_enviado(self):
+        for vazio in ("", None, "   "):
+            self.assertNotIn("--effort", adaptador_cli._argv_exec(self.claude(), "opus", vazio))
+        self.assertNotIn("--effort", adaptador_cli._argv_exec(self.claude(), "opus"))
+
+    def test_o_que_nao_e_nivel_nao_vira_argumento(self):
+        for lixo in ("--model outro", "--dangerous", "a b", 'a"b', "-x", "high;ls"):
+            argv = adaptador_cli._argv_exec(self.claude(), "opus", lixo)
+            self.assertEqual(argv, adaptador_cli._argv_exec(self.claude(), "opus"), lixo)
+
+    def test_maiusculas_e_espacos_sao_normalizados(self):
+        self.assertEqual(adaptador_cli._argv_exec(self.claude(), "opus", " XHigh ")[-2:], ["--effort", "xhigh"])
+
+    def test_programa_sem_args_esforco_ignora_o_esforco(self):
+        argv = adaptador_cli._argv_exec(_provedor_claude().cli, "opus", "high")
+        self.assertNotIn("--effort", argv)
+        self.assertNotIn("high", argv)
+
+    def test_codex_recebe_o_nivel_como_configuracao(self):
+        argv = adaptador_cli._argv_exec(self.codex(), "gpt-6-luna", "max")
+        self.assertEqual(argv[-4:], ["-m", "gpt-6-luna", "-c", 'model_reasoning_effort="max"'])
+
+
+class EsforcoExecutadoTest(FakeCliMixin):
+    """O pedido de verdade: o programa falso recebe (ou não) o modelo e o esforço."""
+
+    def argv_do_pedido(self, provedor, **req):
+        path = self._instalar_fake('''
+sys.stdout.write('{"type":"result","subtype":"success","result":"y","is_error":false}\\n')
+sys.exit(0)
+''')
+        os.environ[_FAKE_ENV_LOG] = self.log_path
+        try:
+            AdaptadorCli(provedor(cli={"comando": path, "args_esforco": ARGS_ESFORCO_CLAUDE})).executar(_req(**req))
+        finally:
+            os.environ.pop(_FAKE_ENV_LOG, None)
+        with open(self.log_path, encoding="utf-8") as f:
+            return json.load(f)["argv"]
+
+    def test_o_esforco_do_pedido_chega_ao_programa(self):
+        argv = self.argv_do_pedido(_provedor_claude, modelo="claude-opus-4-7", esforco="xhigh")
+        self.assertEqual(argv[-4:], ["--model", "claude-opus-4-7", "--effort", "xhigh"])
+
+    def test_sem_esforco_o_programa_usa_o_dele(self):
+        self.assertNotIn("--effort", self.argv_do_pedido(_provedor_claude, modelo="opus"))
+
+    def test_nome_de_modelo_que_parece_opcao_nem_roda_o_programa(self):
+        path = self._instalar_fake("sys.exit(0)")
+        os.environ[_FAKE_ENV_LOG] = self.log_path
+        try:
+            for nome in ("--dangerously-skip-permissions", "-x", "com espaço", "a;b"):
+                with self.subTest(nome), self.assertRaises(erros.ErroConfiguracao) as ctx:
+                    AdaptadorCli(_provedor_claude(cli={"comando": path})).executar(_req(modelo=nome))
+                self.assertIn("não é válido", ctx.exception.mensagem)
+        finally:
+            os.environ.pop(_FAKE_ENV_LOG, None)
+        self.assertFalse(os.path.exists(self.log_path))
+
+    def test_nome_de_modelo_do_claude_com_colchetes_e_valido(self):
+        argv = self.argv_do_pedido(_provedor_claude, modelo="opus[1m]", esforco="high")
+        self.assertIn("opus[1m]", argv)
+
+
 class ListarModelosTest(unittest.TestCase):
     def test_sugeridos_amigaveis(self):
         lista = AdaptadorCli(_provedor_claude()).listar_modelos()

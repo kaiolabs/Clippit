@@ -77,6 +77,24 @@ class AlvoTest(ClienteTestBase):
         alvo = self.cliente().alvo("chat")
         self.assertEqual((alvo.provedor.id, alvo.modelo, alvo.alternativos), ("nuvem", "modelo-a", ["modelo-b", "modelo-c"]))
 
+    def test_esforco_vem_do_esforco_da_tarefa(self):
+        self.provedor()
+        self.config.update({"modelo_chat": "nuvem:modelo-a", "modelo_acoes": "nuvem:modelo-a",
+                            "esforco_chat": " High "})
+        c = self.cliente()
+        self.assertEqual(c.alvo("chat").esforco, "high")
+        self.assertEqual(c.alvo("acoes").esforco, "")  # cada tarefa tem o seu: sem a chave, o padrão do programa
+        self.config["esforco_chat"] = ""
+        self.assertEqual(c.alvo("chat").esforco, "")
+
+    def test_esforco_que_nao_e_um_nivel_e_ignorado(self):
+        self.provedor()
+        self.config["modelo_chat"] = "nuvem:modelo-a"
+        c = self.cliente()
+        for lixo in ("--model outro", "alto demais", "x" * 40, 5, None, ["high"]):
+            self.config["esforco_chat"] = lixo
+            self.assertEqual(c.alvo("chat").esforco, "", lixo)
+
     def test_provedor_que_nao_existe(self):
         self.config["modelo_chat"] = "fantasma:x"
         with self.assertRaises(erros.ErroConfiguracao):
@@ -144,6 +162,22 @@ class RemotoTest(ClienteTestBase):
         uso = c.guarda.uso_hoje()
         self.assertEqual((uso["pedidos"], uso["tokens_entrada"], uso["tokens_saida"]), (1, 10, 4))
         self.assertEqual(uso["por_tarefa"], {"chat": 1})
+
+    def test_esforco_da_tarefa_chega_ao_adaptador(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", ok())
+        c = self.usar_nuvem()
+        vistos = []
+        original = AdaptadorOpenAI.executar
+
+        def espiar(adaptador, req):
+            vistos.append((req.modelo, req.esforco))
+            return original(adaptador, req)
+
+        with mock.patch.object(AdaptadorOpenAI, "executar", espiar):
+            c.completar("chat", CORPO, stream=False)
+            self.config["esforco_chat"] = "xhigh"
+            c.completar("chat", CORPO, stream=False)
+        self.assertEqual(vistos, [("modelo-a", ""), ("modelo-a", "xhigh")])
 
     def test_stream_remoto_entrega_o_texto(self):
         self.nuvem.rota("POST", "/v1/chat/completions", sse_resp(

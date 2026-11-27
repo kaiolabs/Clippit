@@ -226,9 +226,28 @@
         "--setting-sources",
         ""
       ],
-      "args_modelo": ["--model", "{modelo}"]
+      "args_modelo": ["--model", "{modelo}"],
+      "args_esforco": ["--effort", "{esforco}"],
+      "sonda": {
+        "formato": "claude-initialize",
+        "args": [
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--no-session-persistence",
+          "--tools",
+          "",
+          "--disable-slash-commands",
+          "--strict-mcp-config",
+          "--setting-sources",
+          ""
+        ]
+      }
     },
-    "modelos": {"sugeridos": ["padrao", "sonnet", "opus", "haiku"]},
+    "modelos": {"sugeridos": ["padrao", "opus", "sonnet", "fable", "haiku"]},
     "capacidades": {"stream": true, "tools": false, "visao": false, "rapido": false},
     "aviso": "O Clippit só executa o programa oficial e nunca lê o seu login: quem entra na conta é o próprio Claude Code. Confira os termos da Anthropic sobre uso automatizado da assinatura. Não usa as ferramentas do Clippit."
   },
@@ -264,7 +283,9 @@
         "--skip-git-repo-check",
         "-"
       ],
-      "args_modelo": ["-m", "{modelo}"]
+      "args_modelo": ["-m", "{modelo}"],
+      "args_esforco": ["-c", "model_reasoning_effort=\"{esforco}\""],
+      "sonda": {"formato": "codex-modelos", "args": ["debug", "models"]}
     },
     "modelos": {"sugeridos": ["padrao"]},
     "capacidades": {"stream": true, "tools": false, "visao": false, "rapido": false},
