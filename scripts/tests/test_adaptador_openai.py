@@ -302,6 +302,25 @@ class ListarModelosTest(unittest.TestCase):
         self.assertTrue(lista[0]["tools"])
         self.assertTrue(lista[0]["visao"])
 
+    def test_openrouter_preco_por_milhao_e_roteador_sem_preco(self):
+        texto = {"architecture": {"output_modalities": ["text"]}}
+        dados = {"data": [
+            {"id": "a/pago", "pricing": {"prompt": "0.00000015", "completion": "0.0000006"}, **texto},
+            # Roteador: a API manda "-1" porque o preço depende de quem responder.
+            {"id": "openrouter/auto", "pricing": {"prompt": "-1", "completion": "-1"}, **texto},
+            {"id": "b/sem-preco", **texto},
+        ]}
+        with ServidorFalso() as srv:
+            srv.rota("GET", "/v1/models", json_resp(dados))
+            lista = adaptador_com(srv, modelos={"fonte": {"caminho": "/models"}, "formato": "openrouter"}).listar_modelos()
+        por_id = {m["id"]: m for m in lista}
+        self.assertAlmostEqual(por_id["a/pago"]["preco"]["entrada"], 0.15)
+        self.assertAlmostEqual(por_id["a/pago"]["preco"]["saida"], 0.6)
+        self.assertFalse(por_id["a/pago"]["gratis"])
+        for mid in ("openrouter/auto", "b/sem-preco"):
+            self.assertEqual(por_id[mid]["preco"], {"entrada": None, "saida": None}, mid)
+            self.assertFalse(por_id[mid]["gratis"], mid)
+
     def test_openai_e_lista_raiz(self):
         with ServidorFalso() as srv:
             srv.rota("GET", "/v1/models", json_resp({"data": [

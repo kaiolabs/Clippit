@@ -263,10 +263,13 @@ _FORMATADORES_TESTE = {"openrouter": _teste_openrouter}
 
 
 def _preco_por_milhao(texto):
+    """US$ por milhão de tokens. Os roteadores do OpenRouter mandam "-1": o preço depende do modelo que
+    acabar respondendo. Isso é "não informado", e não um preço (nem "grátis")."""
     try:
-        return float(texto) * 1_000_000
+        valor = float(texto) * 1_000_000
     except (TypeError, ValueError):
         return None
+    return valor if valor >= 0 else None
 
 
 def _modelos_openrouter(dados):
