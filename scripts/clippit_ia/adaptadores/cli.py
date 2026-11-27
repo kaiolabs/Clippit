@@ -9,15 +9,13 @@ import json
 import os
 import re
 import select
-import shutil
-import signal
 import subprocess
 import tempfile
 import threading
 import time
 from typing import Optional
 
-from .. import erros, rede
+from .. import erros, programas, rede
 from ..base import Adaptador, Requisicao, adaptador, modelo_info, resultado, teste, uso
 
 _INTERVALO_ON_TEXT = 0.12
@@ -123,13 +121,55 @@ class _LimitadorOnText:
             self.on_text(texto)
 
 
-def _ambiente_cli(cli: dict) -> dict:
-    env = dict(os.environ)
+def ambiente_cli(cli: dict, caminho=None, ambiente=None, home=None) -> dict:
+    """O ambiente do programa: PATH que acha o `node` e os vizinhos, sem as variáveis que o desviariam
+    da assinatura (chaves de API, Bedrock, Vertex)."""
+    env = programas.ambiente_de_execucao(caminho, ambiente, home)
     remover = set(cli.get("remover_env") or ())
     remover |= _ENV_CLAUDE_EXTRA if cli.get("comando") == "claude" else set()
     for chave in remover:
         env.pop(chave, None)
     return env
+
+
+def _json_da_saida(saida: str) -> dict:
+    """O JSON que o programa imprimiu: a saída inteira (`claude auth status` indenta) ou a última linha."""
+    for texto in (saida, saida.splitlines()[-1] if saida else ""):
+        try:
+            dados = json.loads(texto)
+        except ValueError:
+            continue
+        if isinstance(dados, dict):
+            return dados
+    return {}
+
+
+def _consultar_login(cli: dict, caminho: str) -> tuple:
+    """(logado, conta) segundo o próprio programa: `claude auth status`, `codex login status`.
+    `conta` diz como a pessoa entrou ("claude.ai", "ChatGPT", "chave de API"), quando dá para saber."""
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            proc = subprocess.run(
+                [caminho, *(cli.get("login") or [])],
+                capture_output=True,
+                text=True,
+                timeout=_TIMEOUT_STATUS,
+                env=ambiente_cli(cli, caminho),
+                cwd=tmpdir,
+                stdin=subprocess.DEVNULL,
+            )
+    except (subprocess.TimeoutExpired, OSError):
+        return False, ""
+    saida = ((proc.stdout or "") + (proc.stderr or "")).strip()
+    dados = _json_da_saida(saida)
+    logado = bool(dados["loggedIn"]) if "loggedIn" in dados else proc.returncode == 0
+    if not logado:
+        return False, ""
+    conta = str(dados.get("authMethod") or "")
+    if not conta:
+        baixo = saida.lower()
+        conta = "ChatGPT" if "chatgpt" in baixo else "chave de API" if "api key" in baixo else ""
+    return True, conta
 
 
 def _argv_exec(cli: dict, modelo: str) -> list:
@@ -290,22 +330,6 @@ def _erro_servidor(texto: str, provedor, segredos) -> erros.ErroServidor:
     return erros.ErroServidor(msg, provedor=provedor.id, detalhe=fim)
 
 
-def _matar_grupo(proc: subprocess.Popen):
-    if proc.poll() is not None:
-        return
-    try:
-        os.killpg(proc.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    try:
-        proc.wait(timeout=3)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-
-
 def _ler_stderr(proc, partes: list, evento_parada: threading.Event):
     try:
         while not evento_parada.is_set():
@@ -328,9 +352,10 @@ class AdaptadorCli(Adaptador):
                 f"{self.provedor.nome} não aceita ferramentas do Clippit.",
                 provedor=self.provedor.id,
             )
-        comando = shutil.which(cli.get("comando") or "")
-        if not comando:
+        achado = programas.achar(self.provedor)
+        if achado is None:
             raise erros.ErroConfiguracao(_mensagem_nao_instalado(self.provedor), provedor=self.provedor.id)
+        comando = achado.caminho
 
         formato = cli.get("formato") or ""
         fab = _INTERPRETADORES.get(formato)
@@ -344,7 +369,7 @@ class AdaptadorCli(Adaptador):
         interpretador = fab(limitador)
         prompt = _achatar_mensagens(req.mensagens)
         argv = [comando, *_argv_exec(cli, req.modelo)]
-        env = _ambiente_cli(cli)
+        env = ambiente_cli(cli, comando)
         stderr_partes: list = []
         parar_stderr = threading.Event()
         proc: Optional[subprocess.Popen] = None
@@ -355,7 +380,7 @@ class AdaptadorCli(Adaptador):
             nonlocal matou_por_tempo
             matou_por_tempo = True
             if proc and proc.poll() is None:
-                _matar_grupo(proc)
+                programas.matar_grupo(proc)
 
         try:
             with tempfile.TemporaryDirectory() as tmpdir:
@@ -415,7 +440,7 @@ class AdaptadorCli(Adaptador):
                                 interpretador.linha(ln)
                         break
                     elif time.time() - ultima_linha > req.timeout:
-                        _matar_grupo(proc)
+                        programas.matar_grupo(proc)
                         raise erros.ErroRede(
                             f"O {_rotulo_app(self.provedor)} demorou demais para responder.",
                             provedor=self.provedor.id,
@@ -457,7 +482,7 @@ class AdaptadorCli(Adaptador):
                 )
         except erros.ErroProvedor:
             if proc and proc.poll() is None:
-                _matar_grupo(proc)
+                programas.matar_grupo(proc)
             raise
         finally:
             if timer:
@@ -470,7 +495,7 @@ class AdaptadorCli(Adaptador):
                         except OSError:
                             pass
                 if proc.poll() is None:
-                    _matar_grupo(proc)
+                    programas.matar_grupo(proc)
 
     def listar_modelos(self, timeout: float = 15) -> list:
         nomes = {
@@ -486,40 +511,24 @@ class AdaptadorCli(Adaptador):
         ]
 
     def status(self) -> Optional[dict]:
+        """Se o programa está instalado (e onde), qual a versão e se a pessoa já entrou na conta.
+        `comando` é o nome do programa; `caminho`, onde ele foi achado ("" se não foi)."""
         cli = self.provedor.cli or {}
         nome = cli.get("comando") or ""
-        caminho = shutil.which(nome)
-        instalado = bool(caminho)
         dica = cli.get("entrar") or ""
-        if not instalado:
-            return {"instalado": False, "logado": False, "comando": nome, "dica_login": dica}
-        logado = False
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                argv = [caminho, *(cli.get("login") or [])]
-                proc = subprocess.run(
-                    argv,
-                    capture_output=True,
-                    text=True,
-                    timeout=_TIMEOUT_STATUS,
-                    env=_ambiente_cli(cli),
-                    cwd=tmpdir,
-                )
-                saida = (proc.stdout or "") + (proc.stderr or "")
-                try:
-                    dados = json.loads(saida.strip().splitlines()[-1] if saida.strip() else "{}")
-                    if "loggedIn" in dados:
-                        logado = bool(dados["loggedIn"])
-                    else:
-                        logado = proc.returncode == 0
-                except (ValueError, IndexError):
-                    logado = proc.returncode == 0
-        except (subprocess.TimeoutExpired, OSError):
-            logado = False
+        achado = programas.achar(self.provedor)
+        if achado is None:
+            return {"instalado": False, "logado": False, "comando": nome, "caminho": "", "origem": "",
+                    "versao": "", "conta": "", "dica_login": dica}
+        logado, conta = _consultar_login(cli, achado.caminho)
         return {
             "instalado": True,
             "logado": logado,
-            "comando": caminho or nome,
+            "comando": nome,
+            "caminho": achado.caminho,
+            "origem": achado.origem,
+            "versao": programas.versao(achado.caminho),
+            "conta": conta,
             "dica_login": dica,
         }
 
@@ -530,5 +539,5 @@ class AdaptadorCli(Adaptador):
             return teste(False, _mensagem_nao_instalado(self.provedor))
         if not st.get("logado"):
             entrar = st.get("dica_login") or self.provedor.cli.get("entrar", "")
-            return teste(False, f"Entre com `{entrar}` no terminal.")
+            return teste(False, f"Falta entrar na conta: use o botão Entrar ou rode `{entrar}` no terminal.")
         return teste(True, f"{app} instalado e com login ativo.")

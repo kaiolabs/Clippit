@@ -195,12 +195,21 @@
     "protocolo": "cli",
     "nuvem": true,
     "experimental": true,
-    "descricao": "Sua assinatura Claude (Pro/Max) pelo Claude Code oficial que já está instalado.",
+    "descricao": "Use a sua assinatura Claude (Pro ou Max) pelo Claude Code, o programa oficial da Anthropic.",
     "auth": {"tipo": "nenhuma"},
     "cli": {
       "comando": "claude",
       "login": ["auth", "status"],
       "entrar": "claude auth login",
+      "procurar": [
+        {"glob": ".cursor/extensions/anthropic.claude-code-*/resources/native-binary/claude", "origem": "extensão do Cursor"},
+        {"glob": ".vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude", "origem": "extensão do VS Code"}
+      ],
+      "instalar": {
+        "script": "https://claude.ai/install.sh",
+        "interpretador": "bash",
+        "docs": "https://docs.anthropic.com/en/docs/claude-code/setup"
+      },
       "remover_env": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
       "formato": "claude-stream-json",
       "args": [
@@ -221,7 +230,7 @@
     },
     "modelos": {"sugeridos": ["padrao", "sonnet", "opus", "haiku"]},
     "capacidades": {"stream": true, "tools": false, "visao": false, "rapido": false},
-    "aviso": "O Clippit só executa o programa oficial que você já instalou e no qual já entrou; ele não lê o seu login. Confira os termos da Anthropic sobre uso automatizado da assinatura. Não usa as ferramentas do Clippit."
+    "aviso": "O Clippit só executa o programa oficial e nunca lê o seu login: quem entra na conta é o próprio Claude Code. Confira os termos da Anthropic sobre uso automatizado da assinatura. Não usa as ferramentas do Clippit."
   },
   {
     "id": "cli-codex",
@@ -229,12 +238,22 @@
     "protocolo": "cli",
     "nuvem": true,
     "experimental": true,
-    "descricao": "Sua assinatura ChatGPT pelo Codex CLI oficial que já está instalado.",
+    "descricao": "Use a sua assinatura ChatGPT pelo Codex, o programa oficial da OpenAI.",
     "auth": {"tipo": "nenhuma"},
     "cli": {
       "comando": "codex",
       "login": ["login", "status"],
       "entrar": "codex login",
+      "procurar": [
+        {"glob": ".cursor/extensions/openai.chatgpt-*/bin/*/codex", "origem": "extensão do Cursor"},
+        {"glob": ".vscode/extensions/openai.chatgpt-*/bin/*/codex", "origem": "extensão do VS Code"}
+      ],
+      "instalar": {
+        "script": "https://chatgpt.com/codex/install.sh",
+        "interpretador": "sh",
+        "env": {"CODEX_NON_INTERACTIVE": "1"},
+        "docs": "https://developers.openai.com/codex/cli"
+      },
       "remover_env": ["OPENAI_API_KEY"],
       "formato": "codex-json",
       "args": [
@@ -249,6 +268,6 @@
     },
     "modelos": {"sugeridos": ["padrao"]},
     "capacidades": {"stream": true, "tools": false, "visao": false, "rapido": false},
-    "aviso": "O Clippit só executa o programa oficial que você já instalou e no qual já entrou; ele não lê o seu login. Confira os termos da OpenAI sobre uso automatizado da assinatura. Não usa as ferramentas do Clippit."
+    "aviso": "O Clippit só executa o programa oficial e nunca lê o seu login: quem entra na conta é o próprio Codex. Confira os termos da OpenAI sobre uso automatizado da assinatura. Não usa as ferramentas do Clippit."
   }
 ]

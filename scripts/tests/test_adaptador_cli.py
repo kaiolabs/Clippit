@@ -6,8 +6,10 @@ import tempfile
 import textwrap
 import time
 import unittest
+from unittest import mock
 
 from clippit_ia import base, erros
+from clippit_ia.adaptadores import cli as adaptador_cli
 from clippit_ia.adaptadores.cli import AdaptadorCli
 
 _FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
@@ -323,6 +325,134 @@ if sys.argv[-2:] == ["auth", "status"]:
         self.assertFalse(t["ok"])
         miss = AdaptadorCli(_provedor_claude(cli={"comando": "ausente-xyz"})).testar()
         self.assertFalse(miss["ok"])
+
+
+class StatusCompletoTest(FakeCliMixin):
+    """O que o painel mostra: onde o programa está, a versão e como a pessoa entrou."""
+
+    def test_caminho_origem_versao_e_conta(self):
+        path = self._instalar_fake('''
+if sys.argv[-1] == "--version":
+    print("2.1.330 (Claude Code)")
+    sys.exit(0)
+print(json.dumps({"loggedIn": True, "authMethod": "claude.ai"}, indent=2))
+''')
+        st = AdaptadorCli(_provedor_claude(cli={"comando": path})).status()
+        self.assertTrue(st["instalado"] and st["logado"])
+        self.assertEqual(st["caminho"], path)
+        self.assertEqual(st["origem"], "caminho informado")
+        self.assertEqual(st["versao"], "2.1.330")
+        self.assertEqual(st["conta"], "claude.ai")  # o JSON vem indentado em várias linhas
+        self.assertEqual(st["dica_login"], "claude auth login")
+
+    def test_codex_diz_como_entrou_em_texto(self):
+        casos = (("Logged in using ChatGPT", 0, True, "ChatGPT"),
+                 ("Logged in using an API key - sk-proj-***ABCD", 0, True, "chave de API"),
+                 ("Logged in", 0, True, ""),
+                 ("Not logged in", 1, False, ""))
+        for saida, codigo, logado, conta in casos:
+            with self.subTest(saida):
+                path = self._instalar_fake(f'''
+if sys.argv[-1] == "--version":
+    print("codex-cli 0.171.0-alpha.13.2")
+    sys.exit(0)
+print({saida!r})
+sys.exit({codigo})
+''')
+                st = AdaptadorCli(_provedor_codex(cli={"comando": path})).status()
+                self.assertEqual((st["logado"], st["conta"]), (logado, conta))
+                self.assertEqual(st["versao"], "0.171.0-alpha.13.2")
+
+    def test_deslogado_nao_tem_conta(self):
+        path = self._instalar_fake('print(json.dumps({"loggedIn": False, "authMethod": "claude.ai"})); sys.exit(1)')
+        st = AdaptadorCli(_provedor_claude(cli={"comando": path})).status()
+        self.assertFalse(st["logado"])
+        self.assertEqual(st["conta"], "")
+
+    def test_nao_instalado_tem_todos_os_campos(self):
+        st = AdaptadorCli(_provedor_claude(cli={"comando": "clippit-nao-existe-xyz"})).status()
+        self.assertEqual(st, {"instalado": False, "logado": False, "comando": "clippit-nao-existe-xyz",
+                              "caminho": "", "origem": "", "versao": "", "conta": "",
+                              "dica_login": "claude auth login"})
+
+    def test_login_nao_pode_ficar_esperando_entrada(self):
+        # Um programa que pergunta algo no login não trava o painel: a entrada é vazia.
+        path = self._instalar_fake('''
+if sys.argv[-1] != "--version":
+    resposta = sys.stdin.read()
+    print(json.dumps({"loggedIn": resposta == ""}))
+''')
+        self.assertTrue(AdaptadorCli(_provedor_claude(cli={"comando": path})).status()["logado"])
+
+
+class OndeEstaOProgramaTest(FakeCliMixin):
+    """O painel roda com o PATH da sessão gráfica, que não tem ~/.local/bin nem as extensões do editor."""
+
+    NOME = "clippit-cli-de-teste"
+
+    def setUp(self):
+        super().setUp()
+        self.casa = os.path.join(self.tmp.name, "casa")
+        os.makedirs(self.casa)
+        patch = mock.patch.dict(os.environ, {"HOME": self.casa, "PATH": "/usr/bin:/bin"})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def instalar_em(self, pasta):
+        fake = self._instalar_fake('''
+if sys.argv[-1] == "--version":
+    print("9.8.7")
+    sys.exit(0)
+if sys.argv[-2:] == ["auth", "status"]:
+    print('{"loggedIn": true}')
+    sys.exit(0)
+print(json.dumps({"type": "result", "result": "ok", "usage": {}}))
+''')
+        destino = os.path.join(self.casa, pasta)
+        os.makedirs(destino, exist_ok=True)
+        caminho = os.path.join(destino, self.NOME)
+        os.replace(fake, caminho)
+        return caminho
+
+    def provedor(self, **cli):
+        return _provedor_claude(cli={"comando": self.NOME, **cli})
+
+    def test_acha_em_local_bin_fora_do_path(self):
+        caminho = self.instalar_em(".local/bin")
+        st = AdaptadorCli(self.provedor()).status()
+        self.assertTrue(st["instalado"] and st["logado"])
+        self.assertEqual((st["caminho"], st["origem"], st["versao"]), (caminho, "~/.local/bin", "9.8.7"))
+
+    def test_acha_dentro_de_extensao_do_editor(self):
+        caminho = self.instalar_em(".cursor/extensions/anthropic.claude-code-2.1.332-linux-x64/resources/native-binary")
+        procurar = [{"glob": ".cursor/extensions/anthropic.claude-code-*/resources/native-binary/" + self.NOME,
+                     "origem": "extensão do Cursor"}]
+        st = AdaptadorCli(self.provedor(procurar=procurar)).status()
+        self.assertTrue(st["instalado"])
+        self.assertEqual((st["caminho"], st["origem"]), (caminho, "extensão do Cursor"))
+
+    def test_provedor_do_usuario_nao_procura_em_extensoes(self):
+        self.instalar_em(".cursor/extensions/anthropic.claude-code-2.1.332-linux-x64/resources/native-binary")
+        procurar = [{"glob": ".cursor/extensions/anthropic.claude-code-*/resources/native-binary/" + self.NOME}]
+        provedor = _provedor_claude(cli={"comando": self.NOME, "procurar": procurar}, personalizado=True)
+        self.assertFalse(AdaptadorCli(provedor).status()["instalado"])
+
+    def test_executa_o_programa_achado_fora_do_path(self):
+        self.instalar_em(".local/bin")
+        r = AdaptadorCli(self.provedor()).executar(_req())
+        self.assertEqual(r["content"], "ok")
+
+    def test_nao_instalado_diz_isso_ao_executar(self):
+        with self.assertRaises(erros.ErroConfiguracao) as e:
+            AdaptadorCli(self.provedor()).executar(_req())
+        self.assertIn("não está instalado", e.exception.mensagem)
+
+    def test_o_programa_acha_o_node_e_os_vizinhos_no_proprio_path(self):
+        # Programas instalados pelo npm começam com `#!/usr/bin/env node`: o PATH deles inclui a pasta do programa.
+        caminho = self.instalar_em(".npm-global/bin")
+        env = adaptador_cli.ambiente_cli(self.provedor().cli, caminho)
+        self.assertEqual(env["PATH"].split(os.pathsep)[0], os.path.dirname(caminho))
+        self.assertIn("/usr/bin", env["PATH"].split(os.pathsep))
 
 
 class ListarModelosTest(unittest.TestCase):
