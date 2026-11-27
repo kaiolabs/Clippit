@@ -22,6 +22,12 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
     runs the vendor's official installer and nothing else.
   - A saved API key is shown abbreviated (first and last characters around stars) with where it is kept; the
     whole key never goes back to the app. **Trocar** and **Remover…** act only on what Clippit stored.
+  - **Escolher modelo** is a window of its own, big enough to work in: a provider menu showing each one's
+    status, instant search by name or id, filters (free, tools, vision), sorting (name, lowest price,
+    largest context), context and price per million tokens in columns, a details panel, and **Usar em** for
+    any AI task. The model a task already uses is marked and selected when the list opens. Nothing is cut
+    off (all 400+ OpenRouter models are listed), and OpenRouter's routers, which have no fixed price, show
+    "—" instead of a price. Cloud consent is asked when you pick a model, not when you open the list.
 - Settings → Atalhos: the shortcuts used inside the launcher (close/stop, back, clipboard beside, copy only,
   dictation, new/previous conversation, transform, pin, delete, enlarge preview, emoji category) can now be
   changed too. New global shortcuts open the emoji picker (Alt+E) and the snippets list (Alt+;) directly.

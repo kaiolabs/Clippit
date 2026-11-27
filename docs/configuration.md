@@ -137,6 +137,17 @@ reads it, so there is no **Remover…** for it.
 failure the result falls back to the dictionary only, or to the local model when it is already loaded
 and `nuvem_fallback_local` is on.
 
+**Choosing a model:** **Nuvem…** in **Settings → Modelos de IA**, and **Escolher…** / **Escolher modelos…**
+on a provider row, open the **Escolher modelo** window. Pick the provider at the top (each one shows whether
+it is ready, has no key, or is not installed), search by name or id, narrow the list to free models or to
+those with tools or vision, and sort by name, lowest price or largest context. Context and prices (US$ per
+million tokens) are shown only when the provider reports them. **Usar em** picks which task gets the
+model; the one it uses today is marked **Em uso** and selected when the list opens. Searching and
+filtering never call the provider: the whole list is fetched once (**Atualizar lista** fetches it again;
+it is otherwise kept for about an hour). Models that have no fixed price, such as OpenRouter's routers,
+show "—". Nothing is written until **Usar este modelo**, and if cloud AI is still off that is when
+Clippit asks for your OK.
+
 **Tools:** if the model for a task does not support Clippit tools, the app warns and answers with plain
 text only.
 
