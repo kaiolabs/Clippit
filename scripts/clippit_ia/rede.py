@@ -110,14 +110,11 @@ def _sem_ferramentas(texto):
         p in texto for p in ("support", "no endpoints", "unsupported", "not available", "not enabled"))
 
 
-def erro_http(e, provedor=None, segredos=()):
-    """Erro HTTP (urllib.error.HTTPError) -> erro do Clippit com a mensagem para a pessoa."""
-    try:
-        corpo = e.read(65536)
-    except Exception:  # noqa: BLE001 - o corpo é só um bônus
-        corpo = b""
-    detalhe = redigir(_texto_do_erro(corpo), *segredos)
-    nome, codigo = _nome(provedor), e.code
+def erro_por_status(codigo, detalhe="", provedor=None, segredos=(), retry_after=None):
+    """Código HTTP (ou o `code` de um erro dentro do corpo, que a OpenRouter e a Anthropic usam) ->
+    erro do Clippit com a mensagem para a pessoa. `detalhe` é o texto que o provedor mandou."""
+    detalhe = redigir(detalhe or "", *segredos)
+    nome = _nome(provedor)
     kw = {"provedor": _id(provedor), "status": codigo, "detalhe": detalhe}
     if codigo in (401, 403):
         return erros.ErroAutenticacao(f"{nome} recusou a chave ({codigo}). Confira a chave em Provedores.", **kw)
@@ -125,7 +122,7 @@ def erro_http(e, provedor=None, segredos=()):
         return erros.ErroCredito(f"Acabaram os créditos em {nome} (402). Recarregue ou use um modelo gratuito.", **kw)
     if codigo == 429:
         return erros.ErroLimite(f"{nome} limitou os pedidos (429). Tente de novo em instantes.",
-                                retry_after=_retry_after(e.headers), **kw)
+                                retry_after=retry_after, **kw)
     if codigo in (408, 425) or codigo >= 500:
         return erros.ErroServidor(f"{nome} está com problema ({codigo}). Tente de novo em instantes.", **kw)
     if codigo in (400, 404, 422) and _sem_ferramentas(detalhe.lower()):
@@ -133,6 +130,15 @@ def erro_http(e, provedor=None, segredos=()):
     if codigo == 404:
         return erros.ErroModelo(f"Modelo não encontrado ou indisponível em {nome} (404). {detalhe}".strip(), **kw)
     return erros.ErroConteudo(f"{nome} recusou o pedido ({codigo}): {detalhe}".strip(" :"), **kw)
+
+
+def erro_http(e, provedor=None, segredos=()):
+    """Erro HTTP (urllib.error.HTTPError) -> erro do Clippit."""
+    try:
+        corpo = e.read(65536)
+    except Exception:  # noqa: BLE001 - o corpo é só um bônus
+        corpo = b""
+    return erro_por_status(e.code, _texto_do_erro(corpo), provedor, segredos, _retry_after(e.headers))
 
 
 def erro_rede(e, provedor=None, segredos=()):
