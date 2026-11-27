@@ -180,7 +180,8 @@ class Segredos:
             return "arquivo"
 
         raise erros.ErroConfiguracao(
-            "Não há chaveiro do GNOME disponível. Instale o libsecret ou permita gravar em arquivo.",
+            "Não há chaveiro do sistema disponível (GNOME Keyring, KWallet, KeePassXC…). "
+            "Instale o libsecret ou permita gravar em arquivo.",
             provedor=provedor.id,
             detalhe="sem_keyring",
         )

@@ -83,7 +83,7 @@ elif command -v pacman >/dev/null; then
     pacman -Q libsecret >/dev/null 2>&1 || MISSING_OPT+=(libsecret)
 fi
 if ((${#MISSING_OPT[@]})); then
-    warn "Opcional (guardar chaves de provedores no chaveiro GNOME): ${MISSING_OPT[*]}"
+    warn "Optional (keeps cloud AI provider keys in the system keyring; needs a Secret Service such as GNOME Keyring, KWallet or KeePassXC): ${MISSING_OPT[*]}"
     if ((WANT_DEPS)); then
         if command -v apt-get >/dev/null; then
             sudo apt-get install -y "${MISSING_OPT[@]}"
@@ -93,7 +93,7 @@ if ((${#MISSING_OPT[@]})); then
             sudo pacman -S --needed --noconfirm "${MISSING_OPT[@]}"
         fi
     else
-        warn "Sem isso, o painel pode guardar a chave em ~/.config/clippit/segredos/ (com sua permissão)."
+        warn "Without it, the settings app can keep the key in ~/.config/clippit/segredos/ (with your permission)."
     fi
 fi
 if ! command -v cargo >/dev/null; then

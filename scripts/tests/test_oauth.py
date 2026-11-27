@@ -239,7 +239,7 @@ class OAuthTest(unittest.TestCase):
             srv.rota("POST", "/api/v1/auth/keys", json_resp({"key": "sk-or-ok"}))
             p = provedor_openrouter(f"{srv.url}/api/v1")
             err = erros.ErroConfiguracao(
-                "Não há chaveiro do GNOME disponível.",
+                "Não há chaveiro do sistema disponível.",
                 provedor="openrouter",
                 detalhe="sem_keyring",
             )
