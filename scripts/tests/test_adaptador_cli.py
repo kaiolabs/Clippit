@@ -288,6 +288,94 @@ print('{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5}}')
         self.assertEqual(r["content"], "Feito.")
         self.assertEqual(r["usage"]["prompt_tokens"], 10)
 
+    def test_reconexao_no_meio_nao_e_erro(self):
+        # O Codex avisa "Reconnecting..." (como evento de erro) e segue tentando: se a resposta vem, valeu.
+        path = self._instalar_fake('''
+print('{"type":"thread.started","thread_id":"t"}')
+print('{"type":"error","message":"Reconnecting... 1/5 (stream disconnected before completion)"}')
+print('{"type":"error","message":"Reconnecting... 2/5 (stream disconnected before completion)"}')
+print('{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Oii!"}}')
+print('{"type":"turn.completed","usage":{"input_tokens":21431,"cached_input_tokens":7808,"output_tokens":11}}')
+''')
+        r = AdaptadorCli(_provedor_codex(cli={"comando": path})).executar(_req())
+        self.assertEqual(r["content"], "Oii!")
+        self.assertEqual(r["usage"], {"prompt_tokens": 21431, "completion_tokens": 11})
+
+    def test_turno_concluido_supera_o_aviso_do_caminho(self):
+        path = self._instalar_fake('''
+print('{"type":"error","message":"stream error: connection reset"}')
+print('{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Mesmo assim, oi."}}')
+print('{"type":"turn.completed","usage":{"input_tokens":5,"output_tokens":3}}')
+''')
+        r = AdaptadorCli(_provedor_codex(cli={"comando": path})).executar(_req())
+        self.assertEqual(r["content"], "Mesmo assim, oi.")
+
+    def test_erro_de_verdade_mostra_o_motivo(self):
+        # O erro do Codex vem em `message` (na raiz) ou em `error.message`; nunca a mensagem pode sumir.
+        path = self._instalar_fake('''
+print('{"type":"error","message":"The model gpt-x does not exist"}')
+print('{"type":"turn.failed","error":{"message":"The model gpt-x does not exist"}}')
+sys.exit(1)
+''')
+        with self.assertRaises(erros.ErroServidor) as ctx:
+            AdaptadorCli(_provedor_codex(cli={"comando": path})).executar(_req())
+        self.assertIn("The model gpt-x does not exist", ctx.exception.mensagem)
+
+    def test_erro_so_na_raiz_mostra_o_motivo(self):
+        path = self._instalar_fake('''
+print('{"type":"error","message":"algo deu errado de verdade"}')
+sys.exit(1)
+''')
+        with self.assertRaises(erros.ErroServidor) as ctx:
+            AdaptadorCli(_provedor_codex(cli={"comando": path})).executar(_req())
+        self.assertIn("algo deu errado de verdade", ctx.exception.mensagem)
+        self.assertNotIn("{}", ctx.exception.mensagem)
+
+    def test_turno_falho_vale_mesmo_com_texto_antes(self):
+        path = self._instalar_fake('''
+print('{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"pela metade"}}')
+print('{"type":"turn.failed","error":{"message":"conexão perdida"}}')
+sys.exit(1)
+''')
+        with self.assertRaises(erros.ErroServidor) as ctx:
+            AdaptadorCli(_provedor_codex(cli={"comando": path})).executar(_req())
+        self.assertIn("conexão perdida", ctx.exception.mensagem)
+
+
+class ClaudeEventosTest(FakeCliMixin):
+    """Eventos que o Claude Code imprime no stream-json além do texto."""
+
+    @staticmethod
+    def _saida(*linhas):
+        return "".join(f"print({ln!r})\n" for ln in linhas)
+
+    def test_aviso_de_limite_permitido_nao_e_erro(self):
+        # O Claude Code manda `rate_limit_event` a cada pedido, inclusive com status "allowed": é só o
+        # medidor da assinatura. Tratar como erro derrubaria toda resposta.
+        path = self._instalar_fake(self._saida(
+            '{"type":"system","subtype":"init"}',
+            '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1795820400,'
+            '"rateLimitType":"five_hour","overageStatus":"rejected","isUsingOverage":false}}',
+            '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Oi"}}}',
+            '{"type":"result","subtype":"success","result":"Oi","is_error":false,'
+            '"usage":{"input_tokens":3,"output_tokens":1}}'))
+        r = self._adaptador(path).executar(_req())
+        self.assertEqual(r["content"], "Oi")
+        self.assertEqual(r["usage"]["prompt_tokens"], 3)
+
+    def test_aviso_de_limite_proximo_tambem_nao_e_erro(self):
+        path = self._instalar_fake(self._saida(
+            '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","utilization":0.91}}',
+            '{"type":"result","subtype":"success","result":"Oi","is_error":false}'))
+        self.assertEqual(self._adaptador(path).executar(_req())["content"], "Oi")
+
+    def test_limite_barrado_vira_erro_de_limite(self):
+        path = self._instalar_fake(self._saida(
+            '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour"}}'))
+        with self.assertRaises(erros.ErroLimite) as ctx:
+            self._adaptador(path).executar(_req())
+        self.assertFalse(ctx.exception.recuperavel)
+
 
 class StatusTest(FakeCliMixin):
     def test_status_ausente(self):

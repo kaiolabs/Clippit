@@ -42,6 +42,8 @@ _RE_LIMITE = re.compile(
     r"(usage limit|usage_limit|rate limit|limit reached|five.hour|quota|\blimit\b)",
     re.I,
 )
+# O Codex avisa "Reconnecting... 2/5" como evento de erro enquanto tenta de novo: não é o fim.
+_RE_RECONECTANDO = re.compile(r"\s*reconnecting\b", re.I)
 
 
 def _rotulo_app(provedor) -> str:
@@ -249,7 +251,10 @@ class _InterpretadorClaudeStreamJson:
             elif dados.get("result") is not None:
                 self.est.texto = str(dados["result"])
         elif tipo == "rate_limit_event":
-            self.est.marcador_erro = "rate_limit"
+            # O Claude Code manda este evento a cada pedido, como medidor da assinatura ("allowed",
+            # "allowed_warning"): só vale como erro quando a assinatura barrou o pedido.
+            if (dados.get("rate_limit_info") or {}).get("status") == "rejected":
+                self.est.marcador_erro = "Limite de uso da assinatura atingido (usage limit)."
 
     def _marcar_erro(self, dados):
         candidatos = []
@@ -291,12 +296,14 @@ class _InterpretadorCodexJson:
         elif tipo == "turn.completed":
             u = dados.get("usage") or {}
             self.est.usage = uso(u.get("input_tokens"), u.get("output_tokens"))
+            self.est.marcador_erro = None  # o turno terminou: o que deu errado no caminho já foi superado
         elif tipo in ("error", "turn.failed"):
-            err = dados.get("error") or {}
-            if isinstance(err, dict):
-                self.est.marcador_erro = err.get("message") or str(err)
-            else:
-                self.est.marcador_erro = str(err or dados)
+            # O motivo vem em `message` (evento `error`) ou em `error.message` (`turn.failed`).
+            err = dados.get("error")
+            motivo = (err.get("message") if isinstance(err, dict) else err) or dados.get("message") or ""
+            if tipo == "error" and _RE_RECONECTANDO.match(str(motivo)):
+                return  # o Codex segue tentando sozinho; se não conseguir, o turno falha e aí vale
+            self.est.marcador_erro = str(motivo) or "erro"
 
 
 _INTERPRETADORES = {
