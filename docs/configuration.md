@@ -172,16 +172,25 @@ the task to a local model (or back to **Padrão**) clears the level. **Settings 
 next to the model ("Nuvem · cli-claude: opus · esforço Alto"). If the program does not answer, the picker
 shows the short list from the catalog and says so.
 
-**Tools:** if the model for a task does not support Clippit tools (Claude Code and Codex never do), the chat
-answers with plain text only. It says so once, as a notice and not as an error, on the first question of a
-conversation, and its instructions to the model are the short "you only chat" ones instead of the ones that
-promise tools. The launcher shows who answers ("Codex · gpt-6-luna · esforço Baixo") in its footer, and the
-empty chat screen only promises what that model can do. `clippit-correct --ia-rotulos` prints those labels
-(JSON, one per task; it only reads the configuration).
+**Chat with Claude Code and Codex:** in the launcher chat, these programs work like in the terminal: they use
+**their own** tools on this computer (read files, run commands, search the web). They do **not** receive
+Clippit's tools (open apps with focus, window tiling, volume…). The empty chat screen describes what the
+chosen access level allows (`acesso_chat`); approvals in the chat are **Permit / Permit for this conversation /
+Deny**, last 10 minutes, and a new question clears a pending approval. Each question starts a new session with
+the conversation history so far — there is no automatic "approve for me" mode and no resumable sessions. **Access
+levels:** `perguntar` (default; looks things up freely, asks before changing anything), `leitura` (read-only),
+`edicoes` (**Claude Code only:** edits under your home without asking, asks for the rest), `total` (no limits —
+risky). **`modo_chat`:** `conversa` (answer in the chat, with steps and approvals) or `terminal` (Clippit opens
+the program in a terminal with your question). Other tasks (corrector, reply assistant, text actions, doctor)
+still get plain text only from these providers — no agent tools there, and the corrector stays without
+signatures because that path is too slow. An older program without agent mode falls back to a short text-only
+notice. The footer shows who answers (`Codex · gpt-6-luna · esforço Baixo`). `clippit-correct --ia-rotulos`
+prints labels and the empty-chat text (JSON).
 
 **CLI bridges (experimental):** `cli-claude` and `cli-codex` run the official `claude` and `codex`
-programs you signed into with your subscription; Clippit does not read their tokens. No Clippit tools
-and no images on this path. Check the provider terms before automated use. Claude Pro/Max and ChatGPT
+programs you signed into with your subscription; Clippit does not read their tokens. Different tasks can use
+the same model or different models from the same provider (pick per task in **Modelos de IA**). No Clippit
+tools and no images on this path. Check the provider terms before automated use. Claude Pro/Max and ChatGPT
 Plus subscriptions do **not** include API keys.
 
 In **Settings → Provedores de IA → Assinaturas** each program shows its next step as one button:

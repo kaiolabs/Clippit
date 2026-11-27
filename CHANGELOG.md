@@ -61,6 +61,10 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   chat screen only promises what the chosen model does, and a model that does not use Clippit's tools (Claude
   Code, Codex) gets short "you only chat" instructions and a single notice on the first question (an info
   step, no longer a red error).
+- **Chat com Codex e Claude Code:** no lançador esses programas usam as ferramentas deles neste computador
+  (ler arquivos, rodar comandos, pesquisar), com aprovações no chat e níveis de acesso (`perguntar`, `leitura`,
+  `edicoes` no Claude Code, `total`). Modo **Conversa** (resposta no chat) ou **Terminal** (abre o programa com a
+  pergunta). As outras funções continuam só com texto; avisos do catálogo e da tela vazia foram corrigidos.
 
 ### Fixed
 - Clipboard history stopped recording after the GNOME session crashed (daemon now reconnects).
