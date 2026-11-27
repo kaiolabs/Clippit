@@ -6,9 +6,13 @@ use super::backend::{corrector, run_async, stream};
 use super::conf;
 use super::esforco;
 use super::ia_ref::{
-    chave_e_tarefa_modelo, is_referencia_nuvem, rotulo_referencia_nuvem_com_esforco, OPCAO_NUVEM,
+    chave_e_tarefa_modelo, iguais_outras_tarefas, is_referencia_nuvem, parse_referencia_nuvem,
+    rotulo_referencia_nuvem_com_esforco, OPCAO_NUVEM,
 };
 use super::provedores;
+use super::provedores::seletor::agente::{
+    rotulo_acesso_id, rotulo_modo_curto, CHAVE_ACESSO, CHAVE_MODO,
+};
 use super::style;
 use adw::prelude::*;
 use gtk::prelude::*;
@@ -53,15 +57,16 @@ struct ModelChoice {
     kind: &'static str,                  // texto, visao ou embed
     default_label: Option<&'static str>, // opção sem arquivo (valor vazio)
     permite_nuvem: bool,
-    options: RefCell<Vec<(String, String)>>,
+    /// Terceiro campo: copiar `esforco_<tarefa>` desta tarefa ao escolher.
+    options: RefCell<Vec<(String, String, Option<&'static str>)>>,
     filling: Cell<bool>,
 }
 
 impl ModelChoice {
     fn fill(&self, locals: &[Value], catalog: &[Value], fallback: &str) {
-        let mut opts: Vec<(String, String)> = Vec::new();
+        let mut opts: Vec<(String, String, Option<&'static str>)> = Vec::new();
         if let Some(d) = self.default_label {
-            opts.push((d.to_string(), String::new()));
+            opts.push((d.to_string(), String::new(), None));
         }
         for m in locals
             .iter()
@@ -70,6 +75,7 @@ impl ModelChoice {
             opts.push((
                 model_label(m, catalog),
                 m["caminho"].as_str().unwrap_or("").to_string(),
+                None,
             ));
         }
         let home = dirs::home_dir()
@@ -90,18 +96,24 @@ impl ModelChoice {
             opts.push((
                 rotulo_referencia_nuvem_com_esforco(&cur, nivel.as_deref()),
                 cur.clone(),
+                None,
             ));
         } else if !cur.is_empty() && !opts.iter().any(|o| o.1 == cur || o.1 == cur_full) {
             let name = std::path::Path::new(&cur_full)
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
-            opts.push((format!("{name} (arquivo escolhido)"), cur.clone()));
+            opts.push((format!("{name} (arquivo escolhido)"), cur.clone(), None));
         }
         if self.permite_nuvem {
-            opts.push(("Nuvem…".into(), OPCAO_NUVEM.into()));
+            for (origem, rotulo, referencia) in iguais_outras_tarefas(self.key) {
+                if referencia != cur && !opts.iter().any(|o| o.1 == referencia) {
+                    opts.push((rotulo, referencia, Some(origem)));
+                }
+            }
+            opts.push(("Nuvem…".into(), OPCAO_NUVEM.into(), None));
         }
-        opts.push(("Escolher arquivo…".into(), PICK.into()));
+        opts.push(("Escolher arquivo…".into(), PICK.into(), None));
         self.filling.set(true);
         let names: Vec<&str> = opts.iter().map(|o| o.0.as_str()).collect();
         self.row.set_model(Some(&gtk::StringList::new(&names)));
@@ -112,6 +124,9 @@ impl ModelChoice {
         self.row.set_selected(sel as u32);
         *self.options.borrow_mut() = opts;
         self.filling.set(false);
+        if self.key == "modelo_chat" {
+            self.row.set_subtitle(&subtitulo_chat_agente());
+        }
     }
 
     /// `fill` com os modelos que a página já conhece (`data` é a resposta do `--modelos`).
@@ -124,6 +139,23 @@ impl ModelChoice {
 /// Trocou o modelo de uma tarefa por um local (ou pelo padrão): o nível de esforço guardado era do modelo
 /// de nuvem de antes, e só o seletor sabe quais níveis um modelo novo aceita. Quem nunca usou esforço não
 /// ganha uma linha vazia no `corretor.conf`.
+fn subtitulo_chat_agente() -> String {
+    let valor = conf::get("modelo_chat").unwrap_or_default();
+    let Some((prov, _)) = parse_referencia_nuvem(&valor) else {
+        return String::new();
+    };
+    if prov != "cli-codex" && prov != "cli-claude" {
+        return String::new();
+    }
+    let acesso = conf::get(CHAVE_ACESSO).unwrap_or_else(|| "perguntar".into());
+    let modo = conf::get(CHAVE_MODO).unwrap_or_else(|| "conversa".into());
+    format!(
+        "Agente · {} · {}",
+        rotulo_acesso_id(&acesso),
+        rotulo_modo_curto(&modo)
+    )
+}
+
 fn esquecer_esforco(key: &str) {
     let Some((tarefa, _)) = chave_e_tarefa_modelo(key) else {
         return;
@@ -256,12 +288,9 @@ pub fn create_page() -> gtk::Widget {
             if c2.filling.get() {
                 return;
             }
-            let value = c2
-                .options
-                .borrow()
-                .get(r.selected() as usize)
-                .map(|o| o.1.clone())
-                .unwrap_or_default();
+            let escolha = c2.options.borrow().get(r.selected() as usize).cloned();
+            let value = escolha.as_ref().map(|o| o.1.clone()).unwrap_or_default();
+            let copiar_esforco_de = escolha.as_ref().and_then(|o| o.2);
             if value == PICK {
                 pick_file(r, key, refresh2.clone());
                 return;
@@ -278,6 +307,7 @@ pub fn create_page() -> gtk::Widget {
                     .iter()
                     .position(|o| o.1 == prev)
                     .unwrap_or(0);
+                let _ = copiar_esforco_de;
                 c2.row.set_selected(idx as u32);
                 c2.filling.set(false);
                 provedores::escolher_modelo_nuvem(
@@ -294,7 +324,21 @@ pub fn create_page() -> gtk::Widget {
             }
             if conf::get(key).unwrap_or_default() != value {
                 conf::set(key, &value);
-                esquecer_esforco(key);
+                if let Some(origem) = copiar_esforco_de {
+                    let de = conf::get(&esforco::chave(origem));
+                    let para = chave_e_tarefa_modelo(key).map(|(t, _)| esforco::chave(t));
+                    if let (Some(para), Some(nivel)) = (para, de) {
+                        if nivel.trim().is_empty() {
+                            if conf::get(&para).is_some_and(|v| !v.trim().is_empty()) {
+                                conf::set(&para, "");
+                            }
+                        } else {
+                            conf::set(&para, &nivel);
+                        }
+                    }
+                } else if !is_referencia_nuvem(&value) {
+                    esquecer_esforco(key);
+                }
                 restart_ai();
                 // A linha de nuvem de antes (com o esforço que ela mostrava) já não vale: o menu é refeito
                 // com o que ficou gravado, fora deste aviso, que ainda está tratando a escolha.

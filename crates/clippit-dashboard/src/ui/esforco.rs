@@ -107,7 +107,8 @@ pub fn nivel_inicial(esforcos: &[String], uso: Uso<'_>, lembrado: Option<&str>) 
         .map(str::to_string)
 }
 
-/// O que o botão principal do seletor faz com o modelo selecionado e o nível do menu.
+/// O que o botão principal do seletor faz com o modelo selecionado e o nível do menu (legado).
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Acao {
     /// A tarefa já usa este modelo (com este nível): não há o que gravar.
@@ -120,6 +121,7 @@ pub enum Acao {
 
 /// `tem_menu`: o modelo oferece níveis. `escolhido` é o que o menu mostra e `guardado` o que a tarefa
 /// tem no `corretor.conf` (`None`: o padrão do programa).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn acao(em_uso: bool, tem_menu: bool, escolhido: Option<&str>, guardado: Option<&str>) -> Acao {
     match (em_uso, tem_menu && escolhido != guardado) {
         (false, _) => Acao::Usar,

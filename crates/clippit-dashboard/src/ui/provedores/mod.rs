@@ -27,7 +27,7 @@ mod memoria;
 mod nuvem;
 mod oauth;
 mod pagina;
-mod seletor;
+pub mod seletor;
 mod tarefa;
 mod teste;
 mod widgets;

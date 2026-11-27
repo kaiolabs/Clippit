@@ -127,6 +127,53 @@ pub fn parse_json_resposta(out: &str) -> Value {
     serde_json::from_str(out.trim()).unwrap_or(Value::Null)
 }
 
+/// Nome curto do provedor para itens "Igual ao Chat: …" (sem carregar o catálogo inteiro).
+pub fn nome_provedor_curto(id: &str) -> String {
+    match id {
+        "cli-codex" => "Codex".into(),
+        "cli-claude" => "Claude Code".into(),
+        "openrouter" => "OpenRouter".into(),
+        "openai" => "OpenAI".into(),
+        "groq" => "Groq".into(),
+        "ollama" => "Ollama".into(),
+        "casa" => "Em casa".into(),
+        other => other.to_string(),
+    }
+}
+
+/// "Codex · gpt-6-luna" ou com esforço.
+pub fn rotulo_curto_nuvem(s: &str, esforco: Option<&str>) -> String {
+    let Some((prov, modelo)) = parse_referencia_nuvem(s) else {
+        return s.to_string();
+    };
+    let base = format!("{} · {}", nome_provedor_curto(prov), modelo);
+    match esforco.map(str::trim).filter(|e| !e.is_empty()) {
+        Some(nivel) => format!("{base} · esforço {}", super::esforco::rotulo(nivel)),
+        None => base,
+    }
+}
+
+/// Referências de nuvem que outras tarefas já usam, para copiar no combo da página Modelos.
+/// `(id da tarefa de origem, rótulo no combo, referência provedor:modelo)`.
+pub fn iguais_outras_tarefas(chave_atual: &str) -> Vec<(&'static str, String, String)> {
+    TAREFAS
+        .iter()
+        .filter(|(_, _, chave)| *chave != chave_atual)
+        .filter_map(|(id, nome, chave)| {
+            let valor = super::conf::get(chave)?;
+            if !is_referencia_nuvem(&valor) {
+                return None;
+            }
+            let esforco = super::conf::get(&super::esforco::chave(id));
+            let rotulo = format!(
+                "Igual ao {nome}: {}",
+                rotulo_curto_nuvem(&valor, esforco.as_deref())
+            );
+            Some((*id, rotulo, valor))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
