@@ -4,6 +4,7 @@ import "../components"
 import "../services"
 import ".."
 import "../lib/busca.js" as Busca
+import "../lib/aprovacao.js" as Aprov
 
 // Conversation with the AI: your questions, and the answers with the steps
 // (tools that ran), command outputs, "Rodar" confirmations and A/B/C choices.
@@ -189,6 +190,57 @@ Item {
                         + block.m.sources.map(u => Busca.isWebUrl(u) ? "<a href=\"" + Busca.esc(u) + "\"><font color=\"" + Theme.accent + "\" size=\"2\">"
                             + Busca.esc(u) + "</font></a>" : Busca.esc(u)).join("<br>") : "";
                     return Busca.mdToHtml(block.m.text || "") + src;
+                }
+            }
+
+            // Agent approval: title, monospace detail, one button per option (Enter = first).
+            ColumnLayout {
+                visible: !block.m.pending && !!block.m.approve
+                Layout.fillWidth: true
+                spacing: 6
+                Txt {
+                    Layout.fillWidth: true
+                    text: block.m.approve ? block.m.approve.titulo : ""
+                    strong: true
+                    wrapMode: Text.WordWrap
+                }
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: det.implicitHeight + 16
+                    radius: Theme.r3
+                    color: Theme.code
+                    Text {
+                        id: det
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        anchors.leftMargin: 10
+                        width: parent.width - 20
+                        text: block.m.approve ? (block.m.approve.detalhe || "") : ""
+                        textFormat: Text.PlainText
+                        font.family: "monospace"
+                        font.pointSize: Theme.small
+                        color: "#c8c8cc"
+                        wrapMode: Text.WrapAnywhere
+                    }
+                }
+                Txt {
+                    visible: !!block.m.approveState
+                    text: Aprov.approveStateLabel(block.m.approveState)
+                    size: "tiny"
+                }
+                RowLayout {
+                    visible: Aprov.approveOffersButtons(block.m)
+                    spacing: 8
+                    Repeater {
+                        model: block.m.approve && Aprov.approveOffersButtons(block.m) ? block.m.approve.opcoes : []
+                        delegate: Btn {
+                            required property var modelData
+                            required property int index
+                            text: index === 0 ? modelData.rotulo + "  ↵" : modelData.rotulo
+                            primary: index === 0
+                            onClicked: chat.l.approve(block.m, modelData.id)
+                        }
+                    }
                 }
             }
 

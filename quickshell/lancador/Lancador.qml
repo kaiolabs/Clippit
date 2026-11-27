@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import "../services"
 import "../lib/busca.js" as Busca
+import "../lib/aprovacao.js" as Aprov
 import "../lib/compat.js" as Compat
 
 // Launcher (Alt+Space), the same as the GNOME extension: a search bar in the
@@ -1152,10 +1153,10 @@ Scope {
             chatId = String(Date.now());
         const data = {
             id: chatId, titulo: msgs.find(m => m.role === "user").text.slice(0, 90), atualizado: Date.now(),
-            mensagens: msgs.map(m => ({role: m.role, text: m.text, steps: m.steps, sources: m.sources, outputs: m.outputs,
+            mensagens: msgs.map(m => Object.assign({role: m.role, text: m.text, steps: m.steps, sources: m.sources, outputs: m.outputs,
                 attachments: m.attachments, confirm: m.confirm, choice: m.choice,
                 choiceAnswered: m.choice ? (m.choiceAnswered !== undefined ? m.choiceAnswered : "texto") : undefined,
-                confirmState: m.confirmState || (m.confirm ? "no" : undefined)})),
+                confirmState: m.confirmState || (m.confirm ? "no" : undefined)}, Aprov.saveFieldsAprovacao(m))),
         };
         Sys.writeJson(convDir + "/" + chatId + ".json", data);
     }
@@ -1184,7 +1185,7 @@ Scope {
                     title: x.c.titulo, subtitle: Busca.when(x.c.atualizado) + " · " + n + " " + (n === 1 ? "pergunta" : "perguntas"),
                     hint: "Abrir", keepOpen: true, data: {conv: x.c},
                     run: () => {
-                        l.chat = x.c.mensagens.map(m => Object.assign({}, m));
+                        l.chat = x.c.mensagens.map(m => Aprov.convMsgAprovacao(Object.assign({}, m)));
                         l.chatId = x.c.id;
                         l.chatTime = Date.now();
                         l.enterView("ia");
@@ -1594,6 +1595,15 @@ Scope {
         send(asked ? asked.text : "", {confirmed: m.confirm, upTo: chat.indexOf(asked)});
     }
 
+    function approve(m, decisao) {
+        if (m.approveState || busyChat)
+            return;
+        const n = updateMsg(m, {approveState: decisao});
+        const i = chat.indexOf(n);
+        const asked = chat.slice(0, i).reverse().find(x => x.role === "user");
+        send(asked ? asked.text : "", {aprovacao: {id: m.approve.id, decisao: decisao}, upTo: chat.indexOf(asked)});
+    }
+
     readonly property int confirmGuardMs: 600
 
     // What the model may open: web pages and mail, or a file inside the home folder.
@@ -1667,18 +1677,21 @@ Scope {
             const p = {};
             if (m.confirm && !m.confirmState && !opts.confirmed)
                 p.confirmState = "no";
+            if (m.approve && !m.approveState && !opts.aprovacao)
+                p.approveState = "no";
             if (m.choice && m.choiceAnswered === undefined)
                 p.choiceAnswered = opts.choiceIndex !== undefined ? opts.choiceIndex : "texto";
             return Object.keys(p).length ? Object.assign({}, m, p) : m;
         });
         debounce.stop();
-        const upTo = opts.confirmed ? Math.max(0, opts.upTo || 0) : chat.length;
+        const continua = opts.confirmed || opts.aprovacao;
+        const upTo = continua ? Math.max(0, opts.upTo || 0) : chat.length;
         const history = chat.slice(0, upTo).filter(m => !m.pending && m.text).map(m => ({role: m.role, content: m.choice
             ? m.text + "\n" + m.choice.opcoes.map((o, i) => Busca.LETTERS[i] + ") " + o).join("\n") : m.text}));
-        const asked = opts.confirmed ? chat[opts.upTo] : null;
-        const attachments = opts.confirmed ? ((asked && asked.attachments) || []) : attach.filter(a => question.indexOf("@" + a.nome) >= 0);
+        const asked = continua ? chat[opts.upTo] : null;
+        const attachments = continua ? ((asked && asked.attachments) || []) : attach.filter(a => question.indexOf("@" + a.nome) >= 0);
         let list = chat.slice();
-        if (!opts.confirmed) {
+        if (!continua) {
             attach = [];
             list.push({role: "user", text: question, attachments});
         }
@@ -1686,7 +1699,7 @@ Scope {
         list.push({role: "assistant", pending: true, rid: replyId, live: {passos: [], pensando: true}, elapsed: 0});
         chat = list;
         chatTime = Date.now();
-        if (!opts.confirmed)
+        if (!continua)
             setEntry("", 0);
         const g = ++askGen;
         const started = Date.now();
@@ -1696,8 +1709,8 @@ Scope {
         livePoll.started = started;
         livePoll.start();
         const findReply = () => l.chat.find(m => m.rid === replyId);
-        Sys.run(Sys.tool("clippit-correct").concat(["--perguntar"]), JSON.stringify({pergunta: question, historico: history,
-            confirmado: opts.confirmed || null, anexos: attachments}), 240).then(raw => {
+        Sys.run(Sys.tool("clippit-correct").concat(["--perguntar"]), JSON.stringify(Aprov.bodyPerguntar(
+            question, history, opts.confirmed || null, attachments, opts.aprovacao || null)), Aprov.CHAT_PERGUNTAR_TIMEOUT).then(raw => {
             raw = raw.trim();
             const r = findReply();
             if (!r || r.stopped)
@@ -1709,7 +1722,7 @@ Scope {
             return Sys.readJson(l.statusFile, {}).then(last => {
                 l.updateMsg(findReply(), {pending: false, text: data.resposta, steps: (last && last.passos) || [],
                     sources: data.fontes || [], outputs: data.saidas || [], confirm: data.confirmar || null,
-                    choice: data.escolha || null, choiceSel: 0, answeredAt: Date.now()});
+                    approve: Aprov.parseAprovar(data.aprovar), choice: data.escolha || null, choiceSel: 0, answeredAt: Date.now()});
                 l.saveChat();
                 if (data.acoes && data.acoes.length && l.runActions(data.acoes)) {
                     l.chatTime = Date.now();
@@ -1775,6 +1788,10 @@ Scope {
         const lastA = chat.slice().reverse().find(m => m.role === "assistant" && !m.pending);
         if (q) {
             send(q, {});
+        } else if (lastA && lastA.approve && !lastA.approveState) {
+            const o0 = lastA.approve.opcoes && lastA.approve.opcoes[0];
+            if (o0 && Date.now() - (lastA.answeredAt || 0) > confirmGuardMs)
+                approve(lastA, o0.id);
         } else if (lastA && lastA.confirm && !lastA.confirmState) {
             // An Enter pressed out of habit right as the command shows up must not run it.
             if (Date.now() - (lastA.answeredAt || 0) > confirmGuardMs)
