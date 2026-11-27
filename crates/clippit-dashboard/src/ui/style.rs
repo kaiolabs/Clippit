@@ -1,7 +1,10 @@
 //! Visual do painel no mesmo padrão do popup novo do Clippit:
 //! mesmos tokens do lançador (vidro escuro, cantos 4–8 px, Inter, azul #4c9dff só em ação).
 
+use adw::prelude::*;
 use gtk::gdk;
+use gtk::prelude::*;
+use libadwaita as adw;
 
 const CSS: &str = r#"
 /* Tokens (iguais aos T/C do core.js da extensão). */
@@ -302,4 +305,21 @@ pub fn install() {
             u32::MAX / 2, // acima do tema do Zorin (a libadwaita dele aplica o azul-claro por cima)
         );
     }
+}
+
+/// Seta de uma linha que abre (`ExpanderRow`). O CSS acima esconde a da libadwaita, que usa um ícone
+/// que nem todo tema tem; por isso cada linha leva esta no fim (`add_action`) e ela vira "para cima"
+/// quando a linha abre.
+pub fn seta_expansor(linha: &adw::ExpanderRow) -> gtk::Image {
+    let seta = gtk::Image::from_icon_name("pan-down-symbolic");
+    seta.add_css_class("clip-arrow");
+    let na_linha = seta.clone();
+    linha.connect_expanded_notify(move |r| {
+        na_linha.set_icon_name(Some(if r.is_expanded() {
+            "pan-up-symbolic"
+        } else {
+            "pan-down-symbolic"
+        }));
+    });
+    seta
 }

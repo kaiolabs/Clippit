@@ -5,6 +5,21 @@ import unittest
 from types import SimpleNamespace
 from clippit_ia import base, erros, comandos, registro, segredos, guarda
 
+# Respostas de exemplo que os testes do painel (Rust) também leem: o contrato entre os dois lados.
+FIXTURES_DO_PAINEL = os.path.join(os.path.dirname(__file__), "..", "..", "crates", "clippit-dashboard", "tests",
+                                  "fixtures")
+
+# O que crates/clippit-dashboard/src/ui/{provedores,ia_ref}.rs lê de cada resposta, com o tipo.
+LIDO_EM_PROVEDORES = {"nuvem": bool, "limite_dia": int, "fallback_local": bool, "negar_coleta": bool,
+                      "uso_hoje": dict, "provedores": list, "avisos": list}
+LIDO_EM_USO = {"pedidos": int, "tokens_entrada": int, "tokens_saida": int}
+LIDO_EM_PROVEDOR = {"id": str, "nome": str, "descricao": str, "nuvem": bool, "precisa_chave": bool, "tem_chave": bool,
+                    "chave_url": str, "oauth": bool, "capacidades": dict, "aviso": str, "experimental": bool,
+                    "personalizado": bool}
+LIDO_EM_CLI = {"instalado": bool, "logado": bool, "comando": str, "dica_login": str}
+LIDO_EM_MODELOS = {"provedor": str, "modelos": list, "total": int, "do_cache": bool, "apenas_sugeridos": bool}
+LIDO_EM_MODELO = {"id": str, "nome": str, "contexto": (int, type(None)), "gratis": bool}
+
 
 class AdaptadorFalso(base.Adaptador):
     def __init__(self, provedor, chave=None, modelos=None, testar_ok=True, status=None):
@@ -73,6 +88,40 @@ class ComandosTest(unittest.TestCase):
         self.assertIn("openrouter", ids)
         self.assertNotIn("local", ids)
         self.assertTrue(out["tarefas"])
+
+    def confere(self, dados, esperado):
+        """Cada campo existe e tem exatamente o tipo (bool não passa por int)."""
+        for campo, tipos in esperado.items():
+            self.assertIn(campo, dados)
+            tipos = tipos if isinstance(tipos, tuple) else (tipos,)
+            self.assertIn(type(dados[campo]), tipos, f"{campo}: {dados[campo]!r}")
+
+    def exemplo_do_painel(self, nome):
+        with open(os.path.join(FIXTURES_DO_PAINEL, nome), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_provedores_tem_o_que_o_painel_le(self):
+        for origem, dados in (("backend", comandos.provedores(self.cliente)),
+                              ("exemplo do painel", self.exemplo_do_painel("provedores.json"))):
+            with self.subTest(origem):
+                self.confere(dados, LIDO_EM_PROVEDORES)
+                self.confere(dados["uso_hoje"], LIDO_EM_USO)
+                self.assertTrue(dados["provedores"])
+                for p in dados["provedores"]:
+                    self.confere(p, LIDO_EM_PROVEDOR)
+                    if p["cli"] is not None:
+                        self.confere(p["cli"], LIDO_EM_CLI)
+                self.assertTrue(any(p["cli"] is not None for p in dados["provedores"]))
+
+    def test_modelos_tem_o_que_o_painel_le(self):
+        self.seg.salvar(self.reg.obter("openai"), "sk-x", permitir_arquivo=True)
+        for origem, dados in (("backend", comandos.modelos(self.cliente, "openai")),
+                              ("exemplo do painel", self.exemplo_do_painel("provedor_modelos.json"))):
+            with self.subTest(origem):
+                self.confere(dados, LIDO_EM_MODELOS)
+                self.assertTrue(dados["modelos"])
+                for m in dados["modelos"]:
+                    self.confere(m, LIDO_EM_MODELO)
 
     def test_modelos_sem_chave(self):
         out = comandos.modelos(self.cliente, "openai")

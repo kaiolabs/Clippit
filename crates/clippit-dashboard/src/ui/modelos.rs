@@ -8,6 +8,7 @@ use super::ia_ref::{
     chave_e_tarefa_modelo, is_referencia_nuvem, rotulo_referencia_nuvem, OPCAO_NUVEM,
 };
 use super::provedores;
+use super::style;
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
@@ -167,11 +168,10 @@ pub fn create_page() -> gtk::Widget {
     let data = Rc::new(RefCell::new(info()));
     let choices: Choices = Rc::new(RefCell::new(Vec::new()));
 
-    // Recarrega a lista em todas as escolhas (depois de baixar ou escolher arquivo).
-    let refresh: Rc<dyn Fn()> = {
+    // Põe em todas as escolhas o que está no corretor.conf, com os modelos que já conhecemos.
+    let preencher: Rc<dyn Fn()> = {
         let (data, choices) = (data.clone(), choices.clone());
         Rc::new(move || {
-            *data.borrow_mut() = info();
             let locals = data.borrow()["locais"]
                 .as_array()
                 .cloned()
@@ -183,6 +183,14 @@ pub fn create_page() -> gtk::Widget {
             for (c, fallback) in choices.borrow().iter() {
                 c.fill(&locals, &catalog, fallback);
             }
+        })
+    };
+    // Procura os modelos de novo e refaz as escolhas (depois de baixar ou escolher arquivo).
+    let refresh: Rc<dyn Fn()> = {
+        let (data, preencher) = (data.clone(), preencher.clone());
+        Rc::new(move || {
+            *data.borrow_mut() = info();
+            preencher();
         })
     };
 
@@ -253,6 +261,7 @@ pub fn create_page() -> gtk::Widget {
                     parent,
                     None,
                     tarefa,
+                    true,
                     true,
                     Rc::new(move |ok| {
                         if ok {
@@ -403,16 +412,7 @@ pub fn create_page() -> gtk::Widget {
     let more = adw::ExpanderRow::new();
     more.set_title("Recomendados");
     more.set_subtitle("Testados com o Clippit");
-    let arrow = gtk::Image::from_icon_name("pan-down-symbolic");
-    arrow.add_css_class("clip-arrow");
-    more.add_action(&arrow);
-    more.connect_expanded_notify(move |r| {
-        arrow.set_icon_name(Some(if r.is_expanded() {
-            "pan-up-symbolic"
-        } else {
-            "pan-down-symbolic"
-        }));
-    });
+    more.add_action(&style::seta_expansor(&more));
     for m in d["catalogo"].as_array().into_iter().flatten() {
         more.add_row(&download_row(
             m["nome"].as_str().unwrap_or(""),
@@ -508,6 +508,9 @@ pub fn create_page() -> gtk::Widget {
     }
     search.connect_entry_activated(move |_| find());
     page.add(&dl);
+
+    // A escolha de uma tarefa também muda na página Provedores: ao voltar para esta, mostra o gravado.
+    page.connect_map(move |_| preencher());
 
     page.upcast()
 }

@@ -1,6 +1,7 @@
 //! Funcionalidades: tudo o que o Clippit faz, como funciona e como usar.
 //! Cada item abre para mostrar os passos e as teclas. Tem busca no topo.
 
+use super::style;
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
@@ -283,18 +284,8 @@ pub fn create_page() -> gtk::Widget {
             row.set_subtitle(f.resumo);
             // add_suffix só existe na libadwaita 1.4+; add_action põe à direita.
             let right = keycaps(f.teclas, &live);
-            // Seta nossa: a da libadwaita usa um ícone que nem todo tema tem.
-            let arrow = gtk::Image::from_icon_name("pan-down-symbolic");
-            arrow.add_css_class("clip-arrow");
-            right.append(&arrow);
+            right.append(&style::seta_expansor(&row));
             row.add_action(&right);
-            row.connect_expanded_notify(move |r| {
-                arrow.set_icon_name(Some(if r.is_expanded() {
-                    "pan-up-symbolic"
-                } else {
-                    "pan-down-symbolic"
-                }));
-            });
             let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
             body.set_margin_start(14);
             body.set_margin_end(14);

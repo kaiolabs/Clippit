@@ -62,17 +62,6 @@ pub fn rotulo_referencia_nuvem(s: &str) -> String {
     }
 }
 
-pub fn provedor_pronto(p: &Value) -> bool {
-    if p.get("cli").is_some_and(|c| !c.is_null()) {
-        let cli = &p["cli"];
-        return cli["instalado"].as_bool() == Some(true) && cli["logado"].as_bool() == Some(true);
-    }
-    if p["precisa_chave"].as_bool() == Some(true) {
-        return p["tem_chave"].as_bool() == Some(true);
-    }
-    true
-}
-
 pub fn subtitulo_estado_provedor(p: &Value) -> String {
     if p.get("cli").is_some_and(|c| !c.is_null()) {
         let cli = &p["cli"];
@@ -91,19 +80,23 @@ pub fn subtitulo_estado_provedor(p: &Value) -> String {
     "Pronto".into()
 }
 
+/// `nuvem: false` vale para este computador e para a rede local, então o selo diz só "Local".
 pub fn selo_localidade(p: &Value) -> &'static str {
     if p["nuvem"].as_bool() == Some(false) {
-        "Neste computador"
+        "Local"
     } else {
         "Nuvem"
     }
 }
 
+/// Tamanho da janela de contexto como os provedores a anunciam (131072 → "131 mil").
 pub fn format_contexto(tokens: u64) -> String {
     if tokens >= 1_000_000 {
-        format!("{:.0} M de contexto", tokens as f64 / 1_000_000.0)
-    } else if tokens >= 1024 {
-        format!("{} mil de contexto", tokens / 1024)
+        let milhoes = format!("{:.1}", tokens as f64 / 1_000_000.0);
+        let milhoes = milhoes.trim_end_matches(".0").replace('.', ",");
+        format!("{milhoes} M de contexto")
+    } else if tokens >= 1000 {
+        format!("{} mil de contexto", (tokens + 500) / 1000)
     } else {
         format!("{tokens} de contexto")
     }
@@ -111,13 +104,18 @@ pub fn format_contexto(tokens: u64) -> String {
 
 pub fn format_uso_hoje(u: &Value) -> String {
     let pedidos = u["pedidos"].as_u64().unwrap_or(0);
+    let pedidos = if pedidos == 1 {
+        "1 pedido".to_string()
+    } else {
+        format!("{pedidos} pedidos")
+    };
     let tok = u["tokens_entrada"].as_u64().unwrap_or(0) + u["tokens_saida"].as_u64().unwrap_or(0);
     let mil = tok as f64 / 1000.0;
     if mil >= 1.0 {
         let mil_txt = format!("{mil:.1}").replace('.', ",");
-        format!("Hoje: {pedidos} pedidos, {mil_txt} mil tokens")
+        format!("Hoje: {pedidos}, {mil_txt} mil tokens")
     } else {
-        format!("Hoje: {pedidos} pedidos, {tok} tokens")
+        format!("Hoje: {pedidos}, {tok} tokens")
     }
 }
 
@@ -153,14 +151,45 @@ pub fn argv_provedor_modelos(
     v
 }
 
+/// Linha de um modelo na lista. `contexto` vem `null` quando o provedor não informa (a maioria só lista os ids).
 pub fn subtitulo_modelo_lista(m: &Value) -> String {
     let id = m["id"].as_str().unwrap_or("");
-    let ctx = m["contexto"].as_u64().unwrap_or(0);
-    let mut parts = vec![id.to_string(), format_contexto(ctx)];
+    let mut parts = vec![id.to_string()];
+    if let Some(ctx) = m["contexto"].as_u64().filter(|c| *c > 0) {
+        parts.push(format_contexto(ctx));
+    }
     if m["gratis"].as_bool() == Some(true) {
         parts.push("grátis".into());
     }
     parts.join(" · ")
+}
+
+/// Linhas que a lista de modelos mostra de uma vez: o OpenRouter passa de quatrocentos modelos e criar
+/// todas as linhas trava a janela por alguns segundos.
+pub const MAXIMO_NA_LISTA: usize = 200;
+
+/// O texto sob a lista de modelos, a partir da resposta de `--provedor-modelos`.
+pub fn status_lista_modelos(v: &Value) -> String {
+    let total = v["modelos"].as_array().map_or(0, Vec::len);
+    // `do_cache` com `erro` é a lista de uma consulta antiga, usada porque a nova falhou; `do_cache`
+    // sozinho é uma lista de menos de uma hora e não precisa de aviso.
+    let mut texto = match v["erro"].as_str() {
+        Some(e) if v["do_cache"].as_bool() == Some(true) => {
+            format!("{e} Mostrando a última lista guardada.")
+        }
+        Some(e) => e.to_string(),
+        None if total == 0 => "Nenhum modelo encontrado".to_string(),
+        None => String::new(),
+    };
+    if total > MAXIMO_NA_LISTA {
+        if !texto.is_empty() {
+            texto.push(' ');
+        }
+        texto.push_str(&format!(
+            "Mostrando {MAXIMO_NA_LISTA} de {total}; use a busca ou os filtros para achar o resto."
+        ));
+    }
+    texto
 }
 
 pub fn parse_json_resposta(out: &str) -> Value {
@@ -198,35 +227,45 @@ mod tests {
     }
 
     #[test]
-    fn provedor_pronto_chave_e_cli() {
-        assert!(provedor_pronto(&json!({"precisa_chave": false})));
-        assert!(!provedor_pronto(
-            &json!({"precisa_chave": true, "tem_chave": false})
-        ));
-        assert!(provedor_pronto(
-            &json!({"precisa_chave": true, "tem_chave": true})
-        ));
-        assert!(!provedor_pronto(&json!({
-            "cli": {"instalado": false, "logado": false}
-        })));
-        assert!(provedor_pronto(&json!({
-            "cli": {"instalado": true, "logado": true}
-        })));
-    }
-
-    #[test]
     fn subtitulo_estado() {
         assert_eq!(
             subtitulo_estado_provedor(&json!({"precisa_chave": true, "tem_chave": false})),
             "Sem chave"
         );
+        assert_eq!(
+            subtitulo_estado_provedor(&json!({"precisa_chave": true, "tem_chave": true})),
+            "Pronto"
+        );
+        assert_eq!(
+            subtitulo_estado_provedor(&json!({"cli": {"instalado": false, "logado": false}})),
+            "Instale o programa"
+        );
+        assert_eq!(
+            subtitulo_estado_provedor(&json!({
+                "cli": {"instalado": true, "logado": false, "dica_login": "claude auth login"}
+            })),
+            "Entre com: claude auth login"
+        );
     }
 
     #[test]
-    fn formato_contexto_e_uso() {
-        assert!(format_contexto(131072).contains("128 mil"));
-        let uso = json!({"pedidos": 3, "tokens_entrada": 1000, "tokens_saida": 500});
-        assert!(format_uso_hoje(&uso).contains("3 pedidos"));
+    fn formato_contexto() {
+        assert_eq!(format_contexto(512), "512 de contexto");
+        assert_eq!(format_contexto(8192), "8 mil de contexto");
+        assert_eq!(format_contexto(128_000), "128 mil de contexto");
+        assert_eq!(format_contexto(131_072), "131 mil de contexto");
+        assert_eq!(format_contexto(1_000_000), "1 M de contexto");
+        assert_eq!(format_contexto(1_048_576), "1 M de contexto");
+        assert_eq!(format_contexto(1_500_000), "1,5 M de contexto");
+    }
+
+    #[test]
+    fn formato_uso_hoje() {
+        let pouco = json!({"pedidos": 3, "tokens_entrada": 400, "tokens_saida": 99});
+        assert_eq!(format_uso_hoje(&pouco), "Hoje: 3 pedidos, 499 tokens");
+        let muito = json!({"pedidos": 1, "tokens_entrada": 1200, "tokens_saida": 300});
+        assert_eq!(format_uso_hoje(&muito), "Hoje: 1 pedido, 1,5 mil tokens");
+        assert_eq!(format_uso_hoje(&Value::Null), "Hoje: 0 pedidos, 0 tokens");
     }
 
     #[test]
@@ -238,20 +277,98 @@ mod tests {
     }
 
     #[test]
-    fn parse_fixture_provedores() {
-        let v = json!({"nuvem": false, "limite_dia": 500, "provedores": [{"id": "openrouter"}], "uso_hoje": {"pedidos": 0}});
-        assert_eq!(v["nuvem"], false);
-        assert_eq!(v["provedores"].as_array().unwrap().len(), 1);
+    fn texto_sob_a_lista_de_modelos() {
+        let lista = |n: usize| {
+            (0..n)
+                .map(|i| json!({"id": format!("m{i}")}))
+                .collect::<Vec<_>>()
+        };
+        // Lista normal, ou do cache ainda válido: sem aviso.
+        assert_eq!(status_lista_modelos(&json!({"modelos": lista(3)})), "");
+        assert_eq!(
+            status_lista_modelos(&json!({"modelos": lista(3), "do_cache": true, "erro": null})),
+            ""
+        );
+        assert_eq!(
+            status_lista_modelos(&json!({"modelos": [], "erro": null})),
+            "Nenhum modelo encontrado"
+        );
+        // O provedor falhou: a mensagem dele; se veio do cache, diz que a lista é a guardada.
+        assert_eq!(
+            status_lista_modelos(&json!({"modelos": [], "erro": "Sem conexão com X."})),
+            "Sem conexão com X."
+        );
+        assert_eq!(
+            status_lista_modelos(
+                &json!({"modelos": lista(2), "do_cache": true, "erro": "Sem conexão com X."})
+            ),
+            "Sem conexão com X. Mostrando a última lista guardada."
+        );
+        // Lista maior que a janela aguenta: avisa que cortou.
+        assert_eq!(
+            status_lista_modelos(&json!({"modelos": lista(MAXIMO_NA_LISTA)})),
+            ""
+        );
+        assert_eq!(
+            status_lista_modelos(&json!({"modelos": lista(MAXIMO_NA_LISTA + 82)})),
+            "Mostrando 200 de 282; use a busca ou os filtros para achar o resto."
+        );
+    }
+
+    // Respostas reais do backend (`clippit-correct --provedores` e `--provedor-modelos`). O teste
+    // `scripts/tests/test_comandos.py` confere que o backend continua produzindo esta forma.
+    const PROVEDORES: &str = include_str!("../../tests/fixtures/provedores.json");
+    const MODELOS: &str = include_str!("../../tests/fixtures/provedor_modelos.json");
+
+    fn provedor_do_backend(dados: &Value, id: &str) -> Value {
+        dados["provedores"]
+            .as_array()
+            .and_then(|todos| todos.iter().find(|p| p["id"] == id))
+            .unwrap_or_else(|| panic!("o exemplo do backend não tem o provedor {id}"))
+            .clone()
     }
 
     #[test]
-    fn parse_fixture_provedor_modelos() {
-        let v = json!({
-            "provedor": "openrouter",
-            "modelos": [{"id": "meta-llama/llama-3.3-70b-instruct:free", "contexto": 131072, "gratis": true}],
-            "total": 1
-        });
-        assert_eq!(v["provedor"], "openrouter");
-        assert_eq!(v["modelos"].as_array().unwrap().len(), 1);
+    fn estado_dos_provedores_como_o_backend_manda() {
+        let dados = parse_json_resposta(PROVEDORES);
+        let estado = |id: &str| subtitulo_estado_provedor(&provedor_do_backend(&dados, id));
+        assert_eq!(estado("openrouter"), "Sem chave");
+        assert_eq!(estado("groq"), "Pronto");
+        assert_eq!(estado("ollama"), "Pronto");
+        assert_eq!(estado("cli-claude"), "Pronto");
+        let selo = |id: &str| selo_localidade(&provedor_do_backend(&dados, id));
+        assert_eq!(selo("openrouter"), "Nuvem");
+        assert_eq!(selo("cli-claude"), "Nuvem");
+        assert_eq!(selo("ollama"), "Local");
+        assert_eq!(selo("casa"), "Local");
+    }
+
+    #[test]
+    fn uso_de_hoje_como_o_backend_manda() {
+        let dados = parse_json_resposta(PROVEDORES);
+        assert_eq!(
+            format_uso_hoje(&dados["uso_hoje"]),
+            "Hoje: 1 pedido, 1,5 mil tokens"
+        );
+    }
+
+    #[test]
+    fn lista_de_modelos_como_o_backend_manda() {
+        let dados = parse_json_resposta(MODELOS);
+        let linhas: Vec<String> = dados["modelos"]
+            .as_array()
+            .expect("o exemplo do backend traz a lista de modelos")
+            .iter()
+            .map(subtitulo_modelo_lista)
+            .collect();
+        assert_eq!(
+            linhas,
+            [
+                "openai/gpt-4o-mini · 128 mil de contexto",
+                "meta-llama/llama-3.3-70b-instruct:free · 131 mil de contexto · grátis",
+                // Só o id: o provedor não informa o contexto (vem null).
+                "gpt-4o-mini-2024-07-18",
+            ]
+        );
     }
 }

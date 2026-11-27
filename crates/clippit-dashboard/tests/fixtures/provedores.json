@@ -1,0 +1,172 @@
+{
+  "nuvem": true,
+  "limite_dia": 500,
+  "fallback_local": true,
+  "negar_coleta": false,
+  "keyring": true,
+  "uso_hoje": {
+    "dia": "2026-01-15",
+    "pedidos": 1,
+    "tokens_entrada": 1200,
+    "tokens_saida": 300,
+    "por_provedor": {
+      "groq": {
+        "pedidos": 1,
+        "tokens_entrada": 1200,
+        "tokens_saida": 300
+      }
+    },
+    "por_tarefa": {
+      "chat": 1
+    }
+  },
+  "tarefas": [
+    {
+      "id": "corretor",
+      "nome": "Corretor",
+      "rapida": true
+    },
+    {
+      "id": "chat",
+      "nome": "Chat com a IA",
+      "rapida": false
+    }
+  ],
+  "escolhas": {
+    "corretor": "",
+    "chat": "openrouter:meta-llama/llama-3.3-70b-instruct:free"
+  },
+  "provedores": [
+    {
+      "id": "openrouter",
+      "nome": "OpenRouter",
+      "descricao": "Um acesso a centenas de modelos, inclusive gratuitos (os que terminam em :free).",
+      "protocolo": "openai",
+      "nuvem": true,
+      "precisa_chave": true,
+      "tem_chave": false,
+      "fonte_chave": "nenhuma",
+      "chave_url": "https://openrouter.ai/keys",
+      "oauth": true,
+      "capacidades": {
+        "stream": true,
+        "tools": true,
+        "visao": true,
+        "rapido": true
+      },
+      "aviso": "Modelos gratuitos têm limite de pedidos (cerca de 20 por minuto e 50 por dia sem créditos) e alguns provedores guardam o que você envia.",
+      "experimental": false,
+      "personalizado": false,
+      "cli": null,
+      "sugeridos": [
+        "openrouter/auto"
+      ]
+    },
+    {
+      "id": "groq",
+      "nome": "Groq",
+      "descricao": "Inferência muito rápida (tem plano gratuito).",
+      "protocolo": "openai",
+      "nuvem": true,
+      "precisa_chave": true,
+      "tem_chave": true,
+      "fonte_chave": "env",
+      "chave_url": "https://console.groq.com/keys",
+      "oauth": false,
+      "capacidades": {
+        "stream": true,
+        "tools": true,
+        "visao": false,
+        "rapido": true
+      },
+      "aviso": "",
+      "experimental": false,
+      "personalizado": false,
+      "cli": null,
+      "sugeridos": [
+        "llama-3.3-70b-versatile",
+        "llama-3.1-8b-instant"
+      ]
+    },
+    {
+      "id": "ollama",
+      "nome": "Ollama",
+      "descricao": "Modelos que rodam no Ollama, neste computador ou na rede.",
+      "protocolo": "openai",
+      "nuvem": false,
+      "precisa_chave": false,
+      "tem_chave": false,
+      "fonte_chave": "nenhuma",
+      "chave_url": "",
+      "oauth": false,
+      "capacidades": {
+        "stream": true,
+        "tools": true,
+        "visao": false,
+        "rapido": true
+      },
+      "aviso": "",
+      "experimental": false,
+      "personalizado": false,
+      "cli": null,
+      "sugeridos": []
+    },
+    {
+      "id": "cli-claude",
+      "nome": "Claude Code (sua assinatura)",
+      "descricao": "Sua assinatura Claude (Pro/Max) pelo Claude Code oficial que já está instalado.",
+      "protocolo": "cli",
+      "nuvem": true,
+      "precisa_chave": false,
+      "tem_chave": false,
+      "fonte_chave": "nenhuma",
+      "chave_url": "",
+      "oauth": false,
+      "capacidades": {
+        "stream": true,
+        "tools": false,
+        "visao": false,
+        "rapido": false
+      },
+      "aviso": "O Clippit só executa o programa oficial que você já instalou e no qual já entrou; ele não lê o seu login. Confira os termos da Anthropic sobre uso automatizado da assinatura. Não usa as ferramentas do Clippit.",
+      "experimental": true,
+      "personalizado": false,
+      "cli": {
+        "instalado": true,
+        "logado": true,
+        "comando": "/usr/bin/claude",
+        "dica_login": "claude auth login"
+      },
+      "sugeridos": [
+        "padrao",
+        "sonnet",
+        "opus",
+        "haiku"
+      ]
+    },
+    {
+      "id": "casa",
+      "nome": "Servidor da casa",
+      "descricao": "",
+      "protocolo": "openai",
+      "nuvem": false,
+      "precisa_chave": false,
+      "tem_chave": false,
+      "fonte_chave": "nenhuma",
+      "chave_url": "",
+      "oauth": false,
+      "capacidades": {
+        "stream": true,
+        "tools": true,
+        "visao": false,
+        "rapido": true
+      },
+      "aviso": "",
+      "experimental": false,
+      "personalizado": true,
+      "cli": null,
+      "sugeridos": []
+    }
+  ],
+  "avisos": []
+}
