@@ -254,7 +254,7 @@
     },
     "modelos": {"sugeridos": ["padrao", "opus", "sonnet", "fable", "haiku"]},
     "capacidades": {"stream": true, "tools": false, "visao": false, "rapido": false},
-    "aviso": "O Clippit só executa o programa oficial e nunca lê o seu login: quem entra na conta é o próprio Claude Code. Confira os termos da Anthropic sobre uso automatizado da assinatura. Não usa as ferramentas do Clippit."
+    "aviso": "O Clippit só executa o programa oficial e nunca lê o seu login: quem entra na conta é o próprio Claude Code. Confira os termos da Anthropic sobre uso automatizado da assinatura. No chat do lançador ele trabalha como no terminal, com as ferramentas dele (lê arquivos, roda comandos, pesquisa) e pede a sua aprovação antes de mudar algo; no corretor, assistente, ações e doutor só responde com texto."
   },
   {
     "id": "cli-codex",
@@ -299,6 +299,6 @@
     },
     "modelos": {"sugeridos": ["padrao"]},
     "capacidades": {"stream": true, "tools": false, "visao": false, "rapido": false},
-    "aviso": "O Clippit só executa o programa oficial e nunca lê o seu login: quem entra na conta é o próprio Codex. Confira os termos da OpenAI sobre uso automatizado da assinatura. Não usa as ferramentas do Clippit."
+    "aviso": "O Clippit só executa o programa oficial e nunca lê o seu login: quem entra na conta é o próprio Codex. Confira os termos da OpenAI sobre uso automatizado da assinatura. No chat do lançador ele trabalha como no terminal, com as ferramentas dele (lê arquivos, roda comandos, pesquisa) e pede a sua aprovação antes de mudar algo; no corretor, assistente, ações e doutor só responde com texto."
   }
 ]

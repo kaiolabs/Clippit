@@ -127,6 +127,31 @@ class ComandosTest(unittest.TestCase):
                 self.assertTrue(any(p["cli"] is not None for p in dados["provedores"]))
                 self.assertTrue(any(p["agente"] is not None for p in dados["provedores"]))
 
+    def test_apresentacao_do_chat_agente_conversa(self):
+        for acesso, trecho in (
+            ("perguntar", "Pede a sua aprovação"),
+            ("leitura", "Só lê e consulta"),
+            ("edicoes", "pasta pessoal"),
+            ("total", "Acesso total"),
+        ):
+            with self.subTest(acesso=acesso):
+                r = {"valido": True, "local": False, "ferramentas": True, "agente": True, "modo": "conversa",
+                     "acesso": acesso, "completo": "Codex · gpt-6 · esforço Baixo", "provedor": "Codex"}
+                texto = comandos._apresentacao_do_chat(r)
+                self.assertIn("ferramentas dele", texto)
+                self.assertIn(trecho, texto)
+                self.assertIn("Ele lembra", texto)
+
+    def test_apresentacao_do_chat_agente_terminal(self):
+        r = {"valido": True, "local": False, "ferramentas": True, "agente": True, "modo": "terminal",
+             "provedor": "Codex", "completo": "Codex · padrão"}
+        texto = comandos._apresentacao_do_chat(r)
+        self.assertIn("Abre o Codex num terminal", texto)
+
+    def test_apresentacao_do_chat_nuvem_so_texto_inalterada(self):
+        r = {"valido": True, "local": False, "agente": False, "ferramentas": False, "completo": "Nuvem · m1"}
+        self.assertIn("só com texto", comandos._apresentacao_do_chat(r))
+
     def test_programas_com_agente_dizem_os_niveis_de_acesso(self):
         por_id = {p["id"]: p for p in comandos.provedores(self.cliente)["provedores"]}
         niveis = lambda pid: [a["id"] for a in por_id[pid]["agente"]["acessos"]]  # noqa: E731

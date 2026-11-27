@@ -101,15 +101,28 @@ def provedores(cliente) -> dict:
 
 _LEMBRA = "Ela lembra da conversa."
 
+_TEXTO_ACESSO_AGENTE = {
+    "perguntar": "Pede a sua aprovação antes de mudar algo",
+    "leitura": "Só lê e consulta, não muda nada",
+    "edicoes": "Edita arquivos da sua pasta pessoal sozinho e pede aprovação para o resto",
+    "total": "Acesso total: faz tudo sem perguntar",
+}
+
 
 def _apresentacao_do_chat(r) -> str:
-    """O que a tela vazia do chat diz: só o que o modelo escolhido de fato faz (um modelo que não usa as
-    ferramentas do Clippit não vê o sistema nem a web, e a tela não pode prometer isso)."""
+    """O que a tela vazia do chat diz: só o que o modelo escolhido de fato faz."""
     if not r["valido"]:
         return (f"O modelo do chat está como \"{r['curto']}\", e esse provedor não existe. "
                 "Escolha outro em Provedores de IA.")
     if r["local"]:
         return f"Responde com a IA do seu computador. Ela vê o sistema, cotações, clima, notícias e a web. {_LEMBRA}"
+    if r.get("agente") and r.get("modo") == "terminal":
+        return (f"Abre o {r['provedor']} num terminal com a sua pergunta: "
+                "ele trabalha ali, do jeito que você já conhece.")
+    if r.get("agente") and r.get("modo") == "conversa":
+        acesso = _TEXTO_ACESSO_AGENTE.get(r.get("acesso") or "", _TEXTO_ACESSO_AGENTE["perguntar"])
+        return (f"Responde com {r['completo']}, que trabalha neste computador: lê arquivos, roda comandos "
+                f"e pesquisa com as ferramentas dele. {acesso}. Ele lembra da conversa.")
     if r["ferramentas"]:
         return f"Responde com {r['completo']}. Ela vê o sistema, cotações, clima, notícias e a web. {_LEMBRA}"
     return (f"Responde com {r['completo']}, só com texto: não abre programas nem vê o sistema. "
