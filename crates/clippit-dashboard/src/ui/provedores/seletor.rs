@@ -1,5 +1,6 @@
 //! Seletor de modelos de um provedor: busca, filtros e a tarefa que vai usar o modelo.
 
+use super::apresentacao::titulo_provedor;
 use super::dialogos::consentir_nuvem;
 use super::SEM_RESPOSTA;
 use crate::ui::backend::{restart_ai, run_async};
@@ -11,8 +12,24 @@ use crate::ui::ia_ref::{
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
+use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+/// Abre o seletor de modelos do provedor que o JSON de `--provedores` descreve, a partir de um botão da
+/// página. O que o provedor faz de rápido e se fala com a internet vem do próprio JSON.
+pub(super) fn escolher_do_provedor(origem: &impl IsA<gtk::Widget>, p: &Value) {
+    let parent = origem.root().and_downcast::<gtk::Window>();
+    escolher(
+        parent,
+        p["id"].as_str(),
+        Some(&titulo_provedor(p)),
+        None,
+        p["capacidades"]["rapido"].as_bool() != Some(false),
+        p["nuvem"].as_bool() != Some(false),
+        Rc::new(|_| {}),
+    );
+}
 
 /// Abre o seletor de modelos de um provedor (reutilizado pela página Modelos).
 ///
@@ -27,8 +44,30 @@ pub fn escolher_modelo_nuvem(
     exige_nuvem: bool,
     on_done: Rc<dyn Fn(bool)>,
 ) {
+    escolher(
+        parent,
+        provedor_id,
+        None,
+        tarefa_id,
+        oferecer_corretor,
+        exige_nuvem,
+        on_done,
+    );
+}
+
+/// `titulo`: como o provedor se chama para a pessoa (sem ele, a janela mostra o id).
+fn escolher(
+    parent: Option<gtk::Window>,
+    provedor_id: Option<&str>,
+    titulo: Option<&str>,
+    tarefa_id: Option<&str>,
+    oferecer_corretor: bool,
+    exige_nuvem: bool,
+    on_done: Rc<dyn Fn(bool)>,
+) {
     let precisa_consentir = exige_nuvem && !conf::get_bool("nuvem", false);
     let prov = provedor_id.map(str::to_string);
+    let titulo = titulo.map(str::to_string);
     let tarefa = tarefa_id.map(str::to_string);
     let parent2 = parent.clone();
     let on_done_abrir = on_done.clone();
@@ -36,6 +75,7 @@ pub fn escolher_modelo_nuvem(
         abrir_seletor_modelos(
             parent2.clone(),
             prov.as_deref(),
+            titulo.as_deref(),
             tarefa.as_deref(),
             oferecer_corretor,
             on_done_abrir.clone(),
@@ -55,11 +95,12 @@ pub fn escolher_modelo_nuvem(
 fn abrir_seletor_modelos(
     parent: Option<gtk::Window>,
     provedor_id: Option<&str>,
+    titulo: Option<&str>,
     tarefa_inicial: Option<&str>,
     oferecer_corretor: bool,
     on_done: Rc<dyn Fn(bool)>,
 ) {
-    let titulo_prov = provedor_id.unwrap_or("escolha o provedor");
+    let titulo_prov = titulo.or(provedor_id).unwrap_or("escolha o provedor");
     let win = adw::Window::new();
     win.set_title(Some(&format!("Modelos — {titulo_prov}")));
     win.set_default_width(520);
@@ -141,7 +182,7 @@ fn abrir_seletor_modelos(
     rodape.add(&tarefa_row);
 
     let usar = gtk::Button::with_label("Usar este modelo");
-    usar.add_css_class("suggested-action");
+    usar.add_css_class("clip-primary");
     usar.set_margin_start(12);
     usar.set_margin_end(12);
     usar.set_margin_top(8);

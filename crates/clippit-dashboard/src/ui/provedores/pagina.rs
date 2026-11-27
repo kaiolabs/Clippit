@@ -1,70 +1,82 @@
 //! Monta a página "Provedores de IA" e refaz a lista de provedores quando algo muda.
 
+use super::apresentacao::Grupo;
 use super::formulario;
-use super::grupo::GrupoDinamico;
-use super::lista::preencher_provedores;
+use super::grupo::Grupos;
+use super::lista::preencher;
+use super::memoria::Memoria;
 use super::nuvem;
-use super::{AtualizarLista, SlotAtualizar, SEM_RESPOSTA};
+use super::{AtualizarLista, Contexto, SlotAtualizar, SEM_RESPOSTA};
 use crate::ui::backend::run_async;
 use crate::ui::ia_ref::{format_uso_hoje, parse_json_resposta};
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
-use serde_json::Value;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+/// Quanto tempo uma lista carregada vale ao abrir a página de novo.
+const RECARREGAR_DEPOIS_DE: Duration = Duration::from_secs(3);
 
 pub fn create_page() -> gtk::Widget {
     let page = adw::PreferencesPage::new();
-    let dados: Rc<RefCell<Option<Value>>> = Rc::new(RefCell::new(None));
-    let grupo_provedores = adw::PreferencesGroup::new();
-    grupo_provedores.set_title("Provedores");
-    let provedores_g = GrupoDinamico::novo(&grupo_provedores);
-    let linha_carga = adw::ActionRow::new();
-    linha_carga.set_title("Carregando…");
-    provedores_g.adicionar(&linha_carga);
+    let memoria = Memoria::nova();
+    let grupos = Grupos::novo();
+    let carregando = adw::ActionRow::new();
+    carregando.set_title("Carregando…");
+    grupos.do_grupo(Grupo::ChavesDeApi).adicionar(&carregando);
+    grupos.mostrar_os_que_tem_linhas();
 
     let nuvem = nuvem::construir();
     let uso_row = nuvem.uso.clone();
     page.add(&nuvem.grupo);
-    page.add(&grupo_provedores);
+    for grupo in grupos.para_a_pagina() {
+        page.add(grupo);
+    }
 
     let refresh_slot: SlotAtualizar = Rc::new(RefCell::new(None));
+    let ultima_carga = Rc::new(Cell::new(Instant::now()));
     let refresh: AtualizarLista = {
-        let (dados, grupo, uso_row, refresh_slot) = (
-            dados.clone(),
-            provedores_g.clone(),
+        let (grupos, uso_row, memoria, refresh_slot, ultima_carga) = (
+            grupos.clone(),
             uso_row.clone(),
+            memoria.clone(),
             refresh_slot.clone(),
+            ultima_carga.clone(),
         );
         Rc::new(move || {
+            ultima_carga.set(Instant::now());
             run_async(&["--provedores"], {
-                let (dados, grupo, uso_row, refresh_slot) = (
-                    dados.clone(),
-                    grupo.clone(),
+                let (grupos, uso_row, memoria, refresh_slot) = (
+                    grupos.clone(),
                     uso_row.clone(),
+                    memoria.clone(),
                     refresh_slot.clone(),
                 );
                 move |out| {
-                    let v = parse_json_resposta(&out);
-                    *dados.borrow_mut() = if v.is_null() { None } else { Some(v.clone()) };
-                    if let Some(ref d) = *dados.borrow() {
-                        uso_row.set_subtitle(&format_uso_hoje(&d["uso_hoje"]));
-                    } else {
+                    let dados = parse_json_resposta(&out);
+                    grupos.limpar();
+                    if dados.is_null() {
                         uso_row.set_subtitle("Não consegui carregar o uso");
-                    }
-                    grupo.limpar();
-                    if let Some(d) = dados.borrow().as_ref() {
-                        if let Some(r) = refresh_slot.borrow().clone() {
-                            preencher_provedores(&grupo, d, r);
+                    } else {
+                        uso_row.set_subtitle(&format_uso_hoje(&dados["uso_hoje"]));
+                        if let Some(atualizar) = refresh_slot.borrow().clone() {
+                            let ctx = Contexto {
+                                atualizar,
+                                memoria: memoria.clone(),
+                                keyring: dados["keyring"].as_bool() != Some(false),
+                            };
+                            preencher(&grupos, &dados, &ctx);
                         }
                     }
-                    if grupo.vazio() {
-                        let err = adw::ActionRow::new();
-                        err.set_title("Serviço indisponível");
-                        err.set_subtitle(SEM_RESPOSTA);
-                        grupo.adicionar(&err);
+                    if grupos.vazio() {
+                        let erro = adw::ActionRow::new();
+                        erro.set_title("Serviço indisponível");
+                        erro.set_subtitle(SEM_RESPOSTA);
+                        grupos.do_grupo(Grupo::ChavesDeApi).adicionar(&erro);
                     }
+                    grupos.mostrar_os_que_tem_linhas();
                 }
             });
         })
@@ -75,6 +87,15 @@ pub fn create_page() -> gtk::Widget {
 
     // Primeira carga da lista.
     refresh();
+
+    // Abrir a página de novo também atualiza: dá para instalar o Codex num terminal e ver o painel notar.
+    // Quem troca de aba e volta logo em seguida não precisa de uma carga nova.
+    let refresh_ao_abrir = refresh.clone();
+    page.connect_map(move |_| {
+        if ultima_carga.get().elapsed() > RECARREGAR_DEPOIS_DE {
+            refresh_ao_abrir();
+        }
+    });
 
     page.upcast()
 }

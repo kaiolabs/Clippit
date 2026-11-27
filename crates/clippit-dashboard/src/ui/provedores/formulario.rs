@@ -1,5 +1,6 @@
 //! Formulário "Adicionar provedor compatível com OpenAI".
 
+use super::widgets;
 use super::{AtualizarLista, SEM_RESPOSTA};
 use crate::ui::backend::run_async_stdin;
 use crate::ui::ia_ref::parse_json_resposta;
@@ -25,9 +26,7 @@ pub(super) fn construir(refresh: AtualizarLista) -> adw::PreferencesGroup {
     chave_sw_row.set_activatable_widget(Some(&chave_sw));
     let add_btn_row = adw::ActionRow::new();
     add_btn_row.set_title("Cadastrar provedor");
-    let add_btn = gtk::Button::with_label("Adicionar");
-    add_btn.add_css_class("suggested-action");
-    add_btn.set_valign(gtk::Align::Center);
+    let add_btn = widgets::botao("Adicionar");
     add_btn_row.add_suffix(&add_btn);
     add_g.add(&nome_row);
     add_g.add(&url_row);

@@ -56,16 +56,6 @@ pub(super) fn construir() -> GrupoNuvem {
     fallback_row.set_activatable_widget(Some(&fallback_sw));
     nuvem_g.add(&fallback_row);
 
-    let or_row = adw::ActionRow::new();
-    or_row.set_title("OpenRouter: só provedores que não guardam meus dados");
-    or_row.set_subtitle("Alguns modelos gratuitos podem sumir quando isso está ligado");
-    let or_sw = gtk::Switch::new();
-    or_sw.set_active(conf::get_bool("openrouter_negar_coleta", false));
-    or_sw.set_valign(gtk::Align::Center);
-    or_row.add_suffix(&or_sw);
-    or_row.set_activatable_widget(Some(&or_sw));
-    nuvem_g.add(&or_row);
-
     let uso_row = adw::ActionRow::new();
     uso_row.set_title("Uso de hoje");
     uso_row.set_subtitle("Carregando…");
@@ -115,13 +105,6 @@ pub(super) fn construir() -> GrupoNuvem {
             if s.is_active() { "true" } else { "false" },
         );
     });
-    or_sw.connect_active_notify(move |s| {
-        conf::set(
-            "openrouter_negar_coleta",
-            if s.is_active() { "true" } else { "false" },
-        );
-    });
-
     GrupoNuvem {
         grupo: nuvem_g,
         uso: uso_row,

@@ -40,7 +40,7 @@
     {
       "id": "openrouter",
       "nome": "OpenRouter",
-      "descricao": "Um acesso a centenas de modelos, inclusive gratuitos (os que terminam em :free).",
+      "descricao": "Centenas de modelos, inclusive gratuitos (os que terminam em :free).",
       "protocolo": "openai",
       "nuvem": true,
       "precisa_chave": true,
@@ -143,7 +143,7 @@
     {
       "id": "cli-claude",
       "nome": "Claude Code (sua assinatura)",
-      "descricao": "Use a sua assinatura Claude (Pro ou Max) pelo Claude Code, o programa oficial da Anthropic.",
+      "descricao": "Sua assinatura Claude (Pro ou Max), pelo Claude Code.",
       "protocolo": "cli",
       "nuvem": true,
       "precisa_chave": false,
@@ -184,7 +184,7 @@
     {
       "id": "cli-codex",
       "nome": "Codex (sua assinatura ChatGPT)",
-      "descricao": "Use a sua assinatura ChatGPT pelo Codex, o programa oficial da OpenAI.",
+      "descricao": "Sua assinatura ChatGPT, pelo Codex.",
       "protocolo": "cli",
       "nuvem": true,
       "precisa_chave": false,

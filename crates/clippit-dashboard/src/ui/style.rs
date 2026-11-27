@@ -233,6 +233,7 @@ label.clip-pill {
 }
 label.clip-pill.on { color: #4ade80; background-color: alpha(#4ade80, 0.12); background-image: none; }
 label.clip-pill.off { color: @clip_muted; background-color: alpha(white, 0.06); background-image: none; }
+label.clip-pill.warn { color: #f5b14c; background-color: alpha(#f5b14c, 0.12); background-image: none; }
 
 popover > contents {
     background-color: @clip_raised; background-image: none;
@@ -290,6 +291,11 @@ window.clippit-dashboard list.boxed-list > row.expander > box > revealer > list 
 window.clippit-dashboard list.boxed-list > row.expander:checked { background-color: alpha(white, 0.03); }
 label.clip-key-big { font-size: 12pt; padding: 8px 14px; margin: 6px 0; }
 label.clip-warn { color: #f5b14c; font-size: 9pt; }
+/* Comando que vai rodar, na caixa de confirmação */
+label.clip-comando {
+    font-size: 9pt; color: @clip_text; background-color: alpha(white, 0.06); background-image: none;
+    border-radius: 6px; padding: 8px 10px; margin-top: 6px;
+}
 "#;
 
 pub fn install() {

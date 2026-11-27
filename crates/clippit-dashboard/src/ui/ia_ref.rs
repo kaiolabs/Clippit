@@ -62,33 +62,6 @@ pub fn rotulo_referencia_nuvem(s: &str) -> String {
     }
 }
 
-pub fn subtitulo_estado_provedor(p: &Value) -> String {
-    if p.get("cli").is_some_and(|c| !c.is_null()) {
-        let cli = &p["cli"];
-        if cli["instalado"].as_bool() != Some(true) {
-            return "Instale o programa".into();
-        }
-        if cli["logado"].as_bool() != Some(true) {
-            let dica = cli["dica_login"].as_str().unwrap_or("faça login");
-            return format!("Entre com: {dica}");
-        }
-        return "Pronto".into();
-    }
-    if p["precisa_chave"].as_bool() == Some(true) && p["tem_chave"].as_bool() != Some(true) {
-        return "Sem chave".into();
-    }
-    "Pronto".into()
-}
-
-/// `nuvem: false` vale para este computador e para a rede local, então o selo diz só "Local".
-pub fn selo_localidade(p: &Value) -> &'static str {
-    if p["nuvem"].as_bool() == Some(false) {
-        "Local"
-    } else {
-        "Nuvem"
-    }
-}
-
 /// Tamanho da janela de contexto como os provedores a anunciam (131072 → "131 mil").
 pub fn format_contexto(tokens: u64) -> String {
     if tokens >= 1_000_000 {
@@ -227,28 +200,6 @@ mod tests {
     }
 
     #[test]
-    fn subtitulo_estado() {
-        assert_eq!(
-            subtitulo_estado_provedor(&json!({"precisa_chave": true, "tem_chave": false})),
-            "Sem chave"
-        );
-        assert_eq!(
-            subtitulo_estado_provedor(&json!({"precisa_chave": true, "tem_chave": true})),
-            "Pronto"
-        );
-        assert_eq!(
-            subtitulo_estado_provedor(&json!({"cli": {"instalado": false, "logado": false}})),
-            "Instale o programa"
-        );
-        assert_eq!(
-            subtitulo_estado_provedor(&json!({
-                "cli": {"instalado": true, "logado": false, "dica_login": "claude auth login"}
-            })),
-            "Entre com: claude auth login"
-        );
-    }
-
-    #[test]
     fn formato_contexto() {
         assert_eq!(format_contexto(512), "512 de contexto");
         assert_eq!(format_contexto(8192), "8 mil de contexto");
@@ -319,29 +270,6 @@ mod tests {
     // `scripts/tests/test_comandos.py` confere que o backend continua produzindo esta forma.
     const PROVEDORES: &str = include_str!("../../tests/fixtures/provedores.json");
     const MODELOS: &str = include_str!("../../tests/fixtures/provedor_modelos.json");
-
-    fn provedor_do_backend(dados: &Value, id: &str) -> Value {
-        dados["provedores"]
-            .as_array()
-            .and_then(|todos| todos.iter().find(|p| p["id"] == id))
-            .unwrap_or_else(|| panic!("o exemplo do backend não tem o provedor {id}"))
-            .clone()
-    }
-
-    #[test]
-    fn estado_dos_provedores_como_o_backend_manda() {
-        let dados = parse_json_resposta(PROVEDORES);
-        let estado = |id: &str| subtitulo_estado_provedor(&provedor_do_backend(&dados, id));
-        assert_eq!(estado("openrouter"), "Sem chave");
-        assert_eq!(estado("groq"), "Pronto");
-        assert_eq!(estado("ollama"), "Pronto");
-        assert_eq!(estado("cli-claude"), "Pronto");
-        let selo = |id: &str| selo_localidade(&provedor_do_backend(&dados, id));
-        assert_eq!(selo("openrouter"), "Nuvem");
-        assert_eq!(selo("cli-claude"), "Nuvem");
-        assert_eq!(selo("ollama"), "Local");
-        assert_eq!(selo("casa"), "Local");
-    }
 
     #[test]
     fn uso_de_hoje_como_o_backend_manda() {
