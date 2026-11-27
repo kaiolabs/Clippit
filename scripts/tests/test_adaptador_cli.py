@@ -1,0 +1,337 @@
+import json
+import os
+import signal
+import stat
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+
+from clippit_ia import base, erros
+from clippit_ia.adaptadores.cli import AdaptadorCli
+
+_FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
+_FAKE_ENV_LOG = "CLIPPIT_FAKE_CLI_LOG"
+_FAKE_ENV_MODE = "CLIPPIT_FAKE_CLI_MODE"
+_FAKE_ENV_PID = "CLIPPIT_FAKE_CLI_PID"
+
+
+def _escrever_fake(destino: str, corpo: str):
+    with open(destino, "w", encoding="utf-8") as f:
+        f.write(textwrap.dedent(corpo).lstrip())
+    os.chmod(destino, stat.S_IRWXU)
+
+
+def _provedor_claude(**kw):
+    cli_padrao = dict(
+        comando="claude",
+        login=["auth", "status"],
+        entrar="claude auth login",
+        remover_env=["ANTHROPIC_API_KEY"],
+        formato="claude-stream-json",
+        args=[
+            "-p", "--output-format", "stream-json", "--verbose",
+            "--include-partial-messages", "--no-session-persistence",
+            "--tools", "", "--disable-slash-commands",
+            "--strict-mcp-config", "--setting-sources", "",
+        ],
+        args_modelo=["--model", "{modelo}"],
+    )
+    dados = dict(
+        id="cli-claude",
+        nome="Claude Code (sua assinatura)",
+        protocolo="cli",
+        auth={"tipo": "nenhuma"},
+        modelos={"sugeridos": ["padrao", "sonnet", "haiku"]},
+    )
+    dados.update(kw)
+    if "cli" in dados:
+        dados["cli"] = {**cli_padrao, **dados["cli"]}
+    else:
+        dados["cli"] = cli_padrao
+    return base.Provedor(**dados)
+
+
+def _provedor_codex(**kw):
+    cli_padrao = dict(
+        comando="codex",
+        login=["login", "status"],
+        entrar="codex login",
+        remover_env=["OPENAI_API_KEY"],
+        formato="codex-json",
+        args=["exec", "--json", "-s", "read-only", "--skip-git-repo-check", "-"],
+        args_modelo=["-m", "{modelo}"],
+    )
+    dados = dict(
+        id="cli-codex",
+        nome="Codex (sua assinatura ChatGPT)",
+        protocolo="cli",
+        auth={"tipo": "nenhuma"},
+        modelos={"sugeridos": ["padrao"]},
+    )
+    dados.update(kw)
+    dados["cli"] = {**cli_padrao, **(dados.get("cli") or {})}
+    return base.Provedor(**dados)
+
+
+def _req(**kw):
+    padrao = dict(modelo="padrao", mensagens=[{"role": "user", "content": "oi"}])
+    padrao.update(kw)
+    return base.Requisicao(**padrao)
+
+
+class FakeCliMixin(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.log_path = os.path.join(self.tmp.name, "registro.json")
+        self.pid_path = os.path.join(self.tmp.name, "filho.pid")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _instalar_fake(self, corpo_extra: str) -> str:
+        path = os.path.join(self.tmp.name, "fake-cli")
+        cabeca = f'''#!/usr/bin/env {sys.executable}
+import json, os, sys
+log = os.environ.get("{_FAKE_ENV_LOG}", "")
+pidf = os.environ.get("{_FAKE_ENV_PID}", "")
+modo = os.environ.get("{_FAKE_ENV_MODE}", "")
+if pidf:
+    with open(pidf, "w", encoding="utf-8") as f:
+        f.write(str(os.getpid()))
+registro = {{
+    "argv": sys.argv,
+    "cwd": os.getcwd(),
+    "stdin": sys.stdin.read(),
+    "env_api_key": os.environ.get("ANTHROPIC_API_KEY"),
+    "env_openai": os.environ.get("OPENAI_API_KEY"),
+}}
+if log:
+    with open(log, "w", encoding="utf-8") as f:
+        json.dump(registro, f)
+'''
+        _escrever_fake(path, cabeca + corpo_extra)
+        return path
+
+    def _adaptador(self, path, provedor=None):
+        fabrica = provedor or _provedor_claude
+        return AdaptadorCli(fabrica(cli={"comando": path}))
+
+
+class ExecutarSucessoTest(FakeCliMixin):
+    def test_stream_fixture_e_on_text_final(self):
+        fixture = os.path.join(_FIXTURES, "claude_stream.jsonl")
+        path = self._instalar_fake(f'''
+if modo == "stream":
+    with open({fixture!r}, encoding="utf-8") as src:
+        for ln in src:
+            sys.stdout.write(ln if ln.endswith("\\n") else ln + "\\n")
+            sys.stdout.flush()
+    sys.exit(0)
+''')
+        os.environ[_FAKE_ENV_MODE] = "stream"
+        chamadas = []
+        try:
+            r = self._adaptador(path).executar(_req(on_text=chamadas.append))
+        finally:
+            os.environ.pop(_FAKE_ENV_MODE, None)
+        self.assertEqual(r["content"], "ok")
+        self.assertEqual(r["usage"]["prompt_tokens"], 42)
+        self.assertEqual(chamadas[-1], "ok")
+
+    def test_prompt_stdin_nao_argv(self):
+        path = self._instalar_fake('''
+sys.stdout.write('{"type":"result","subtype":"success","result":"x","is_error":false}\\n')
+sys.exit(0)
+''')
+        os.environ[_FAKE_ENV_LOG] = self.log_path
+        os.environ["ANTHROPIC_API_KEY"] = "sk-teste-SEGREDO1234567890"
+        cwd_antes = os.getcwd()
+        try:
+            self._adaptador(path).executar(_req(
+                mensagens=[{"role": "system", "content": "Regra"},
+                           {"role": "user", "content": "pergunta"}],
+            ))
+        finally:
+            os.environ.pop(_FAKE_ENV_LOG, None)
+            os.environ.pop("ANTHROPIC_API_KEY", None)
+        with open(self.log_path, encoding="utf-8") as f:
+            reg = json.load(f)
+        self.assertNotIn("pergunta", " ".join(reg["argv"]))
+        self.assertIn("Usuário: pergunta", reg["stdin"])
+        self.assertIn("Regra", reg["stdin"])
+        self.assertIsNone(reg["env_api_key"])
+        self.assertNotEqual(reg["cwd"], cwd_antes)
+
+    def test_modelo_padrao_sem_flag_sonnet_com_flag(self):
+        for modelo, deve_ter in [("padrao", False), ("sonnet", True)]:
+            log = os.path.join(self.tmp.name, f"log-{modelo}.json")
+            path = self._instalar_fake('''
+sys.stdout.write('{"type":"result","subtype":"success","result":"y","is_error":false}\\n')
+sys.exit(0)
+''')
+            os.environ[_FAKE_ENV_LOG] = log
+            self._adaptador(path).executar(_req(modelo=modelo))
+            os.environ.pop(_FAKE_ENV_LOG, None)
+            with open(log, encoding="utf-8") as f:
+                argv = json.load(f)["argv"]
+            self.assertEqual("--model" in argv, deve_ter)
+
+    def test_imagem_vira_marcador(self):
+        path = self._instalar_fake('''
+sys.stdout.write('{"type":"result","subtype":"success","result":"z","is_error":false}\\n')
+sys.exit(0)
+''')
+        os.environ[_FAKE_ENV_LOG] = self.log_path
+        self._adaptador(path).executar(_req(mensagens=[{
+            "role": "user",
+            "content": [{"type": "text", "text": "a"}, {"type": "image_url", "image_url": {"url": "x"}}],
+        }]))
+        os.environ.pop(_FAKE_ENV_LOG, None)
+        with open(self.log_path, encoding="utf-8") as f:
+            stdin = json.load(f)["stdin"]
+        self.assertIn("[imagem omitida]", stdin)
+
+
+class ErrosExecucaoTest(FakeCliMixin):
+    def test_sem_binario(self):
+        with self.assertRaises(erros.ErroConfiguracao) as ctx:
+            AdaptadorCli(_provedor_claude(cli={"comando": "comando-inexistente-clippit-xyz"})).executar(_req())
+        self.assertIn("não está instalado", str(ctx.exception))
+
+    def test_nao_logado(self):
+        path = self._instalar_fake('''
+print("not logged in", file=sys.stderr)
+sys.exit(1)
+''')
+        with self.assertRaises(erros.ErroAutenticacao) as ctx:
+            self._adaptador(path).executar(_req())
+        self.assertIn("auth login", ctx.exception.mensagem)
+
+    def test_limite_uso(self):
+        path = self._instalar_fake('''
+print('{"type":"assistant","error":"rate_limit","is_api_error_message":true,'
+      '"message":{"content":[{"type":"text","text":"usage limit reached for org"}]}}')
+print('{"type":"result","subtype":"success","is_error":true,"result":"limit"}')
+sys.exit(0)
+''')
+        with self.assertRaises(erros.ErroLimite):
+            self._adaptador(path).executar(_req())
+
+    def test_saida_nao_zero_sem_vazar_chave(self):
+        path = self._instalar_fake('''
+print("internal error sk-ant-teste-SEGREDO1234567890", file=sys.stderr)
+sys.exit(2)
+''')
+        with self.assertRaises(erros.ErroServidor) as ctx:
+            AdaptadorCli(_provedor_claude(cli={"comando": path})).executar(_req())
+        self.assertNotIn("SEGREDO", ctx.exception.mensagem)
+
+    def test_sem_ferramentas(self):
+        path = self._instalar_fake("sys.exit(0)")
+        with self.assertRaises(erros.ErroSemFerramentas):
+            self._adaptador(path).executar(_req(ferramentas=[{"type": "function", "function": {"name": "x"}}]))
+
+    def test_timeout_sem_linhas(self):
+        path = self._instalar_fake('''
+import time
+time.sleep(30)
+''')
+        with self.assertRaises(erros.ErroRede) as ctx:
+            self._adaptador(path).executar(_req(timeout=0.5))
+        self.assertIn("demorou demais", ctx.exception.mensagem)
+
+    def test_cancelamento_mata_filho(self):
+        path = self._instalar_fake('''
+import time
+for _ in range(400):
+    sys.stdout.write('{"type":"stream_event","event":{"type":"content_block_delta",'
+                     '"delta":{"type":"text_delta","text":"."}}}\\n')
+    sys.stdout.flush()
+    time.sleep(0.03)
+''')
+        os.environ[_FAKE_ENV_PID] = self.pid_path
+        n = 0
+
+        def cancel():
+            nonlocal n
+            n += 1
+            if n >= 2:
+                raise RuntimeError("cancelado")
+
+        t0 = time.time()
+        try:
+            with self.assertRaises(RuntimeError):
+                self._adaptador(path).executar(_req(cancel_check=cancel, timeout=60))
+        finally:
+            os.environ.pop(_FAKE_ENV_PID, None)
+        self.assertLess(time.time() - t0, 8)
+        with open(self.pid_path, encoding="utf-8") as f:
+            pid = int(f.read().strip())
+        try:
+            os.kill(pid, 0)
+            vivo = True
+        except ProcessLookupError:
+            vivo = False
+        self.assertFalse(vivo)
+
+
+class CodexJsonTest(FakeCliMixin):
+    def test_interpretador_codex(self):
+        path = self._instalar_fake('''
+print('{"type":"item.completed","item":{"id":"1","type":"agent_message","text":"Feito."}}')
+print('{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5}}')
+''')
+        r = AdaptadorCli(_provedor_codex(cli={"comando": path})).executar(_req())
+        self.assertEqual(r["content"], "Feito.")
+        self.assertEqual(r["usage"]["prompt_tokens"], 10)
+
+
+class StatusTest(FakeCliMixin):
+    def test_status_ausente(self):
+        st = AdaptadorCli(_provedor_claude(cli={"comando": "nao-existe-clippit-cli"})).status()
+        self.assertFalse(st["instalado"])
+
+    def test_status_logado(self):
+        path = self._instalar_fake('''
+if sys.argv[-2:] == ["auth", "status"]:
+    print('{"loggedIn": true}')
+    sys.exit(0)
+sys.exit(1)
+''')
+        st = AdaptadorCli(_provedor_claude(cli={"comando": path})).status()
+        self.assertTrue(st["instalado"])
+        self.assertTrue(st["logado"])
+
+    def test_status_deslogado(self):
+        path = self._instalar_fake('''
+print('{"loggedIn": false}')
+sys.exit(1)
+''')
+        st = AdaptadorCli(_provedor_claude(cli={"comando": path})).status()
+        self.assertTrue(st["instalado"])
+        self.assertFalse(st["logado"])
+
+    def test_testar(self):
+        ok_path = self._instalar_fake('''
+if sys.argv[-2:] == ["auth", "status"]:
+    print('{"loggedIn": true}')
+''')
+        self.assertTrue(AdaptadorCli(_provedor_claude(cli={"comando": ok_path})).testar()["ok"])
+        bad = self._instalar_fake('print(\'{"loggedIn": false}\'); sys.exit(1)')
+        t = AdaptadorCli(_provedor_claude(cli={"comando": bad})).testar()
+        self.assertFalse(t["ok"])
+        miss = AdaptadorCli(_provedor_claude(cli={"comando": "ausente-xyz"})).testar()
+        self.assertFalse(miss["ok"])
+
+
+class ListarModelosTest(unittest.TestCase):
+    def test_sugeridos_amigaveis(self):
+        lista = AdaptadorCli(_provedor_claude()).listar_modelos()
+        nomes = {m["id"]: m["nome"] for m in lista}
+        self.assertEqual(nomes["padrao"], "Padrão da assinatura")
+
+
+if __name__ == "__main__":
+    unittest.main()

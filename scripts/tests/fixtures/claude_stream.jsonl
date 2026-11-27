@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","cwd":"/tmp/clippit-empty","session_id":"00000000-0000-0000-0000-000000000001","tools":[],"model":"claude-haiku-5-5","permissionMode":"default","apiKeySource":"none","claude_code_version":"2.1.0","output_style":"default"}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"o"}},"session_id":"00000000-0000-0000-0000-000000000001"}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"k"}},"session_id":"00000000-0000-0000-0000-000000000001"}
+{"type":"result","subtype":"success","result":"ok","is_error":false,"usage":{"input_tokens":42,"output_tokens":3},"session_id":"00000000-0000-0000-0000-000000000001","num_turns":1}

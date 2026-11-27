@@ -197,7 +197,23 @@
       "comando": "claude",
       "login": ["auth", "status"],
       "entrar": "claude auth login",
-      "remover_env": ["ANTHROPIC_API_KEY"]
+      "remover_env": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
+      "formato": "claude-stream-json",
+      "args": [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--no-session-persistence",
+        "--tools",
+        "",
+        "--disable-slash-commands",
+        "--strict-mcp-config",
+        "--setting-sources",
+        ""
+      ],
+      "args_modelo": ["--model", "{modelo}"]
     },
     "modelos": {"sugeridos": ["padrao", "sonnet", "opus", "haiku"]},
     "capacidades": {"stream": true, "tools": false, "visao": false, "rapido": false},
@@ -215,7 +231,17 @@
       "comando": "codex",
       "login": ["login", "status"],
       "entrar": "codex login",
-      "remover_env": ["OPENAI_API_KEY"]
+      "remover_env": ["OPENAI_API_KEY"],
+      "formato": "codex-json",
+      "args": [
+        "exec",
+        "--json",
+        "-s",
+        "read-only",
+        "--skip-git-repo-check",
+        "-"
+      ],
+      "args_modelo": ["-m", "{modelo}"]
     },
     "modelos": {"sugeridos": ["padrao"]},
     "capacidades": {"stream": true, "tools": false, "visao": false, "rapido": false},

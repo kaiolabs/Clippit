@@ -1,0 +1,521 @@
+"""Adaptador do protocolo CLI (Claude Code, Codex).
+
+Executa o binário oficial já instalado e autenticado pela pessoa. O Clippit não lê tokens de login.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import select
+import shutil
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+from typing import Optional
+
+from .. import erros, rede
+from ..base import Adaptador, Requisicao, adaptador, modelo_info, resultado, teste, uso
+
+_INTERVALO_ON_TEXT = 0.12
+_LIMITE_STDERR = 65536
+_TIMEOUT_STATUS = 10.0
+
+# Variáveis que desviam o Claude Code da assinatura OAuth para API/Bedrock/Vertex.
+_ENV_CLAUDE_EXTRA = frozenset({
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "ANTHROPIC_BASE_URL",
+})
+
+_IMAGEM_OMITIDA = "[imagem omitida]"
+
+# Padrões de mensagem (stderr/saída redigida) -> tipo de erro
+_RE_AUTH = re.compile(
+    r"(/login\b|not logged in|authenticate|authentication required|fa[cç]a login|entrar com)",
+    re.I,
+)
+_RE_LIMITE = re.compile(
+    r"(usage limit|usage_limit|rate limit|limit reached|five.hour|quota|\blimit\b)",
+    re.I,
+)
+
+
+def _rotulo_app(provedor) -> str:
+    """Nome curto para mensagens (sem parênteses do catálogo)."""
+    if provedor.id == "cli-claude":
+        return "Claude Code"
+    if provedor.id == "cli-codex":
+        return "Codex"
+    return provedor.nome.split("(")[0].strip() or provedor.nome
+
+
+def _mensagem_nao_instalado(provedor) -> str:
+    app = _rotulo_app(provedor)
+    return (
+        f"O {app} não está instalado neste computador. "
+        "Instale o programa oficial e tente de novo."
+    )
+
+
+def _parte_texto(content) -> str:
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        partes = []
+        for p in content:
+            if not isinstance(p, dict):
+                continue
+            if p.get("type") == "text":
+                partes.append(p.get("text") or "")
+            elif p.get("type") == "image_url":
+                partes.append(_IMAGEM_OMITIDA)
+        return "".join(partes)
+    return str(content)
+
+
+def _achatar_mensagens(mensagens) -> str:
+    """Um único texto: system como instruções, depois turnos user/assistant."""
+    instrucoes = []
+    turnos = []
+    for msg in mensagens or []:
+        papel = msg.get("role")
+        texto = _parte_texto(msg.get("content"))
+        if papel == "system":
+            if texto:
+                instrucoes.append(texto)
+        elif papel == "user":
+            if texto:
+                turnos.append(f"Usuário: {texto}")
+        elif papel == "assistant":
+            if texto:
+                turnos.append(f"Assistente: {texto}")
+        # tool: descartado
+    blocos = []
+    if instrucoes:
+        blocos.append("\n\n".join(instrucoes))
+    if turnos:
+        blocos.append("\n".join(turnos))
+    return "\n\n".join(blocos)
+
+
+class _LimitadorOnText:
+    def __init__(self, on_text):
+        self.on_text = on_text
+        self._ultimo = 0.0
+
+    def emitir(self, texto: str):
+        if not self.on_text or not texto:
+            return
+        agora = time.time()
+        if agora - self._ultimo > _INTERVALO_ON_TEXT:
+            self._ultimo = agora
+            self.on_text(texto)
+
+    def finalizar(self, texto: str):
+        if self.on_text and texto:
+            self.on_text(texto)
+
+
+def _ambiente_cli(cli: dict) -> dict:
+    env = dict(os.environ)
+    remover = set(cli.get("remover_env") or ())
+    remover |= _ENV_CLAUDE_EXTRA if cli.get("comando") == "claude" else set()
+    for chave in remover:
+        env.pop(chave, None)
+    return env
+
+
+def _argv_exec(cli: dict, modelo: str) -> list:
+    args = list(cli.get("args") or [])
+    mod = (modelo or "").strip()
+    if mod and mod != "padrao":
+        fmt = cli.get("args_modelo") or []
+        for parte in fmt:
+            args.append(parte.replace("{modelo}", mod))
+    return args
+
+
+class _EstadoStream:
+    def __init__(self, limitador: _LimitadorOnText):
+        self.limitador = limitador
+        self.texto = ""
+        self.usage = None
+        self.modelo = None
+        self.marcador_erro: Optional[str] = None
+
+
+class _InterpretadorClaudeStreamJson:
+    """JSONL do `claude -p --output-format stream-json`."""
+
+    def __init__(self, limitador: _LimitadorOnText):
+        self.est = _EstadoStream(limitador)
+
+    def linha(self, bruta: str):
+        try:
+            dados = json.loads(bruta)
+        except ValueError:
+            return
+        tipo = dados.get("type")
+        if tipo == "stream_event":
+            ev = dados.get("event") or {}
+            if ev.get("type") == "content_block_delta":
+                delta = ev.get("delta") or {}
+                if delta.get("type") == "text_delta":
+                    pedaco = delta.get("text") or ""
+                    if pedaco:
+                        self.est.texto += pedaco
+                        self.est.limitador.emitir(self.est.texto)
+        elif tipo == "assistant":
+            if dados.get("error") or dados.get("is_api_error_message"):
+                msg = dados.get("message") or {}
+                for bloco in msg.get("content") or []:
+                    if bloco.get("type") == "text" and bloco.get("text"):
+                        self.est.marcador_erro = bloco["text"]
+                        break
+                self._marcar_erro(dados)
+            elif not self.est.texto:
+                # Sem partial: só blocos completos
+                msg = dados.get("message") or {}
+                for bloco in msg.get("content") or []:
+                    if bloco.get("type") == "text":
+                        t = bloco.get("text") or ""
+                        if t:
+                            self.est.texto += t
+                            self.est.limitador.emitir(self.est.texto)
+                if msg.get("model"):
+                    self.est.modelo = msg["model"]
+        elif tipo == "result":
+            if dados.get("model"):
+                self.est.modelo = dados["model"]
+            u = dados.get("usage") or {}
+            if u:
+                self.est.usage = uso(u.get("input_tokens"), u.get("output_tokens"))
+            if dados.get("is_error") or dados.get("subtype", "").startswith("error_"):
+                self._marcar_erro(dados)
+            elif dados.get("result") is not None:
+                self.est.texto = str(dados["result"])
+        elif tipo == "rate_limit_event":
+            self.est.marcador_erro = "rate_limit"
+
+    def _marcar_erro(self, dados):
+        candidatos = []
+        if dados.get("result") is not None:
+            candidatos.append(str(dados["result"]))
+        if dados.get("error"):
+            candidatos.append(str(dados["error"]))
+        if dados.get("api_error"):
+            candidatos.append(str(dados["api_error"]))
+        for c in candidatos:
+            if c and (not self.est.marcador_erro or len(c) > len(self.est.marcador_erro)):
+                self.est.marcador_erro = c
+        if not self.est.marcador_erro:
+            self.est.marcador_erro = "erro"
+
+
+class _InterpretadorCodexJson:
+    """JSONL do `codex exec --json` (agent_message e assistant_message)."""
+
+    def __init__(self, limitador: _LimitadorOnText):
+        self.est = _EstadoStream(limitador)
+        self._mensagens: list[str] = []
+
+    def linha(self, bruta: str):
+        try:
+            dados = json.loads(bruta)
+        except ValueError:
+            return
+        tipo = dados.get("type")
+        if tipo == "item.completed":
+            item = dados.get("item") or {}
+            kind = item.get("type") or item.get("item_type")
+            if kind in ("agent_message", "assistant_message"):
+                texto = item.get("text") or item.get("content") or ""
+                if texto:
+                    self._mensagens.append(str(texto))
+                    self.est.texto = "".join(self._mensagens)
+                    self.est.limitador.emitir(self.est.texto)
+        elif tipo == "turn.completed":
+            u = dados.get("usage") or {}
+            self.est.usage = uso(u.get("input_tokens"), u.get("output_tokens"))
+        elif tipo in ("error", "turn.failed"):
+            err = dados.get("error") or {}
+            if isinstance(err, dict):
+                self.est.marcador_erro = err.get("message") or str(err)
+            else:
+                self.est.marcador_erro = str(err or dados)
+
+
+_INTERPRETADORES = {
+    "claude-stream-json": _InterpretadorClaudeStreamJson,
+    "codex-json": _InterpretadorCodexJson,
+}
+
+
+def _classificar_saida(texto: str, provedor, cli: dict, segredos) -> Optional[erros.ErroProvedor]:
+    if not texto:
+        return None
+    red = rede.redigir(texto, *segredos)
+    if _RE_AUTH.search(red):
+        return erros.ErroAutenticacao(
+            f"É preciso entrar na sua assinatura. Rode `{cli.get('entrar', '')}` no terminal.",
+            provedor=provedor.id,
+            detalhe=red[:500],
+        )
+    if _RE_LIMITE.search(red):
+        return erros.ErroLimite(
+            red.strip()[:400] or "Limite de uso da assinatura atingido. Tente de novo mais tarde.",
+            provedor=provedor.id,
+            detalhe=red[:500],
+        )
+    return None
+
+
+def _erro_servidor(texto: str, provedor, segredos) -> erros.ErroServidor:
+    fim = rede.redigir((texto or "").strip(), *segredos)
+    if len(fim) > 400:
+        fim = "…" + fim[-400:]
+    msg = f"O {_rotulo_app(provedor)} respondeu com erro."
+    if fim:
+        msg += f" {fim}"
+    return erros.ErroServidor(msg, provedor=provedor.id, detalhe=fim)
+
+
+def _matar_grupo(proc: subprocess.Popen):
+    if proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        proc.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def _ler_stderr(proc, partes: list, evento_parada: threading.Event):
+    try:
+        while not evento_parada.is_set():
+            chunk = proc.stderr.read(512)
+            if not chunk:
+                break
+            partes.append(chunk)
+            if sum(len(p) for p in partes) > _LIMITE_STDERR:
+                break
+    except (OSError, ValueError):
+        pass
+
+
+@adaptador("cli")
+class AdaptadorCli(Adaptador):
+    def executar(self, req: Requisicao) -> dict:
+        cli = self.provedor.cli or {}
+        if req.ferramentas:
+            raise erros.ErroSemFerramentas(
+                f"{self.provedor.nome} não aceita ferramentas do Clippit.",
+                provedor=self.provedor.id,
+            )
+        comando = shutil.which(cli.get("comando") or "")
+        if not comando:
+            raise erros.ErroConfiguracao(_mensagem_nao_instalado(self.provedor), provedor=self.provedor.id)
+
+        formato = cli.get("formato") or ""
+        fab = _INTERPRETADORES.get(formato)
+        if fab is None:
+            raise erros.ErroConfiguracao(
+                f"Formato de saída '{formato}' não configurado para {self.provedor.nome}.",
+                provedor=self.provedor.id,
+            )
+
+        limitador = _LimitadorOnText(req.on_text)
+        interpretador = fab(limitador)
+        prompt = _achatar_mensagens(req.mensagens)
+        argv = [comando, *_argv_exec(cli, req.modelo)]
+        env = _ambiente_cli(cli)
+        stderr_partes: list = []
+        parar_stderr = threading.Event()
+        proc: Optional[subprocess.Popen] = None
+        timer: Optional[threading.Timer] = None
+        matou_por_tempo = False
+
+        def _timeout_sem_linha():
+            nonlocal matou_por_tempo
+            matou_por_tempo = True
+            if proc and proc.poll() is None:
+                _matar_grupo(proc)
+
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                proc = subprocess.Popen(
+                    argv,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    cwd=tmpdir,
+                    env=env,
+                    text=True,
+                    bufsize=1,
+                    start_new_session=True,
+                )
+                thr_err = threading.Thread(
+                    target=_ler_stderr, args=(proc, stderr_partes, parar_stderr), daemon=True)
+                thr_err.start()
+                assert proc.stdin is not None
+                proc.stdin.write(prompt)
+                proc.stdin.close()
+
+                timer = threading.Timer(req.timeout, _timeout_sem_linha)
+                timer.start()
+                ultima_linha = time.time()
+                assert proc.stdout is not None
+
+                while True:
+                    if req.cancel_check:
+                        req.cancel_check()
+                    prontos, _, _ = select.select([proc.stdout], [], [], 0.25)
+                    if prontos:
+                        linha = proc.stdout.readline()
+                        if linha == "":
+                            if proc.poll() is not None:
+                                break
+                            continue
+                        timer.cancel()
+                        timer = threading.Timer(req.timeout, _timeout_sem_linha)
+                        timer.start()
+                        ultima_linha = time.time()
+                        interpretador.linha(linha.rstrip("\n"))
+                    elif proc.poll() is not None:
+                        # Último pedaço sem newline
+                        resto = proc.stdout.read()
+                        if resto:
+                            for ln in resto.splitlines():
+                                interpretador.linha(ln)
+                        break
+                    elif time.time() - ultima_linha > req.timeout:
+                        _matar_grupo(proc)
+                        raise erros.ErroRede(
+                            f"O {_rotulo_app(self.provedor)} demorou demais para responder.",
+                            provedor=self.provedor.id,
+                        )
+
+                parar_stderr.set()
+                thr_err.join(timeout=2)
+                codigo = proc.wait()
+                stderr_txt = "".join(stderr_partes)
+                est = interpretador.est
+                limitador.finalizar(est.texto)
+
+                if matou_por_tempo and not est.texto:
+                    raise erros.ErroRede(
+                        f"O {_rotulo_app(self.provedor)} demorou demais para responder.",
+                        provedor=self.provedor.id,
+                    )
+
+                texto_erro = "\n".join(
+                    x for x in (est.marcador_erro, stderr_txt) if x
+                )
+                if est.marcador_erro:
+                    espec = _classificar_saida(texto_erro, self.provedor, cli, self.segredos)
+                    if espec:
+                        raise espec
+                    raise _erro_servidor(texto_erro, self.provedor, self.segredos)
+                if codigo != 0:
+                    espec = _classificar_saida(texto_erro, self.provedor, cli, self.segredos)
+                    if espec:
+                        raise espec
+                    raise _erro_servidor(texto_erro, self.provedor, self.segredos)
+
+                return resultado(
+                    content=est.texto,
+                    tool_calls=[],
+                    usage=est.usage,
+                    modelo=est.modelo or (None if req.modelo in ("", "padrao") else req.modelo),
+                    finish_reason="stop",
+                )
+        except erros.ErroProvedor:
+            if proc and proc.poll() is None:
+                _matar_grupo(proc)
+            raise
+        finally:
+            if timer:
+                timer.cancel()
+            if proc:
+                for fluxo in (proc.stdout, proc.stderr, proc.stdin):
+                    if fluxo:
+                        try:
+                            fluxo.close()
+                        except OSError:
+                            pass
+                if proc.poll() is None:
+                    _matar_grupo(proc)
+
+    def listar_modelos(self, timeout: float = 15) -> list:
+        nomes = {
+            "padrao": "Padrão da assinatura",
+            "sonnet": "Sonnet",
+            "opus": "Opus",
+            "haiku": "Haiku",
+        }
+        sugeridos = (self.provedor.modelos or {}).get("sugeridos") or []
+        return [
+            modelo_info(mid, nome=nomes.get(mid, mid.replace("_", " ").title()))
+            for mid in sugeridos
+        ]
+
+    def status(self) -> Optional[dict]:
+        cli = self.provedor.cli or {}
+        nome = cli.get("comando") or ""
+        caminho = shutil.which(nome)
+        instalado = bool(caminho)
+        dica = cli.get("entrar") or ""
+        if not instalado:
+            return {"instalado": False, "logado": False, "comando": nome, "dica_login": dica}
+        logado = False
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                argv = [caminho, *(cli.get("login") or [])]
+                proc = subprocess.run(
+                    argv,
+                    capture_output=True,
+                    text=True,
+                    timeout=_TIMEOUT_STATUS,
+                    env=_ambiente_cli(cli),
+                    cwd=tmpdir,
+                )
+                saida = (proc.stdout or "") + (proc.stderr or "")
+                try:
+                    dados = json.loads(saida.strip().splitlines()[-1] if saida.strip() else "{}")
+                    if "loggedIn" in dados:
+                        logado = bool(dados["loggedIn"])
+                    else:
+                        logado = proc.returncode == 0
+                except (ValueError, IndexError):
+                    logado = proc.returncode == 0
+        except (subprocess.TimeoutExpired, OSError):
+            logado = False
+        return {
+            "instalado": True,
+            "logado": logado,
+            "comando": caminho or nome,
+            "dica_login": dica,
+        }
+
+    def testar(self, timeout: float = 15) -> dict:
+        st = self.status() or {}
+        app = _rotulo_app(self.provedor)
+        if not st.get("instalado"):
+            return teste(False, _mensagem_nao_instalado(self.provedor))
+        if not st.get("logado"):
+            entrar = st.get("dica_login") or self.provedor.cli.get("entrar", "")
+            return teste(False, f"Entre com `{entrar}` no terminal.")
+        return teste(True, f"{app} instalado e com login ativo.")
