@@ -443,5 +443,167 @@ class ReservaLocalTest(ClienteTestBase):
         self.assertEqual(self.local.pedidos, [])
 
 
+class AgenteTest(ClienteTestBase):
+    """O chat com o programa inteiro (Codex, Claude Code): só o chat vira agente, e só com o programa instalado."""
+
+    TAREFAS = {"corretor": {"nome": "Corretor", "rapida": True}, "chat": {"nome": "Chat", "agente": True},
+               "acoes": {"nome": "Ações"}}
+
+    def setUp(self):
+        super().setUp()
+        self.casa = os.path.join(self.tmp.name, "casa")
+        self.bin = os.path.join(self.tmp.name, "bin")
+        os.makedirs(self.casa)
+        os.makedirs(self.bin)
+        self.config.update({"modelo_chat": "cli-codex:gpt-6-luna", "esforco_chat": "high"})
+
+    def instalar(self, nome="codex"):
+        caminho = os.path.join(self.bin, nome)
+        with open(caminho, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(caminho, 0o755)
+        return caminho
+
+    def agente_cliente(self, **kw):
+        ambiente = {"PATH": self.bin, "OPENAI_API_KEY": "sk-nao-pode-ir", "ANTHROPIC_API_KEY": "sk-ant-nao"}
+        return self.cliente(ambiente=ambiente, tarefas=self.TAREFAS, home=self.casa, **kw)
+
+    def pedidos_hoje(self, c):
+        return c.guarda.uso_hoje()["pedidos"]
+
+    def test_o_chat_com_o_codex_e_um_agente_pronto_para_abrir_a_sessao(self):
+        caminho = self.instalar()
+        c = self.agente_cliente()
+        self.assertTrue(c.eh_agente("chat"))
+        a = c.agente("chat")
+        self.assertEqual((a.tarefa, a.nome, a.formato), ("chat", "Codex", "codex-app-server"))
+        self.assertEqual(a.programa, [caminho])
+        self.assertEqual((a.modelo, a.esforco), ("gpt-6-luna", "high"))
+        self.assertEqual((a.acesso, a.modo), ("perguntar", "conversa"))
+        self.assertEqual(a.dica_login, "codex login")
+        self.assertNotIn("OPENAI_API_KEY", a.ambiente)  # a chave de API desviaria o Codex da assinatura
+        self.assertIn(self.bin, a.ambiente["PATH"].split(os.pathsep))
+
+    def test_claude_code_tambem(self):
+        self.instalar("claude")
+        self.config["modelo_chat"] = "cli-claude:sonnet"
+        a = self.agente_cliente().agente("chat")
+        self.assertEqual((a.nome, a.formato, a.modelo), ("Claude Code", "claude-controle", "sonnet"))
+        self.assertNotIn("ANTHROPIC_API_KEY", a.ambiente)
+
+    def test_so_o_chat_vira_agente(self):
+        self.instalar()
+        self.config["modelo_acoes"] = "cli-codex:gpt-6-luna"
+        c = self.agente_cliente()
+        self.assertIsNone(c.agente("acoes"))
+        self.assertFalse(c.eh_agente("acoes"))
+        self.assertFalse(c.rotulo("acoes")["agente"])
+        self.assertEqual(self.pedidos_hoje(c), 0)
+
+    def test_modelo_local_e_api_nao_sao_agente(self):
+        self.instalar()
+        self.config["modelo_chat"] = ""
+        c = self.agente_cliente()
+        self.assertIsNone(c.agente("chat"))
+        self.assertFalse(c.eh_agente("chat"))
+        self.provedor()
+        self.config["modelo_chat"] = "nuvem:modelo-a"
+        self.assertIsNone(c.agente("chat"))
+        self.assertFalse(c.eh_agente("chat"))
+
+    def test_referencia_quebrada_nao_e_agente_mas_agente_diz_o_erro(self):
+        c = self.agente_cliente()
+        self.config["modelo_chat"] = "fantasma:x"
+        self.assertFalse(c.eh_agente("chat"))
+        with self.assertRaises(erros.ErroConfiguracao):
+            c.agente("chat")
+
+    def test_programa_que_nao_esta_instalado_nao_gasta_o_limite(self):
+        c = self.agente_cliente()
+        with self.assertRaises(erros.ErroConfiguracao) as ctx:
+            c.agente("chat")
+        self.assertIn("Codex não está instalado", str(ctx.exception))
+        self.assertEqual(self.pedidos_hoje(c), 0)
+        self.assertTrue(c.eh_agente("chat"))  # é configuração: o erro aparece quando a tarefa roda
+
+    def test_o_agente_conta_o_pedido_e_devolve_quando_nao_saiu(self):
+        self.instalar()
+        c = self.agente_cliente()
+        a = c.agente("chat")
+        self.assertEqual(self.pedidos_hoje(c), 1)
+        c.devolver_agente(a)
+        self.assertEqual(self.pedidos_hoje(c), 0)
+
+    def test_sem_contar_o_modo_terminal_nao_passa_pela_guarda(self):
+        self.instalar()
+        self.config["nuvem"] = "false"
+        c = self.agente_cliente()
+        self.assertEqual(c.agente("chat", contar=False).nome, "Codex")
+        self.assertEqual(self.pedidos_hoje(c), 0)
+
+    def test_nuvem_desligada_e_limite_do_dia_valem_para_o_agente(self):
+        self.instalar()
+        c = self.agente_cliente()
+        self.config["nuvem"] = "false"
+        with self.assertRaises(erros.ErroNuvemDesligada):
+            c.agente("chat")
+        self.config.update({"nuvem": "true", "nuvem_limite_dia": "1"})
+        c.agente("chat")
+        with self.assertRaises(erros.ErroLimiteDia):
+            c.agente("chat")
+
+    def test_acesso_e_modo_vem_do_conf_e_o_que_o_programa_nao_oferece_cai_no_padrao(self):
+        self.instalar()
+        c = self.agente_cliente()
+        self.config.update({"acesso_chat": "total", "modo_chat": "terminal"})
+        a = c.agente("chat", contar=False)
+        self.assertEqual((a.acesso, a.modo), ("total", "terminal"))
+        self.config.update({"acesso_chat": "edicoes", "modo_chat": "lixo"})  # o Codex não oferece "edicoes"
+        a = c.agente("chat", contar=False)
+        self.assertEqual((a.acesso, a.modo), ("perguntar", "conversa"))
+        self.config["modelo_chat"] = "cli-claude:padrao"
+        self.instalar("claude")
+        self.config["acesso_chat"] = "edicoes"
+        a = c.agente("chat", contar=False)
+        self.assertEqual((a.acesso, a.modelo), ("edicoes", ""))  # "padrao" é o modelo que o programa escolhe
+
+    def test_uso_do_programa_entra_na_conta_do_dia(self):
+        self.instalar()
+        c = self.agente_cliente()
+        a = c.agente("chat")
+        c.registrar_uso_agente(a, {"tokens_entrada": 5, "tokens_saida": 2})
+        c.registrar_uso_agente(a, None)  # o programa nem sempre diz
+        uso = c.guarda.uso_hoje()
+        self.assertEqual((uso["tokens_entrada"], uso["tokens_saida"]), (5, 2))
+
+    def test_rotulo_do_agente_diz_que_ele_usa_as_ferramentas_dele(self):
+        self.instalar()
+        c = self.agente_cliente()
+        r = c.rotulo("chat")
+        self.assertTrue(r["agente"] and r["ferramentas"])
+        self.assertEqual((r["acesso"], r["acesso_nome"], r["modo"]), ("perguntar", "Pedir aprovação", "conversa"))
+        self.assertEqual(r["completo"], "Codex · gpt-6-luna · esforço Alto")
+        self.config["acesso_chat"] = "total"
+        self.assertEqual(c.rotulo("chat")["acesso_nome"], "Acesso total")
+        # o que não é agente continua sem esses campos ligados
+        self.config["modelo_chat"] = ""
+        r = c.rotulo("chat")
+        self.assertFalse(r["agente"])
+        self.assertEqual((r["acesso"], r["acesso_nome"], r["modo"]), ("", "", ""))
+        self.config["modelo_chat"] = "fantasma:x"
+        self.assertFalse(c.rotulo("chat")["agente"])
+
+    def test_provedor_de_programa_sem_bloco_agente_segue_so_com_texto(self):
+        self.instalar("meucli")
+        self.provedor(id="meu-cli", nome="Meu CLI", protocolo="cli", auth={"tipo": "nenhuma"},
+                      cli={"comando": "meucli", "formato": "claude-stream-json", "args": []},
+                      capacidades={"tools": False})
+        self.config["modelo_chat"] = "meu-cli:x"
+        c = self.agente_cliente()
+        self.assertIsNone(c.agente("chat"))
+        self.assertFalse(c.rotulo("chat")["agente"])
+        self.assertFalse(c.rotulo("chat")["ferramentas"])
+
+
 if __name__ == "__main__":
     unittest.main()

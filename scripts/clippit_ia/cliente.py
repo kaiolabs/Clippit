@@ -17,7 +17,9 @@ import os
 import time
 from typing import Callable, Optional
 
-from . import base, erros, guarda as guarda_mod, registro as registro_mod, segredos as segredos_mod
+from . import base, erros, guarda as guarda_mod, programas, registro as registro_mod, segredos as segredos_mod
+from .adaptadores import cli as cli_adaptador
+from .agente import acesso as agente_acesso
 
 # Campos do corpo que o Cliente traduz sozinho; o que sobrar vai como extra para o provedor.
 CAMPOS_DO_CORPO = frozenset({"messages", "tools", "temperature", "max_tokens", "stream"})
@@ -34,6 +36,26 @@ TIMEOUT_RAPIDO = 8.0
 _TROCA_DE_MODELO = (erros.ErroModelo, erros.ErroLimite, erros.ErroServidor, erros.ErroCredito, erros.ErroConteudo)
 
 
+@dataclasses.dataclass
+class AgenteAlvo:
+    """Um programa que trabalha sozinho neste computador (Codex, Claude Code): o chat entrega a pergunta e ele
+    usa as ferramentas dele (rodar comandos, ler arquivos, pesquisar). É tudo o que `agente.criar_sessao` e o
+    modo terminal precisam, já conferido: o programa existe, a nuvem está ligada e o limite do dia não acabou."""
+
+    tarefa: str
+    provedor: base.Provedor
+    nome: str  # "Codex": o nome que a pessoa lê
+    formato: str  # "codex-app-server" | "claude-controle"
+    programa: list  # [caminho do executável]
+    modelo: str  # "" = o modelo padrão do programa
+    esforco: str  # "" = o esforço padrão do programa
+    acesso: str  # um id de `agente.acesso`: o quanto ele faz sem pedir
+    modo: str  # "conversa" (responde no chat) | "terminal" (abre o programa num terminal)
+    ambiente: dict
+    dica_login: str  # o comando que entra na conta ("codex login")
+    dia_contado: Optional[str] = None  # o dia que a guarda contou, para devolver se o pedido não chegar a sair
+
+
 class Cliente:
     """
     Ganchos (todos opcionais; o Clippit passa os do servidor do modelo local):
@@ -46,7 +68,7 @@ class Cliente:
     def __init__(self, config_dir, state_dir, cache_dir, url_local, carregar_config, tarefas=None, *,
                  preparar_local: Optional[Callable] = None, local_pode_assumir: Optional[Callable] = None,
                  visao_local: Optional[Callable] = None, chaves_locais=CHAVES_LOCAIS, ambiente=None,
-                 executar=None, dormir=time.sleep):
+                 executar=None, dormir=time.sleep, home=None):
         self.config_dir = config_dir
         self.state_dir = state_dir
         self.cache_dir = cache_dir
@@ -56,6 +78,8 @@ class Cliente:
         self._assinatura = None
         self.recarregar_registro()
         self.segredos = segredos_mod.Segredos(config_dir, ambiente, executar)
+        self._ambiente = ambiente
+        self._home = home
         self.guarda = guarda_mod.Guarda(carregar_config, state_dir)
         self._preparar_local = preparar_local
         self._local_pode_assumir = local_pode_assumir
@@ -128,27 +152,94 @@ class Cliente:
         alvo = self.alvo(tarefa)
         return alvo.local or alvo.provedor.capacidade("tools", True)
 
+    # ---- agente: o programa inteiro (Codex, Claude Code) trabalhando neste computador
+
+    def _bloco_agente(self, tarefa, alvo) -> dict:
+        """O `cli.agente` do catálogo, se a tarefa é uma das que viram agente (o chat) e o provedor sabe ser um."""
+        if alvo.local or not (self.tarefas.get(tarefa) or {}).get("agente"):
+            return {}
+        if alvo.provedor.protocolo != "cli":
+            return {}
+        return (alvo.provedor.cli or {}).get("agente") or {}
+
+    def eh_agente(self, tarefa) -> bool:
+        """A tarefa vai para um programa que trabalha sozinho, com as ferramentas dele? Só lê a configuração: não
+        procura o programa nem fala com ele. `False` também quando o `modelo_<tarefa>` está quebrado (o erro
+        aparece quando a tarefa roda)."""
+        try:
+            alvo = self.alvo(tarefa)
+        except erros.ErroConfiguracao:
+            return False
+        return bool(self._bloco_agente(tarefa, alvo))
+
+    def agente(self, tarefa, *, contar=True) -> Optional[AgenteAlvo]:
+        """O agente que atende a tarefa, pronto para abrir uma sessão, ou `None` se ela não vai para um programa
+        que trabalha sozinho (o modelo local, uma API, uma tarefa que só responde com texto).
+
+        Levanta `ErroConfiguracao` (programa que não está instalado, `modelo_<tarefa>` quebrado) e, com `contar`,
+        as recusas da nuvem (desligada, limite do dia, que já contam o pedido: quem não chegar a enviá-lo devolve
+        com `devolver_agente`). O modo terminal passa `contar=False`: quem conversa ali é a pessoa, não o Clippit."""
+        alvo = self.alvo(tarefa)
+        bloco = self._bloco_agente(tarefa, alvo)
+        if not bloco:
+            return None
+        provedor = alvo.provedor
+        cli = provedor.cli or {}
+        achado = programas.achar(provedor, ambiente=self._ambiente, home=self._home)
+        if achado is None:
+            raise erros.ErroConfiguracao(cli_adaptador.mensagem_nao_instalado(provedor), provedor=provedor.id)
+        acesso, modo = agente_acesso.escolha_do_chat(self.carregar_config(), cli)
+        dia = self.guarda.verificar(provedor, tarefa) if contar else None
+        return AgenteAlvo(
+            tarefa=tarefa, provedor=provedor, nome=cli_adaptador.rotulo_app(provedor),
+            formato=bloco.get("formato") or "", programa=[achado.caminho],
+            modelo="" if alvo.modelo in ("", "padrao") else alvo.modelo, esforco=alvo.esforco,
+            acesso=acesso, modo=modo,
+            ambiente=cli_adaptador.ambiente_cli(cli, achado.caminho, self._ambiente, self._home),
+            dica_login=cli.get("entrar") or "", dia_contado=dia)
+
+    def devolver_agente(self, agente: AgenteAlvo) -> None:
+        """O pedido não chegou a sair (o programa nem abriu, sem rede): não gasta o limite do dia."""
+        self.guarda.devolver(agente.provedor, agente.tarefa, agente.dia_contado)
+
+    def registrar_uso_agente(self, agente: AgenteAlvo, uso: Optional[dict]) -> None:
+        """Soma os tokens que o programa disse ter gasto (`{"tokens_entrada", "tokens_saida"}`), se disse."""
+        if uso:
+            self.guarda.registrar_uso(agente.provedor, base.uso(uso.get("tokens_entrada"), uso.get("tokens_saida")))
+
     def rotulo(self, tarefa) -> dict:
         """Quem atende a tarefa, com o nome que a pessoa lê: "IA local" ou "Codex · gpt-6-luna" (`curto`) e
         "Codex · gpt-6-luna · esforço Baixo" (`completo`). `valido` é falso quando o `modelo_<tarefa>` aponta
-        para um provedor que não existe: aí o rótulo é o texto da configuração, como está."""
+        para um provedor que não existe: aí o rótulo é o texto da configuração, como está.
+
+        `agente` é verdadeiro quando a tarefa (o chat) vai para um programa que trabalha sozinho, com as
+        ferramentas dele: então `ferramentas` também é verdadeiro, `acesso` e `acesso_nome` dizem o quanto ele faz
+        sem pedir e `modo` diz onde ele responde ("conversa" no chat, "terminal" abrindo o programa)."""
+        sem_agente = {"agente": False, "acesso": "", "acesso_nome": "", "modo": ""}
         try:
             alvo = self.alvo(tarefa)
         except erros.ErroConfiguracao:
             cru = str(self.carregar_config().get(f"modelo_{tarefa}", "")).strip()
             return {"valido": False, "local": False, "nuvem": True, "provedor": "", "modelo": cru, "esforco": "",
-                    "ferramentas": True, "curto": cru, "completo": cru}
+                    "ferramentas": True, "curto": cru, "completo": cru, **sem_agente}
         if alvo.local:
             return {"valido": True, "local": True, "nuvem": False, "provedor": "IA local", "modelo": alvo.modelo,
-                    "esforco": "", "ferramentas": True, "curto": "IA local", "completo": "IA local"}
+                    "esforco": "", "ferramentas": True, "curto": "IA local", "completo": "IA local", **sem_agente}
         # "Codex (sua assinatura ChatGPT)" → "Codex": o que vem entre parênteses é explicação do painel.
         nome = alvo.provedor.nome.split("(")[0].strip() or alvo.provedor.id
         modelo = "modelo padrão" if alvo.modelo in ("", "padrao") else alvo.modelo
         curto = f"{nome} · {modelo}"
         nivel = base.rotulo_esforco(alvo.esforco) if alvo.esforco else ""
+        ferramentas = alvo.provedor.capacidade("tools", True)
+        agente = dict(sem_agente)
+        if self._bloco_agente(tarefa, alvo):
+            acesso, modo = agente_acesso.escolha_do_chat(self.carregar_config(), alvo.provedor.cli or {})
+            ferramentas = True  # as dele, não as do Clippit
+            agente = {"agente": True, "acesso": acesso,
+                      "acesso_nome": (agente_acesso.ACESSOS.get(acesso) or {}).get("nome") or acesso, "modo": modo}
         return {"valido": True, "local": False, "nuvem": alvo.provedor.nuvem, "provedor": nome,
-                "modelo": alvo.modelo, "esforco": nivel, "ferramentas": alvo.provedor.capacidade("tools", True),
-                "curto": curto, "completo": f"{curto} · esforço {nivel}" if nivel else curto}
+                "modelo": alvo.modelo, "esforco": nivel, "ferramentas": ferramentas,
+                "curto": curto, "completo": f"{curto} · esforço {nivel}" if nivel else curto, **agente}
 
     # ---- pedidos
 

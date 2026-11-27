@@ -63,6 +63,11 @@ def _mensagem_nao_instalado(provedor) -> str:
     )
 
 
+# O chat com o programa inteiro (agente/) usa os mesmos nomes e mensagens.
+rotulo_app = _rotulo_app
+mensagem_nao_instalado = _mensagem_nao_instalado
+
+
 def _parte_texto(content) -> str:
     if content is None:
         return ""
