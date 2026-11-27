@@ -1,7 +1,7 @@
 """Adaptador do protocolo OpenAI (chat/completions).
 
-Cobre OpenRouter, OpenAI, Groq, Together, Gemini via compat OpenAI, Ollama, LM Studio
-e o llama-server local (extras_locais, sem enviar_modelo).
+Cobre OpenRouter, OpenAI, Groq, Together, Gemini (modo OpenAI), Ollama, LM Studio, qualquer
+endereço compatível e o llama-server local (`extras_locais`, sem `enviar_modelo`).
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import time
 from .. import erros, rede
 from ..base import adaptador, Adaptador, Requisicao, mesclar, modelo_info, resultado, teste, uso
 
-# ids que claramente não são chat
+# ids que claramente não são de chat
 _NAO_CHAT = re.compile(
     r"(embed|whisper|tts|dall[\-_]?e|moderation|transcribe|^(text-)?embedding|"
     r"^audio|^image|^realtime|babbage|davinci)",
@@ -21,6 +21,17 @@ _NAO_CHAT = re.compile(
 )
 # famílias conhecidas com visão (quando a API não diz)
 _VISAO_HEUR = re.compile(r"^(gpt-4o|gpt-4\.1|gpt-5|o[134])", re.I)
+
+# a tela mostra o texto crescendo; mais de ~8 atualizações por segundo só gasta CPU
+_INTERVALO_ON_TEXT = 0.12
+
+# `error.code` em formato de texto (OpenAI e compatíveis) -> status HTTP equivalente
+_CODIGO_TEXTO = {
+    "invalid_api_key": 401,
+    "insufficient_quota": 402,
+    "rate_limit_exceeded": 429,
+    "model_not_found": 404,
+}
 
 
 def _cabecalhos(provedor, chave):
@@ -34,58 +45,54 @@ def _cabecalhos(provedor, chave):
     return cab
 
 
-def _exigir_chave(adaptador):
-    if adaptador.provedor.precisa_chave and not adaptador.chave:
-        raise erros.ErroConfiguracao(
-            f"Falta a chave de {adaptador.provedor.nome}. Salve em Provedores de IA.",
-            provedor=adaptador.provedor.id,
-        )
-
-
-def _normalizar_tool_calls(brutos, gerar_id=True):
-    """Garante id e arguments em texto."""
+def _normalizar_tool_calls(brutos):
+    """Garante `id` (único) e `arguments` em texto em cada chamada de ferramenta."""
     saida = []
     for i, tc in enumerate(brutos or []):
         fn = tc.get("function") or {}
         args = fn.get("arguments", "")
         if not isinstance(args, str):
             args = json.dumps(args)
-        tid = tc.get("id") or (f"call_{i}" if gerar_id else "")
         saida.append({
-            "id": tid,
+            "id": tc.get("id") or f"call_{i}",
             "type": "function",
             "function": {"name": fn.get("name") or "", "arguments": args},
         })
     return saida
 
 
-def _erro_no_corpo(dados, provedor, segredos):
-    """OpenRouter às vezes manda 200 com {"error": ...} e/ou choices vazio."""
+def _codigo_do_erro(err):
+    """Status HTTP que um `error` dentro do corpo representa (a OpenRouter manda número; outros, texto)."""
+    codigo = err.get("code") if isinstance(err, dict) else None
+    if isinstance(codigo, str) and codigo in _CODIGO_TEXTO:
+        return _CODIGO_TEXTO[codigo]
+    try:
+        codigo = int(codigo)
+    except (TypeError, ValueError):
+        return 500
+    return codigo if 100 <= codigo <= 599 else 500
+
+
+def _levantar_erro_do_corpo(dados, provedor, segredos):
+    """A OpenRouter às vezes responde 200 com {"error": ...}; isso é erro do mesmo jeito."""
     err = dados.get("error")
     if not err:
         return
-    if isinstance(err, dict):
-        codigo = err.get("code", 500)
-        msg = err.get("message") or str(err)
-    else:
-        codigo, msg = 500, str(err)
-    raise rede.erro_por_status(int(codigo), msg, provedor, segredos)
+    msg = (err.get("message") if isinstance(err, dict) else None) or str(err)
+    raise rede.erro_por_status(_codigo_do_erro(err), msg, provedor, segredos)
 
 
 def _interpretar_resposta(dados, provedor, segredos):
-    _erro_no_corpo(dados, provedor, segredos)
+    _levantar_erro_do_corpo(dados, provedor, segredos)
     escolhas = dados.get("choices") or []
     if not escolhas:
         raise rede.erro_por_status(500, "Resposta vazia do provedor.", provedor, segredos)
     msg = escolhas[0].get("message") or {}
     usage = dados.get("usage")
-    u = None
-    if usage:
-        u = uso(usage.get("prompt_tokens"), usage.get("completion_tokens"))
     return resultado(
         content=msg.get("content") or "",
         tool_calls=_normalizar_tool_calls(msg.get("tool_calls")),
-        usage=u,
+        usage=uso(usage.get("prompt_tokens"), usage.get("completion_tokens")) if usage else None,
         modelo=dados.get("model"),
         finish_reason=escolhas[0].get("finish_reason"),
     )
@@ -116,155 +123,146 @@ def _montar_corpo(req: Requisicao, provedor):
     return corpo
 
 
-def _processar_chunk_sse(pedaco, content, calls, on_text, ultimo_on_text):
-    """Acumula um pedaço OpenAI SSE; devolve content e ultimo_on_text atualizados."""
-    try:
-        dados = json.loads(pedaco)
-    except ValueError:
-        return content, calls, ultimo_on_text, None, None, None
-    choices = dados.get("choices") or []
-    if not choices:
+class _Acumulador:
+    """Junta os pedaços de um stream SSE numa resposta só (texto, chamadas de ferramenta, uso)."""
+
+    def __init__(self, on_text):
+        self.on_text = on_text
+        self.content = ""
+        self.chamadas = {}  # index -> chamada em construção
+        self.finish_reason = None
+        self.modelo = None
+        self.usage = None
+        self._ultimo_on_text = 0.0
+
+    def adicionar(self, dados):
+        if dados.get("model"):
+            self.modelo = dados["model"]
         usage = dados.get("usage")
-        u = uso(usage.get("prompt_tokens"), usage.get("completion_tokens")) if usage else None
-        return content, calls, ultimo_on_text, None, u, dados.get("model")
-    delta = choices[0].get("delta") or {}
-    if delta.get("content"):
-        content += delta["content"]
-        if on_text and time.time() - ultimo_on_text > 0.12:
-            ultimo_on_text = time.time()
-            on_text(content)
-    for tc in delta.get("tool_calls") or []:
-        c = calls.setdefault(
+        if usage:  # no fim do stream, em um pedaço sem `choices`
+            self.usage = uso(usage.get("prompt_tokens"), usage.get("completion_tokens"))
+        escolhas = dados.get("choices") or []
+        if not escolhas:
+            return
+        delta = escolhas[0].get("delta") or {}
+        if delta.get("content"):
+            self._texto(delta["content"])
+        for tc in delta.get("tool_calls") or []:
+            self._chamada(tc)
+        if escolhas[0].get("finish_reason"):
+            self.finish_reason = escolhas[0]["finish_reason"]
+
+    def _texto(self, pedaco):
+        self.content += pedaco
+        agora = time.time()
+        if self.on_text and agora - self._ultimo_on_text > _INTERVALO_ON_TEXT:
+            self._ultimo_on_text = agora
+            self.on_text(self.content)
+
+    def _chamada(self, tc):
+        c = self.chamadas.setdefault(
             tc.get("index", 0),
             {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
         )
         c["id"] = tc.get("id") or c["id"]
         fn = tc.get("function") or {}
-        c["function"]["name"] += fn.get("name") or ""
+        nome = fn.get("name") or ""
+        # alguns servidores repetem o nome inteiro em todo pedaço; o certo é ele vir uma vez só
+        if nome and nome != c["function"]["name"]:
+            c["function"]["name"] += nome
         c["function"]["arguments"] += fn.get("arguments") or ""
-    fr = choices[0].get("finish_reason")
-    return content, calls, ultimo_on_text, fr, None, dados.get("model")
+
+    def resultado(self):
+        if self.on_text and self.content:
+            self.on_text(self.content)  # o último pedaço pode ter caído no intervalo do limitador
+        chamadas = _normalizar_tool_calls([self.chamadas[k] for k in sorted(self.chamadas)])
+        return resultado(content=self.content, tool_calls=chamadas, usage=self.usage,
+                         modelo=self.modelo, finish_reason=self.finish_reason)
 
 
 @adaptador("openai")
 class AdaptadorOpenAI(Adaptador):
     def executar(self, req: Requisicao) -> dict:
-        _exigir_chave(self)
+        self.exigir_chave()
         url = rede.juntar(self.provedor.base_url, "/chat/completions")
         corpo = _montar_corpo(req, self.provedor)
-        cab = _cabecalhos(self.provedor, self.chave)
-        seg = (self.chave,) if self.chave else ()
-        kw = dict(timeout=req.timeout, provedor=self.provedor, segredos=seg, cabecalhos=cab)
+        kw = dict(timeout=req.timeout, provedor=self.provedor, segredos=self.segredos,
+                  cabecalhos=_cabecalhos(self.provedor, self.chave))
         if not req.stream:
-            return _interpretar_resposta(
-                rede.json_post(url, corpo, **kw), self.provedor, seg)
-        return self._executar_stream(url, corpo, req, kw, seg)
-
-    def _executar_stream(self, url, corpo, req, kw, seg):
-        content, calls = "", {}
-        ultimo_on_text, finish_reason, modelo, usage = 0.0, None, None, None
+            return _interpretar_resposta(rede.json_post(url, corpo, **kw), self.provedor, self.segredos)
+        acumulador = _Acumulador(req.on_text)
         with rede.abrir(url, corpo=corpo, **kw) as resp:
             for _evento, pedaco in rede.eventos_sse(
-                    resp, cancel_check=req.cancel_check, provedor=self.provedor, segredos=seg):
+                    resp, cancel_check=req.cancel_check, provedor=self.provedor, segredos=self.segredos):
                 try:
                     dados = json.loads(pedaco)
                 except ValueError:
                     continue
-                if "error" in dados:
-                    err = dados["error"]
-                    if isinstance(err, dict):
-                        cod = int(err.get("code", 500))
-                        msg = err.get("message") or str(err)
-                    else:
-                        cod, msg = 500, str(err)
-                    raise rede.erro_por_status(cod, msg, self.provedor, seg)
-                content, calls, ultimo_on_text, fr, u, mod = _processar_chunk_sse(
-                    pedaco, content, calls, req.on_text, ultimo_on_text)
-                if fr is not None:
-                    finish_reason = fr
-                if u is not None:
-                    usage = u
-                if mod is not None:
-                    modelo = mod
-        if req.on_text and content:
-            req.on_text(content)
-        lista_calls = [_normalizar_tool_calls([calls[k]])[0] for k in sorted(calls)]
-        return resultado(content=content, tool_calls=lista_calls, usage=usage,
-                         modelo=modelo, finish_reason=finish_reason)
+                _levantar_erro_do_corpo(dados, self.provedor, self.segredos)
+                acumulador.adicionar(dados)
+        return acumulador.resultado()
 
     def listar_modelos(self, timeout: float = 15) -> list:
-        _exigir_chave(self)
-        fonte = (self.provedor.modelos or {}).get("fonte")
+        cfg = self.provedor.modelos or {}
+        fonte = cfg.get("fonte")
         if not fonte:
             return []
-        caminho = fonte.get("caminho", "/models")
-        url = rede.juntar(self.provedor.base_url, caminho)
-        cab = _cabecalhos(self.provedor, self.chave)
-        seg = (self.chave,) if self.chave else ()
-        dados = rede.json_get(
-            url, timeout=timeout, provedor=self.provedor, segredos=seg, cabecalhos=cab)
-        formato = (self.provedor.modelos or {}).get("formato", "openai")
-        if formato == "openrouter":
-            return _modelos_openrouter(dados)
-        if formato == "gemini":
-            return _modelos_gemini(dados)
-        return _modelos_openai(dados)
+        if not cfg.get("publico"):
+            self.exigir_chave()
+        url = rede.juntar(self.provedor.base_url, fonte.get("caminho", "/models"))
+        dados = rede.json_get(url, timeout=timeout, provedor=self.provedor, segredos=self.segredos,
+                              cabecalhos=_cabecalhos(self.provedor, self.chave))
+        return _interpretar_modelos(dados, cfg.get("formato", "openai"))
 
     def testar(self, timeout: float = 15) -> dict:
         if self.provedor.precisa_chave and not self.chave:
             return teste(False, f"Falta a chave de {self.provedor.nome}. Salve em Provedores de IA.")
-        auth = self.provedor.auth or {}
-        teste_cfg = auth.get("teste")
-        cab = _cabecalhos(self.provedor, self.chave)
-        seg = (self.chave,) if self.chave else ()
+        cfg_teste = (self.provedor.auth or {}).get("teste")
         try:
-            if teste_cfg:
-                url = rede.juntar(self.provedor.base_url, teste_cfg.get("caminho", "/key"))
-                metodo = teste_cfg.get("metodo", "GET")
-                dados = rede.ler_json(
-                    rede.abrir(url, metodo=metodo, timeout=timeout, provedor=self.provedor,
-                               segredos=seg, cabecalhos=cab),
-                    self.provedor, seg)
-                caminho = teste_cfg.get("caminho", "")
-                if "/key" in caminho:
-                    return _teste_openrouter_key(dados)
-                formato = (self.provedor.modelos or {}).get("formato", "openai")
-                if formato == "openrouter":
-                    n = len(_modelos_openrouter(dados))
-                elif formato == "gemini":
-                    n = len(_modelos_gemini(dados))
-                else:
-                    n = len(_modelos_openai(dados))
+            if not cfg_teste:
+                if not (self.provedor.modelos or {}).get("fonte"):
+                    return teste(True, "Conectado.")
+                n = len(self.listar_modelos(timeout=timeout))
                 return teste(True, f"Conectado. {n} modelos disponíveis.")
-            fonte = (self.provedor.modelos or {}).get("fonte")
-            if not fonte:
-                return teste(True, "Conectado.")
-            lista = self.listar_modelos(timeout=timeout)
-            return teste(True, f"Conectado. {len(lista)} modelos disponíveis.")
+            url = rede.juntar(self.provedor.base_url, cfg_teste.get("caminho", "/models"))
+            dados = rede.ler_json(
+                rede.abrir(url, metodo=cfg_teste.get("metodo", "GET"), timeout=timeout,
+                           provedor=self.provedor, segredos=self.segredos,
+                           cabecalhos=_cabecalhos(self.provedor, self.chave)),
+                self.provedor, self.segredos)
+            formatador = _FORMATADORES_TESTE.get(cfg_teste.get("formato"))
+            if formatador:
+                return formatador(dados)
+            formato = (self.provedor.modelos or {}).get("formato", "openai")
+            return teste(True, f"Conectado. {len(_interpretar_modelos(dados, formato))} modelos disponíveis.")
         except erros.ErroProvedor as e:
             return teste(False, e.mensagem)
 
 
-def _teste_openrouter_key(dados):
+def _dolar(valor):
+    return f"US$ {valor:.2f}".replace(".", ",")
+
+
+def _teste_openrouter(dados):
+    """Resposta de GET /key da OpenRouter: quanto da chave já foi usado."""
     info = (dados or {}).get("data") or {}
-    limite = info.get("limit")
-    restante = info.get("limit_remaining")
-    uso_val = info.get("usage")
-    gratis = info.get("is_free_tier")
+    limite, restante, usado = info.get("limit"), info.get("limit_remaining"), info.get("usage")
+    gratis = bool(info.get("is_free_tier"))
     if gratis:
         msg = "Chave válida (plano gratuito)."
-    elif limite is not None and uso_val is not None:
-        msg = (f"Chave válida. Usou US$ {uso_val:.2f} de US$ {limite:.2f}."
-               .replace(".", ","))
+    elif limite is not None and usado is not None:
+        msg = f"Chave válida. Usou {_dolar(usado)} de {_dolar(limite)}."
+    elif usado is not None:
+        msg = f"Chave válida. Usou {_dolar(usado)} até agora."
     else:
         msg = "Chave válida."
-    return teste(
-        True, msg, uso=uso_val, limite=limite, restante=restante, gratis=bool(gratis))
+    return teste(True, msg, uso=usado, limite=limite, restante=restante, gratis=gratis)
+
+
+_FORMATADORES_TESTE = {"openrouter": _teste_openrouter}
 
 
 def _preco_por_milhao(texto):
-    if texto is None:
-        return None
     try:
         return float(texto) * 1_000_000
     except (TypeError, ValueError):
@@ -275,42 +273,33 @@ def _modelos_openrouter(dados):
     saida = []
     for item in (dados or {}).get("data") or []:
         arch = item.get("architecture") or {}
-        saidas = arch.get("output_modalities") or []
-        if "text" not in saidas:
+        if "text" not in (arch.get("output_modalities") or []):
             continue
         mid = item.get("id") or ""
         pricing = item.get("pricing") or {}
-        pe = _preco_por_milhao(pricing.get("prompt"))
-        ps = _preco_por_milhao(pricing.get("completion"))
-        gratis = mid.endswith(":free") or (pe == 0 and ps == 0)
-        params = item.get("supported_parameters") or []
-        entradas = arch.get("input_modalities") or []
+        entrada, saida_preco = _preco_por_milhao(pricing.get("prompt")), _preco_por_milhao(pricing.get("completion"))
         saida.append(modelo_info(
             mid,
             nome=item.get("name") or mid,
             contexto=item.get("context_length"),
-            gratis=gratis,
-            tools="tools" in params,
-            visao="image" in entradas,
-            entrada=pe,
-            saida=ps,
+            gratis=mid.endswith(":free") or (entrada == 0 and saida_preco == 0),
+            tools="tools" in (item.get("supported_parameters") or []),
+            visao="image" in (arch.get("input_modalities") or []),
+            entrada=entrada,
+            saida=saida_preco,
         ))
     return saida
 
 
 def _modelos_openai(dados):
-    if isinstance(dados, list):
-        itens = dados
-    else:
-        itens = (dados or {}).get("data") or []
+    itens = dados if isinstance(dados, list) else (dados or {}).get("data") or []
     saida = []
     for item in itens:
         mid = item.get("id") if isinstance(item, dict) else str(item)
         if not mid or _NAO_CHAT.search(mid):
             continue
-        visao = _VISAO_HEUR.search(mid) is not None
         nome = item.get("name", mid) if isinstance(item, dict) else mid
-        saida.append(modelo_info(mid, nome=nome, tools=None, visao=visao if visao else None))
+        saida.append(modelo_info(mid, nome=nome, tools=None, visao=True if _VISAO_HEUR.search(mid) else None))
     return saida
 
 
@@ -318,10 +307,14 @@ def _modelos_gemini(dados):
     saida = []
     for item in (dados or {}).get("data") or []:
         mid = (item.get("id") or "").removeprefix("models/")
-        if not mid:
-            continue
-        lower = mid.lower()
-        if any(x in lower for x in ("embed", "aqa", "imagen", "veo", "tts")):
+        if not mid or any(x in mid.lower() for x in ("embed", "aqa", "imagen", "veo", "tts")):
             continue
         saida.append(modelo_info(mid, nome=item.get("name") or mid, tools=True, visao=True))
     return saida
+
+
+_FORMATOS_MODELOS = {"openrouter": _modelos_openrouter, "gemini": _modelos_gemini}
+
+
+def _interpretar_modelos(dados, formato):
+    return _FORMATOS_MODELOS.get(formato, _modelos_openai)(dados)

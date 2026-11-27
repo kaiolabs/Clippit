@@ -24,9 +24,11 @@ class Provedor:
 
     Campos (todos opcionais, menos id/nome/protocolo):
       auth:   {"tipo": "bearer"|"header"|"nenhuma", "cabecalho": "x-api-key", "env": ["..._API_KEY"],
-               "arquivo": "/caminho/da/chave", "teste": {"metodo": "GET", "caminho": "/key"}}
+               "arquivo": "/caminho/da/chave",
+               "teste": {"metodo": "GET", "caminho": "/key", "formato": "openrouter"}}
       modelos: {"fonte": {"metodo": "GET", "caminho": "/models"}, "formato": "openrouter"|"openai"|
-               "anthropic"|"gemini"|"ollama", "sugeridos": ["id", ...]}
+               "anthropic"|"gemini"|"ollama", "sugeridos": ["id", ...],
+               "publico": true se a lista de modelos não exige chave (OpenRouter)}
       capacidades: {"stream", "tools", "visao", "rapido"} (rapido=False: pouco serve para o corretor)
       compat: peculiaridades do protocolo openai: max_tokens_param ("max_tokens"|"max_completion_tokens"),
               enviar_modelo (False no llama-server), extras_locais (True só no local), stream_usage,
@@ -134,6 +136,18 @@ class Adaptador:
     def __init__(self, provedor: Provedor, chave: Optional[str] = None):
         self.provedor = provedor
         self.chave = chave
+
+    @property
+    def segredos(self):
+        """Textos que nunca podem aparecer numa mensagem de erro (a chave, quando existe)."""
+        return (self.chave,) if self.chave else ()
+
+    def exigir_chave(self):
+        """ErroConfiguracao se o provedor usa chave e ela não foi salva."""
+        if self.provedor.precisa_chave and not self.chave:
+            raise erros.ErroConfiguracao(
+                f"Falta a chave de {self.provedor.nome}. Salve em Provedores de IA.",
+                provedor=self.provedor.id)
 
     def executar(self, req: Requisicao) -> dict:
         """Faz o pedido e devolve `resultado(...)`. Com `req.stream`, chama `req.on_text(texto_acumulado)`

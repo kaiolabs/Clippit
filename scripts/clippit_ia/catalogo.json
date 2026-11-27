@@ -8,7 +8,7 @@
     "auth": {
       "tipo": "bearer",
       "env": ["OPENROUTER_API_KEY"],
-      "teste": {"metodo": "GET", "caminho": "/key"}
+      "teste": {"metodo": "GET", "caminho": "/key", "formato": "openrouter"}
     },
     "chave_url": "https://openrouter.ai/keys",
     "oauth": "openrouter",
@@ -19,11 +19,12 @@
     "modelos": {
       "fonte": {"metodo": "GET", "caminho": "/models"},
       "formato": "openrouter",
+      "publico": true,
       "sugeridos": ["openrouter/auto"]
     },
     "capacidades": {"stream": true, "tools": true, "visao": true, "rapido": true},
     "compat": {"models_array": true, "stream_usage": true},
-    "aviso": "Modelos gratuitos tem limite de pedidos (cerca de 20 por minuto e 50 por dia sem creditos) e alguns provedores guardam o que voce envia."
+    "aviso": "Modelos gratuitos têm limite de pedidos (cerca de 20 por minuto e 50 por dia sem créditos) e alguns provedores guardam o que você envia."
   },
   {
     "id": "openai",
@@ -54,7 +55,7 @@
     "nome": "Anthropic (Claude)",
     "protocolo": "anthropic",
     "base_url": "https://api.anthropic.com",
-    "descricao": "Chave de API da Anthropic (Claude). A assinatura Claude Pro/Max nao vale aqui: use a ponte do Claude Code.",
+    "descricao": "Chave de API da Anthropic (Claude). A assinatura Claude Pro/Max não vale aqui: use a ponte do Claude Code.",
     "auth": {
       "tipo": "header",
       "cabecalho": "x-api-key",
@@ -91,7 +92,7 @@
     "nome": "Groq",
     "protocolo": "openai",
     "base_url": "https://api.groq.com/openai/v1",
-    "descricao": "Inferencia muito rapida (tem plano gratuito).",
+    "descricao": "Inferência muito rápida (tem plano gratuito).",
     "auth": {
       "tipo": "bearer",
       "env": ["GROQ_API_KEY"]
@@ -109,6 +110,7 @@
     "nome": "Together AI",
     "protocolo": "openai",
     "base_url": "https://api.together.ai/v1",
+    "descricao": "Modelos abertos (Llama, Qwen, DeepSeek...) hospedados pela Together.",
     "auth": {
       "tipo": "bearer",
       "env": ["TOGETHER_API_KEY"]
@@ -126,6 +128,7 @@
     "nome": "Mistral AI",
     "protocolo": "openai",
     "base_url": "https://api.mistral.ai/v1",
+    "descricao": "Modelos da Mistral (França).",
     "auth": {
       "tipo": "bearer",
       "env": ["MISTRAL_API_KEY"]
@@ -143,6 +146,7 @@
     "nome": "DeepSeek",
     "protocolo": "openai",
     "base_url": "https://api.deepseek.com",
+    "descricao": "Modelos da DeepSeek, bons e baratos.",
     "auth": {
       "tipo": "bearer",
       "env": ["DEEPSEEK_API_KEY"]
@@ -187,7 +191,7 @@
     "protocolo": "cli",
     "nuvem": true,
     "experimental": true,
-    "descricao": "Sua assinatura Claude (Pro/Max) pelo Claude Code oficial que ja esta instalado.",
+    "descricao": "Sua assinatura Claude (Pro/Max) pelo Claude Code oficial que já está instalado.",
     "auth": {"tipo": "nenhuma"},
     "cli": {
       "comando": "claude",
@@ -197,7 +201,7 @@
     },
     "modelos": {"sugeridos": ["padrao", "sonnet", "opus", "haiku"]},
     "capacidades": {"stream": true, "tools": false, "visao": false, "rapido": false},
-    "aviso": "O Clippit so executa o programa oficial que voce ja instalou e entrou; ele nao le o seu login. Confira os termos da Anthropic sobre uso automatizado da assinatura. Nao usa as ferramentas do Clippit."
+    "aviso": "O Clippit só executa o programa oficial que você já instalou e no qual já entrou; ele não lê o seu login. Confira os termos da Anthropic sobre uso automatizado da assinatura. Não usa as ferramentas do Clippit."
   },
   {
     "id": "cli-codex",
@@ -205,7 +209,7 @@
     "protocolo": "cli",
     "nuvem": true,
     "experimental": true,
-    "descricao": "Sua assinatura ChatGPT pelo Codex CLI oficial que ja esta instalado.",
+    "descricao": "Sua assinatura ChatGPT pelo Codex CLI oficial que já está instalado.",
     "auth": {"tipo": "nenhuma"},
     "cli": {
       "comando": "codex",
@@ -215,6 +219,6 @@
     },
     "modelos": {"sugeridos": ["padrao"]},
     "capacidades": {"stream": true, "tools": false, "visao": false, "rapido": false},
-    "aviso": "O Clippit so executa o programa oficial que voce ja instalou e entrou; ele nao le o seu login. Confira os termos da OpenAI sobre uso automatizado da assinatura. Nao usa as ferramentas do Clippit."
+    "aviso": "O Clippit só executa o programa oficial que você já instalou e no qual já entrou; ele não lê o seu login. Confira os termos da OpenAI sobre uso automatizado da assinatura. Não usa as ferramentas do Clippit."
   }
 ]

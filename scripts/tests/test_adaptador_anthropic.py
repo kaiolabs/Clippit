@@ -73,7 +73,7 @@ class TraducaoMensagensTest(unittest.TestCase):
                 {"role": "assistant", "content": "ola"},
             ]))
             self.assertEqual(srv.pedidos[0].json["messages"][0]["content"][0]["text"],
-                             "(inicio da conversa)")
+                             "(início da conversa)")
 
     def test_texto_vazio_descartado(self):
         with ServidorFalso() as srv:

@@ -144,7 +144,8 @@ def modelos(cliente, id, gratis=False, tools=False, visao=False, busca="", atual
         base_resp["erro"] = f"O provedor '{id}' não existe."
         return base_resp
 
-    if p.precisa_chave and cliente.segredos.fonte(p) == "nenhuma":
+    lista_publica = bool((p.modelos or {}).get("publico"))  # OpenRouter lista sem chave
+    if p.precisa_chave and not lista_publica and cliente.segredos.fonte(p) == "nenhuma":
         sugeridos = _sugeridos_como_modelos(p)
         base_resp["modelos"] = _filtrar_modelos(sugeridos, gratis=gratis, tools=tools, visao=visao, busca=busca)
         base_resp["total"] = len(base_resp["modelos"])
@@ -195,9 +196,7 @@ def testar(cliente, id) -> dict:
     try:
         adaptador = cliente.criar_adaptador(p)
         return adaptador.testar()
-    except erros.ErroProvedor as e:
-        return base.teste(False, e.mensagem)
-    except erros.ErroConfiguracao as e:
+    except erros.ErroProvedor as e:  # inclui ErroConfiguracao
         return base.teste(False, e.mensagem)
 
 

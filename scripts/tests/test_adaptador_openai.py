@@ -68,6 +68,13 @@ class ExecutarSemStreamTest(unittest.TestCase):
             with self.assertRaises(erros.ErroLimite):
                 adaptador_com(srv).executar(req())
 
+    def test_200_com_codigo_de_erro_desconhecido_nao_quebra(self):
+        with ServidorFalso() as srv:
+            srv.rota("POST", "/v1/chat/completions",
+                     json_resp({"error": {"code": "algo_novo", "message": "?"}}))
+            with self.assertRaises(erros.ErroServidor):
+                adaptador_com(srv).executar(req())
+
     def test_tool_call_sem_id(self):
         corpo = {"choices": [{"message": {
             "content": "",
@@ -131,6 +138,40 @@ class StreamTest(unittest.TestCase):
             srv.rota("POST", "/v1/chat/completions",
                      sse_resp({"error": {"code": 429, "message": "devagar"}}, "[DONE]"))
             with self.assertRaises(erros.ErroLimite):
+                adaptador_com(srv).executar(req(stream=True))
+
+    def test_tool_calls_sem_id_ficam_com_ids_diferentes(self):
+        blocos = [
+            {"choices": [{"delta": {"tool_calls": [
+                {"index": 0, "function": {"name": "foo", "arguments": "{}"}},
+                {"index": 1, "function": {"name": "bar", "arguments": "{}"}}]}}]},
+            "[DONE]",
+        ]
+        with ServidorFalso() as srv:
+            srv.rota("POST", "/v1/chat/completions", sse_resp(*blocos))
+            r = adaptador_com(srv).executar(req(stream=True))
+        ids = [c["id"] for c in r["tool_calls"]]
+        self.assertEqual(len(set(ids)), 2)
+
+    def test_nome_da_ferramenta_repetido_em_todo_pedaco(self):
+        blocos = [
+            {"choices": [{"delta": {"tool_calls": [
+                {"index": 0, "id": "c", "function": {"name": "foo", "arguments": '{"a":'}}]}}]},
+            {"choices": [{"delta": {"tool_calls": [
+                {"index": 0, "function": {"name": "foo", "arguments": "1}"}}]}}]},
+            "[DONE]",
+        ]
+        with ServidorFalso() as srv:
+            srv.rota("POST", "/v1/chat/completions", sse_resp(*blocos))
+            r = adaptador_com(srv).executar(req(stream=True))
+        self.assertEqual(r["tool_calls"][0]["function"]["name"], "foo")
+        self.assertEqual(r["tool_calls"][0]["function"]["arguments"], '{"a":1}')
+
+    def test_erro_com_codigo_em_texto_no_stream(self):
+        with ServidorFalso() as srv:
+            srv.rota("POST", "/v1/chat/completions",
+                     sse_resp({"error": {"code": "invalid_api_key", "message": "chave ruim"}}, "[DONE]"))
+            with self.assertRaises(erros.ErroAutenticacao):
                 adaptador_com(srv).executar(req(stream=True))
 
     def test_cancel_check_propaga(self):
@@ -277,6 +318,21 @@ class ListarModelosTest(unittest.TestCase):
             lista = adaptador_com(srv).listar_modelos()
         self.assertEqual([m["id"] for m in lista], ["llama-chat"])
 
+    def test_lista_publica_nao_exige_chave(self):
+        with ServidorFalso() as srv:
+            srv.rota("GET", "/v1/models", json_resp({"data": [{"id": "a"}]}))
+            p = provedor(base_url=srv.url + "/v1",
+                         modelos={"fonte": {"caminho": "/models"}, "formato": "openai", "publico": True})
+            lista = AdaptadorOpenAI(p, None).listar_modelos()
+        self.assertEqual([m["id"] for m in lista], ["a"])
+
+    def test_lista_privada_exige_chave(self):
+        with ServidorFalso() as srv:
+            srv.rota("GET", "/v1/models", json_resp({"data": []}))
+            with self.assertRaises(erros.ErroConfiguracao):
+                AdaptadorOpenAI(provedor(base_url=srv.url + "/v1"), None).listar_modelos()
+        self.assertEqual(len(srv.pedidos), 0)
+
     def test_gemini(self):
         dados = {"data": [
             {"id": "models/gemini-2.5-flash", "name": "Flash"},
@@ -296,10 +352,13 @@ class TestarProvedorTest(unittest.TestCase):
             srv.rota("GET", "/v1/key", json_resp({
                 "data": {"usage": 0.12, "limit": 5.0, "limit_remaining": 4.88, "is_free_tier": False},
             }))
-            r = adaptador_com(srv, auth={"tipo": "bearer", "teste": {"metodo": "GET", "caminho": "/key"}},
-                              modelos={"formato": "openrouter"}).testar()
+            r = adaptador_com(
+                srv,
+                auth={"tipo": "bearer", "teste": {"metodo": "GET", "caminho": "/key", "formato": "openrouter"}},
+                modelos={"formato": "openrouter"}).testar()
         self.assertTrue(r["ok"])
-        self.assertIn("0,12", r["mensagem"])
+        self.assertEqual(r["mensagem"], "Chave válida. Usou US$ 0,12 de US$ 5,00.")
+        self.assertEqual(r["detalhes"]["restante"], 4.88)
 
     def test_models_fallback(self):
         with ServidorFalso() as srv:

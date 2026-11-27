@@ -16,14 +16,16 @@ from . import erros
 _VERDADEIRO = frozenset({"true", "1", "sim", "yes", "on", "ligado"})
 _FALSO = frozenset({"false", "0", "nao", "não", "off", "desligado"})
 
-_ESTADO_VAZIO = {
-    "dia": "",
-    "pedidos": 0,
-    "tokens_entrada": 0,
-    "tokens_saida": 0,
-    "por_provedor": {},
-    "por_tarefa": {},
-}
+def _estado_vazio(dia: str = "") -> dict:
+    """Um estado novo a cada chamada: os dicionários de dentro não podem ser compartilhados."""
+    return {
+        "dia": dia,
+        "pedidos": 0,
+        "tokens_entrada": 0,
+        "tokens_saida": 0,
+        "por_provedor": {},
+        "por_tarefa": {},
+    }
 
 
 def _verdadeiro_texto(valor: Optional[str], padrao: bool) -> bool:
@@ -84,11 +86,9 @@ class Guarda:
         try:
             with open(self._arquivo, encoding="utf-8") as f:
                 dados = json.load(f)
-            if not isinstance(dados, dict):
-                return dict(_ESTADO_VAZIO)
-            return dados
+            return dados if isinstance(dados, dict) else _estado_vazio()
         except (OSError, json.JSONDecodeError):
-            return dict(_ESTADO_VAZIO)
+            return _estado_vazio()
 
     def _gravar_estado(self, dados: dict) -> None:
         os.makedirs(self._state_dir, exist_ok=True)
@@ -108,14 +108,9 @@ class Guarda:
     def _normalizar_dia(self, dados: dict) -> dict:
         hoje = _hoje_local(self._agora())
         if dados.get("dia") != hoje:
-            saida = dict(_ESTADO_VAZIO)
-            saida["dia"] = hoje
-            return saida
-        dados.setdefault("pedidos", 0)
-        dados.setdefault("tokens_entrada", 0)
-        dados.setdefault("tokens_saida", 0)
-        dados.setdefault("por_provedor", {})
-        dados.setdefault("por_tarefa", {})
+            return _estado_vazio(hoje)
+        for campo, valor in _estado_vazio().items():
+            dados.setdefault(campo, valor)
         return dados
 
     def uso_hoje(self) -> dict:

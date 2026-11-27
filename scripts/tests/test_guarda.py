@@ -84,6 +84,15 @@ class GuardaTest(unittest.TestCase):
         g1 = guarda.Guarda(lambda: {"nuvem": "true"}, self.state_dir, agora=lambda: t1)
         self.assertEqual(g1.uso_hoje()["pedidos"], 0)
 
+    def test_estado_vazio_nao_vaza_entre_dias_nem_instancias(self):
+        # arquivo ausente: cada leitura tem seus próprios dicionários de dentro
+        g = self.g({"nuvem": "true"})
+        g.verificar(provedor_nuvem("a"), "x")
+        outro = guarda.Guarda(lambda: {"nuvem": "true"}, os.path.join(self.tmp.name, "outro"),
+                              agora=lambda: self.t)
+        self.assertEqual(outro.uso_hoje()["por_provedor"], {})
+        self.assertEqual(outro.uso_hoje()["por_tarefa"], {})
+
     def test_json_corrompido(self):
         os.makedirs(self.state_dir, exist_ok=True)
         with open(os.path.join(self.state_dir, "uso-nuvem.json"), "w") as f:
