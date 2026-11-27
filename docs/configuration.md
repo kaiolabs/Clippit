@@ -59,6 +59,11 @@ clippit-correct --instalar-llama vulkan # (re)install the AI engine; or "cpu"
 clippit-correct --stop                  # unload now so the next use picks up the change
 ```
 
+`--stop` never cuts a question that is being answered: the server finishes the answer (up to 4 minutes) and
+then unloads. It also ends a `llama-server` that Clippit itself left behind on its own ports (18087 and
+18089), for example after a crash: a model left like that would otherwise keep the next one from starting.
+Clippit never touches a `llama-server` that is on another port, or that belongs to another user.
+
 Any GGUF model that `llama-server` can run works. In **Settings → Modelos de IA** every model list has
 "Escolher arquivo…" (any `.gguf` on your disk) and "Baixar modelos" accepts a Hugging Face link or
 repository name.
@@ -165,8 +170,12 @@ the task to a local model (or back to **Padrão**) clears the level. **Settings 
 next to the model ("Nuvem · cli-claude: opus · esforço Alto"). If the program does not answer, the picker
 shows the short list from the catalog and says so.
 
-**Tools:** if the model for a task does not support Clippit tools, the app warns and answers with plain
-text only.
+**Tools:** if the model for a task does not support Clippit tools (Claude Code and Codex never do), the chat
+answers with plain text only. It says so once, as a notice and not as an error, on the first question of a
+conversation, and its instructions to the model are the short "you only chat" ones instead of the ones that
+promise tools. The launcher shows who answers ("Codex · gpt-6-luna · esforço Baixo") in its footer, and the
+empty chat screen only promises what that model can do. `clippit-correct --ia-rotulos` prints those labels
+(JSON, one per task; it only reads the configuration).
 
 **CLI bridges (experimental):** `cli-claude` and `cli-codex` run the official `claude` and `codex`
 programs you signed into with your subscription; Clippit does not read their tokens. No Clippit tools

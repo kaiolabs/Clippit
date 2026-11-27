@@ -56,9 +56,23 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ### Changed
 - GPUs are detected by name; threads, CPU mask, llama.cpp folder and the vision model are configurable.
+- The launcher says who actually answers the AI ("Codex · gpt-6-luna · esforço Baixo") in the chat footer, the
+  search header and the text actions, instead of a fixed "IA local" (GNOME extension and Quickshell). The empty
+  chat screen only promises what the chosen model does, and a model that does not use Clippit's tools (Claude
+  Code, Codex) gets short "you only chat" instructions and a single notice on the first question (an info
+  step, no longer a red error).
 
 ### Fixed
 - Clipboard history stopped recording after the GNOME session crashed (daemon now reconnects).
+- A question to a cloud model (Codex, Claude Code…) could be cut off a couple of seconds after it started. A
+  `llama-server` left behind by a crash kept Clippit's own from starting, and Clippit shut itself down in the
+  middle of the answer; the question was then sent a second time, spending twice the quota. Clippit now ends its
+  own leftover model before starting (and on `--stop`), a shutdown waits for the question in progress, and a
+  question that was already sent is never repeated: if the server did go down you get "O Clippit reiniciou no
+  meio da resposta. Pergunte de novo."
+- Codex: the "Reconnecting…" notices (it keeps trying on its own) were treated as a failure, and its error
+  message was lost ("{}"). Claude Code: the subscription meter event (`rate_limit_event`, also sent when
+  everything is fine) made every answer fail; only a rejected request now counts as a usage limit.
 
 ### Removed
 - Old autocomplete (IBus, tooltip, Qt bridge), outdated docs and duplicate build scripts.
