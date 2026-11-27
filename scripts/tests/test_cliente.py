@@ -82,6 +82,17 @@ class AlvoTest(ClienteTestBase):
         with self.assertRaises(erros.ErroConfiguracao):
             self.cliente().alvo("chat")
 
+    def test_provedor_cadastrado_depois_vale_sem_reiniciar(self):
+        c = self.cliente()
+        self.config["modelo_chat"] = "nuvem:modelo-a"
+        with self.assertRaises(erros.ErroConfiguracao):
+            c.alvo("chat")
+        self.provedor()  # o painel cadastrou enquanto o servidor rodava
+        self.assertEqual(c.alvo("chat").provedor.id, "nuvem")
+        os.remove(os.path.join(self.tmp.name, "config", "provedores.d", "nuvem.json"))
+        with self.assertRaises(erros.ErroConfiguracao):
+            c.alvo("chat")
+
     def test_precisa_local_e_preparar(self):
         c = self.usar_nuvem()
         self.assertFalse(c.precisa_local(["chat"]))

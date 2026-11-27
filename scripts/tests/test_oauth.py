@@ -263,17 +263,14 @@ class OAuthTest(unittest.TestCase):
         self.assertEqual(res["estado"], "erro")
 
     def test_servidor_so_127_0_0_1(self):
-        with ServidorFalso() as srv:
-            p = provedor_openrouter(f"{srv.url}/api/v1")
-            c = self.cliente(p)
-            servidor = oauth._ServidorRetorno(0)
-            servidor.iniciar()
-            try:
-                host, porta = servidor._httpd.server_address
-                self.assertEqual(host, "127.0.0.1")
-                self.assertIsNotNone(porta)
-            finally:
-                servidor.encerrar()
+        servidor = oauth._ServidorRetorno(0)
+        servidor.iniciar()
+        try:
+            host, porta = servidor._httpd.server_address
+            self.assertEqual(host, "127.0.0.1")
+            self.assertIsNotNone(porta)
+        finally:
+            servidor.encerrar()
 
     def test_porta_ocupada_colar_codigo(self):
         ocupada = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

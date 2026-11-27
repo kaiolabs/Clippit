@@ -455,7 +455,10 @@ KNOWN_ERRORS = [
     (re.compile(r"não consegui reservar|could not grab|failed to grab accelerator", re.I), "restaurar_atalhos"),
     (re.compile(r"HTTP Error 500|JSONDecodeError|Extra data|Expecting value", re.I), "consertar_dados"),
     (re.compile(r"NV_ERR|NVRM|vk::DeviceLostError|ErrorDeviceLost", re.I), "reiniciar_ia"),
-    (re.compile(r"Connection refused.*1808[89]|corretor falhou: saiu com erro", re.I), "reiniciar_ia"),
+    # "[IA] motivo" é a IA (nuvem ou local) dizendo por que não atendeu (chave recusada, sem créditos…): reiniciar o
+    # servidor não resolve, e a mensagem já chegou para a pessoa.
+    (re.compile(r"Connection refused.*1808[89]|corretor falhou: saiu com erro(?!: clippit-correct: \[IA\])", re.I),
+     "reiniciar_ia"),
 ]
 
 

@@ -3,7 +3,7 @@ import os
 import tempfile
 import unittest
 
-from clippit_ia import base, erros, registro
+from clippit_ia import erros, registro
 
 
 class RegistroTest(unittest.TestCase):

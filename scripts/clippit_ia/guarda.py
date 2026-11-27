@@ -9,7 +9,7 @@ import tempfile
 import threading
 import time
 from datetime import datetime
-from typing import Callable, Optional
+from typing import Optional
 
 from . import erros
 

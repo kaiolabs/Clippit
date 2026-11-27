@@ -269,11 +269,14 @@ def _classificar_saida(texto: str, provedor, cli: dict, segredos) -> Optional[er
             detalhe=red[:500],
         )
     if _RE_LIMITE.search(red):
-        return erros.ErroLimite(
+        erro = erros.ErroLimite(
             red.strip()[:400] or "Limite de uso da assinatura atingido. Tente de novo mais tarde.",
             provedor=provedor.id,
             detalhe=red[:500],
         )
+        # O limite da assinatura (janela de horas) não passa em segundos: repetir só gasta tempo.
+        erro.recuperavel = False
+        return erro
     return None
 
 
@@ -356,23 +359,33 @@ class AdaptadorCli(Adaptador):
 
         try:
             with tempfile.TemporaryDirectory() as tmpdir:
-                proc = subprocess.Popen(
-                    argv,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    cwd=tmpdir,
-                    env=env,
-                    text=True,
-                    bufsize=1,
-                    start_new_session=True,
-                )
+                try:
+                    proc = subprocess.Popen(
+                        argv,
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        cwd=tmpdir,
+                        env=env,
+                        encoding="utf-8",
+                        errors="replace",
+                        bufsize=1,
+                        start_new_session=True,
+                    )
+                except OSError as e:
+                    raise erros.ErroConfiguracao(
+                        f"Não consegui abrir o {_rotulo_app(self.provedor)}: {e.strerror or 'erro desconhecido'}.",
+                        provedor=self.provedor.id,
+                    ) from None
                 thr_err = threading.Thread(
                     target=_ler_stderr, args=(proc, stderr_partes, parar_stderr), daemon=True)
                 thr_err.start()
                 assert proc.stdin is not None
-                proc.stdin.write(prompt)
-                proc.stdin.close()
+                try:
+                    proc.stdin.write(prompt)
+                    proc.stdin.close()
+                except OSError:
+                    pass  # o programa saiu antes de ler o pedido: a saída dele diz por quê
 
                 timer = threading.Timer(req.timeout, _timeout_sem_linha)
                 timer.start()

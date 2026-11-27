@@ -153,15 +153,7 @@ class SegredosTest(unittest.TestCase):
             self.assertTrue(self.s().keyring_disponivel())
 
     def test_secret_tool_ausente(self):
-        import shutil
-        executar = self.executar
-        s = segredos.Segredos(
-            self.config_dir,
-            ambiente=self.env,
-            executar=executar,
-            agora=lambda: self.t,
-        )
-        # Simula ausência forçando lookup a falhar como sem binário
+        # Sem o binário o subprocess levanta FileNotFoundError.
         def sem_bin(cmd, **kw):
             raise FileNotFoundError("secret-tool")
         s2 = segredos.Segredos(self.config_dir, ambiente=self.env, executar=sem_bin, agora=lambda: self.t)

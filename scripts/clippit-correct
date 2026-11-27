@@ -18,6 +18,16 @@ Uso:
     clippit-correct --hf-arquivos org/repo      → arquivos .gguf de um repositório do Hugging Face
     clippit-correct --baixar-url <link.gguf>    → baixa qualquer .gguf por link
     clippit-correct --instalar-llama [vulkan|cpu] → baixa o llama.cpp pronto
+    clippit-correct --provedores                → provedores de IA, tarefas e uso da nuvem (JSON)
+    clippit-correct --provedor-modelos <id>     → modelos de um provedor (JSON); filtros: --gratis --tools
+                                                  --visao --busca <texto>, e --atualizar ignora o cache
+    clippit-correct --provedor-testar <id>      → confere a chave e a conexão do provedor (JSON)
+    echo <chave> | clippit-correct --chave-salvar <id> [--arquivo]  → guarda a chave (chaveiro do sistema;
+                                                  --arquivo permite um arquivo 0600 se não houver chaveiro)
+    clippit-correct --chave-apagar <id>         → apaga a chave guardada
+    echo '{json}' | clippit-correct --provedor-adicionar → cadastra uma API compatível com a da OpenAI
+    clippit-correct --provedor-remover <id>     → tira um provedor cadastrado por você
+    clippit-correct --provedor-entrar <id> [--codigo C] → "Entrar com…" (progresso em linhas JSON)
 
 Como corrige:
  1. O dicionário pt_BR (hunspell) marca as palavras que não existem.
@@ -48,6 +58,13 @@ Configuração opcional em ~/.config/clippit/corretor.conf (chave=valor):
     atalho_lancador = <Alt>space            (atalhos da extensão; veja o painel → Atalhos)
     nomes = Maria Silva, Maria              (como você aparece nas conversas; o assistente
                                              usa para saber quais mensagens são suas)
+    modelo_<tarefa> = caminho.gguf | provedor:modelo | provedor:a|b|c
+                                            (tarefas: corretor, chat, assistente, acoes, doutor; sem ":" é
+                                             modelo local; "a|b|c" são modelos reserva; docs/configuration.md)
+    nuvem = true|false                      (liga os provedores na nuvem; padrão: false, nada sai do computador)
+    nuvem_limite_dia = 500                  (pedidos por dia na nuvem; 0 = sem limite)
+    nuvem_fallback_local = true|false       (nuvem falhou: o modelo local assume, se puder; padrão: true)
+    openrouter_negar_coleta = true|false    (OpenRouter só usa provedores que não guardam seus dados)
 """
 
 import ctypes
@@ -62,12 +79,21 @@ import sys
 import threading
 import time
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+# `python3 -I` ignora o PYTHONPATH e a pasta do script: o pacote clippit_ia (provedores de IA) é achado pelo
+# caminho real do script (a instalação é por link) ou por CLIPPIT_IA_DIR (o pacote do Nix copia cada script).
+sys.path.insert(0, os.environ.get("CLIPPIT_IA_DIR") or os.path.dirname(os.path.realpath(__file__)))
+from clippit_ia import cliente as ia_cliente, comandos as ia_comandos, erros as ia_erros, oauth as ia_oauth  # noqa: E402
+
 HOME = os.path.expanduser("~")
 DATA = os.path.join(HOME, ".local/share/clippit")
+CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "clippit")
+STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local/state"), "clippit")
+CACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"), "clippit")
 LLAMA_RELEASE = "b12722"  # versão do llama.cpp que o --instalar-llama baixa
 MODELS_DIR = os.path.join(DATA, "models")
 RUN_DIR = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "clippit-correct")
@@ -173,8 +199,8 @@ def mmproj_for(model):
     return os.path.join(MODELS_DIR, f"mmproj-{stem}-F16.gguf")
 
 
-# Funções que usam a IA. Cada uma pode ser desligada (ia_<nome> = false) e ter o
-# seu modelo (modelo_<nome> = caminho.gguf); "ia = false" desliga a IA inteira.
+# Funções que usam a IA. Cada uma pode ser desligada (ia_<nome> = false) e ter o seu
+# modelo (modelo_<nome> = caminho.gguf, ou provedor:modelo na nuvem); "ia = false" desliga a IA inteira.
 AI_TASKS = {
     "corretor": "Corretor (sem IA, usa só o dicionário)",
     "chat": "Chat com a IA (Alt+I)",
@@ -227,7 +253,7 @@ SHOTS = [
 
 def load_config():
     cfg = dict(DEFAULTS)
-    path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "clippit/corretor.conf")
+    path = os.path.join(CONFIG_DIR, "corretor.conf")
     try:
         with open(path, encoding="utf-8") as f:
             for line in f:
@@ -284,6 +310,33 @@ def server_pid():
         return pid
     except Exception:
         return None
+
+
+# ---- Provedores de IA: o modelo local daqui ou um da nuvem -------------------
+# O pacote clippit_ia leva cada tarefa para onde `modelo_<tarefa>` manda. Estes ganchos ligam ele ao llama-server.
+
+
+def _preparar_modelo_local(tarefa):
+    if RT:
+        RT.use(tarefa)
+
+
+def _local_pode_assumir(tarefa):
+    """A nuvem falhou e a pessoa deixou o modelo local assumir: ele pode atender agora? O corretor só aceita um
+    modelo que já está carregado (esperar subir demora mais que o dicionário); as outras tarefas esperam."""
+    if tarefa == "corretor":
+        return llama_healthy()
+    return RT is not None and os.path.exists(model_for(tarefa) or RT.default[0])
+
+
+def _visao_local():
+    return bool(RT and RT.ensure_vision())
+
+
+IA = ia_cliente.Cliente(
+    CONFIG_DIR, STATE_DIR, CACHE_DIR, LLAMA_URL, load_config,
+    {tarefa: {"nome": nome, "rapida": tarefa == "corretor"} for tarefa, nome in AI_TASKS.items()},
+    preparar_local=_preparar_modelo_local, local_pode_assumir=_local_pode_assumir, visao_local=_visao_local)
 
 
 # ---- Dicionário (hunspell via ctypes; carregado uma vez no servidor) --------
@@ -853,7 +906,13 @@ def extract_facts(payload):
 
 def _extract_facts(payload):
     name = main_person(payload.get("conversation", ""))
-    if not name or not llama_healthy():
+    if not name:
+        return
+    try:
+        # Em segundo plano: não acorda o modelo local só para isso.
+        if IA.eh_local("assistente") and not llama_healthy():
+            return
+    except ia_erros.ErroProvedor:
         return
     known = person_notes(name)
     prompt = (
@@ -864,11 +923,10 @@ def _extract_facts(payload):
         "nem adivinhar sentimentos. Frases curtas (até 10 palavras), sem repetir o nome. Uma linha por fato, "
         "começando com '- '. Se não houver nada novo e útil, responda só NADA."
     )
-    body = json.dumps({"messages": [{"role": "user", "content": prompt}], "temperature": 0.2, "max_tokens": 120,
-                       "chat_template_kwargs": {"enable_thinking": False}, "id_slot": 1}).encode()
     try:
-        req = urllib.request.Request(f"{LLAMA_URL}/v1/chat/completions", body, {"Content-Type": "application/json"})
-        out = json.load(urllib.request.urlopen(req, timeout=60))["choices"][0]["message"]["content"]
+        out = IA.completar("assistente", {
+            "messages": [{"role": "user", "content": prompt}], "temperature": 0.2, "max_tokens": 120,
+            "chat_template_kwargs": {"enable_thinking": False}, "id_slot": 1}, stream=False, timeout=60)["content"]
     except Exception:
         return
     facts = [ln[2:].strip() for ln in out.splitlines() if ln.strip().startswith("- ")]
@@ -1012,15 +1070,12 @@ def ask_model(text, bad):
         messages += [{"role": "user", "content": prompt_for(a, misspelled(words))},
                      {"role": "assistant", "content": b}]
     messages.append({"role": "user", "content": prompt_for(text, bad)})
-    body = json.dumps({
+    out = IA.completar("corretor", {
         "messages": messages, "temperature": 0,
         "max_tokens": max(64, len(text)),
         "chat_template_kwargs": {"enable_thinking": False},
-        "id_slot": 0, "cache_prompt": True,  # espaço do corretor
-    }).encode()
-    req = urllib.request.Request(f"{LLAMA_URL}/v1/chat/completions", body,
-                                 {"Content-Type": "application/json"})
-    out = json.load(urllib.request.urlopen(req, timeout=60))["choices"][0]["message"]["content"]
+        "id_slot": 0, "cache_prompt": True,  # espaço do corretor (só o modelo local usa estes dois)
+    }, stream=False, timeout=60)["content"]
     out = out.strip().strip('"').strip()
     out = re.sub(r"^Texto:\s*", "", out).split("\nPalavras que")[0].strip()
     return out
@@ -1040,6 +1095,15 @@ def looks_fine(text, words, bad):
     return not any(core(w).lower() in risky for w in words)
 
 
+def _cai_para_o_dicionario(erro):
+    """A nuvem não respondeu enquanto a pessoa digita: o corretor fica só com o dicionário em vez de dar erro.
+    O que pede uma ação dela (chave recusada, créditos, configuração) e a falha do modelo local seguem como
+    erro, para ela ver que algo está errado."""
+    if erro.provedor in (None, "local") or isinstance(erro, ia_erros.ErroConfiguracao):
+        return False
+    return erro.recuperavel or isinstance(erro, (ia_erros.ErroNuvemDesligada, ia_erros.ErroLimiteDia))
+
+
 def correct_chunk(text):
     words = text.split()
     bad = misspelled(words)
@@ -1048,9 +1112,13 @@ def correct_chunk(text):
     if not ai_on("corretor"):
         # IA desligada: só o dicionário (o guard abaixo corrige o que ele sabe).
         return " ".join(guard(words, words))
-    if RT:
-        RT.use("corretor")
-    out = ask_model(text, bad)
+    try:
+        IA.preparar("corretor")
+        out = ask_model(text, bad)
+    except ia_erros.ErroProvedor as erro:
+        if not _cai_para_o_dicionario(erro):
+            raise
+        return " ".join(guard(words, words))
     # Proteção: se o modelo "respondeu" em vez de corrigir, mantém o original.
     if not out or len(out) > 2 * len(text) + 20 or len(out) < 0.5 * len(text):
         out = text
@@ -1269,42 +1337,10 @@ def _cancel_check():
         raise Cancelled()
 
 
-def chat_stream(body, on_text=None, timeout=180):
-    """Chama o modelo com stream: o texto vai chegando (on_text recebe o que
-    já saiu) e as chamadas de ferramenta são montadas pedaço por pedaço."""
-    body = {**body, "stream": True}
-    req = urllib.request.Request(f"{LLAMA_URL}/v1/chat/completions", json.dumps(body).encode(),
-                                 {"Content-Type": "application/json"})
-    content, calls, last = "", {}, 0.0
-    _cancel_check()
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        for raw in r:
-            _cancel_check()
-            line = raw.decode("utf-8", "replace").strip()
-            if not line.startswith("data:"):
-                continue
-            data = line[5:].strip()
-            if data == "[DONE]":
-                break
-            try:
-                delta = json.loads(data)["choices"][0].get("delta") or {}
-            except (ValueError, KeyError, IndexError):
-                continue
-            if delta.get("content"):
-                content += delta["content"]
-                if on_text and time.time() - last > 0.12:  # sem escrever o arquivo a cada letra
-                    last = time.time()
-                    on_text(content)
-            for tc in delta.get("tool_calls") or []:
-                c = calls.setdefault(tc.get("index", 0), {"id": "", "type": "function",
-                                                          "function": {"name": "", "arguments": ""}})
-                c["id"] = tc.get("id") or c["id"]
-                fn = tc.get("function") or {}
-                c["function"]["name"] += fn.get("name") or ""
-                c["function"]["arguments"] += fn.get("arguments") or ""
-    if on_text and content:
-        on_text(content)
-    return {"content": content, "tool_calls": [calls[k] for k in sorted(calls)]}
+def chat_stream(body, on_text=None, timeout=180, tarefa="chat"):
+    """Chama o modelo da tarefa com stream (local ou da nuvem, conforme `modelo_<tarefa>`): o texto vai chegando
+    (on_text recebe o que já saiu) e as chamadas de ferramenta voltam montadas. Parar (Cancelled) vale no meio."""
+    return IA.completar(tarefa, body, on_text, timeout, True, _cancel_check)
 
 
 def _status(text):
@@ -3181,8 +3217,7 @@ def tool_modo_de_energia(args):
 def diagnose(payload):
     if not ai_on("doutor"):
         return "{}"
-    if RT:
-        RT.use("doutor")
+    IA.preparar("doutor")
     return _diagnose(payload)
 
 
@@ -3204,7 +3239,7 @@ def _diagnose(payload):
     out = chat_stream({"messages": [{"role": "system", "content": system},
                                     {"role": "user", "content": f"Erros novos nos logs:\n{erros}"}],
                        "temperature": 0.1, "max_tokens": 500, "chat_template_kwargs": {"enable_thinking": False},
-                       "id_slot": 0})
+                       "id_slot": 0}, tarefa="doutor")
     raw = out.get("content") or ""
     m = re.search(r"\{.*\}", raw, re.S)
     try:
@@ -3480,8 +3515,7 @@ def transform_text(d):
         return correct_text(texto)
     if not ai_on("acoes"):
         return AI_OFF_MSG
-    if RT:
-        RT.use("acoes")
+    IA.preparar("acoes")
     instr = TRANSFORMS.get(acao) or (f"Faça isto com o texto: {d.get('instrucao')}. Responda só com o resultado."
                                      if d.get("instrucao") else TRANSFORMS["explicar"])
     _status(json.dumps({"passos": [], "pensando": True, "texto": ""}, ensure_ascii=False))
@@ -3489,7 +3523,8 @@ def transform_text(d):
         "messages": [{"role": "system", "content": "Você ajuda o usuário com textos. " + instr},
                      {"role": "user", "content": texto[:12000]}],
         "temperature": 0.3, "max_tokens": 1200, "chat_template_kwargs": {"enable_thinking": False}, "id_slot": 1,
-    }, lambda t: _status(json.dumps({"passos": [], "pensando": False, "texto": t}, ensure_ascii=False)))
+    }, lambda t: _status(json.dumps({"passos": [], "pensando": False, "texto": t}, ensure_ascii=False)),
+        tarefa="acoes")
     return out["content"].strip()
 
 
@@ -3503,17 +3538,23 @@ def ask_question(question, history=None, confirmed=None, attachments=None):
     if not ai_on("chat"):
         return json.dumps({"resposta": AI_OFF_MSG, "passos": [], "fontes": [], "saidas": [], "acoes": [],
                            "escolha": None, "confirmar": None}, ensure_ascii=False)
-    if RT:
-        RT.use("chat")
     AGENT["rodando"] = True
     AFTER_ANSWER.clear()
     try:
+        IA.preparar("chat")
         return _ask_question(question, history, confirmed, attachments)
     except Cancelled:
         ACTIONS.clear()
         PENDING.clear()
         return json.dumps({"resposta": "Parado.", "passos": [], "fontes": [], "saidas": OUTPUTS, "acoes": [],
                            "escolha": None, "confirmar": None, "cancelado": True}, ensure_ascii=False)
+    except ia_erros.ErroProvedor as erro:
+        # A IA (local ou da nuvem) não atendeu: o chat mostra o motivo, em vez de um erro seco.
+        ACTIONS.clear()
+        PENDING.clear()
+        return json.dumps({"resposta": f"Não consegui falar com a IA. {erro}", "passos": [], "fontes": [],
+                           "saidas": OUTPUTS, "acoes": [], "escolha": None, "confirmar": None},
+                          ensure_ascii=False)
     finally:
         AGENT["rodando"] = False
         try:
@@ -3608,9 +3649,10 @@ def _ask_question(question, history=None, confirmed=None, attachments=None):
             note += f"\n\n[Texto selecionado pelo usuário]\n{a['texto'][:6000]}"
     content = question.strip() + note
     if images:
-        # Com visão (4B na placa), o modelo vê a imagem; sem, recebe o texto lido (OCR).
+        # Com visão (4B na placa, ou um modelo da nuvem que enxerga), o modelo vê a imagem; sem, recebe o texto
+        # lido (OCR).
         seen = []
-        if RT and RT.ensure_vision():
+        if IA.tem_visao("chat"):
             import base64
             for i, img in enumerate(images):
                 small = os.path.join(RUN_DIR, f"anexo-{i}.png")
@@ -3653,6 +3695,16 @@ def _ask_question(question, history=None, confirmed=None, attachments=None):
                            "saidas": OUTPUTS, "acoes": ACTIONS,
                            "escolha": QUESTION[0] if QUESTION else None,
                            "confirmar": PENDING[0] if PENDING else None}, ensure_ascii=False)
+
+    avisados = set()
+
+    def avisar(msg):
+        """O modelo não usa ferramentas, ou a nuvem falhou e o local assumiu: aparece como um passo na tela."""
+        for chave, titulo, detalhe in (("sem_ferramentas", "Este modelo não usa ferramentas", "respondi só com texto"),
+                                       ("aviso", "A nuvem falhou", msg.get("aviso") or "")):
+            if msg.get(chave) and chave not in avisados:
+                avisados.add(chave)
+                live.append({"ferramenta": "aviso", "titulo": titulo, "detalhe": detalhe, "estado": "erro"})
 
     plan = None if (confirmed or attachments) else _window_plan(question)
     if plan:
@@ -3703,6 +3755,7 @@ def _ask_question(question, history=None, confirmed=None, attachments=None):
             "messages": messages, "tools": _tool_specs(), "temperature": 0.2, "max_tokens": 900,
             "chat_template_kwargs": {"enable_thinking": False}, "id_slot": 1,
         }, on_text)
+        avisar(msg)
         calls = msg.get("tool_calls") or []
         if not calls:
             return finish((msg.get("content") or "").strip())
@@ -3757,7 +3810,7 @@ def _ask_question(question, history=None, confirmed=None, attachments=None):
                              "segundos": round(time.time() - t0, 1), "resumo": first[:140]})
             publish(True)  # volta a pensar com o que achou
             messages.append({"role": "tool", "tool_call_id": call.get("id", name), "content": str(result)[:6000]})
-        if IMAGES and RT and RT.ensure_vision():
+        if IMAGES and IA.tem_visao("chat"):
             # Print pedido nesta rodada: o modelo com visão vê a imagem de verdade.
             import base64
             seen = []
@@ -3786,6 +3839,7 @@ def _ask_question(question, history=None, confirmed=None, attachments=None):
                                                 "descobriu; se não deu para descobrir, diga o que faltou.)"})
     msg = chat_stream({"messages": messages, "temperature": 0.2, "max_tokens": 500,
                        "chat_template_kwargs": {"enable_thinking": False}, "id_slot": 1}, on_text)
+    avisar(msg)
     return finish((msg.get("content") or "").strip() or "Não consegui terminar. Tente perguntar de outro jeito.")
 
 
@@ -3802,8 +3856,7 @@ def drop_invented(text, known):
 def assist(payload):
     if not ai_on("assistente"):
         return json.dumps({"opcoes": [AI_OFF_MSG]}, ensure_ascii=False)
-    if RT:
-        RT.use("assistente")
+    IA.preparar("assistente")
     context = (payload.get("context") or "").strip()
     names = my_names(load_config())
     system = ASSIST_SYSTEM + (f"\n\nSeu nome é {names[0]}. Mensagens assinadas por outros nomes são de "
@@ -3826,7 +3879,7 @@ def assist(payload):
                        + shown)
     messages = [{"role": "system", "content": system}]
     image = payload.get("image")
-    has_vision = bool(image and RT and RT.ensure_vision())
+    has_vision = bool(image and IA.tem_visao("assistente"))
     if image and has_vision and os.path.exists(image):
         # O print vai junto: o modelo vê os balões, nomes e o que é botão.
         small = os.path.join(RUN_DIR, "print-pequeno.png")
@@ -3861,14 +3914,11 @@ def assist(payload):
                              f"[Pedido do usuário, não da outra pessoa] Reescreva a sua última mensagem "
                              f"com este ajuste: {turn['ask']}. Devolva só a mensagem nova."})
     def ask(msgs, temperature):
-        body = json.dumps({
+        out = IA.completar("assistente", {
             "messages": msgs, "temperature": temperature, "max_tokens": 400,
             "chat_template_kwargs": {"enable_thinking": False},
-            "id_slot": 1, "cache_prompt": True,  # espaço do assistente
-        }).encode()
-        req = urllib.request.Request(f"{LLAMA_URL}/v1/chat/completions", body,
-                                     {"Content-Type": "application/json"})
-        out = json.load(urllib.request.urlopen(req, timeout=120))["choices"][0]["message"]["content"]
+            "id_slot": 1, "cache_prompt": True,  # espaço do assistente (só o modelo local usa estes dois)
+        }, stream=False, timeout=120)["content"]
         return out.strip().strip('"').strip()
 
     temperature = float(payload.get("temperature", 0.4))
@@ -3977,8 +4027,13 @@ class Runtime:
                 time.sleep(0.1)
         finally:
             self.restarting = False
+        self.mark_ready(f"{self.dev or 'cpu'} com {os.path.basename(self.model)}{' + visão' if self.vision else ''}")
+
+    @staticmethod
+    def mark_ready(where):
+        """Avisa que o servidor está pronto; o --status mostra `where`."""
         with open(READY_FILE, "w") as f:
-            f.write(f"{self.dev or 'cpu'} com {os.path.basename(self.model)}{' + visão' if self.vision else ''}")
+            f.write(where)
 
     def use(self, task):
         """Garante o modelo certo para a tarefa (troca se precisar; leva alguns
@@ -4059,8 +4114,11 @@ def serve(cfg):
     except FileNotFoundError:
         pass
     RT = Runtime(cfg)
-    if ai_on():
+    if IA.precisa_local([t for t in AI_TASKS if ai_on(t)]):
         RT.start(vision=False)
+    else:
+        # Nada usa o modelo local (IA desligada ou tudo na nuvem): o servidor já está pronto, só com o dicionário.
+        RT.mark_ready("sem modelo local")
     SPELL = Speller()
     ENGLISH = Speller(DICT_EN)
     freq()
@@ -4104,6 +4162,10 @@ def serve(cfg):
                         result = correct_text(text)
                     touch()
                 body, code = result.encode(), 200
+            except ia_erros.ErroProvedor as e:
+                # A IA (local ou da nuvem) não atendeu. 502 + o motivo para a pessoa ler; o "[IA]" separa isso de
+                # um defeito do servidor (500), que o doutor trata de outro jeito.
+                body, code = f"[IA] {e}".encode(), 502
             except Exception as e:
                 body, code = str(e).encode(), 500
             finally:
@@ -4130,10 +4192,11 @@ def serve(cfg):
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    # Aquece antes de avisar que está pronto (na GPU a 1ª chamada é lenta).
+    # Aquece antes de avisar que está pronto (na GPU a 1ª chamada é lenta). Corretor na nuvem não precisa.
     if RT.child:
         try:
-            ask_model("oi tudo bem", [])
+            if IA.eh_local("corretor"):
+                ask_model("oi tudo bem", [])
         except Exception:
             pass
 
@@ -4150,15 +4213,16 @@ def serve(cfg):
         # confundir o nosso próprio uso da placa com o de outro programa.
         # Jogo abriu com o modelo na placa (mesmo com device=nvidia): sai da
         # placa assim que terminar o pedido em andamento; o próximo sobe no
-        # processador.
-        if RT.dev and ticks % 2 == 0 and not busy[0] and gpu_blocked():
+        # processador. (Sem modelo local carregado não há nada a tirar da placa.)
+        on_gpu = bool(RT.child and RT.dev)
+        if on_gpu and ticks % 2 == 0 and not busy[0] and gpu_blocked():
             stop()
         # Outro programa encheu a placa: sai antes que o driver fique sem memória.
-        if RT.dev and ticks % 2 == 1 and not busy[0]:
+        if on_gpu and ticks % 2 == 1 and not busy[0]:
             st = nvidia_state()
             if st and st[1] < GPU_FREE_MIN:
                 stop()
-        if RT.dev and cfg["device"] == "auto" and ticks % 3 == 0:
+        if on_gpu and cfg["device"] == "auto" and ticks % 3 == 0:
             try:
                 quiet = time.time() - float(open(LAST_USE).read()) > 5
             except Exception:
@@ -4207,6 +4271,11 @@ def correct(text, cfg, path="/correct"):
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.read().decode()
+        except urllib.error.HTTPError as e:
+            if e.code != 502:
+                raise
+            # A IA não atendeu: o corpo diz por quê ("[IA] a chave foi recusada…") e vai direto para a pessoa.
+            raise RuntimeError(e.read().decode("utf-8", "replace").strip()[:300] or str(e)) from None
         except (http.client.RemoteDisconnected, ConnectionResetError, ConnectionRefusedError):
             # O servidor estava se desligando bem nessa hora: sobe de novo e repete.
             if attempt:
@@ -4333,6 +4402,49 @@ def export_training():
     return len(rows)
 
 
+# ---- Comandos dos provedores de IA (o painel chama e lê o JSON) -------------------
+PROVIDER_COMMANDS = ("--provedores", "--provedor-modelos", "--provedor-testar", "--chave-salvar", "--chave-apagar",
+                     "--provedor-adicionar", "--provedor-remover", "--provedor-entrar")
+
+
+def _opcao(args, nome):
+    """O valor que vem depois de `--nome` ("" se não veio)."""
+    i = args.index(nome) + 1 if nome in args else 0
+    return args[i] if 0 < i < len(args) else ""
+
+
+def run_provider_command(arg, args):
+    """Imprime o resultado em JSON; o --provedor-entrar imprime uma linha JSON por etapa. A chave de API vem
+    pela entrada padrão, nunca pela linha de comando (aparece na lista de processos)."""
+    ident = args[0] if args and not args[0].startswith("--") else ""
+    try:
+        if arg == "--provedor-entrar":
+            ia_oauth.entrar(IA, ident, codigo=_opcao(args, "--codigo") if "--codigo" in args else None)
+            return
+        if arg == "--provedores":
+            out = ia_comandos.provedores(IA)
+        elif arg == "--provedor-modelos":
+            out = ia_comandos.modelos(IA, ident, gratis="--gratis" in args, tools="--tools" in args,
+                                      visao="--visao" in args, busca=_opcao(args, "--busca"),
+                                      atualizar="--atualizar" in args)
+        elif arg == "--provedor-testar":
+            out = ia_comandos.testar(IA, ident)
+        elif arg == "--chave-salvar":
+            out = ia_comandos.salvar_chave(IA, ident, sys.stdin.read().strip(), permitir_arquivo="--arquivo" in args)
+        elif arg == "--chave-apagar":
+            out = ia_comandos.apagar_chave(IA, ident)
+        elif arg == "--provedor-remover":
+            out = ia_comandos.remover(IA, ident)
+        else:  # --provedor-adicionar: o cadastro vem em JSON pela entrada padrão
+            try:
+                out = ia_comandos.adicionar(IA, json.loads(sys.stdin.read()))
+            except ValueError:
+                out = {"ok": False, "erro": "O cadastro do provedor não é um JSON válido."}
+    except ia_erros.ErroProvedor as erro:
+        out = {"ok": False, "erro": erro.mensagem}
+    print(json.dumps(out, ensure_ascii=False))
+
+
 def main():
     cfg = load_config()
     arg = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -4410,6 +4522,8 @@ def main():
         except Exception as e:
             print(f"ERRO {e}", flush=True)
             sys.exit(1)
+    elif arg in PROVIDER_COMMANDS:
+        run_provider_command(arg, sys.argv[2:])
     elif arg == "--status":
         where = open(READY_FILE).read() if os.path.exists(READY_FILE) else "-"
         print("ligado" if healthy() else "desligado",

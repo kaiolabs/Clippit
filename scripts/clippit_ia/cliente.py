@@ -13,6 +13,7 @@ O `corpo` tem o formato do corpo de `/v1/chat/completions` (`messages`, `tools`,
 from __future__ import annotations
 
 import dataclasses
+import os
 import time
 from typing import Callable, Optional
 
@@ -52,7 +53,8 @@ class Cliente:
         self.url_local = url_local
         self.carregar_config = carregar_config
         self.tarefas = dict(tarefas or {})  # {id: {"nome": ..., "rapida": bool}}
-        self.registro = registro_mod.carregar(config_dir, url_local)
+        self._assinatura = None
+        self.recarregar_registro()
         self.segredos = segredos_mod.Segredos(config_dir, ambiente, executar)
         self.guarda = guarda_mod.Guarda(carregar_config, state_dir)
         self._preparar_local = preparar_local
@@ -63,8 +65,24 @@ class Cliente:
 
     # ---- provedores e tarefas
 
+    def _assinatura_registro(self):
+        """Muda quando alguém mexe em provedores.d (o painel, outro processo)."""
+        try:
+            arquivos = sorted(os.scandir(os.path.join(self.config_dir, "provedores.d")), key=lambda e: e.name)
+            return tuple((e.name, e.stat().st_mtime_ns, e.stat().st_size) for e in arquivos)
+        except OSError:
+            return ()
+
     def recarregar_registro(self):
-        self.registro = registro_mod.carregar(self.config_dir, self.url_local)
+        self._assinatura = self._assinatura_registro()
+        self._registro = registro_mod.carregar(self.config_dir, self.url_local)
+
+    @property
+    def registro(self):
+        """O servidor fica horas rodando: um provedor cadastrado depois vale sem reiniciar."""
+        if self._assinatura_registro() != self._assinatura:
+            self.recarregar_registro()
+        return self._registro
 
     def criar_adaptador(self, provedor):
         return base.criar_adaptador(provedor, self.segredos.ler(provedor))

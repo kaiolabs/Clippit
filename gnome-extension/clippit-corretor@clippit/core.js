@@ -902,6 +902,12 @@ function runProcess(argv, input = null, timeoutS = 120) {
     });
 }
 
+// "clippit-correct: [IA] a chave foi recusada…" → "a chave foi recusada…": o motivo que a IA (nuvem ou modelo
+// local) deu para não atender, ou '' se o erro foi outro.
+function iaReason(e) {
+    return /\[IA\]\s*([\s\S]+)$/.exec(e?.message ?? '')?.[1].trim() ?? '';
+}
+
 // Aprendizado: roda em segundo plano e nunca atrapalha se falhar.
 function learn(args, input = null) {
     runProcess([CORRECTOR_CMD, ...args], input, 20).catch(e =>
@@ -1173,7 +1179,7 @@ class Assistente {
         } catch (e) {
             console.log(`${TAG} assistente falhou: ${e.message}`);
             if (gen === this._gen)
-                this._setStatus(`O modelo não respondeu. Tente de novo (${keyLabel('assistente', '+')}).`, false);
+                this._setStatus(iaReason(e) || `O modelo não respondeu. Tente de novo (${keyLabel('assistente', '+')}).`, false);
         }
     }
 
@@ -3500,7 +3506,7 @@ class Lancador {
                 JSON.stringify({acao, texto: this._selText, instrucao}), 240);
             tx.text = out.trim();
         } catch (e) {
-            tx.error = e.message;
+            tx.error = iaReason(e) || e.message;
         } finally {
             tx.pending = false;
             GLib.source_remove(pollId);

@@ -1,0 +1,213 @@
+"""O clippit-correct de ponta a ponta: o servidor de verdade (outro processo), um provedor falso na nuvem e
+nenhum modelo local. Cobre o roteamento por tarefa, a guarda da nuvem e o contrato de erro que o doutor e a
+extensão usam (HTTP 502 + "[IA] motivo")."""
+
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from .servidor_falso import ServidorFalso, erro_resp, json_resp, sse_resp
+
+SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ORIGINAL = os.path.join(SCRIPTS, "clippit-correct")
+CHAVE = "sk-integracao-SEGREDO1234567890"
+TAREFAS = ("corretor", "chat", "assistente", "acoes", "doutor")
+FRASE = "blz entao amanha a gnete se fala"
+
+
+def portas_livres(quantas):
+    soquetes = [socket.socket() for _ in range(quantas)]
+    try:
+        for s in soquetes:
+            s.bind(("127.0.0.1", 0))
+        return [s.getsockname()[1] for s in soquetes]
+    finally:
+        for s in soquetes:
+            s.close()
+
+
+def completa(texto):
+    return json_resp({"model": "modelo-a", "choices": [{"message": {"content": texto}, "finish_reason": "stop"}],
+                      "usage": {"prompt_tokens": 7, "completion_tokens": 5}})
+
+
+def em_pedacos(*pedacos):
+    blocos = [{"choices": [{"delta": {"content": p}}]} for p in pedacos]
+    blocos.append({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+    return sse_resp(*blocos, "[DONE]")
+
+
+class ClippitCorrectNuvemTest(unittest.TestCase):
+    """Todas as tarefas apontam para a nuvem falsa: o servidor sobe sem llama-server."""
+
+    chave_no_ambiente = True
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        base = cls.tmp.name
+        cls.nuvem = ServidorFalso().__enter__()
+        # Uma cópia com portas livres: o servidor de verdade do usuário pode estar rodando nas portas de sempre.
+        llama, pipe, embed = portas_livres(3)
+        with open(ORIGINAL, encoding="utf-8") as f:
+            codigo = f.read()
+        for nome, porta in (("LLAMA_PORT", llama), ("PIPE_PORT", pipe), ("EMBED_PORT", embed)):
+            codigo, trocas = re.subn(rf"^{nome} = \d+", f"{nome} = {porta}", codigo, flags=re.M)
+            assert trocas == 1, nome
+        cls.script = os.path.join(base, "bin", "clippit-correct")
+        os.makedirs(os.path.dirname(cls.script))
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(codigo)
+        # PATH sem nada: nem secret-tool (o chaveiro de verdade do usuário), nem nvidia-smi, nem llama-server.
+        vazio = os.path.join(base, "vazio")
+        os.makedirs(vazio)
+        cls.env = {
+            "PATH": vazio, "HOME": os.path.join(base, "home"), "XDG_CONFIG_HOME": os.path.join(base, "config"),
+            "XDG_STATE_HOME": os.path.join(base, "state"), "XDG_CACHE_HOME": os.path.join(base, "cache"),
+            "XDG_RUNTIME_DIR": os.path.join(base, "run"), "CLIPPIT_IA_DIR": SCRIPTS,
+        }
+        if cls.chave_no_ambiente:
+            cls.env["NUVEM_KEY"] = CHAVE
+        os.makedirs(cls.env["XDG_RUNTIME_DIR"], mode=0o700)
+        cls.pasta_conf = os.path.join(cls.env["XDG_CONFIG_HOME"], "clippit")
+        os.makedirs(os.path.join(cls.pasta_conf, "provedores.d"))
+        with open(os.path.join(cls.pasta_conf, "provedores.d", "nuvem.json"), "w", encoding="utf-8") as f:
+            json.dump({"id": "nuvem", "nome": "Nuvem Falsa", "protocolo": "openai", "nuvem": True,
+                       "base_url": cls.nuvem.url + "/v1", "auth": {"tipo": "bearer", "env": ["NUVEM_KEY"]},
+                       "capacidades": {"visao": False}}, f)
+
+    @classmethod
+    def tearDownClass(cls):
+        subprocess.run([sys.executable, "-I", cls.script, "--stop"], env=cls.env, capture_output=True, timeout=30)
+        cls.nuvem.__exit__(None, None, None)
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        self.nuvem.pedidos.clear()
+        self.nuvem.rotas.clear()
+        self.configurar()
+
+    def configurar(self, **extras):
+        conf = {f"modelo_{t}": "nuvem:modelo-a" for t in TAREFAS}
+        conf.update({"nuvem": "true", "idle_seconds": "3600", "aprender": "false"})
+        conf.update(extras)
+        with open(os.path.join(self.pasta_conf, "corretor.conf"), "w", encoding="utf-8") as f:
+            f.write("".join(f"{k} = {v}\n" for k, v in conf.items()))
+
+    def executar(self, *args, entrada=""):
+        return subprocess.run([sys.executable, "-I", self.script, *args], input=entrada, env=self.env,
+                              capture_output=True, text=True, timeout=90)
+
+    def pedido_unico(self):
+        self.assertEqual(len(self.nuvem.pedidos), 1, "esperava exatamente um pedido à nuvem")
+        return self.nuvem.pedidos[0]
+
+
+class RoteamentoTest(ClippitCorrectNuvemTest):
+    def test_corretor_na_nuvem_sem_campos_do_llama(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", completa("Blz, então amanhã a gente se fala."))
+        r = self.executar(entrada=FRASE)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(r.stdout.strip())
+        pedido = self.pedido_unico()
+        corpo = pedido.json
+        self.assertEqual(pedido.cabecalhos["authorization"], f"Bearer {CHAVE}")
+        self.assertEqual(corpo["model"], "modelo-a")
+        self.assertEqual(corpo["messages"][0]["role"], "system")
+        self.assertIn(FRASE, corpo["messages"][-1]["content"])
+        for so_do_llama in ("id_slot", "cache_prompt", "chat_template_kwargs"):
+            self.assertNotIn(so_do_llama, corpo)
+
+    def test_servidor_sobe_sem_modelo_local(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", completa("ok"))
+        self.executar("--warm")
+        status = self.executar("--status")
+        self.assertIn("sem modelo local", status.stdout)
+        self.assertEqual(self.nuvem.pedidos, [], "o aquecimento do modelo local não pode gastar pedido da nuvem")
+
+    def test_nuvem_desligada_cai_para_o_dicionario(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", completa("não deveria ser chamado"))
+        self.configurar(nuvem="false")
+        r = self.executar(entrada=FRASE)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.nuvem.pedidos, [])
+
+    def test_nuvem_fora_do_ar_cai_para_o_dicionario(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", erro_resp(503, "fora do ar"))
+        r = self.executar(entrada=FRASE)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.nuvem.pedidos), 1, "o corretor não repete: cada tentativa é tempo de digitação")
+
+    def test_chave_recusada_aparece_como_erro_para_a_pessoa(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", erro_resp(401, "chave errada"))
+        r = self.executar(entrada=FRASE)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("[IA]", r.stderr)
+        self.assertNotIn(CHAVE, r.stderr)
+
+    def test_chat_com_stream_e_ferramentas(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", em_pedacos("Olá", ", tudo bem!"))
+        r = self.executar("--perguntar", entrada="oi")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["resposta"], "Olá, tudo bem!")
+        corpo = self.pedido_unico().json
+        self.assertTrue(corpo["stream"])
+        self.assertTrue(corpo["tools"])
+        self.assertNotIn("id_slot", corpo)
+
+    def test_chat_com_erro_da_nuvem_mostra_o_motivo_na_conversa(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", erro_resp(401, "chave errada"))
+        r = self.executar("--perguntar", entrada="oi")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(json.loads(r.stdout)["resposta"].startswith("Não consegui falar com a IA."))
+
+    def test_acoes_no_texto(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", em_pedacos("Resumo curto."))
+        r = self.executar("--transformar", entrada=json.dumps({"acao": "resumir", "texto": "um texto longo " * 20}))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "Resumo curto.")
+        self.assertNotIn("id_slot", self.pedido_unico().json)
+
+    def test_acoes_com_erro_viram_502(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", erro_resp(401, "chave errada"))
+        r = self.executar("--transformar", entrada=json.dumps({"acao": "resumir", "texto": "um texto"}))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("[IA]", r.stderr)
+
+    def test_assistente_de_resposta(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", completa("Oi! Tudo ótimo por aqui."))
+        conversa = "[Maria]\noi, tudo bem?"
+        r = self.executar("--assist", entrada=json.dumps({"conversation": conversa, "variants": 0}))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "Oi! Tudo ótimo por aqui.")
+        self.assertIn("oi, tudo bem?", json.dumps(self.pedido_unico().json["messages"], ensure_ascii=False))
+
+    def test_provedores_para_o_painel(self):
+        r = self.executar("--provedores")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        dados = json.loads(r.stdout)
+        self.assertTrue(dados["nuvem"])
+        self.assertEqual(dados["escolhas"]["chat"], "nuvem:modelo-a")
+        nuvem = next(p for p in dados["provedores"] if p["id"] == "nuvem")
+        self.assertTrue(nuvem["tem_chave"])
+        self.assertNotIn(CHAVE, r.stdout)
+
+
+class SemChaveTest(ClippitCorrectNuvemTest):
+    chave_no_ambiente = False
+
+    def test_falta_a_chave_e_nada_sai_do_computador(self):
+        self.nuvem.rota("POST", "/v1/chat/completions", completa("não deveria ser chamado"))
+        r = self.executar(entrada=FRASE)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("[IA] Falta a chave", r.stderr)
+        self.assertEqual(self.nuvem.pedidos, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
