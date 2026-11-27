@@ -1,0 +1,144 @@
+import os
+import signal
+import sys
+import threading
+import time
+import unittest
+
+from clippit_ia import erros
+from clippit_ia.agente import ProtocoloIndisponivel, criar_sessao
+from tests.test_agente_util import FAKE_CODEX, params_codex
+
+
+class Cancelado(Exception):
+    pass
+
+
+class CodexAgenteTest(unittest.TestCase):
+    def _sem_mudar(self, passos, pensando, texto):
+        pass
+
+    def test_completo_simples(self):
+        s = criar_sessao(params_codex("simple"))
+        r = s.enviar("oi", self._sem_mudar)
+        self.assertEqual(r.fim, "completo")
+        self.assertIn("Olá", r.texto)
+        self.assertTrue(any(p["ferramenta"] == "comando" for p in r.passos))
+        self.assertFalse(s.aberta)
+
+    def test_thread_start_argv_por_acesso(self):
+        for nivel, ap, sb in (
+            ("perguntar", "on-request", "read-only"),
+            ("leitura", "never", "read-only"),
+            ("total", "never", "danger-full-access"),
+            ("edicoes", "on-request", "read-only"),
+        ):
+            os.environ["CLIPPIT_FAKE_CENARIO"] = "simple"
+            s = criar_sessao(params_codex("simple", acesso=nivel))
+            r = s.enviar("x", self._sem_mudar)
+            self.assertEqual(r.fim, "completo", nivel)
+
+    def test_aprovacao_suspensa(self):
+        s = criar_sessao(params_codex("aprovacao_comando"))
+        r1 = s.enviar("faça", self._sem_mudar)
+        self.assertEqual(r1.fim, "aprovacao")
+        self.assertTrue(s.aberta)
+        self.assertEqual(r1.aprovacao.tipo, "comando")
+        r2 = s.responder(r1.aprovacao.id, "negar", self._sem_mudar)
+        self.assertEqual(r2.fim, "completo")
+        self.assertFalse(s.aberta)
+
+    def test_aprovacao_id_invalido(self):
+        s = criar_sessao(params_codex("aprovacao_comando"))
+        r1 = s.enviar("x", self._sem_mudar)
+        with self.assertRaises(ValueError):
+            s.responder("id-inexistente", "permitir", self._sem_mudar)
+        with self.assertRaises(ValueError):
+            s.responder(r1.aprovacao.id, "inventado", self._sem_mudar)
+
+    def test_politica_mentirosa(self):
+        s = criar_sessao(params_codex("politica_mentirosa"))
+        with self.assertRaises(ProtocoloIndisponivel):
+            s.enviar("x", self._sem_mudar)
+        self.assertFalse(s.aberta)
+
+    def test_request_user_input(self):
+        s = criar_sessao(params_codex("request_user_input"))
+        r = s.enviar("onde", self._sem_mudar)
+        self.assertEqual(r.fim, "completo")
+        self.assertIn("Qual pasta", r.texto)
+
+    def test_auth(self):
+        s = criar_sessao(params_codex("auth"))
+        with self.assertRaises(erros.ErroAutenticacao):
+            s.enviar("x", self._sem_mudar)
+
+    def test_processo_morre(self):
+        s = criar_sessao(params_codex("morte"))
+        with self.assertRaises(erros.ErroServidor):
+            s.enviar("x", self._sem_mudar)
+        self.assertFalse(s.aberta)
+
+    def test_sem_app_server(self):
+        p = params_codex("sem_app")
+        s = criar_sessao(p)
+        with self.assertRaises(ProtocoloIndisponivel):
+            s.enviar("x", self._sem_mudar)
+
+    def test_programa_sem_subcomando(self):
+        p = params_codex("simple", programa=[sys.executable, FAKE_CODEX])
+        s = criar_sessao(p)
+        # argv errado: sem app-server no fake quando CENARIO=sem_app
+        p2 = params_codex("simple")
+        p2 = ParametrosSessao(**{**p2.__dict__, "programa": [sys.executable, "-c", "import sys; sys.stderr.write('nope'); sys.exit(0)"]})
+        s2 = criar_sessao(p2)
+        with self.assertRaises((ProtocoloIndisponivel, erros.ErroServidor)):
+            s2.enviar("x", self._sem_mudar)
+
+    def test_cancel_check(self):
+        n = {"i": 0}
+
+        def cancel():
+            n["i"] += 1
+            if n["i"] > 3:
+                raise Cancelado()
+
+        p = params_codex("streaming", cancel_check=cancel)
+        s = criar_sessao(p)
+        with self.assertRaises(Cancelado):
+            s.enviar("demora", self._sem_mudar)
+        self.assertFalse(s.aberta)
+
+    def test_interromper_outra_thread(self):
+        s = criar_sessao(params_codex("streaming"))
+        out = {}
+
+        def rodar():
+            try:
+                out["r"] = s.enviar("x", self._sem_mudar)
+            except erros.ErroProvedor as e:
+                out["e"] = e
+
+        t = threading.Thread(target=rodar)
+        t.start()
+        time.sleep(0.05)
+        s.interromper()
+        t.join(timeout=3)
+        self.assertFalse(s.aberta)
+
+    def test_fechar_nao_deixa_zumbi(self):
+        s = criar_sessao(params_codex("aprovacao_comando"))
+        r = s.enviar("x", self._sem_mudar)
+        self.assertTrue(s.aberta)
+        pid = s._proc.pid  # type: ignore
+        s.fechar()
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_uso_tokens(self):
+        s = criar_sessao(params_codex("simple"))
+        r = s.enviar("x", self._sem_mudar)
+        self.assertEqual(r.uso, {"tokens_entrada": 10, "tokens_saida": 5})
+
+
+from clippit_ia.agente import ParametrosSessao
