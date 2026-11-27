@@ -1,0 +1,162 @@
+import unittest
+
+from clippit_ia import base, erros, rede
+
+from .servidor_falso import ServidorFalso, erro_resp, json_resp, sse_resp
+
+
+def provedor():
+    return base.Provedor(id="teste", nome="Teste", protocolo="openai")
+
+
+class UrlSeguraTest(unittest.TestCase):
+    def test_https_vale_em_qualquer_lugar(self):
+        rede.validar_url("https://openrouter.ai/api/v1")
+
+    def test_http_so_na_rede_local(self):
+        for url in ("http://localhost:11434/v1", "http://127.0.0.1:1234", "http://192.168.0.5:8080/v1",
+                    "http://10.1.2.3/v1", "http://llama.localhost:9/v1"):
+            rede.validar_url(url)
+        for url in ("http://openrouter.ai/api/v1", "http://8.8.8.8/v1", "http://exemplo.com"):
+            with self.assertRaises(erros.ErroConfiguracao):
+                rede.validar_url(url)
+
+    def test_outros_esquemas_e_lixo(self):
+        for url in ("file:///etc/passwd", "ftp://x/y", "", "openrouter.ai"):
+            with self.assertRaises(erros.ErroConfiguracao):
+                rede.validar_url(url)
+
+    def test_juntar(self):
+        self.assertEqual(rede.juntar("https://x/api/v1/", "/models"), "https://x/api/v1/models")
+        self.assertEqual(rede.juntar("https://x", "v1/messages"), "https://x/v1/messages")
+
+
+class RedigirTest(unittest.TestCase):
+    def test_tira_a_chave_exata_e_as_que_parecem_chave(self):
+        texto = "falhou com sk-or-v1-abcdef1234567890 e minhachave123 e AIzaSyABCDEFGHIJKL"
+        saida = rede.redigir(texto, "minhachave123")
+        self.assertNotIn("abcdef1234567890", saida)
+        self.assertNotIn("minhachave123", saida)
+        self.assertNotIn("AIzaSyABCDEFGHIJKL", saida)
+        self.assertIn("falhou com", saida)
+
+    def test_segredo_curto_demais_nao_vira_coringa(self):
+        self.assertEqual(rede.redigir("abc abc", "abc"), "abc abc")
+
+
+class ErrosHttpTest(unittest.TestCase):
+    def pedir(self, resposta, **kw):
+        with ServidorFalso() as srv:
+            srv.rota("POST", "/x", resposta)
+            with self.assertRaises(erros.ErroProvedor) as ctx:
+                rede.json_post(srv.url + "/x", {"a": 1}, provedor=provedor(), **kw)
+        return ctx.exception
+
+    def test_mapeia_cada_status(self):
+        casos = [
+            (401, erros.ErroAutenticacao, False), (403, erros.ErroAutenticacao, False),
+            (402, erros.ErroCredito, False), (404, erros.ErroModelo, False),
+            (400, erros.ErroConteudo, False), (429, erros.ErroLimite, True),
+            (500, erros.ErroServidor, True), (529, erros.ErroServidor, True),
+        ]
+        for status, tipo, recuperavel in casos:
+            with self.subTest(status=status):
+                e = self.pedir(erro_resp(status, "falhou"))
+                self.assertIsInstance(e, tipo)
+                self.assertEqual(e.recuperavel, recuperavel)
+                self.assertEqual(e.status, status)
+                self.assertEqual(e.provedor, "teste")
+                self.assertIn("Teste", e.mensagem)
+
+    def test_429_le_retry_after(self):
+        e = self.pedir(erro_resp(429, "devagar", {"Retry-After": "7"}))
+        self.assertEqual(e.retry_after, 7.0)
+
+    def test_modelo_sem_ferramentas(self):
+        e = self.pedir(erro_resp(404, "No endpoints found that support tool use."))
+        self.assertIsInstance(e, erros.ErroSemFerramentas)
+        e = self.pedir(erro_resp(400, "This model does not support function calling"))
+        self.assertIsInstance(e, erros.ErroSemFerramentas)
+
+    def test_erro_com_lista_e_texto_puro(self):
+        e = self.pedir(json_resp([{"error": {"message": "veio em lista"}}], status=400))
+        self.assertIn("veio em lista", e.detalhe)
+        e = self.pedir(json_resp("texto puro", status=400))
+        self.assertIn("texto puro", e.detalhe)
+
+    def test_chave_nao_vaza_na_mensagem(self):
+        e = self.pedir(erro_resp(401, "Incorrect API key: sk-proj-SEGREDOSEGREDO123"), segredos=("SEGREDOSEGREDO123",))
+        self.assertNotIn("SEGREDOSEGREDO123", e.mensagem + (e.detalhe or ""))
+
+    def test_sem_conexao(self):
+        with self.assertRaises(erros.ErroRede) as ctx:
+            rede.json_get("http://127.0.0.1:9/nada", provedor=provedor(), timeout=2)
+        self.assertTrue(ctx.exception.recuperavel)
+
+    def test_tempo_esgotado(self):
+        with ServidorFalso() as srv:
+            srv.rota("GET", "/lento", json_resp({"ok": 1}, atraso=1.5))
+            with self.assertRaises(erros.ErroRede) as ctx:
+                rede.json_get(srv.url + "/lento", provedor=provedor(), timeout=0.3)
+        self.assertIn("demorou", ctx.exception.mensagem)
+
+    def test_resposta_que_nao_e_json(self):
+        with ServidorFalso() as srv:
+            srv.rota("GET", "/html", json_resp("<html>oi</html>"))
+            with self.assertRaises(erros.ErroConteudo):
+                rede.json_get(srv.url + "/html", provedor=provedor())
+
+
+class SseTest(unittest.TestCase):
+    def ler(self, *blocos, **kw):
+        with ServidorFalso() as srv:
+            srv.rota("POST", "/s", sse_resp(*blocos, **kw))
+            resp = rede.abrir(srv.url + "/s", corpo={})
+            with resp:
+                return list(rede.eventos_sse(resp))
+
+    def test_data_e_done(self):
+        self.assertEqual(self.ler({"a": 1}, {"b": 2}, "[DONE]", {"c": 3}),
+                         [(None, '{"a": 1}'), (None, '{"b": 2}')])
+
+    def test_event_e_comentarios(self):
+        saida = self.ler(": OPENROUTER PROCESSING\n\n", {"type": "message_start", "x": 1}, {"type": "ping"},
+                         com_evento=True)
+        self.assertEqual([e for e, _ in saida], ["message_start", "ping"])
+
+    def test_cancel_check_interrompe(self):
+        class Parou(BaseException):
+            pass
+
+        def cancelar():
+            raise Parou()
+
+        with ServidorFalso() as srv:
+            srv.rota("POST", "/s", sse_resp({"a": 1}))
+            with rede.abrir(srv.url + "/s", corpo={}) as resp:
+                with self.assertRaises(Parou):
+                    list(rede.eventos_sse(resp, cancel_check=cancelar))
+
+
+class BaseTest(unittest.TestCase):
+    def test_mesclar_profundo_sem_mexer_no_original(self):
+        a = {"provider": {"data_collection": "allow", "x": 1}, "t": 1}
+        b = {"provider": {"data_collection": "deny"}, "u": 2}
+        self.assertEqual(base.mesclar(a, b), {"provider": {"data_collection": "deny", "x": 1}, "t": 1, "u": 2})
+        self.assertEqual(a["provider"]["data_collection"], "allow")
+
+    def test_adaptador_desconhecido(self):
+        with self.assertRaises(erros.ErroConfiguracao):
+            base.criar_adaptador(base.Provedor(id="x", nome="X", protocolo="marciano"))
+
+    def test_provedor_precisa_chave(self):
+        self.assertTrue(provedor().precisa_chave)
+        self.assertFalse(base.Provedor(id="l", nome="L", protocolo="openai", auth={"tipo": "nenhuma"}).precisa_chave)
+
+    def test_alvo_local(self):
+        self.assertTrue(base.Alvo(base.Provedor(id="local", nome="Local", protocolo="openai")).local)
+        self.assertFalse(base.Alvo(provedor()).local)
+
+
+if __name__ == "__main__":
+    unittest.main()
