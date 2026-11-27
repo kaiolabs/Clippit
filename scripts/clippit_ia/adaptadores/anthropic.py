@@ -6,7 +6,7 @@ import json
 import re
 import time
 
-from .. import base, erros, rede
+from .. import erros, rede
 from ..base import adaptador, Adaptador, Requisicao, mesclar, modelo_info, resultado, teste, uso
 
 _VERSAO = "2023-06-01"
