@@ -998,16 +998,85 @@ def gpu_blocked():
     return game_mode() or bool(game_running())
 
 
+def _processo_vivo(pid):
+    """O processo existe e não é só um zumbi esperando o pai recolher."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return False
+
+
+def modelos_orfaos(portas, dono=None):
+    """PIDs de llama-server do Clippit que nenhum servidor gerencia: sobras de um servidor que morreu sem desligar
+    o modelo (kill -9, queda do processo). Cada sobra segura a porta e a memória da placa, e o modelo novo não
+    sobe. Só conta o que é do mesmo usuário, se chama llama-server e usa uma das `portas` do Clippit: um
+    llama-server do próprio usuário, em outra porta, nunca é tocado. Os filhos do `dono` (o servidor em pé) não
+    são sobras."""
+    alvos = {str(p) for p in portas}
+    achados = []
+    try:
+        pids = [int(n) for n in os.listdir("/proc") if n.isdigit()]
+    except OSError:
+        return achados
+    for pid in pids:
+        try:
+            if os.stat(f"/proc/{pid}").st_uid != os.getuid():
+                continue
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                args = [a.decode("utf-8", "replace") for a in f.read().split(b"\0")]
+            with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+                estado, pai = f.read().rsplit(")", 1)[1].split()[:2]
+        except (OSError, IndexError, ValueError):
+            continue
+        if estado == "Z" or int(pai) == dono:
+            continue
+        # args[0] é o programa; num script interpretado (o llama-server falso dos testes) o script vem em args[1].
+        if not any(os.path.basename(a) == "llama-server" for a in args[:2]):
+            continue
+        if "--port" in args[:-1] and args[args.index("--port") + 1] in alvos:
+            achados.append(pid)
+    return achados
+
+
+def encerrar_processos(pids, espera=8.0):
+    """Pede para sair (SIGTERM) e, se não sair a tempo, força (SIGKILL). Só volta quando saíram: a porta e a
+    memória da placa dependem disso."""
+    for sinal, prazo in ((signal.SIGTERM, espera), (signal.SIGKILL, 2.0)):
+        vivos = [p for p in pids if _processo_vivo(p)]
+        if not vivos:
+            return
+        for pid in vivos:
+            try:
+                os.kill(pid, sinal)
+            except OSError:
+                pass
+        fim = time.time() + prazo
+        while time.time() < fim and any(_processo_vivo(p) for p in vivos):
+            time.sleep(0.1)
+
+
+def liberar_modelos_orfaos(portas=None, dono=None):
+    """Tira do caminho os llama-server que sobraram (ver `modelos_orfaos`). Devolve quantos eram."""
+    sobras = modelos_orfaos(portas or (LLAMA_PORT, EMBED_PORT), dono)
+    if sobras:
+        encerrar_processos(sobras)
+    return len(sobras)
+
+
 def stop_server(wait=8):
-    """Desliga o modelo e espera ele sair de verdade (para a VRAM ser liberada)."""
+    """Desliga o modelo e espera ele sair de verdade (para a VRAM ser liberada). O servidor termina a resposta
+    que estiver dando antes de sair; passado `wait`, o comando volta e ele sai sozinho quando acabar."""
     pid = server_pid()
-    if not pid:
-        return
-    os.kill(pid, signal.SIGTERM)
-    end = time.time() + wait
-    while time.time() < end and (server_pid() or llama_healthy()):
-        time.sleep(0.2)
-    time.sleep(0.5)
+    if pid:
+        os.kill(pid, signal.SIGTERM)
+        end = time.time() + wait
+        while time.time() < end and server_pid():
+            time.sleep(0.2)
+    # O modelo que sobrou de um servidor que morreu sem desligá-lo também segura a placa e a porta.
+    sobras = liberar_modelos_orfaos(dono=server_pid())
+    if pid or sobras:
+        time.sleep(0.5)
 
 
 def set_game_mode(on):
@@ -4068,6 +4137,9 @@ class Runtime:
                     self.child.wait(10)
                 except subprocess.TimeoutExpired:
                     self.child.kill()
+            # Um llama-server que sobrou de um servidor anterior segura a porta: o novo não subiria e o servidor
+            # acharia que o modelo caiu. Sai da frente antes.
+            liberar_modelos_orfaos((LLAMA_PORT,), os.getpid())
             self.child = subprocess.Popen(self.args(vision), env=self.env, stdout=self.log, stderr=self.log)
             self.vision = vision
             end = time.time() + 90
@@ -4127,6 +4199,7 @@ class Runtime:
             return False
         if self.embedder and self.embedder.poll() is None:
             return True
+        liberar_modelos_orfaos((EMBED_PORT,), os.getpid())
         self.embedder = subprocess.Popen(
             [os.path.join(llama_dir(), "llama-server"), "-m", embed, "--host", "127.0.0.1",
              "--port", str(EMBED_PORT), "--embedding", "--pooling", "last", "-c", "2048", "-np", "1",
@@ -4149,9 +4222,12 @@ class Runtime:
                     p.wait(5)
                 except subprocess.TimeoutExpired:
                     p.kill()
+        # Desligar é não deixar modelo nenhum na memória: nem o de um servidor anterior que morreu sem limpar.
+        liberar_modelos_orfaos(dono=os.getpid())
 
 
 RT = None  # Runtime do servidor (None nos comandos de linha)
+ESPERA_PARADA = 240  # segundos que um pedido de desligar espera a resposta em andamento (o limite do cliente)
 
 
 def serve(cfg):
@@ -4226,6 +4302,7 @@ def serve(cfg):
             self.wfile.write(body)
 
     busy = [0]
+    parar_depois = [0.0]  # desde quando pediram para desligar com uma resposta em andamento (0 = ninguém pediu)
     httpd = ThreadingHTTPServer(("127.0.0.1", PIPE_PORT), Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
@@ -4238,7 +4315,15 @@ def serve(cfg):
                 pass
         os._exit(0)
 
-    signal.signal(signal.SIGTERM, stop)
+    def pedir_parada(*_):
+        """O --stop (painel ao salvar uma escolha, doutor, modo jogo): desliga já ou, com uma resposta em andamento,
+        deixa ela terminar. Cortar no meio perde a resposta e, na nuvem, ainda gasta o pedido da assinatura."""
+        if busy[0]:
+            parar_depois[0] = parar_depois[0] or time.time()
+        else:
+            stop()
+
+    signal.signal(signal.SIGTERM, pedir_parada)
     signal.signal(signal.SIGINT, stop)
     # Aquece antes de avisar que está pronto (na GPU a 1ª chamada é lenta). Corretor na nuvem não precisa.
     if RT.child:
@@ -4253,7 +4338,11 @@ def serve(cfg):
     while True:
         time.sleep(2)
         ticks += 1
-        if not RT.restarting and RT.child and RT.child.poll() is not None:
+        if parar_depois[0] and (not busy[0] or time.time() - parar_depois[0] > ESPERA_PARADA):
+            stop()
+        # O modelo local caiu: desliga para o próximo pedido subir um novo. Com uma resposta em andamento (a da
+        # nuvem não depende dele) espera ela acabar: desligar no meio a perde.
+        if not RT.restarting and RT.child and RT.child.poll() is not None and not busy[0]:
             stop()
         # Na GPU em modo auto: se outro programa passar a usar a placa
         # (render, jogo), desliga; a próxima correção sobe no processador.
@@ -4312,6 +4401,9 @@ def ensure_server(cfg, timeout=40):
 def correct(text, cfg, path="/correct"):
     # Perguntas à IA usam várias ferramentas e podem levar minutos.
     timeout = 240 if path in ("/ask", "/transform") else 90
+    # Pergunta e ação no texto gastam o pedido da nuvem (e a pergunta mexe no computador): se o servidor caiu depois
+    # de receber, o pedido pode já ter sido feito, e repetir seria pagar duas vezes.
+    repetir_se_caiu = path not in ("/ask", "/transform")
     for attempt in range(2):
         ensure_server(cfg)
         req = urllib.request.Request(f"{PIPE_URL}{path}", text.encode(),
@@ -4324,8 +4416,16 @@ def correct(text, cfg, path="/correct"):
                 raise
             # A IA não atendeu: o corpo diz por quê ("[IA] a chave foi recusada…") e vai direto para a pessoa.
             raise RuntimeError(e.read().decode("utf-8", "replace").strip()[:300] or str(e)) from None
-        except (http.client.RemoteDisconnected, ConnectionResetError, ConnectionRefusedError):
-            # O servidor estava se desligando bem nessa hora: sobe de novo e repete.
+        except urllib.error.URLError as e:
+            # A conexão falhou antes de o pedido chegar inteiro (o servidor estava se desligando): ele não foi
+            # atendido, então repetir é seguro.
+            if not isinstance(e.reason, ConnectionError) or attempt:
+                raise
+            time.sleep(1)
+        except (http.client.RemoteDisconnected, ConnectionResetError):
+            # O servidor caiu com o pedido na mão.
+            if not repetir_se_caiu:
+                raise RuntimeError("[IA] O Clippit reiniciou no meio da resposta. Pergunte de novo.") from None
             if attempt:
                 raise
             time.sleep(1)
