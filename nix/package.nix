@@ -28,12 +28,22 @@
   curl,
   sqlite,
   libarchive,
+  quickshell,
+  wtype,
+  grim,
+  pipewire,
+  fd,
+  cairo,
+  pango,
   llama-cpp,
   libsecret,
   cacert,
   # The local AI server. Pass `withAI = false` to leave it out, or a GPU build
   # with `llama-cpp = pkgs.llama-cpp.override { vulkanSupport = true; }`.
   withAI ? true,
+  # The Quickshell interface and what it needs (Qt included): `withQuickshell = false` keeps the
+  # closure small for a GNOME-only install.
+  withQuickshell ? true,
 }:
 
 let
@@ -73,8 +83,15 @@ let
     curl
     sqlite
     ocr
+    pipewire # pw-record, for dictation
   ]
-  ++ lib.optional withAI llama-cpp;
+  ++ lib.optional withAI llama-cpp
+  ++ lib.optionals withQuickshell [
+    quickshell # clippit-shell (the interface outside GNOME)
+    wtype
+    grim
+    fd # file search where there is no tracker3 index
+  ];
 
   scripts = [
     "clippit-correct"
@@ -82,6 +99,7 @@ let
     "clippit-historico"
     "clippit-doutor"
     "clippit-jogos-nvidia"
+    "clippit-shell"
   ];
 
   extensionUuid = "clippit-corretor@clippit";
@@ -99,6 +117,7 @@ rustPlatform.buildRustPackage {
       ../scripts
       ../assets
       ../gnome-extension
+      ../quickshell
     ];
   };
 
@@ -108,6 +127,7 @@ rustPlatform.buildRustPackage {
     "-p clippit-daemon"
     "-p clippit-popup"
     "-p clippit-dashboard"
+    "-p clippit-wl"
   ];
 
   # The tests need a running session (clipboard, GTK).
@@ -137,6 +157,8 @@ rustPlatform.buildRustPackage {
     libxkbcommon
     wayland
     hunspell
+    cairo
+    pango
   ];
 
   postInstall = ''
@@ -144,8 +166,8 @@ rustPlatform.buildRustPackage {
       install -Dm755 scripts/$s $out/bin/$s
     done
     # patchShebangs leaves `env -S` lines alone.
-    for s in $out/bin/clippit-*; do
-      sed -i '1s|^#!/usr/bin/env -S python3 -I$|#!${python.interpreter} -I|' $s
+    for s in ${lib.concatStringsSep " " scripts}; do
+      sed -i '1s|^#!/usr/bin/env -S python3 -I$|#!${python.interpreter} -I|' $out/bin/$s
     done
 
     mkdir -p $out/lib/clippit
@@ -156,16 +178,22 @@ rustPlatform.buildRustPackage {
     mkdir -p $out/share/gnome-shell/extensions
     cp -r gnome-extension/${extensionUuid} $out/share/gnome-shell/extensions/
 
+    # The Quickshell interface finds the extension's icons at ../gnome-extension.
+    mkdir -p $out/share/clippit
+    cp -r quickshell $out/share/clippit/quickshell
+    ln -s ../gnome-shell/extensions $out/share/clippit/gnome-extension
+
     install -Dm644 assets/logo_clippit.png $out/share/icons/hicolor/256x256/apps/clippit.png
     install -Dm644 assets/clippit.desktop $out/share/applications/clippit.desktop
     install -Dm644 assets/clippit-popup-autostart.desktop $out/share/clippit/clippit-popup-autostart.desktop
     substituteInPlace $out/share/clippit/clippit-popup-autostart.desktop \
       --replace-fail "Exec=clippit-popup" "Exec=$out/bin/clippit-popup"
 
-    for unit in clippit.service clippit-doutor.service clippit-doutor.timer; do
+    for unit in clippit.service clippit-doutor.service clippit-doutor.timer clippit-shell.service; do
       install -Dm644 assets/systemd/$unit $out/lib/systemd/user/$unit
     done
     substituteInPlace $out/lib/systemd/user/clippit.service $out/lib/systemd/user/clippit-doutor.service \
+      $out/lib/systemd/user/clippit-shell.service \
       --replace-fail "%h/.local/bin" "$out/bin"
   '';
 
@@ -190,7 +218,9 @@ rustPlatform.buildRustPackage {
         --set-default CLIPPIT_IA_DIR $out/lib/clippit \
         --set-default CLIPPIT_HUNSPELL_DIR ${dictionaries}/share/hunspell \
         --set-default TESSDATA_PREFIX ${ocr}/share/tessdata \
-        --set-default SSL_CERT_FILE ${cacert}/etc/ssl/certs/ca-bundle.crt
+        --set-default SSL_CERT_FILE ${cacert}/etc/ssl/certs/ca-bundle.crt \
+        --set-default CLIPPIT_IBUS_DICTS ${ibus}/share/ibus/dicts \
+        --set-default CLIPPIT_QUICKSHELL $out/share/clippit/quickshell
     done
   '';
 
