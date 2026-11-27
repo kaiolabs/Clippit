@@ -5905,7 +5905,7 @@ class Lancador {
         } catch (e) {
             if (reply.stopped)
                 return;
-            Object.assign(reply, {pending: false, text: `A IA não respondeu: ${e.message}`, steps: []});
+            Object.assign(reply, {pending: false, text: `A IA não respondeu: ${iaReason(e) || e.message}`, steps: []});
             this._saveChat();
         } finally {
             if (pollAlive)
