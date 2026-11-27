@@ -28,6 +28,14 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
     any AI task. The model a task already uses is marked and selected when the list opens. Nothing is cut
     off (all 400+ OpenRouter models are listed), and OpenRouter's routers, which have no fixed price, show
     "—" instead of a price. Cloud consent is asked when you pick a model, not when you open the list.
+  - **Model version and effort level for Claude Code and Codex**, per task: the list in **Escolher modelo** is
+    asked of the program itself (Claude Code's own model menu, `codex debug models`), so it shows every exact
+    version the account has (Opus 5.5, Opus 4.6, Fable 5.1, Haiku 4.5…) and each model's description, and
+    updates without a new Clippit. A **Nível de esforço** menu (Baixo, Médio, Alto, Extra alto, Máximo…) offers
+    only the levels that model accepts, and the choice is saved as `esforco_<tarefa>` and passed on as
+    `--effort` (Claude Code) or `model_reasoning_effort` (Codex). **Settings → Modelos de IA** shows it next to
+    the model. If the program cannot be asked, the picker falls back to the short list and says so. No prompt
+    is sent to ask, so it uses none of your quota, and the account data in the answer is discarded.
 - Settings → Atalhos: the shortcuts used inside the launcher (close/stop, back, clipboard beside, copy only,
   dictation, new/previous conversation, transform, pin, delete, enlarge preview, emoji category) can now be
   changed too. New global shortcuts open the emoji picker (Alt+E) and the snippets list (Alt+;) directly.

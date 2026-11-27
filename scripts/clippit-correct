@@ -64,6 +64,9 @@ Configuração opcional em ~/.config/clippit/corretor.conf (chave=valor):
     modelo_<tarefa> = caminho.gguf | provedor:modelo | provedor:a|b|c
                                             (tarefas: corretor, chat, assistente, acoes, doutor; sem ":" é
                                              modelo local; "a|b|c" são modelos reserva; docs/configuration.md)
+    esforco_<tarefa> = low | medium | high | xhigh | max
+                                            (quanto o Claude Code ou o Codex raciocina nessa tarefa; os níveis
+                                             variam por modelo; vazio = o padrão do programa)
     nuvem = true|false                      (liga os provedores na nuvem; padrão: false, nada sai do computador)
     nuvem_limite_dia = 500                  (pedidos por dia na nuvem; 0 = sem limite)
     nuvem_fallback_local = true|false       (nuvem falhou: o modelo local assume, se puder; padrão: true)

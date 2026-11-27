@@ -159,8 +159,11 @@ built in). Each model comes with the effort levels it accepts (for example `low`
 for the selected model. Apelidos such as `opus` follow the newest version of the family ("mais recente");
 a fixed version such as `claude-opus-4-7` stays put. The level is saved per task as `esforco_<tarefa>` next
 to `modelo_<tarefa>` and reaches the program as `--effort <nível>` (Claude Code) or
-`-c model_reasoning_effort="<nível>"` (Codex). If the program does not answer, the picker shows the short list
-from the catalog and says so.
+`-c model_reasoning_effort="<nível>"` (Codex). The level belongs to the model beside it: when the task
+already uses the selected model, only the level changed and the button reads **Aplicar esforço**; switching
+the task to a local model (or back to **Padrão**) clears the level. **Settings → Modelos de IA** shows it
+next to the model ("Nuvem · cli-claude: opus · esforço Alto"). If the program does not answer, the picker
+shows the short list from the catalog and says so.
 
 **Tools:** if the model for a task does not support Clippit tools, the app warns and answers with plain
 text only.
