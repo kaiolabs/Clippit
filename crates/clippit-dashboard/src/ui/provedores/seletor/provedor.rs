@@ -3,6 +3,7 @@
 //! Funções puras sobre o JSON do `clippit-correct --provedores`.
 
 use super::super::apresentacao::{estado_provedor, titulo_provedor, Tom};
+use super::agente::{parse_agente_provedor, Agente};
 use serde_json::Value;
 
 /// Um provedor do menu: o nome, o estado (o mesmo selo da página) e o que ele permite.
@@ -16,6 +17,7 @@ pub struct ItemProvedor {
     pub nuvem: bool,
     /// Responde depressa o bastante para o Corretor (as assinaturas, não).
     pub rapido: bool,
+    pub agente: Option<Agente>,
 }
 
 impl ItemProvedor {
@@ -29,7 +31,12 @@ impl ItemProvedor {
             tom,
             nuvem: p["nuvem"].as_bool() != Some(false),
             rapido: p["capacidades"]["rapido"].as_bool() != Some(false),
+            agente: parse_agente_provedor(p),
         })
+    }
+
+    pub fn tem_agente(&self) -> bool {
+        self.agente.is_some()
     }
 
     pub fn pronto(&self) -> bool {

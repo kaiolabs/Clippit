@@ -12,6 +12,8 @@ pub struct Cenario {
     pub colunas: Colunas,
     /// A tarefa escolhida já usa este modelo.
     pub em_uso: bool,
+    /// Linha "Usado em: …" com as tarefas do provedor que usam este modelo.
+    pub usado_em: Option<String>,
     /// Avisos do modelo para a tarefa escolhida (âmbar).
     pub avisos: Vec<String>,
 }
@@ -25,6 +27,7 @@ pub struct Detalhes {
     id: gtk::Label,
     descricao: gtk::Label,
     em_uso: gtk::Label,
+    usado_em: gtk::Label,
     fatos: gtk::Grid,
     sem_dados: gtk::Label,
     avisos: gtk::Box,
@@ -93,6 +96,12 @@ impl Detalhes {
         acoes.append(&em_uso);
         corpo.append(&acoes);
 
+        let usado_em = gtk::Label::new(None);
+        usado_em.add_css_class("clip-muted");
+        usado_em.set_wrap(true);
+        usado_em.set_xalign(0.0);
+        corpo.append(&usado_em);
+
         let fatos = gtk::Grid::new();
         fatos.set_row_spacing(8);
         fatos.set_column_spacing(14);
@@ -136,6 +145,7 @@ impl Detalhes {
             id,
             descricao,
             em_uso,
+            usado_em,
             fatos,
             sem_dados,
             avisos,
@@ -162,6 +172,12 @@ impl Detalhes {
         self.descricao.set_visible(!m.descricao.is_empty());
         *self.para_copiar.borrow_mut() = m.id.clone();
         self.em_uso.set_visible(c.em_uso);
+        if let Some(linha) = &c.usado_em {
+            self.usado_em.set_text(linha);
+            self.usado_em.set_visible(true);
+        } else {
+            self.usado_em.set_visible(false);
+        }
 
         while let Some(filho) = self.fatos.first_child() {
             self.fatos.remove(&filho);

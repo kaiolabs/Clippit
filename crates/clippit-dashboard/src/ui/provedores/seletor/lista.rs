@@ -79,12 +79,17 @@ impl Celula {
         }
     }
 
-    fn mostrar(&self, m: &Modelo, colunas: Colunas, em_uso: Option<&str>) {
+    fn mostrar(&self, m: &Modelo, colunas: Colunas, selo: Option<&str>) {
         self.nome.set_text(&m.nome);
         // Quando o provedor só conhece o id, o nome é o próprio id: não repete na linha de baixo.
         self.id.set_text(&m.id);
         self.id.set_visible(m.nome != m.id);
-        self.em_uso.set_visible(em_uso == Some(m.id.as_str()));
+        if let Some(texto) = selo.filter(|t| !t.is_empty()) {
+            self.em_uso.set_text(texto);
+            self.em_uso.set_visible(true);
+        } else {
+            self.em_uso.set_visible(false);
+        }
 
         self.contexto.set_visible(colunas.contexto);
         self.contexto
@@ -105,7 +110,8 @@ impl Celula {
 /// O que as linhas consultam ao se ligar a um modelo.
 struct Comum {
     colunas: Cell<Colunas>,
-    em_uso: RefCell<Option<String>>,
+    /// Selo "Em uso: …" por id de modelo neste provedor.
+    em_uso: RefCell<HashMap<String, String>>,
     celulas: RefCell<HashMap<usize, Celula>>,
 }
 
@@ -133,7 +139,7 @@ impl Lista {
     pub fn nova() -> Lista {
         let comum = Rc::new(Comum {
             colunas: Cell::new(Colunas::default()),
-            em_uso: RefCell::new(None),
+            em_uso: RefCell::new(HashMap::new()),
             celulas: RefCell::new(HashMap::new()),
         });
         let loja = gio::ListStore::new::<glib::BoxedAnyObject>();
@@ -174,10 +180,19 @@ impl Lista {
         self.titulos.saida.set_visible(colunas.preco);
     }
 
-    /// O modelo que a tarefa escolhida usa hoje neste provedor (ganha o selo "Em uso"). Vale para as
-    /// linhas que `preencher` criar a seguir.
+    /// Mapa modelo → texto do selo. Vale para as linhas que `preencher` criar a seguir.
+    pub fn definir_em_uso_mapa(&self, mapa: HashMap<String, String>) {
+        *self.comum.em_uso.borrow_mut() = mapa;
+    }
+
+    /// Legado: um único modelo (selo simples).
+    #[allow(dead_code)]
     pub fn definir_em_uso(&self, id: Option<String>) {
-        *self.comum.em_uso.borrow_mut() = id;
+        let mut mapa = HashMap::new();
+        if let Some(i) = id {
+            mapa.insert(i, "Em uso".to_string());
+        }
+        self.definir_em_uso_mapa(mapa);
     }
 
     /// Troca a lista inteira. A seleção volta para `manter`, se ele ainda estiver na lista.
@@ -297,11 +312,10 @@ fn fabrica(comum: Rc<Comum>) -> gtk::SignalListItemFactory {
             else {
                 return;
             };
-            celula.mostrar(
-                &modelo.borrow::<Modelo>(),
-                comum.colunas.get(),
-                comum.em_uso.borrow().as_deref(),
-            );
+            let m = modelo.borrow::<Modelo>();
+            let mapa = comum.em_uso.borrow();
+            let selo = mapa.get(&m.id).map(String::as_str);
+            celula.mostrar(&m, comum.colunas.get(), selo);
         }
     });
     fabrica.connect_teardown(move |_, item| {

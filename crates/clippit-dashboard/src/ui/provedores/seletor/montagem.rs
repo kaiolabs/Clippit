@@ -3,7 +3,7 @@
 //! O que cada um faz quando alguém clica fica em `janela`.
 
 use super::super::apresentacao::Tom;
-use super::super::widgets::{botao, botao_primario, pintar_selo, selo};
+use super::super::widgets::{botao, pintar_selo, selo};
 use super::modelo::{Colunas, Ordem};
 use super::provedor::ItemProvedor;
 use gtk::prelude::*;
@@ -219,43 +219,5 @@ pub fn estados() -> Estados {
         texto,
         tentar,
         limpar,
-    }
-}
-
-/// Em qual tarefa usar o modelo, o que ela usa hoje e os botões.
-pub struct Rodape {
-    pub raiz: gtk::Box,
-    pub tarefa: gtk::DropDown,
-    pub atual: gtk::Label,
-    pub cancelar: gtk::Button,
-    pub usar: gtk::Button,
-}
-
-pub fn rodape() -> Rodape {
-    let raiz = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    raiz.add_css_class("clip-rodape");
-
-    let tarefa = gtk::DropDown::from_strings(&[]);
-    tarefa.set_width_request(210);
-    let atual = gtk::Label::new(None);
-    atual.add_css_class("clip-muted");
-    atual.set_xalign(0.0);
-    atual.set_hexpand(true);
-    atual.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-    let cancelar = botao("Cancelar");
-    let usar = botao_primario("Usar este modelo");
-    usar.set_sensitive(false);
-
-    raiz.append(&rotulo("Usar em"));
-    raiz.append(&tarefa);
-    raiz.append(&atual);
-    raiz.append(&cancelar);
-    raiz.append(&usar);
-    Rodape {
-        raiz,
-        tarefa,
-        atual,
-        cancelar,
-        usar,
     }
 }

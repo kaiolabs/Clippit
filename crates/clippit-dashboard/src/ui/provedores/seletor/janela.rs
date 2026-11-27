@@ -5,16 +5,20 @@
 
 use super::super::dialogos::consentir_nuvem;
 use super::super::SEM_RESPOSTA;
+use super::agente::{normalizar_acesso, normalizar_modo, CHAVE_ACESSO, CHAVE_MODO};
+use super::agente_ui::ControleAgente;
+use super::aplicar::{self, decisao, linha_detalhes_usado_em, selo_lista, tarefas_no_modelo};
 use super::detalhes::{Cenario, Detalhes};
 use super::esforco::Esforco;
 use super::lista::Lista;
 use super::modelo::{aviso_da_lista, lista_do_json, resumo, Colunas, Filtros, Modelo, Ordem};
-use super::montagem::{barra, definir_ordens, estados, rodape, Barra, Estados, Rodape};
+use super::montagem::{barra, definir_ordens, estados, Barra, Estados};
 use super::provedor::{indice_inicial, itens, ItemProvedor};
-use super::tarefas::{self, Tarefa};
+use super::tarefas::{self, LinhaTarefa, Tarefa};
+use super::usar_em::rodape_multi;
 use crate::ui::backend::{restart_ai, run_async};
 use crate::ui::conf;
-use crate::ui::esforco::{acao, chave as chave_do_esforco, nivel_inicial, Acao, Uso};
+use crate::ui::esforco::{chave as chave_do_esforco, nivel_inicial, Uso};
 use crate::ui::ia_ref::{argv_provedor_modelos, parse_json_resposta, referencia_nuvem, TAREFAS};
 use adw::prelude::*;
 use gtk::glib;
@@ -22,7 +26,9 @@ use gtk::prelude::*;
 use libadwaita as adw;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
-use std::rc::{Rc, Weak};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::rc::Weak;
 
 /// Como o seletor foi aberto.
 pub struct Entrada {
@@ -40,7 +46,7 @@ struct Dados {
     provedores: Vec<ItemProvedor>,
     modelos: Vec<Modelo>,
     colunas: Colunas,
-    tarefas: Vec<Tarefa>,
+    linhas_tarefa: Vec<LinhaTarefa>,
     /// As ordens do menu "Ordenar", na mesma ordem dele.
     ordens: Vec<Ordem>,
 }
@@ -51,7 +57,7 @@ impl Dados {
             provedores: Vec::new(),
             modelos: Vec::new(),
             colunas: Colunas::default(),
-            tarefas: Vec::new(),
+            linhas_tarefa: Vec::new(),
             ordens: Ordem::disponiveis(Colunas::default()),
         }
     }
@@ -68,7 +74,8 @@ struct Janela {
     coluna: gtk::Box,
     detalhes: Detalhes,
     esforco: Esforco,
-    rodape: Rodape,
+    rodape: super::usar_em::RodapeMulti,
+    agente: Rc<ControleAgente>,
     dados: RefCell<Dados>,
     /// O último modelo que ficou selecionado nesta lista. Uma busca ou um filtro pode escondê-lo (e a
     /// seleção some junto): ele volta selecionado assim que a lista voltar a mostrá-lo.
@@ -76,6 +83,8 @@ struct Janela {
     /// Para quem é o menu de esforço agora: (provedor, modelo, tarefa). Ele só é refeito quando isso
     /// muda; senão cada atualização da janela apagaria a escolha da pessoa.
     esforco_de: RefCell<Option<(String, String, &'static str)>>,
+    /// Só remonta o cartão do agente quando o provedor ou o chat marcado mudam.
+    agente_de: RefCell<Option<(String, bool)>>,
     /// O último nível que a pessoa escolheu neste provedor. O próximo modelo abre nele (se o aceitar):
     /// dá para comparar modelos sem refazer a escolha a cada um.
     lembrado: RefCell<Option<String>>,
@@ -166,6 +175,8 @@ impl Janela {
         detalhes.raiz.set_vexpand(true);
         coluna.append(&detalhes.raiz);
         coluna.append(&esforco.raiz);
+        let agente = ControleAgente::novo();
+        coluna.append(&agente.raiz);
         let centro = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         centro.set_margin_start(16);
         centro.set_margin_end(16);
@@ -174,7 +185,7 @@ impl Janela {
         centro.append(&cartao);
         centro.append(&coluna);
 
-        let rodape = rodape();
+        let rodape = rodape_multi();
 
         let raiz = gtk::Box::new(gtk::Orientation::Vertical, 0);
         raiz.append(&adw::HeaderBar::new());
@@ -195,9 +206,11 @@ impl Janela {
             detalhes,
             esforco,
             rodape,
+            agente,
             dados: RefCell::new(Dados::novo()),
             escolhido: RefCell::new(None),
             esforco_de: RefCell::new(None),
+            agente_de: RefCell::new(None),
             lembrado: RefCell::new(None),
             montando: Cell::new(false),
             geracao: Cell::new(0),
@@ -212,9 +225,6 @@ impl Janela {
             .connect_selected_notify(chamar(&fraco, Janela::provedor_mudou));
         b.ordem
             .connect_selected_notify(chamar(&fraco, Janela::filtro_mudou));
-        self.rodape
-            .tarefa
-            .connect_selected_notify(chamar(&fraco, Janela::tarefa_mudou));
         for chip in [&b.gratis, &b.tools, &b.visao] {
             chip.connect_toggled(chamar(&fraco, Janela::filtro_mudou));
         }
@@ -285,6 +295,16 @@ impl Janela {
             }
         });
         self.win.add_controller(teclas);
+
+        let fraco_agente = Rc::downgrade(self);
+        self.agente.ligar(
+            Rc::new(move || {
+                if let Some(j) = fraco_agente.upgrade() {
+                    j.atualizar_painel();
+                }
+            }),
+            self.win.clone().upcast(),
+        );
     }
 
     // ---- O que está selecionado
@@ -294,9 +314,28 @@ impl Janela {
         self.dados.borrow().provedores.get(posicao).cloned()
     }
 
-    fn tarefa_atual(&self) -> Option<Tarefa> {
-        let posicao = self.rodape.tarefa.selected() as usize;
-        self.dados.borrow().tarefas.get(posicao).copied()
+    fn tarefas_marcadas(&self) -> Vec<Tarefa> {
+        let ids = self.rodape.usar_em.marcadas();
+        let linhas = &self.dados.borrow().linhas_tarefa;
+        ids.iter()
+            .filter_map(|id| linhas.iter().find(|l| l.tarefa.0 == id).map(|l| l.tarefa))
+            .collect()
+    }
+
+    /// Uma tarefa para avisos no painel (a primeira marcada, ou chat).
+    fn tarefa_para_avisos(&self) -> Option<Tarefa> {
+        self.tarefas_marcadas().into_iter().next().or_else(|| {
+            self.dados
+                .borrow()
+                .linhas_tarefa
+                .iter()
+                .find(|l| l.tarefa.0 == "chat")
+                .map(|l| l.tarefa)
+        })
+    }
+
+    fn chat_marcado(&self) -> bool {
+        self.rodape.usar_em.marcadas().iter().any(|id| id == "chat")
     }
 
     fn ordem_atual(&self) -> Ordem {
@@ -305,27 +344,20 @@ impl Janela {
         dados.ordens.get(posicao).copied().unwrap_or(Ordem::DaLista)
     }
 
-    /// O que a tarefa escolhida usa hoje, como `provedor:modelo`; vazio se é um modelo local.
-    fn valor_da_tarefa(&self) -> String {
-        self.tarefa_atual()
-            .and_then(|t| conf::get(t.2))
-            .unwrap_or_default()
-    }
-
-    /// O modelo que a tarefa escolhida usa hoje, se for deste provedor.
-    fn modelo_em_uso(&self) -> Option<String> {
-        let item = self.provedor_atual()?;
-        tarefas::em_uso(&self.valor_da_tarefa())
-            .filter(|(provedor, _)| *provedor == item.id)
-            .map(|(_, modelo)| modelo)
-    }
-
-    /// O nível de esforço que a tarefa escolhida tem guardado; `None` é o padrão do programa.
-    fn esforco_guardado(&self) -> Option<String> {
-        let tarefa = self.tarefa_atual()?;
-        conf::get(&chave_do_esforco(tarefa.0))
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
+    fn mapa_uso_no_provedor(&self, provedor_id: &str) -> HashMap<String, String> {
+        let le = |chave: &str| conf::get(chave);
+        let mut por_modelo: HashMap<String, Vec<&'static str>> = HashMap::new();
+        for (_, nome, chave) in crate::ui::ia_ref::TAREFAS {
+            if let Some((p, modelo)) = tarefas::em_uso(&le(chave).unwrap_or_default()) {
+                if p == provedor_id {
+                    por_modelo.entry(modelo).or_default().push(*nome);
+                }
+            }
+        }
+        por_modelo
+            .into_iter()
+            .map(|(id, nomes)| (id, selo_lista(&nomes)))
+            .collect()
     }
 
     fn chip_ligado(chip: &gtk::ToggleButton) -> bool {
@@ -392,29 +424,32 @@ impl Janela {
         self.montando.set(false);
         // Os níveis de um provedor não são os de outro: o que a pessoa escolheu lá não vale aqui.
         self.lembrado.borrow_mut().take();
+        *self.agente_de.borrow_mut() = None;
         self.refazer_tarefas();
         self.carregar_modelos(false);
     }
 
-    /// As tarefas que o provedor atende: as assinaturas são lentas demais para o Corretor.
-    fn refazer_tarefas(&self) {
+    /// Menu "Usar em" (várias tarefas; Corretor visível mas desligado se o provedor for lento).
+    fn refazer_tarefas(self: &Rc<Self>) {
         let Some(item) = self.provedor_atual() else {
             return;
         };
-        let disponiveis = tarefas::disponiveis(true, item.rapido);
-        let anterior = self
-            .tarefa_atual()
-            .map(|t| t.0.to_string())
-            .or_else(|| self.entrada.tarefa.clone());
-        let escolhida = tarefas::inicial(&disponiveis, anterior.as_deref());
-        let nomes: Vec<&str> = disponiveis.iter().map(|t| t.1).collect();
-        self.dados.borrow_mut().tarefas = disponiveis;
-        self.montando.set(true);
+        let linhas = tarefas::linhas(true, item.rapido);
+        let anterior = self.entrada.tarefa.as_deref();
+        let marcadas = tarefas::selecao_inicial(&linhas, anterior);
+        self.dados.borrow_mut().linhas_tarefa = linhas;
         self.rodape
-            .tarefa
-            .set_model(Some(&gtk::StringList::new(&nomes)));
-        self.rodape.tarefa.set_selected(escolhida as u32);
-        self.montando.set(false);
+            .usar_em
+            .montar(&self.dados.borrow().linhas_tarefa, &marcadas);
+        let fraco = Rc::downgrade(self);
+        self.rodape
+            .usar_em
+            .ligar_mudanca_apos_montar(Rc::new(move || {
+                if let Some(j) = fraco.upgrade() {
+                    j.rodape.usar_em.atualizar_rotulo();
+                    j.atualizar_painel();
+                }
+            }));
     }
 
     fn carregar_modelos(self: &Rc<Self>, atualizar: bool) {
@@ -498,7 +533,19 @@ impl Janela {
 
         self.refiltrar(true);
         // Abre com o modelo que a tarefa usa hoje já selecionado e à vista.
-        if let Some(id) = self.modelo_em_uso() {
+        if let Some((_, id)) = self
+            .entrada
+            .tarefa
+            .as_deref()
+            .and_then(|tid| {
+                crate::ui::ia_ref::TAREFAS
+                    .iter()
+                    .find(|(id, _, _)| *id == tid)
+                    .and_then(|(_, _, chave)| conf::get(chave))
+            })
+            .and_then(|v| tarefas::em_uso(&v))
+            .filter(|(p, _)| self.provedor_atual().is_some_and(|i| i.id == *p))
+        {
             self.lista.selecionar(&id);
         }
         self.atualizar_painel();
@@ -510,16 +557,6 @@ impl Janela {
         if !self.montando.get() {
             self.refiltrar(true);
         }
-    }
-
-    fn tarefa_mudou(self: &Rc<Self>) {
-        if self.montando.get() {
-            return;
-        }
-        // Muda o modelo "em uso" (o selo da lista) e o que o rodapé diz. Os modelos são os mesmos: a
-        // lista fica onde estava.
-        self.refiltrar(false);
-        self.atualizar_painel();
     }
 
     fn limpar_filtros(self: &Rc<Self>) {
@@ -574,7 +611,10 @@ impl Janela {
         };
         let mantido = atual.or_else(|| de_volta.clone());
         self.lista.definir_colunas(colunas);
-        self.lista.definir_em_uso(self.modelo_em_uso());
+        if let Some(item) = self.provedor_atual() {
+            self.lista
+                .definir_em_uso_mapa(self.mapa_uso_no_provedor(&item.id));
+        }
         self.lista.preencher(&visiveis, mantido.as_deref());
         if voltar_ao_topo {
             self.lista.ir_ao_topo();
@@ -627,65 +667,107 @@ impl Janela {
     /// Os detalhes do modelo selecionado, o nível de esforço dele, o que a tarefa usa hoje e se dá para
     /// usar este.
     fn atualizar_painel(self: &Rc<Self>) {
-        let (Some(item), Some(tarefa)) = (self.provedor_atual(), self.tarefa_atual()) else {
+        let Some(item) = self.provedor_atual() else {
             self.rodape.usar.set_sensitive(false);
             self.montar_esforco(None, None, Uso::Outro);
+            self.agente
+                .definir(None, "perguntar", super::agente::MODO_CONVERSA);
             return;
         };
+        let tarefa_aviso = self.tarefa_para_avisos();
+        let marcadas = self.tarefas_marcadas();
         let modelo = self.lista.selecionado();
         if let Some(m) = &modelo {
             *self.escolhido.borrow_mut() = Some(m.id.clone());
         }
-        let em_uso = modelo
+
+        let le: &aplicar::LeConf = &|chave| conf::get(chave);
+        let nomes_uso = modelo
             .as_ref()
-            .is_some_and(|m| self.modelo_em_uso().is_some_and(|id| id == m.id));
-        let cenario = modelo.as_ref().map(|m| Cenario {
-            colunas: self.dados.borrow().colunas,
-            em_uso,
-            avisos: tarefas::avisos(tarefa.0, item.nuvem, m),
+            .map(|m| tarefas_no_modelo(&item.id, &m.id, le))
+            .unwrap_or_default();
+        let em_uso_alguma = !nomes_uso.is_empty();
+        let cenario = modelo.as_ref().and_then(|m| {
+            tarefa_aviso.map(|tarefa| Cenario {
+                colunas: self.dados.borrow().colunas,
+                em_uso: em_uso_alguma
+                    && marcadas.iter().any(|t| {
+                        tarefas::em_uso(&conf::get(t.2).unwrap_or_default())
+                            .is_some_and(|(p, mid)| p == item.id && mid == m.id)
+                    }),
+                usado_em: linha_detalhes_usado_em(
+                    &nomes_uso.iter().map(|s| s as &str).collect::<Vec<_>>(),
+                ),
+                avisos: tarefas::avisos(tarefa.0, item.nuvem, m, item.tem_agente()),
+            })
         });
         self.detalhes.mostrar(modelo.as_ref(), cenario.as_ref());
 
-        let guardado = self.esforco_guardado();
+        let esforco_ref: Option<String> = marcadas.first().and_then(|t| {
+            conf::get(&chave_do_esforco(t.0))
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        });
+        let em_uso_unico = marcadas.len() == 1
+            && modelo.as_ref().zip(marcadas.first()).is_some_and(|(m, t)| {
+                tarefas::em_uso(&conf::get(t.2).unwrap_or_default())
+                    .is_some_and(|(p, id)| p == item.id && id == m.id)
+            });
         let de_quem = modelo
             .as_ref()
-            .map(|m| (item.id.clone(), m.id.clone(), tarefa.0));
-        let uso = if em_uso {
-            Uso::Este(guardado.as_deref())
+            .zip(marcadas.first())
+            .map(|(m, t)| (item.id.clone(), m.id.clone(), t.0));
+        let uso = if em_uso_unico {
+            Uso::Este(esforco_ref.as_deref())
         } else {
             Uso::Outro
         };
         self.montar_esforco(de_quem, modelo.as_ref(), uso);
 
-        let hoje = tarefas::descrever_atual(&self.valor_da_tarefa(), guardado.as_deref());
-        self.rodape.atual.set_text(&format!("Hoje: {hoje}"));
-        self.rodape.atual.set_tooltip_text(Some(&hoje));
-
-        // Modelo em uso e só o nível mudou: o botão aplica o nível. Modelo em uso e nada mudou: não há o
-        // que gravar.
         let tem_menu = modelo.as_ref().is_some_and(|m| !m.esforcos.is_empty());
         let escolhido = self.esforco.escolhido();
-        let que_fazer = acao(em_uso, tem_menu, escolhido.as_deref(), guardado.as_deref());
-        let impedimento = item.impedimento();
-        self.rodape.usar.set_label(match que_fazer {
-            Acao::AplicarEsforco => "Aplicar esforço",
-            Acao::JaEmUso | Acao::Usar => "Usar este modelo",
-        });
-        self.rodape
-            .usar
-            .set_sensitive(modelo.is_some() && impedimento.is_none() && que_fazer != Acao::JaEmUso);
-        let dica = match (&impedimento, que_fazer) {
-            (Some(motivo), _) => Some(motivo.as_str()),
-            (None, Acao::JaEmUso) if tem_menu => {
-                Some("Esta tarefa já usa este modelo, com este nível de esforço.")
+        let impedimento = item.impedimento().map(|s| s.to_string());
+        let chat_marcado = self.chat_marcado();
+        let mostrar_agente = chat_marcado && item.agente.is_some();
+        let agente_chave = (item.id.clone(), mostrar_agente);
+        if *self.agente_de.borrow() != Some(agente_chave.clone()) {
+            if mostrar_agente {
+                if let Some(ag) = &item.agente {
+                    let acesso = normalizar_acesso(ag, conf::get(CHAVE_ACESSO).as_deref());
+                    let modo = normalizar_modo(ag, conf::get(CHAVE_MODO).as_deref());
+                    self.agente.definir(Some(ag), &acesso, &modo);
+                }
+            } else {
+                self.agente
+                    .definir(None, "perguntar", super::agente::MODO_CONVERSA);
             }
-            (None, Acao::JaEmUso) => Some("Esta tarefa já usa este modelo."),
-            (None, Acao::AplicarEsforco) => {
-                Some("Guarda o nível de esforço escolhido para esta tarefa.")
-            }
-            (None, Acao::Usar) => None,
+            *self.agente_de.borrow_mut() = Some(agente_chave);
+        } else if !mostrar_agente {
+            self.agente.raiz.set_visible(false);
+        }
+        let (acesso_ui, modo_ui) = if mostrar_agente {
+            (Some(self.agente.acesso()), Some(self.agente.modo()))
+        } else {
+            (None, None)
         };
-        self.rodape.usar.set_tooltip_text(dica);
+
+        let decisao = decisao(
+            &marcadas,
+            &item.id,
+            modelo.as_ref().map(|m| m.id.as_str()),
+            escolhido.as_deref(),
+            tem_menu,
+            impedimento.as_deref(),
+            le,
+            item.agente.as_ref(),
+            chat_marcado,
+            acesso_ui.as_deref(),
+            modo_ui.as_deref(),
+        );
+        self.rodape.usar.set_label(&decisao.rotulo);
+        self.rodape.usar.set_sensitive(decisao.sensivel);
+        self.rodape.dica.set_text(&decisao.dica);
+        self.rodape.dica.set_visible(!decisao.dica.is_empty());
     }
 
     /// O menu de esforço do modelo selecionado. Só é refeito quando muda o que ele descreve (outro
@@ -723,36 +805,56 @@ impl Janela {
         if !self.rodape.usar.is_sensitive() {
             return;
         }
-        let (Some(item), Some(tarefa), Some(modelo)) = (
-            self.provedor_atual(),
-            self.tarefa_atual(),
-            self.lista.selecionado(),
-        ) else {
+        let (Some(item), Some(modelo)) = (self.provedor_atual(), self.lista.selecionado()) else {
             return;
         };
-        let (chave, valor) = (tarefa.2, referencia_nuvem(&item.id, &modelo.id));
-        // O nível vai junto com o modelo: o `esforco_<tarefa>` é do modelo que está ao lado dele.
-        let chave_esforco = chave_do_esforco(tarefa.0);
+        let marcadas = self.tarefas_marcadas();
+        if marcadas.is_empty() {
+            return;
+        }
+        let valor = referencia_nuvem(&item.id, &modelo.id);
         let nivel = self.esforco.escolhido();
+        let tem_menu = !modelo.esforcos.is_empty();
+        let chat_marcado = self.chat_marcado();
+        let gravar_agente = chat_marcado && item.agente.is_some();
+        let (acesso, modo) = if gravar_agente {
+            (self.agente.acesso(), self.agente.modo())
+        } else {
+            (String::new(), String::new())
+        };
+
         let gravar: Rc<dyn Fn()> = Rc::new({
             let win = self.win.clone();
             let ao_terminar = self.entrada.ao_terminar.clone();
             move || {
-                conf::set(chave, &valor);
-                match &nivel {
-                    Some(n) => conf::set(&chave_esforco, n),
-                    // Sem nível (o padrão do programa, ou um modelo que não tem a escolha): só apaga o de
-                    // antes, que era de outro modelo. Quem nunca usou esforço não ganha uma linha vazia.
-                    None if tem_valor(&chave_esforco) => conf::set(&chave_esforco, ""),
-                    None => {}
+                let le: &aplicar::LeConf = &|chave| conf::get(chave);
+                for tarefa in &marcadas {
+                    if aplicar::tarefa_mudaria(
+                        *tarefa,
+                        &item.id,
+                        &modelo.id,
+                        nivel.as_deref(),
+                        le,
+                        tem_menu,
+                    ) {
+                        conf::set(tarefa.2, &valor);
+                        let chave_esforco = chave_do_esforco(tarefa.0);
+                        match &nivel {
+                            Some(n) if tem_menu => conf::set(&chave_esforco, n),
+                            None if tem_valor(&chave_esforco) => conf::set(&chave_esforco, ""),
+                            _ => {}
+                        }
+                    }
+                }
+                if gravar_agente {
+                    conf::set(CHAVE_ACESSO, &acesso);
+                    conf::set(CHAVE_MODO, &modo);
                 }
                 restart_ai();
                 win.close();
                 ao_terminar(true);
             }
         });
-        // Mandar o que você digita para a internet só com o seu OK: o consentimento vem agora, quando
-        // a pessoa decide usar um modelo de nuvem (e não quando ela só abre a lista para olhar).
         if item.nuvem && !conf::get_bool("nuvem", false) {
             consentir_nuvem(Some(self.win.upcast_ref()), gravar, Rc::new(|| {}));
         } else {

@@ -6,6 +6,9 @@
 //!
 //! O nome dos níveis de esforço e o que cada um quer dizer ficam em `crate::ui::esforco`.
 
+pub mod agente;
+mod agente_ui;
+mod aplicar;
 mod detalhes;
 mod esforco;
 mod janela;
@@ -14,6 +17,7 @@ mod modelo;
 mod montagem;
 mod provedor;
 mod tarefas;
+mod usar_em;
 
 use gtk::prelude::*;
 use janela::{abrir, Entrada};
