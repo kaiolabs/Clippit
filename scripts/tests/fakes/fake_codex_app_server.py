@@ -44,7 +44,7 @@ def rodar_turno(est: Estado, prm):
     if CENARIO == "morte":
         os._exit(1)
     if CENARIO == "lento":
-        time.sleep(30)
+        time.sleep(float(os.environ.get("CLIPPIT_FAKE_LENTO_SEC", "30")))
         emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
         return
 
@@ -151,10 +151,11 @@ def main():
                 else:
                     tipo = "readOnly" if sb == "read-only" else ("dangerFullAccess" if sb == "danger-full-access" else sb)
                     emit({"id": rid, "result": {"thread": {"id": est.thread_id, "model": "fake-model"}, "approvalPolicy": ap, "sandbox": {"type": tipo}, "model": "fake-model"}})
-                registrar({"thread_start": {"approvalPolicy": ap, "sandbox": sb}})
+                registrar({"thread_start": prm})
             elif mid == "turn/start":
                 est.turn_id = str(uuid.uuid4())
                 emit({"id": rid, "result": {"turnId": est.turn_id}})
+                registrar({"turn_start": prm})
                 rodar_turno(est, prm)
             elif mid == "turn/interrupt":
                 emit({"id": rid, "result": {}})

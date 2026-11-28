@@ -61,7 +61,7 @@ def main():
                 emit({"type": "result", "subtype": "error", "is_error": True, "result": "rate limit reached"})
                 continue
             if CENARIO == "lento":
-                time.sleep(30)
+                time.sleep(float(os.environ.get("CLIPPIT_FAKE_LENTO_SEC", "30")))
                 emit({"type": "result", "subtype": "success", "is_error": False, "result": "tardio"})
                 continue
             if CENARIO == "texto_antes_ferramenta":

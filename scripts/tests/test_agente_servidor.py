@@ -1,0 +1,299 @@
+"""Servidor clippit-correct com agente Codex/Claude (fakes, outro processo)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.request
+
+from tests.test_agente_util import FAKE_CLAUDE, FAKE_CODEX
+from tests.test_clippit_correct import FRASE, ORIGINAL, SCRIPTS, portas_livres
+
+FAKE_EXEC = os.path.join(os.path.dirname(__file__), "fakes", "fake_codex_exec.py")
+TAREFAS = ("corretor", "chat", "assistente", "acoes", "doutor")
+
+
+def carregar_catalogo(ident):
+    with open(os.path.join(SCRIPTS, "clippit_ia", "catalogo.json"), encoding="utf-8") as f:
+        dados = json.load(f)
+    for p in dados:
+        if p.get("id") == ident:
+            return p
+    raise KeyError(ident)
+
+
+class AgenteServidorBase(unittest.TestCase):
+    provedor = "cli-codex"
+    cenario = "simple"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        base = cls.tmp.name
+        llama, pipe, embed = portas_livres(3)
+        with open(ORIGINAL, encoding="utf-8") as f:
+            codigo = f.read()
+        for nome, porta in (("LLAMA_PORT", llama), ("PIPE_PORT", pipe), ("EMBED_PORT", embed)):
+            codigo, trocas = re.subn(rf"^{nome} = \d+", f"{nome} = {porta}", codigo, flags=re.M)
+            assert trocas == 1, nome
+        cls.pipe_port = pipe
+        cls.script = os.path.join(base, "bin", "clippit-correct")
+        os.makedirs(os.path.dirname(cls.script))
+        with open(cls.script, "w", encoding="utf-8") as f:
+            f.write(codigo)
+        bin_dir = os.path.join(base, "bin")
+        cls.fake_log = os.path.join(base, "fake.log")
+        cmd = "codex" if cls.provedor == "cli-codex" else "claude"
+        com_fake = FAKE_CODEX if cls.provedor == "cli-codex" else FAKE_CLAUDE
+        shim = os.path.join(bin_dir, cmd)
+        exe = shlex.quote(sys.executable)
+        fake = shlex.quote(com_fake)
+        fake_exec = shlex.quote(FAKE_EXEC)
+        fake_log = shlex.quote(cls.fake_log)
+        with open(shim, "w", encoding="utf-8") as f:
+            if cls.provedor == "cli-codex":
+                f.write(
+                    f"""#!/bin/sh
+case "$*" in
+  *app-server*) CLIPPIT_FAKE_OUT={fake_log} exec {exe} {fake} "$@" ;;
+  *) CLIPPIT_FAKE_OUT={fake_log} exec {exe} {fake_exec} "$@" ;;
+esac
+"""
+                )
+            else:
+                f.write(f'#!/bin/sh\nCLIPPIT_FAKE_OUT={fake_log} exec {exe} {fake} "$@"\n')
+        os.chmod(shim, 0o755)
+        vazio = os.path.join(base, "vazio")
+        os.makedirs(vazio)
+        cls.env = {
+            "PATH": f"{bin_dir}:{vazio}",
+            "HOME": os.path.join(base, "home"),
+            "XDG_CONFIG_HOME": os.path.join(base, "config"),
+            "XDG_STATE_HOME": os.path.join(base, "state"),
+            "XDG_CACHE_HOME": os.path.join(base, "cache"),
+            "XDG_RUNTIME_DIR": os.path.join(base, "run"),
+            "CLIPPIT_IA_DIR": SCRIPTS,
+            "CLIPPIT_FAKE_CENARIO": cls.cenario,
+            "CLIPPIT_FAKE_LENTO_SEC": "2",
+        }
+        os.makedirs(cls.env["HOME"], exist_ok=True)
+        os.makedirs(cls.env["XDG_RUNTIME_DIR"], mode=0o700)
+        cls.pasta_conf = os.path.join(cls.env["XDG_CONFIG_HOME"], "clippit")
+        os.makedirs(os.path.join(cls.pasta_conf, "provedores.d"))
+        prov = carregar_catalogo(cls.provedor)
+        with open(os.path.join(cls.pasta_conf, "provedores.d", f"{cls.provedor}.json"), "w", encoding="utf-8") as f:
+            json.dump(prov, f)
+        cls.status_path = os.path.join(cls.env["XDG_RUNTIME_DIR"], "clippit-correct", "agente-status")
+        cls.cancel_path = os.path.join(cls.env["XDG_RUNTIME_DIR"], "clippit-correct", "cancelar")
+        cls.configurar_estatico()
+        subprocess.run([sys.executable, "-I", cls.script, "--warm"], env=cls.env, capture_output=True, timeout=60)
+
+    @classmethod
+    def tearDownClass(cls):
+        subprocess.run([sys.executable, "-I", cls.script, "--stop"], env=cls.env, capture_output=True, timeout=60)
+        subprocess.run(["pkill", "-f", "fake_codex_app_server.py"], capture_output=True)
+        subprocess.run(["pkill", "-f", "fake_claude_stream.py"], capture_output=True)
+        cls.tmp.cleanup()
+
+    @classmethod
+    def configurar_estatico(cls, **extras):
+        conf = {"modelo_chat": f"{cls.provedor}:padrao", "ia_chat": "true",
+                "ia_corretor": "false", "ia_assistente": "false", "ia_acoes": "false", "ia_doutor": "false",
+                "nuvem": "true", "idle_seconds": "3600", "aprender": "false", "ia": "true"}
+        conf.update(extras)
+        with open(os.path.join(cls.pasta_conf, "corretor.conf"), "w", encoding="utf-8") as f:
+            f.write("".join(f"{k} = {v}\n" for k, v in conf.items()))
+
+    def setUp(self):
+        try:
+            os.unlink(self.fake_log)
+        except OSError:
+            pass
+
+    def post(self, corpo, caminho="/ask", timeout=120):
+        url = f"http://127.0.0.1:{self.pipe_port}{caminho}"
+        dados = json.dumps(corpo, ensure_ascii=False).encode() if isinstance(corpo, dict) else corpo.encode()
+        req = urllib.request.Request(url, dados, {"Content-Type": "text/plain; charset=utf-8"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            if caminho == "/correct":
+                return r.read().decode()
+            return json.loads(r.read().decode())
+
+    def ler_log_fake(self):
+        if not os.path.exists(self.fake_log):
+            return []
+        with open(self.fake_log, encoding="utf-8") as f:
+            return [json.loads(ln) for ln in f if ln.strip()]
+
+    def ler_status(self):
+        try:
+            with open(self.status_path, encoding="utf-8") as f:
+                return json.loads(f.read())
+        except (OSError, json.JSONDecodeError):
+            return None
+
+
+class CodexRespostaTest(AgenteServidorBase):
+    def test_resposta_e_instrucoes(self):
+        r = self.post({"pergunta": "olá", "historico": []})
+        self.assertIn("mundo", r["resposta"].lower())
+        self.assertFalse(r.get("aprovar"))
+        logs = self.ler_log_fake()
+        instr = ""
+        for item in logs:
+            ts = item.get("thread_start") or {}
+            instr = ts.get("developerInstructions") or instr
+        self.assertNotIn("só conversa", instr.lower())
+        self.assertNotIn("nao consegue", instr.lower())
+        st = self.ler_status()
+        self.assertIsNotNone(st)
+        self.assertFalse(st.get("pensando"))
+
+
+class CodexAprovacaoTest(AgenteServidorBase):
+    cenario = "aprovacao_comando"
+
+    def test_permitir(self):
+        r1 = self.post({"pergunta": "apague", "historico": []})
+        ap = r1["aprovar"]
+        r2 = self.post({"pergunta": "x", "historico": [], "aprovacao": {"id": ap["id"], "decisao": "permitir"}})
+        self.assertIsNone(r2.get("aprovar"))
+
+    def test_negar(self):
+        r1 = self.post({"pergunta": "x", "historico": []})
+        ap = r1["aprovar"]
+        r2 = self.post({"pergunta": "x", "historico": [], "aprovacao": {"id": ap["id"], "decisao": "negar"}})
+        self.assertIsNone(r2.get("aprovar"))
+
+    def test_nova_pergunta_descarta_aprovacao(self):
+        r1 = self.post({"pergunta": "a", "historico": []})
+        self.post({"pergunta": "b", "historico": []})
+        r3 = self.post({"pergunta": "a", "historico": [], "aprovacao": {"id": r1["aprovar"]["id"], "decisao": "permitir"}})
+        self.assertIn("expirou", r3["resposta"].lower())
+
+
+class CodexMiscTest(AgenteServidorBase):
+    def test_aprovacao_expirada(self):
+        r = self.post({"pergunta": "x", "historico": [], "aprovacao": {"id": "nao-existe", "decisao": "permitir"}})
+        self.assertIn("expirou", r["resposta"].lower())
+
+
+class CodexSemAppTest(AgenteServidorBase):
+    cenario = "sem_app"
+
+    def test_fallback(self):
+        r = self.post({"pergunta": "oi", "historico": []})
+        self.assertTrue(any("antigo demais" in p for p in r.get("passos") or []))
+        self.assertIn("só com texto", r["resposta"])
+
+
+class CodexAuthTest(AgenteServidorBase):
+    cenario = "auth"
+
+    def test_auth(self):
+        r = self.post({"pergunta": "oi", "historico": []})
+        self.assertIn("entrar", r["resposta"].lower())
+
+
+class CodexLentoTest(AgenteServidorBase):
+    cenario = "lento"
+
+    def test_parar(self):
+        resultado = [None]
+
+        def rodar():
+            resultado[0] = self.post({"pergunta": "demora", "historico": []}, timeout=90)
+
+        os.makedirs(os.path.dirname(self.cancel_path), exist_ok=True)
+        th = threading.Thread(target=rodar)
+        th.start()
+        time.sleep(0.6)
+        open(self.cancel_path, "w").close()
+        th.join(75)
+        self.assertEqual(resultado[0]["resposta"], "Parado.")
+
+    def test_correct_nao_bloqueia(self):
+        def lento():
+            self.post({"pergunta": "demora", "historico": []}, timeout=90)
+
+        th = threading.Thread(target=lento)
+        th.start()
+        time.sleep(0.5)
+        t0 = time.time()
+        self.post(FRASE, caminho="/correct", timeout=30)
+        self.assertLess(time.time() - t0, 2.0)
+        th.join(90)
+
+
+class CodexStopTest(AgenteServidorBase):
+    cenario = "aprovacao_comando"
+
+    def test_stop_fecha_pendente(self):
+        r = self.post({"pergunta": "x", "historico": []})
+        self.assertIsNotNone(r.get("aprovar"))
+        pid_file = os.path.join(self.env["XDG_RUNTIME_DIR"], "clippit-correct", "server.pid")
+        pid = int(open(pid_file).read())
+        os.kill(pid, signal.SIGTERM)
+        time.sleep(2)
+        proc = subprocess.run(["pgrep", "-af", "fake_codex_app_server"], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+
+
+class ClaudeServidorTest(AgenteServidorBase):
+    provedor = "cli-claude"
+
+    def test_simples(self):
+        r = self.post({"pergunta": "oi", "historico": []})
+        self.assertIn("Linux", r["resposta"])
+
+
+class PerguntarTerminalTest(AgenteServidorBase):
+    @classmethod
+    def configurar_estatico(cls, **extras):
+        super().configurar_estatico(modo_chat="terminal", **extras)
+
+    def test_perguntar_abre_terminal(self):
+        fake_term = os.path.join(os.path.dirname(self.script), "fake-terminal")
+        with open(fake_term, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\ntouch " + shlex.quote(self.fake_log + ".term") + "\n")
+        os.chmod(fake_term, 0o755)
+        env = dict(self.env)
+        env["TERMINAL"] = fake_term
+        r = subprocess.run(
+            [sys.executable, "-I", self.script, "--perguntar"],
+            input=json.dumps({"pergunta": "como vai?"}),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        saida = json.loads(r.stdout)
+        self.assertIn("terminal", saida["resposta"].lower())
+        self.assertTrue(os.path.exists(self.fake_log + ".term"))
+
+
+class ClaudeAprovacaoTest(AgenteServidorBase):
+    provedor = "cli-claude"
+    cenario = "aprovacao"
+
+    def test_aprovacao(self):
+        r1 = self.post({"pergunta": "x", "historico": []})
+        self.assertIsNotNone(r1.get("aprovar"))
+        ap = r1["aprovar"]
+        r2 = self.post({"pergunta": "x", "historico": [], "aprovacao": {"id": ap["id"], "decisao": "permitir"}})
+        self.assertIsNone(r2.get("aprovar"))
+
+
+if __name__ == "__main__":
+    unittest.main()
