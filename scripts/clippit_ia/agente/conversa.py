@@ -309,6 +309,20 @@ def _aviso_protocolo_antigo(nome_programa: str) -> tuple:
     )
 
 
+def _aviso_nivel_indisponivel(nome_programa: str) -> tuple:
+    return (
+        "Modo automático indisponível",
+        f"O {nome_programa} deste computador não aceitou o modo automático; segui com as ferramentas no nível "
+        "“Perguntar antes” (você aprova cada ação).",
+    )
+
+
+def passo_nivel_indisponivel(nome_programa: str) -> str:
+    """O aviso como texto, para a lista `passos` da resposta."""
+    titulo, detalhe = _aviso_nivel_indisponivel(nome_programa)
+    return f"{titulo}: {detalhe}"
+
+
 def passo_protocolo_antigo(nome_programa: str) -> str:
     """O aviso como texto, para a lista `passos` da resposta."""
     titulo, detalhe = _aviso_protocolo_antigo(nome_programa)

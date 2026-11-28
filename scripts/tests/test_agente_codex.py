@@ -8,7 +8,7 @@ import time
 import unittest
 
 from clippit_ia import erros
-from clippit_ia.agente import ProtocoloIndisponivel, criar_sessao
+from clippit_ia.agente import NivelIndisponivel, ProtocoloIndisponivel, criar_sessao
 from tests.test_agente_util import FAKE_CODEX, params_codex, params_codex_cenario
 
 
@@ -67,6 +67,26 @@ class CodexAgenteTest(unittest.TestCase):
         with self.assertRaises(ProtocoloIndisponivel):
             s.enviar("x", self._sem_mudar)
         self.assertFalse(s.aberta)
+
+    def test_automatico_sem_revisao_automatica_e_nivel_indisponivel(self):
+        """O Codex fala o protocolo mas não aceitou o revisor automático: falta o nível, não o protocolo."""
+        s = criar_sessao(params_codex("auto_indisponivel", acesso="automatico"))
+        with self.assertRaises(NivelIndisponivel) as ctx:
+            s.enviar("x", self._sem_mudar)
+        self.assertIn("automático", str(ctx.exception))
+        self.assertFalse(s.aberta)
+        # E vale como "protocolo indisponível" para quem só conhece esse (o aviso de programa antigo).
+        self.assertIsInstance(ctx.exception, ProtocoloIndisponivel)
+
+    def test_nivel_que_nao_depende_do_revisor_segue_normal_no_mesmo_codex(self):
+        s = criar_sessao(params_codex("auto_indisponivel", acesso="perguntar"))
+        self.assertEqual(s.enviar("x", self._sem_mudar).fim, "completo")
+
+    def test_politica_diferente_do_pedido_continua_sendo_protocolo_indisponivel(self):
+        s = criar_sessao(params_codex("politica_mentirosa", acesso="automatico"))
+        with self.assertRaises(ProtocoloIndisponivel) as ctx:
+            s.enviar("x", self._sem_mudar)
+        self.assertNotIsInstance(ctx.exception, NivelIndisponivel)
 
     def test_request_user_input(self):
         s = criar_sessao(params_codex("request_user_input"))

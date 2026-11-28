@@ -358,7 +358,7 @@ class SessaoClaude(sessao_processo.SessaoProcesso):
             return
         modo = conta_claude.modo_de_permissao_do_initialize(corpo_init)
         if modo and modo != "auto":
-            raise sessao.ProtocoloIndisponivel(
+            raise sessao.NivelIndisponivel(
                 "O modo automático do Claude Code não está disponível nesta conta ou modelo. "
                 "Escolha outro acesso em Provedores de IA.",
                 provedor=self.params.provedor,
@@ -372,7 +372,7 @@ class SessaoClaude(sessao_processo.SessaoProcesso):
             self._session_id_mem = self._session_id
         modo = conta_claude.modo_de_permissao_do_initialize(dados)
         if self._acesso_pedido == acesso.AUTOMATICO and modo and modo != "auto":
-            raise sessao.ProtocoloIndisponivel(
+            raise sessao.NivelIndisponivel(
                 "O modo automático do Claude Code não está disponível nesta conta ou modelo. "
                 "Escolha outro acesso em Provedores de IA.",
                 provedor=self.params.provedor,

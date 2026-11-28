@@ -99,7 +99,7 @@ from clippit_ia import cliente as ia_cliente, comandos as ia_comandos, erros as 
 from clippit_ia import ferramentas_clippit  # noqa: E402
 from clippit_ia import instalador as ia_instalador, oauth as ia_oauth  # noqa: E402
 from clippit_ia.agente import (  # noqa: E402
-    GerenteSessoes, ProtocoloIndisponivel, SessoesQuentes, criar_sessao, id_conversa_valido,
+    GerenteSessoes, NivelIndisponivel, ProtocoloIndisponivel, SessoesQuentes, criar_sessao, id_conversa_valido,
 )
 from clippit_ia.agente import conversa as agente_conversa  # noqa: E402
 from clippit_ia.agente import acesso as agente_acesso, limites as agente_limites  # noqa: E402
@@ -360,6 +360,9 @@ IA = ia_cliente.Cliente(
 GERENTE = GerenteSessoes(validade=600.0, maximo=3)
 QUENTES = SessoesQuentes(validade=600.0, maximo=3, arquivo=os.path.join(STATE_DIR, "agente-sessoes.json"))
 AGENTE_LOCK = threading.Lock()
+# Provedores cujo programa não aceitou o modo automático (até o servidor reiniciar): o chat já abre no nível
+# "Perguntar antes" em vez de subir um processo, falhar e subir outro a cada pergunta.
+_SEM_AUTOMATICO = set()
 TOOL_LOCK = threading.Lock()
 MCP_TOKEN_FILE = os.path.join(RUN_DIR, "mcp-token")
 _MCP_TOKEN = None  # só em memória no processo do servidor; também gravado em MCP_TOKEN_FILE
@@ -3992,11 +3995,20 @@ def _turno_agente_enviar(sessao, conversa_id, assinatura, quente, texto_novo, te
 
 
 def _ask_question_agente(question, history=None, attachments=None, aprovacao=None, conversa=None, projeto=None,
-                         confirmed=None):
-    """Chat com Codex ou Claude Code com ferramentas do Clippit via MCP."""
+                         confirmed=None, forcar_acesso=None, ja_confirmado=None):
+    """Chat com Codex ou Claude Code com ferramentas do Clippit via MCP.
+
+    `forcar_acesso`: um nível de acesso que vale neste pedido, acima do que está configurado (o programa não aceitou
+    o modo automático e o pedido recomeça em "perguntar").
+    `ja_confirmado`: `(nota, passo)` de um comando que o usuário confirmou e que uma tentativa anterior DESTE mesmo
+    pedido já rodou: não roda de novo."""
     conversa_id = id_conversa_valido(conversa)
     sob_proj, instr_proj, cwd_proj = _resolver_projeto_chat(projeto, attachments)
+    saidas_antes = list(OUTPUTS) if ja_confirmado else []
     _limpar_canais_agente()
+    OUTPUTS.extend(saidas_antes)  # a saída do comando que a tentativa anterior rodou continua na tela
+    executado = ja_confirmado
+    saidas_confirmado = list(saidas_antes)  # o que o comando confirmado escreveu (para a tela, se o texto assumir)
     cfg = load_config()
     names = my_names(cfg)
     trecho = agente_conversa.RastreadorTrecho(retomada=bool(aprovacao))
@@ -4047,7 +4059,17 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
                 return agente_conversa.json_resposta_curta(agente_conversa._DECISAO_INVALIDA)
         else:
             GERENTE.cancelar_todas()
-            ag = ag_uso = IA.agente("chat", sobrescrever=sob_proj or None)
+            sobrescrita = dict(sob_proj or {})
+            if forcar_acesso:
+                sobrescrita["acesso"] = forcar_acesso
+            ag = ag_uso = IA.agente("chat", sobrescrever=sobrescrita or None)
+            if (not forcar_acesso and ag.acesso == agente_acesso.AUTOMATICO and ag.provedor.id in _SEM_AUTOMATICO):
+                # Já se sabe que este programa não aceita o modo automático: abre direto no nível que vale.
+                IA.devolver_agente(ag)
+                forcar_acesso = agente_acesso.PERGUNTAR
+                sobrescrita["acesso"] = forcar_acesso
+                ag = ag_uso = IA.agente("chat", sobrescrever=sobrescrita)
+                passos_prefixo.append(agente_conversa.passo_nivel_indisponivel(ag.nome))
             AGENT["acesso"] = ag.acesso
             pasta_agente = _cwd_do_agente(ag, cwd_proj)
             instr = agente_conversa.instrucoes(
@@ -4071,8 +4093,11 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
             texto_novo = agente_conversa.montar_texto_continuacao(question, attachments)
             enviar_novo = texto_novo
             enviar_reserva = texto_hist
-            if confirmed:
-                nota, passo_cmd = _executar_confirmado_agente(confirmed)
+            if confirmed and not executado:
+                executado = _executar_confirmado_agente(confirmed)
+                saidas_confirmado = list(OUTPUTS)
+            if executado:
+                nota, passo_cmd = executado
                 passos_prefixo.append(passo_cmd)
                 enviar_novo = nota
                 enviar_reserva = (f"{texto_hist}\n\n{nota}".strip() if texto_hist.strip() else nota)
@@ -4089,7 +4114,7 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
             GERENTE.registrar_viva(sessao)
             publicar(json.dumps({"passos": [], "pensando": True, "texto": ""}, ensure_ascii=False))
             try:
-                if confirmed:
+                if executado:
                     if conversa_id and quente:
                         res = sessao.enviar(enviar_novo, ao_mudar)
                     elif conversa_id:
@@ -4099,17 +4124,36 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
                 else:
                     res = _turno_agente_enviar(sessao, conversa_id, assinatura, quente, texto_novo, texto_hist,
                                                ao_mudar)
-            except ProtocoloIndisponivel:
+            except ProtocoloIndisponivel as erro_protocolo:
                 nome_prog = ag.nome
+                nivel_pedido = ag.acesso
+                provedor_id = ag.provedor.id
                 _encerrar_sessao_turno(sessao)
                 sessao = None
                 IA.devolver_agente(ag)
                 ag = None
-                resp = _ask_question(question, history, confirmed, attachments,
+                if (isinstance(erro_protocolo, NivelIndisponivel) and not forcar_acesso
+                        and nivel_pedido == agente_acesso.AUTOMATICO):
+                    # O programa fala o protocolo mas não aceita o modo automático: o pedido recomeça COM as
+                    # ferramentas, no nível em que a pessoa aprova cada ação (e o servidor lembra, para as
+                    # próximas perguntas não subirem um processo só para falhar).
+                    _SEM_AUTOMATICO.add(provedor_id)
+                    resp = _ask_question_agente(question, history, attachments, None, conversa=conversa,
+                                                projeto=projeto, confirmed=None,
+                                                forcar_acesso=agente_acesso.PERGUNTAR, ja_confirmado=executado)
+                    corpo = json.loads(resp)
+                    corpo["passos"] = ([agente_conversa.passo_nivel_indisponivel(nome_prog)]
+                                       + list(corpo.get("passos") or []))
+                    return json.dumps(corpo, ensure_ascii=False)
+                # Sem o modo com ferramentas: responde só com texto. O comando que a pessoa confirmou, se havia, já
+                # rodou aqui: vai como nota na pergunta, não roda de novo.
+                pergunta_texto = f"{question}\n\n{executado[0]}" if executado else question
+                resp = _ask_question(pergunta_texto, history, None, attachments,
                                      aviso_inicial=agente_conversa.passo_protocolo_antigo_ao_vivo(nome_prog))
                 corpo = json.loads(resp)
                 info = agente_conversa.passo_protocolo_antigo(nome_prog)
-                corpo["passos"] = [info] + list(corpo.get("passos") or [])
+                corpo["passos"] = [info] + list(passos_prefixo) + list(corpo.get("passos") or [])
+                corpo["saidas"] = saidas_confirmado + list(corpo.get("saidas") or [])
                 _status_flush()
                 return json.dumps(corpo, ensure_ascii=False)
 

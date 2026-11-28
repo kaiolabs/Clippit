@@ -155,8 +155,13 @@ class ClaudeContinuidadeTest(unittest.TestCase):
         self.assertEqual(argv[idx + 1], "auto")
 
     def test_automatico_indisponivel(self):
-        with self.assertRaises(sessao.ProtocoloIndisponivel):
+        # É um nível que falta, não o protocolo: quem pergunta pode seguir com as ferramentas num nível mais cauteloso.
+        with self.assertRaises(sessao.NivelIndisponivel):
             criar_sessao(_params("auto_indisponivel", acesso="automatico")).enviar("x", self._sem_mudar)
+
+    def test_so_o_automatico_depende_do_modo_automatico_da_conta(self):
+        r = criar_sessao(_params("auto_indisponivel", acesso="perguntar")).enviar("x", self._sem_mudar)
+        self.assertEqual(r.fim, "completo")
 
     def test_limites_no_turno(self):
         r = criar_sessao(_params("simple")).enviar("oi", self._sem_mudar)

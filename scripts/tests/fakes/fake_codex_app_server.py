@@ -81,6 +81,8 @@ def _resultado_thread(prm, est: Estado) -> dict:
     ap = prm.get("approvalPolicy")
     sb = prm.get("sandbox")
     rev = prm.get("approvalsReviewer", "user")
+    if CENARIO == "auto_indisponivel":
+        rev = "user"  # um Codex que não conhece a revisão automática: devolve o revisor de sempre
     if CENARIO == "politica_mentirosa":
         return {"thread": {"id": est.thread_id}, "approvalPolicy": "never", "sandbox": {"type": "dangerFullAccess"}}
     tipo = "readOnly" if sb == "read-only" else ("dangerFullAccess" if sb == "danger-full-access" else ("workspaceWrite" if sb == "workspace-write" else sb))

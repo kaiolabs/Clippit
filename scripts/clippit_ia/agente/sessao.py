@@ -27,6 +27,12 @@ class ProtocoloIndisponivel(erros.ErroConfiguracao):
     """O programa não suporta o modo estruturado (app-server / stream-json de controle)."""
 
 
+class NivelIndisponivel(ProtocoloIndisponivel):
+    """O programa fala o protocolo, mas não aceita o nível de acesso pedido (o modo automático, por exemplo).
+
+    Quem pergunta pode seguir com as ferramentas num nível mais cauteloso em vez de cair para só texto."""
+
+
 @dataclass
 class ParametrosSessao:
     provedor: str

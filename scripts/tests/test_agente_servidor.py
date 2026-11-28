@@ -79,6 +79,8 @@ esac
             else:
                 f.write(f'#!/bin/sh\nCLIPPIT_FAKE_OUT={fake_log} exec {exe} {fake} "$@"\n')
         os.chmod(shim, 0o755)
+        # O PATH do servidor só tem os programas falsos; o `bash` é o que roda o comando que a pessoa confirma.
+        os.symlink("/bin/bash", os.path.join(bin_dir, "bash"))
         vazio = os.path.join(base, "vazio")
         os.makedirs(vazio)
         cls.env = {
@@ -323,6 +325,16 @@ class CodexSemAppTest(AgenteServidorBase):
         self.post({"pergunta": "oi", "historico": []})
         self.assertEqual(self.uso_desde(antes)["pedidos"], 1, "o pedido do agente devia ter sido devolvido")
 
+    def test_comando_confirmado_nao_roda_duas_vezes_no_fallback(self):
+        """O comando que a pessoa confirmou roda uma vez, mesmo que o programa não tenha o modo com ferramentas."""
+        marca = os.path.join(self.tmp.name, "rodou.txt")
+        r = self.post({"pergunta": "rode", "historico": [], "confirmado": f"echo x >> {shlex.quote(marca)}"})
+        with open(marca, encoding="utf-8") as f:
+            self.assertEqual(f.read().splitlines(), ["x"], "o comando rodou mais de uma vez")
+        self.assertTrue(any("Rodando comando" in p for p in r.get("passos") or []), r.get("passos"))
+        # A saída do comando continua na tela, mesmo com o texto assumindo a resposta.
+        self.assertEqual([s.get("comando") for s in r.get("saidas") or []], [f"echo x >> {shlex.quote(marca)}"])
+
     def test_o_aviso_chega_a_tela(self):
         # O chat do lançador mostra os passos do arquivo de status, não os da resposta.
         self.post({"pergunta": "oi", "historico": []})
@@ -332,6 +344,47 @@ class CodexSemAppTest(AgenteServidorBase):
         self.assertEqual(len(avisos), 1, status["passos"])
         # E o "este modelo não usa ferramentas" não repete a mesma notícia.
         self.assertFalse([p for p in status["passos"] if "não usa ferramentas" in p.get("titulo", "")])
+
+
+class CodexAutomaticoIndisponivelTest(AgenteServidorBase):
+    """O Codex não aceita o modo automático: o chat segue COM as ferramentas, em "perguntar", e avisa."""
+
+    cenario = "auto_indisponivel"
+
+    @classmethod
+    def configurar_estatico(cls, **extras):
+        super().configurar_estatico(acesso_chat="automatico", **extras)
+
+    def _inicios_de_thread(self):
+        return [item["thread_start"] for item in self.ler_log_fake() if "thread_start" in item]
+
+    def test_rebaixa_para_perguntar_com_as_ferramentas_e_lembra_para_as_proximas(self):
+        antes = self.uso_registrado()
+        r = self.post({"pergunta": "olá", "historico": []})
+        # Respondeu pelo agente (não "só com texto") e disse o que aconteceu.
+        self.assertIn("mundo", r["resposta"].lower())
+        passos = r.get("passos") or []
+        self.assertTrue(any("Modo automático indisponível" in p for p in passos), passos)
+        self.assertFalse(any("antigo demais" in p for p in passos), passos)
+        inicios = self._inicios_de_thread()
+        self.assertEqual([i.get("approvalsReviewer") for i in inicios], ["auto_review", "user"])
+        self.assertEqual(inicios[-1].get("approvalPolicy"), "on-request")
+        self.assertEqual(inicios[-1].get("sandbox"), "read-only")
+        # As ferramentas do Clippit foram junto na tentativa que valeu.
+        self.assertIn("clippit", (inicios[-1].get("config") or {}).get("mcp_servers", {}))
+        # O pedido que não chegou a sair foi devolvido: a tentativa que valeu é a única que conta.
+        self.assertEqual(self.uso_desde(antes)["pedidos"], 1)
+
+        # Na pergunta seguinte o servidor já sabe: abre direto em "perguntar", sem subir um processo para falhar.
+        for caminho in (self.fake_log, self.fake_log + ".ambiente"):
+            try:
+                os.unlink(caminho)
+            except OSError:
+                pass
+        r2 = self.post({"pergunta": "de novo", "historico": []})
+        self.assertIn("mundo", r2["resposta"].lower())
+        self.assertEqual([i.get("approvalsReviewer") for i in self._inicios_de_thread()], ["user"])
+        self.assertTrue(any("Modo automático indisponível" in p for p in r2.get("passos") or []))
 
 
 class CodexAuthTest(AgenteServidorBase):

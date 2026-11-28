@@ -158,11 +158,18 @@ def _confere_politica(pedido: tuple, resultado: dict) -> None:
     if reviewer_pedido == "auto_review" and _norm_ap(reviewer) != "auto_review":
         reviewer_ok = False
 
-    if mais_permissiva or not approval_ok or not sb_ok or not reviewer_ok:
-        msg = "O Codex devolveu permissões diferentes do que você escolheu. Atualize o Codex ou use outro nível."
-        if not reviewer_ok:
-            msg = "O modo automático não está ativo no Codex (revisor diferente de revisão automática)."
-        raise sessao.ProtocoloIndisponivel(msg, provedor=None)
+    if mais_permissiva or not approval_ok or not sb_ok:
+        raise sessao.ProtocoloIndisponivel(
+            "O Codex devolveu permissões diferentes do que você escolheu. Atualize o Codex ou use outro nível.",
+            provedor=None,
+        )
+    if not reviewer_ok:
+        # A aprovação e o sandbox estão como pedidos e só a revisão automática não foi aceita: falta o nível (o
+        # modo automático), não o protocolo. O Codex continua servindo num nível em que a pessoa aprova tudo.
+        raise sessao.NivelIndisponivel(
+            "O modo automático não está disponível no Codex deste computador (a revisão automática não foi aceita).",
+            provedor=None,
+        )
 
 
 def _garantir_cwd(cwd: str) -> str:

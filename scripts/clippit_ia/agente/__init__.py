@@ -11,6 +11,7 @@ from .quentes import SessoesQuentes, id_conversa_valido, id_sessao_valido
 from .sessao import (
     Aprovacao,
     GerenteSessoes,
+    NivelIndisponivel,
     ParametrosSessao,
     ProtocoloIndisponivel,
     Resultado,
@@ -25,6 +26,7 @@ __all__ = [
     "SessaoAgente",
     "GerenteSessoes",
     "SessoesQuentes",
+    "NivelIndisponivel",
     "ProtocoloIndisponivel",
     "criar_sessao",
     "id_conversa_valido",
