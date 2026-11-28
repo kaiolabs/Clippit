@@ -406,10 +406,9 @@ class CorretorTest(ClienteTestBase):
 
     def test_provedor_lento_nao_serve_para_o_corretor(self):
         c = self.usar_nuvem("nuvem:modelo-a", tarefa="corretor", capacidades={"rapido": False})
-        with self.assertRaises(erros.ErroConfiguracao):
+        with self.assertRaises(erros.ProvedorLento):
             c.completar("corretor", CORPO, stream=False)
         self.assertEqual(self.nuvem.pedidos, [])
-
 
 class ReservaLocalTest(ClienteTestBase):
     def test_nuvem_desligada_com_local_disponivel(self):
@@ -470,6 +469,17 @@ class AgenteTest(ClienteTestBase):
 
     def pedidos_hoje(self, c):
         return c.guarda.uso_hoje()["pedidos"]
+
+    def test_esforco_padrao_cli_quando_vazio(self):
+        self.instalar()
+        self.config.update({"modelo_chat": "cli-codex:gpt-6-luna"})
+        self.config.pop("esforco_chat", None)
+        self.assertEqual(self.agente_cliente().alvo("chat").esforco, "low")
+
+    def test_esforco_escolhido_tem_prioridade(self):
+        self.instalar()
+        self.config.update({"modelo_chat": "cli-codex:gpt-6-luna", "esforco_chat": "high"})
+        self.assertEqual(self.agente_cliente().alvo("chat").esforco, "high")
 
     def test_o_chat_com_o_codex_e_um_agente_pronto_para_abrir_a_sessao(self):
         caminho = self.instalar()

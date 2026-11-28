@@ -26,6 +26,12 @@ class ErroConfiguracao(ErroProvedor):
     """Provedor, endereço ou modelo mal configurado; falta de chave."""
 
 
+class ProvedorLento(ErroProvedor):
+    """O provedor é lento demais para o corretor (ex.: Codex ou Claude Code na nuvem)."""
+
+    recuperavel = True
+
+
 class ErroNuvemDesligada(ErroProvedor):
     """A chave `nuvem` está desligada: nada sai do computador."""
 

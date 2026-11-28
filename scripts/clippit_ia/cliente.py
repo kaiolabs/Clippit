@@ -13,6 +13,7 @@ O `corpo` tem o formato do corpo de `/v1/chat/completions` (`messages`, `tools`,
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 import time
 from typing import Callable, Optional
@@ -114,13 +115,37 @@ class Cliente:
     def criar_adaptador(self, provedor):
         return base.criar_adaptador(provedor, self.segredos.ler(provedor))
 
+    def _resolver_esforco(self, tarefa, alvo: base.Alvo, cfg: dict) -> str:
+        """Esforço da tarefa: o escolhido pela pessoa; senão, nos CLIs de assinatura, o padrão do Clippit."""
+        escolhido = base.esforco_valido(cfg.get(f"esforco_{tarefa}", ""))
+        if escolhido:
+            return escolhido
+        if alvo.local or alvo.provedor.protocolo != "cli":
+            return ""
+        padrao = base.esforco_padrao_cli(tarefa)
+        if not padrao:
+            return ""
+        modelo = alvo.modelo if alvo.modelo not in ("", "padrao") else ""
+        if modelo and padrao not in ("low", "medium"):
+            try:
+                cache = os.path.join(self.cache_dir, f"modelos-{alvo.provedor.id}.json")
+                with open(cache, encoding="utf-8") as f:
+                    lista = json.load(f)
+                por_id = {m.get("id"): m for m in lista if isinstance(m, dict)}
+                niveis = por_id.get(modelo, {}).get("esforcos") or []
+                if niveis and padrao not in niveis:
+                    return ""
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
+        return padrao
+
     def alvo(self, tarefa) -> base.Alvo:
         """Para onde a tarefa vai (provedor, modelo e esforço). `ErroConfiguracao` se o `modelo_<tarefa>` aponta
         para um provedor que não existe. O `esforco_<tarefa>` que não for um nível (texto solto, opção de linha
         de comando) é ignorado: vale o padrão do programa."""
         cfg = self.carregar_config()
         alvo = registro_mod.parse_ref(cfg.get(f"modelo_{tarefa}", ""), self.registro)
-        alvo.esforco = base.esforco_valido(cfg.get(f"esforco_{tarefa}", ""))
+        alvo.esforco = self._resolver_esforco(tarefa, alvo, cfg)
         return alvo
 
     def eh_local(self, tarefa) -> bool:
@@ -132,6 +157,11 @@ class Cliente:
             try:
                 if self.eh_local(tarefa):
                     return True
+                if tarefa == "corretor" and self.guarda.fallback_local():
+                    alvo = self.alvo(tarefa)
+                    if (not alvo.local and alvo.provedor.protocolo == "cli"
+                            and not alvo.provedor.capacidade("rapido", True)):
+                        return True
             except erros.ErroConfiguracao:
                 continue  # o erro aparece quando a tarefa rodar; quem sobe o modelo é o fallback
         return False
@@ -283,8 +313,9 @@ class Cliente:
         provedor = alvo.provedor
         rapida = bool((self.tarefas.get(tarefa) or {}).get("rapida"))
         if rapida and not provedor.capacidade("rapido", True):
-            raise erros.ErroConfiguracao(
-                f"{provedor.nome} é lento demais para o corretor. Escolha outro modelo em Provedores de IA.",
+            raise erros.ProvedorLento(
+                f"O {provedor.nome} é lento demais para o corretor; usei o dicionário. "
+                "Escolha outro modelo em Provedores de IA.",
                 provedor=provedor.id)
         adaptador = self.criar_adaptador(provedor)
         adaptador.exigir_chave()  # sem chave o pedido nem sai: não gasta o limite do dia
@@ -358,7 +389,9 @@ class Cliente:
     def _reserva_local(self, tarefa, erro, corpo, on_text, timeout, stream, cancel_check):
         """A nuvem não atendeu: o modelo local assume, se a pessoa deixou (`nuvem_fallback_local`) e se ele pode.
         Configuração errada (chave que falta, provedor que não existe) a pessoa precisa ver, então não vem para cá."""
-        if isinstance(erro, erros.ErroConfiguracao) or not self.guarda.fallback_local():
+        if isinstance(erro, erros.ErroConfiguracao) and not isinstance(erro, erros.ProvedorLento):
+            return None
+        if not self.guarda.fallback_local():
             return None
         if not (self._local_pode_assumir and self._local_pode_assumir(tarefa)):
             return None
