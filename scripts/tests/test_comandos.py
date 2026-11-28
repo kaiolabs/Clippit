@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import tempfile
 import time
 import unittest
@@ -76,6 +77,7 @@ class ComandosTest(unittest.TestCase):
             carregar_config=lambda: dict(self.cfg),
             config_dir=self.config_dir,
             cache_dir=self.cache_dir,
+            state_dir=os.path.join(self.tmp.name, "st"),
             tarefas=self.tarefas,
             recarregar_registro=lambda: None,
             criar_adaptador=lambda p: AdaptadorFalso(
@@ -124,6 +126,12 @@ class ComandosTest(unittest.TestCase):
                         for acesso in p["agente"]["acessos"]:
                             self.confere(acesso, LIDO_EM_ACESSO)
                         self.assertIn(p["agente"]["padrao"], [a["id"] for a in p["agente"]["acessos"]])
+                    if origem == "backend":
+                        self.assertIn("esforco_padrao", p)
+                        if p["agente"] is not None:
+                            self.assertEqual(p["esforco_padrao"], dict(base.ESFORCO_PADRAO_CLI))
+                        else:
+                            self.assertEqual(p["esforco_padrao"], {})
                 self.assertTrue(any(p["cli"] is not None for p in dados["provedores"]))
                 self.assertTrue(any(p["agente"] is not None for p in dados["provedores"]))
 
@@ -359,6 +367,80 @@ class ComandosTest(unittest.TestCase):
         c.recarregar_registro = lambda: setattr(c, "registro", registro.carregar(self.config_dir, "http://127.0.0.1:18089"))
         out = comandos.remover(c, "tmp-p")
         self.assertTrue(out["ok"])
+
+
+class ProvedorContaTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.bin = os.path.join(self.tmp.name, "bin")
+        os.makedirs(self.bin)
+        self.state = os.path.join(self.tmp.name, "state")
+        self.reg = registro.carregar(self.tmp.name, "http://127.0.0.1:1")
+        self._cliente_base = SimpleNamespace(
+            registro=self.reg,
+            state_dir=self.state,
+            config_dir=self.tmp.name,
+            _ambiente={"PATH": self.bin},
+            _home=self.tmp.name,
+        )
+
+    def _fake_codex(self):
+        from tests.test_agente_util import FAKE_CODEX
+
+        caminho = os.path.join(self.bin, "codex")
+        with open(caminho, "w", encoding="utf-8") as f:
+            f.write(f"#!/bin/sh\nexec \"{sys.executable}\" \"{FAKE_CODEX}\" \"$@\"\n")
+        os.chmod(caminho, 0o755)
+
+    def test_desconhecido(self):
+        out = comandos.provedor_conta(self._cliente_base, "fantasma")
+        self.assertEqual(out["erro"], "Este provedor não informa conta.")
+
+    def test_codex_ao_vivo(self):
+        self._fake_codex()
+        env = dict(os.environ)
+        env["CLIPPIT_FAKE_CENARIO"] = "conta_ok"
+        self._cliente_base._ambiente = {**env, "PATH": self.bin}
+        out = comandos.provedor_conta(self._cliente_base, "cli-codex")
+        self.assertEqual(out["erro"], "")
+        self.assertTrue(out["logado"])
+        self.assertIn("***", out["conta"])
+        self.assertEqual(out["origem"], "ao vivo")
+
+    def test_codex_falha_usa_cache(self):
+        from clippit_ia.agente import limites as cache_limites
+
+        limites = [{"id": "primaria", "nome": "Janela", "usado_pct": 10.0, "reinicia_em": None, "janela_min": 300}]
+        cache_limites.gravar(self.state, "cli-codex", limites, plano="Plus", agora=1000.0)
+        self._cliente_base._ambiente = {"PATH": "/caminho/sem/codex"}
+        out = comandos.provedor_conta(self._cliente_base, "cli-codex")
+        self.assertEqual(out["erro"], "O Codex não está instalado.")
+        self._fake_codex()
+        self._cliente_base._ambiente = {**dict(os.environ), "PATH": self.bin, "CLIPPIT_FAKE_CENARIO": "conta_erro"}
+        out2 = comandos.provedor_conta(self._cliente_base, "cli-codex")
+        self.assertEqual(out2["erro"], "")
+        self.assertEqual(out2["origem"], "último pedido")
+        self.assertEqual(len(out2["limites"]), 1)
+
+    def test_claude_limites_do_cache(self):
+        from clippit_ia.agente import limites as cache_limites
+        from unittest import mock
+
+        caminho = os.path.join(self.bin, "claude")
+        with open(caminho, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(caminho, 0o755)
+        cache_limites.gravar(self.state, "cli-claude", [{"id": "primaria", "nome": "Semana",
+                                                         "usado_pct": 5.0, "reinicia_em": 9, "janela_min": 10080}],
+                             agora=50.0)
+        retorno = {"logado": True, "plano": "Pro", "erro": "", "conta": "", "limites": []}
+        with mock.patch("clippit_ia.agente.conta_claude.ler_conta_claude", return_value=retorno):
+            out = comandos.provedor_conta(self._cliente_base, "cli-claude")
+        self.assertTrue(out["logado"])
+        self.assertEqual(out["conta"], "")
+        self.assertEqual(out["origem"], "último pedido")
+        self.assertEqual(len(out["limites"]), 1)
 
 
 if __name__ == "__main__":

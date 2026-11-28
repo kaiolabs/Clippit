@@ -6,8 +6,10 @@ import json
 import os
 import time
 
-from . import base, erros, instalador, registro as registro_mod, segredos
-from .agente import acesso as agente_acesso
+from . import base, erros, instalador, programas, registro as registro_mod, segredos
+from .adaptadores import cli as cli_adaptador
+from .agente import acesso as agente_acesso, limites as cache_limites
+from .agente.conta import ler_conta_codex
 
 _CACHE_TTL = 3600
 # Muda quando a lista de modelos ganha campos: o cache de uma versão antiga não tem os novos (esforço) e
@@ -42,6 +44,10 @@ def _provedor_resumo(p, cliente) -> dict:
     }
     if p.protocolo == "cli":
         item["cli"] = _cli_status(cliente, p)
+    if p.protocolo == "cli" and agente_acesso.bloco_agente(p.cli):
+        item["esforco_padrao"] = dict(base.ESFORCO_PADRAO_CLI)
+    else:
+        item["esforco_padrao"] = {}
     return item
 
 
@@ -282,6 +288,108 @@ def salvar_chave(cliente, id, chave, permitir_arquivo=False) -> dict:
     except erros.ErroConfiguracao as e:
         codigo = "sem_keyring" if getattr(e, "detalhe", None) == "sem_keyring" else None
         return {"ok": False, "erro": e.mensagem, "codigo": codigo}
+
+
+def _erro_conta_curto(msg: str) -> str:
+    from . import rede
+
+    texto = rede.redigir(str(msg or ""))
+    for pedaco in ("/.codex/", "/.claude/", "auth.json", "credentials", "OPENAI_", "ANTHROPIC_", "token"):
+        if pedaco.lower() in texto.lower():
+            return "Não foi possível ler a conta."
+    return texto[:200]
+
+
+def _conta_vazia(provedor: str, agora: float) -> dict:
+    return {
+        "provedor": provedor,
+        "logado": False,
+        "conta": "",
+        "plano": "",
+        "limites": [],
+        "creditos": None,
+        "atualizado": int(agora),
+        "origem": "ao vivo",
+        "erro": "",
+    }
+
+
+def provedor_conta(cliente, ident: str, agora=time.time) -> dict:
+    """Conta e limites da assinatura; nunca levanta exceção."""
+    ts = int(agora() if callable(agora) else agora)
+    ident = str(ident or "").strip()
+    provedor = cliente.registro.obter(ident)
+    if provedor is None or provedor.protocolo != "cli":
+        saida = _conta_vazia(ident or "?", ts)
+        saida["erro"] = "Este provedor não informa conta."
+        return saida
+
+    if ident == "cli-codex":
+        achado = programas.achar(provedor, ambiente=getattr(cliente, "_ambiente", None),
+                                 home=getattr(cliente, "_home", None))
+        if achado is None:
+            saida = _conta_vazia(ident, ts)
+            saida["erro"] = "O Codex não está instalado."
+            return saida
+        cli = provedor.cli or {}
+        ambiente = cli_adaptador.ambiente_cli(cli, achado.caminho, getattr(cliente, "_ambiente", None),
+                                              getattr(cliente, "_home", None))
+        dados = ler_conta_codex([achado.caminho], ambiente, timeout=10)
+        dados["provedor"] = ident
+        dados["atualizado"] = int(dados.get("atualizado") or ts)
+        if dados.get("erro"):
+            dados["erro"] = _erro_conta_curto(dados["erro"])
+            cache = cache_limites.ler(cliente.state_dir, ident)
+            if cache:
+                dados["limites"] = cache["limites"]
+                if not dados.get("plano"):
+                    dados["plano"] = cache.get("plano") or ""
+                dados["atualizado"] = cache["atualizado"]
+                dados["origem"] = "último pedido"
+                dados["erro"] = ""
+        return dados
+
+    if ident == "cli-claude":
+        saida = _conta_vazia(ident, ts)
+        cache = cache_limites.ler(cliente.state_dir, ident)
+        if cache:
+            saida["limites"] = cache["limites"]
+            saida["plano"] = cache.get("plano") or ""
+            saida["atualizado"] = cache["atualizado"]
+            saida["origem"] = "último pedido"
+        achado = programas.achar(provedor, ambiente=getattr(cliente, "_ambiente", None),
+                                 home=getattr(cliente, "_home", None))
+        logado = False
+        plano = ""
+        try:
+            from .agente import conta_claude  # Dev 2 pode ainda estar escrevendo
+
+            if achado is not None:
+                cli = provedor.cli or {}
+                ambiente = cli_adaptador.ambiente_cli(cli, achado.caminho, getattr(cliente, "_ambiente", None),
+                                                      getattr(cliente, "_home", None))
+                cc = conta_claude.ler_conta_claude([achado.caminho], ambiente, timeout=10)
+                logado = bool(cc.get("logado"))
+                plano = str(cc.get("plano") or "").strip()
+                if cc.get("erro"):
+                    saida["erro"] = _erro_conta_curto(cc["erro"])
+        except ImportError:
+            if achado is not None:
+                try:
+                    st = cliente.criar_adaptador(provedor).status() or {}
+                    logado = bool(st.get("logado"))
+                except Exception:  # noqa: BLE001
+                    pass
+        saida["logado"] = logado
+        if plano:
+            saida["plano"] = plano
+        if achado is None and not saida["erro"]:
+            saida["erro"] = "O Claude Code não está instalado."
+        return saida
+
+    saida = _conta_vazia(ident, ts)
+    saida["erro"] = "Este provedor não informa conta."
+    return saida
 
 
 def apagar_chave(cliente, id) -> dict:
