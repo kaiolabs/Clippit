@@ -220,12 +220,24 @@
             "risco": false
           },
           {
+            "id": "automatico",
+            "nome": "Automático",
+            "descricao": "O programa decide quando pedir aprovação e pode mudar arquivos do projeto sem perguntar em cada passo.",
+            "risco": false
+          },
+          {
             "id": "total",
             "nome": "Acesso total",
             "descricao": "Faz tudo o que quiser, sem perguntar: instala, apaga e mexe em qualquer arquivo seu. Só use se confia no que está pedindo.",
             "risco": true
           }
         ]
+      },
+      "esforco_padrao": {
+        "chat": "low",
+        "assistente": "low",
+        "acoes": "low",
+        "doutor": "medium"
       },
       "sugeridos": [
         "padrao",
@@ -286,12 +298,24 @@
             "risco": false
           },
           {
+            "id": "automatico",
+            "nome": "Automático",
+            "descricao": "O programa decide quando pedir aprovação e pode mudar arquivos do projeto sem perguntar em cada passo.",
+            "risco": false
+          },
+          {
             "id": "total",
             "nome": "Acesso total",
             "descricao": "Faz tudo o que quiser, sem perguntar: instala, apaga e mexe em qualquer arquivo seu. Só use se confia no que está pedindo.",
             "risco": true
           }
         ]
+      },
+      "esforco_padrao": {
+        "chat": "low",
+        "assistente": "low",
+        "acoes": "low",
+        "doutor": "medium"
       },
       "sugeridos": [
         "padrao"

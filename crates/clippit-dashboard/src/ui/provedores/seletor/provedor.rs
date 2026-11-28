@@ -5,6 +5,7 @@
 use super::super::apresentacao::{estado_provedor, titulo_provedor, Tom};
 use super::agente::{parse_agente_provedor, Agente};
 use serde_json::Value;
+use std::collections::HashMap;
 
 /// Um provedor do menu: o nome, o estado (o mesmo selo da página) e o que ele permite.
 #[derive(Clone, Debug, PartialEq)]
@@ -18,6 +19,8 @@ pub struct ItemProvedor {
     /// Responde depressa o bastante para o Corretor (as assinaturas, não).
     pub rapido: bool,
     pub agente: Option<Agente>,
+    /// Nível padrão por tarefa quando nada é pedido (`chat`, `assistente`, …).
+    pub esforco_padrao: HashMap<String, String>,
 }
 
 impl ItemProvedor {
@@ -32,7 +35,13 @@ impl ItemProvedor {
             nuvem: p["nuvem"].as_bool() != Some(false),
             rapido: p["capacidades"]["rapido"].as_bool() != Some(false),
             agente: parse_agente_provedor(p),
+            esforco_padrao: parse_esforco_padrao(p),
         })
+    }
+
+    /// Provedor de assinatura com mapa de esforço padrão (menu "Automático (Baixo)" etc.).
+    pub fn assinatura_esforco(&self) -> bool {
+        self.agente.is_some() && !self.esforco_padrao.is_empty()
     }
 
     pub fn tem_agente(&self) -> bool {
@@ -57,6 +66,19 @@ impl ItemProvedor {
         };
         Some(format!("{}: {}. {o_que_fazer}", self.nome, self.estado))
     }
+}
+
+fn parse_esforco_padrao(p: &Value) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let Some(map) = p.get("esforco_padrao").and_then(|v| v.as_object()) else {
+        return out;
+    };
+    for (k, v) in map {
+        if let Some(s) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            out.insert(k.clone(), s.to_string());
+        }
+    }
+    out
 }
 
 /// Os provedores do menu: os que já funcionam primeiro (os outros ficam logo abaixo, com o motivo no

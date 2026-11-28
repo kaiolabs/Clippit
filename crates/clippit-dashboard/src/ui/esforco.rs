@@ -58,6 +58,14 @@ pub struct Opcao {
     pub descricao: String,
 }
 
+/// Rótulo da primeira linha do menu para provedores de assinatura (`esforco_padrao` no JSON).
+pub fn rotulo_automatico(tarefa: &str, mapa: &std::collections::HashMap<String, String>) -> String {
+    match mapa.get(tarefa).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        Some(nivel) => format!("Automático ({})", rotulo(nivel)),
+        None => "Automático".to_string(),
+    }
+}
+
 /// As linhas do menu de um modelo: primeiro o padrão do programa, depois cada nível que o modelo aceita,
 /// na ordem em que o programa os deu (do menor para o maior). Modelo sem níveis: nenhuma linha.
 pub fn opcoes(esforcos: &[String], padrao_do_modelo: Option<&str>) -> Vec<Opcao> {
@@ -77,6 +85,30 @@ pub fn opcoes(esforcos: &[String], padrao_do_modelo: Option<&str>) -> Vec<Opcao>
         },
     };
     let mut linhas = vec![padrao];
+    linhas.extend(esforcos.iter().map(|n| Opcao {
+        nivel: Some(n.clone()),
+        rotulo: rotulo(n),
+        descricao: descricao(n).to_string(),
+    }));
+    linhas
+}
+
+/// Igual a `opcoes`, mas a primeira linha usa `rotulo_automatico` quando há mapa de tarefa (Codex, Claude Code).
+pub fn opcoes_assinatura(
+    esforcos: &[String],
+    _padrao_do_modelo: Option<&str>,
+    tarefa: &str,
+    esforco_padrao: &std::collections::HashMap<String, String>,
+) -> Vec<Opcao> {
+    if esforcos.is_empty() {
+        return Vec::new();
+    }
+    let auto = Opcao {
+        nivel: None,
+        rotulo: rotulo_automatico(tarefa, esforco_padrao),
+        descricao: "O programa decide o nível de esforço para esta tarefa.".to_string(),
+    };
+    let mut linhas = vec![auto];
     linhas.extend(esforcos.iter().map(|n| Opcao {
         nivel: Some(n.clone()),
         rotulo: rotulo(n),
@@ -210,6 +242,15 @@ mod tests {
             opcoes(&niveis(&["low"]), Some(""))[0].rotulo,
             "Padrão do programa"
         );
+    }
+
+    #[test]
+    fn rotulo_automatico_usa_mapa_da_tarefa() {
+        use std::collections::HashMap;
+        let mut mapa = HashMap::new();
+        mapa.insert("chat".into(), "low".into());
+        assert_eq!(rotulo_automatico("chat", &mapa), "Automático (Baixo)");
+        assert_eq!(rotulo_automatico("doutor", &mapa), "Automático");
     }
 
     #[test]

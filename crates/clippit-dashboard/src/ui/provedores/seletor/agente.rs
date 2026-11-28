@@ -6,6 +6,7 @@ use serde_json::Value;
 
 pub const CHAVE_ACESSO: &str = "acesso_chat";
 pub const CHAVE_MODO: &str = "modo_chat";
+pub const CHAVE_AGENTE_COMPLETO: &str = "agente_completo";
 
 pub const MODO_CONVERSA: &str = "conversa";
 pub const MODO_TERMINAL: &str = "terminal";
@@ -108,6 +109,7 @@ pub fn rotulo_acesso_id(id: &str) -> String {
         "perguntar" => "Pede aprovação".into(),
         "leitura" => "Só ler".into(),
         "edicoes" => "Aceitar edições".into(),
+        "automatico" => "Automático".into(),
         "total" => "Acesso total".into(),
         other => other.to_string(),
     }
@@ -164,12 +166,21 @@ mod tests {
         assert_eq!(codex.formato, "codex-app-server");
         assert!(codex.terminal);
         assert_eq!(codex.padrao, "perguntar");
-        assert_eq!(codex.acessos.len(), 3);
+        let ids: Vec<_> = codex.acessos.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["perguntar", "leitura", "automatico", "total"],
+            "{ids:?}"
+        );
         assert!(codex.acessos.iter().any(|a| a.id == "total" && a.risco));
 
         let claude = agente_claude();
-        assert_eq!(claude.acessos.len(), 4);
-        assert!(claude.acessos.iter().any(|a| a.id == "edicoes"));
+        let ids_c: Vec<_> = claude.acessos.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(
+            ids_c,
+            ["perguntar", "leitura", "edicoes", "automatico", "total"],
+            "{ids_c:?}"
+        );
     }
 
     #[test]

@@ -3,9 +3,10 @@
 //! Só aparece para o modelo que tem essa escolha (o programa diz quais níveis ele aceita). Os nomes e
 //! o que cada nível quer dizer ficam em `crate::ui::esforco`.
 
-use crate::ui::esforco::{opcoes, Opcao};
+use crate::ui::esforco::{opcoes, opcoes_assinatura, Opcao};
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 pub struct Esforco {
@@ -76,8 +77,18 @@ impl Esforco {
 
     /// Mostra o menu do modelo selecionado, com `escolhido` (um dos `esforcos`) marcado; `None` marca o
     /// padrão do programa. Sem níveis, o cartão some.
-    pub fn definir(&self, esforcos: &[String], padrao: Option<&str>, escolhido: Option<&str>) {
-        let linhas = opcoes(esforcos, padrao);
+    pub fn definir(
+        &self,
+        esforcos: &[String],
+        padrao: Option<&str>,
+        escolhido: Option<&str>,
+        tarefa: Option<&str>,
+        esforco_padrao: Option<&HashMap<String, String>>,
+    ) {
+        let linhas = match (tarefa, esforco_padrao) {
+            (Some(t), Some(map)) if !map.is_empty() => opcoes_assinatura(esforcos, padrao, t, map),
+            _ => opcoes(esforcos, padrao),
+        };
         if linhas.is_empty() {
             self.linhas.borrow_mut().clear();
             self.raiz.set_visible(false);

@@ -5,7 +5,9 @@
 
 use super::super::dialogos::consentir_nuvem;
 use super::super::SEM_RESPOSTA;
-use super::agente::{normalizar_acesso, normalizar_modo, CHAVE_ACESSO, CHAVE_MODO};
+use super::agente::{
+    normalizar_acesso, normalizar_modo, CHAVE_ACESSO, CHAVE_AGENTE_COMPLETO, CHAVE_MODO,
+};
 use super::agente_ui::ControleAgente;
 use super::aplicar::{self, decisao, linha_detalhes_usado_em, selo_lista, tarefas_no_modelo};
 use super::detalhes::{Cenario, Detalhes};
@@ -674,9 +676,9 @@ impl Janela {
     fn atualizar_painel(self: &Rc<Self>) {
         let Some(item) = self.provedor_atual() else {
             self.rodape.usar.set_sensitive(false);
-            self.montar_esforco(None, None, Uso::Outro);
+            self.montar_esforco(None, None, Uso::Outro, None);
             self.agente
-                .definir(None, "perguntar", super::agente::MODO_CONVERSA);
+                .definir(None, "perguntar", super::agente::MODO_CONVERSA, "");
             return;
         };
         let tarefa_aviso = self.tarefa_para_avisos();
@@ -727,7 +729,7 @@ impl Janela {
         } else {
             Uso::Outro
         };
-        self.montar_esforco(de_quem, modelo.as_ref(), uso);
+        self.montar_esforco(de_quem, modelo.as_ref(), uso, Some(&item));
 
         let tem_menu = modelo.as_ref().is_some_and(|m| !m.esforcos.is_empty());
         let escolhido = self.esforco.escolhido();
@@ -740,11 +742,12 @@ impl Janela {
                 if let Some(ag) = &item.agente {
                     let acesso = normalizar_acesso(ag, conf::get(CHAVE_ACESSO).as_deref());
                     let modo = normalizar_modo(ag, conf::get(CHAVE_MODO).as_deref());
-                    self.agente.definir(Some(ag), &acesso, &modo);
+                    let nome = crate::ui::ia_ref::nome_provedor_curto(&item.id);
+                    self.agente.definir(Some(ag), &acesso, &modo, &nome);
                 }
             } else {
                 self.agente
-                    .definir(None, "perguntar", super::agente::MODO_CONVERSA);
+                    .definir(None, "perguntar", super::agente::MODO_CONVERSA, "");
             }
             *self.agente_de.borrow_mut() = Some(agente_chave);
         } else if !mostrar_agente {
@@ -791,6 +794,7 @@ impl Janela {
         de_quem: Option<(String, String, &'static str)>,
         modelo: Option<&Modelo>,
         uso: Uso<'_>,
+        item: Option<&ItemProvedor>,
     ) {
         if *self.esforco_de.borrow() == de_quem {
             return;
@@ -798,10 +802,18 @@ impl Janela {
         match modelo {
             Some(m) => {
                 let nivel = nivel_inicial(&m.esforcos, uso, self.lembrado.borrow().as_deref());
-                self.esforco
-                    .definir(&m.esforcos, m.esforco_padrao.as_deref(), nivel.as_deref());
+                let tarefa = de_quem.as_ref().map(|(_, _, t)| *t);
+                let mapa = item.map(|i| &i.esforco_padrao);
+                let assinatura = item.is_some_and(|i| i.assinatura_esforco());
+                self.esforco.definir(
+                    &m.esforcos,
+                    m.esforco_padrao.as_deref(),
+                    nivel.as_deref(),
+                    if assinatura { tarefa } else { None },
+                    if assinatura { mapa } else { None },
+                );
             }
-            None => self.esforco.definir(&[], None, None),
+            None => self.esforco.definir(&[], None, None, None, None),
         }
         *self.esforco_de.borrow_mut() = de_quem;
     }
@@ -830,11 +842,28 @@ impl Janela {
         let tem_menu = !modelo.esforcos.is_empty();
         let chat_marcado = self.chat_marcado();
         let gravar_agente = chat_marcado && item.agente.is_some();
-        let (acesso, modo) = if gravar_agente {
-            (self.agente.acesso(), self.agente.modo())
+        let (acesso, modo, completo) = if gravar_agente {
+            (
+                self.agente.acesso(),
+                self.agente.modo(),
+                self.agente.agente_completo(),
+            )
         } else {
-            (String::new(), String::new())
+            (String::new(), String::new(), false)
         };
+        if !item.rapido && marcadas.iter().any(|t| t.0 == "corretor") {
+            let dialog = adw::MessageDialog::new(
+                Some(&self.win),
+                Some("Corretor não pode usar este programa"),
+                Some(
+                    "O Corretor precisa responder em menos de 1 segundo. Escolha outro provedor para essa tarefa.",
+                ),
+            );
+            dialog.add_response("ok", "Entendi");
+            dialog.set_default_response(Some("ok"));
+            dialog.present();
+            return;
+        }
 
         let gravar: Rc<dyn Fn()> = Rc::new({
             let win = self.win.clone();
@@ -849,12 +878,19 @@ impl Janela {
                     nivel.as_deref(),
                     le,
                     tem_menu,
+                    item.rapido,
                 );
                 if gravar_agente {
                     if let Some(ag) = &item.agente {
                         if aplicar::agente_mudaria(ag, &acesso, &modo, le) {
                             pares.push((CHAVE_ACESSO.to_string(), acesso.clone()));
                             pares.push((CHAVE_MODO.to_string(), modo.clone()));
+                        }
+                        if aplicar::agente_completo_mudaria(completo, le) {
+                            pares.push((
+                                CHAVE_AGENTE_COMPLETO.to_string(),
+                                if completo { "true" } else { "false" }.into(),
+                            ));
                         }
                     }
                 }
