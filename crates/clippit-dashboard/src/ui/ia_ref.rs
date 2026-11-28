@@ -144,9 +144,42 @@ pub fn rotulo_curto_nuvem(s: &str, esforco: Option<&str>) -> String {
     }
 }
 
+/// `rapido == false` no JSON de `--provedores` (Codex, Claude Code).
+pub fn provedor_rapido(id: &str, mapa: &std::collections::HashMap<String, bool>) -> bool {
+    mapa.get(id).copied().unwrap_or(true)
+}
+
+/// Referência de nuvem que o Corretor não pode usar (provedor lento).
+pub fn corretor_rejeita_referencia(
+    referencia: &str,
+    rapido_por_id: &std::collections::HashMap<String, bool>,
+) -> bool {
+    let Some((prov, _)) = parse_referencia_nuvem(referencia) else {
+        return false;
+    };
+    !provedor_rapido(prov, rapido_por_id)
+}
+
+pub fn mapa_rapido_de_provedores(dados: &Value) -> std::collections::HashMap<String, bool> {
+    let mut out = std::collections::HashMap::new();
+    for p in dados["provedores"].as_array().into_iter().flatten() {
+        if let Some(id) = p["id"].as_str() {
+            out.insert(
+                id.to_string(),
+                p["capacidades"]["rapido"].as_bool() != Some(false),
+            );
+        }
+    }
+    out
+}
+
 /// Referências de nuvem que outras tarefas já usam, para copiar no combo da página Modelos.
 /// `(id da tarefa de origem, rótulo no combo, referência provedor:modelo)`.
-pub fn iguais_outras_tarefas(chave_atual: &str) -> Vec<(&'static str, String, String)> {
+pub fn iguais_outras_tarefas(
+    chave_atual: &str,
+    rapido_por_id: Option<&std::collections::HashMap<String, bool>>,
+) -> Vec<(&'static str, String, String)> {
+    let filtra_corretor = chave_atual == "modelo_corretor";
     TAREFAS
         .iter()
         .filter(|(_, _, chave)| *chave != chave_atual)
@@ -154,6 +187,13 @@ pub fn iguais_outras_tarefas(chave_atual: &str) -> Vec<(&'static str, String, St
             let valor = super::conf::get(chave)?;
             if !is_referencia_nuvem(&valor) {
                 return None;
+            }
+            if filtra_corretor {
+                if let Some(mapa) = rapido_por_id {
+                    if corretor_rejeita_referencia(&valor, mapa) {
+                        return None;
+                    }
+                }
             }
             let esforco = super::conf::get(&super::esforco::chave(id));
             let rotulo = format!(
@@ -163,6 +203,13 @@ pub fn iguais_outras_tarefas(chave_atual: &str) -> Vec<(&'static str, String, St
             Some((*id, rotulo, valor))
         })
         .collect()
+}
+
+/// Nome do programa para avisos (`cli-codex` → Codex).
+pub fn nome_programa_corretor(referencia: &str) -> String {
+    parse_referencia_nuvem(referencia)
+        .map(|(p, _)| nome_provedor_curto(p))
+        .unwrap_or_else(|| "modelo escolhido".to_string())
 }
 
 #[cfg(test)]

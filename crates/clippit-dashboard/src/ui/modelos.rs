@@ -6,8 +6,9 @@ use super::backend::{corrector, run_async, stream};
 use super::conf;
 use super::esforco;
 use super::ia_ref::{
-    chave_e_tarefa_modelo, iguais_outras_tarefas, is_referencia_nuvem, parse_referencia_nuvem,
-    rotulo_curto_nuvem, OPCAO_NUVEM,
+    chave_e_tarefa_modelo, corretor_rejeita_referencia, iguais_outras_tarefas, is_referencia_nuvem,
+    mapa_rapido_de_provedores, nome_programa_corretor, parse_referencia_nuvem, rotulo_curto_nuvem,
+    OPCAO_NUVEM,
 };
 use super::provedores;
 use super::provedores::seletor::agente::{
@@ -19,6 +20,7 @@ use gtk::prelude::*;
 use libadwaita as adw;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 const PICK: &str = "__escolher__";
@@ -62,7 +64,13 @@ struct ModelChoice {
 }
 
 impl ModelChoice {
-    fn fill(&self, locals: &[Value], catalog: &[Value], fallback: &str) {
+    fn fill(
+        &self,
+        locals: &[Value],
+        catalog: &[Value],
+        fallback: &str,
+        rapido: &HashMap<String, bool>,
+    ) {
         let mut opts: Vec<(String, String, Option<&'static str>)> = Vec::new();
         if let Some(d) = self.default_label {
             opts.push((d.to_string(), String::new(), None));
@@ -105,7 +113,7 @@ impl ModelChoice {
             opts.push((format!("{name} (arquivo escolhido)"), cur.clone(), None));
         }
         if self.permite_nuvem {
-            for (origem, rotulo, referencia) in iguais_outras_tarefas(self.key) {
+            for (origem, rotulo, referencia) in iguais_outras_tarefas(self.key, Some(rapido)) {
                 if referencia != cur && !opts.iter().any(|o| o.1 == referencia) {
                     opts.push((rotulo, referencia, Some(origem)));
                 }
@@ -129,9 +137,9 @@ impl ModelChoice {
     }
 
     /// `fill` com os modelos que a página já conhece (`data` é a resposta do `--modelos`).
-    fn fill_de(&self, data: &Value, fallback: &str) {
+    fn fill_de(&self, data: &Value, fallback: &str, rapido: &HashMap<String, bool>) {
         let lista = |chave: &str| data[chave].as_array().cloned().unwrap_or_default();
-        self.fill(&lista("locais"), &lista("catalogo"), fallback);
+        self.fill(&lista("locais"), &lista("catalogo"), fallback, rapido);
     }
 }
 
@@ -230,14 +238,15 @@ type Choices = Rc<RefCell<Vec<(Rc<ModelChoice>, String)>>>;
 pub fn create_page() -> gtk::Widget {
     let page = adw::PreferencesPage::new();
     let data = Rc::new(RefCell::new(info()));
+    let rapido: Rc<RefCell<HashMap<String, bool>>> = Rc::new(RefCell::new(HashMap::new()));
     let choices: Choices = Rc::new(RefCell::new(Vec::new()));
 
     // Põe em todas as escolhas o que está no corretor.conf, com os modelos que já conhecemos.
     let preencher: Rc<dyn Fn()> = {
-        let (data, choices) = (data.clone(), choices.clone());
+        let (data, choices, rapido) = (data.clone(), choices.clone(), rapido.clone());
         Rc::new(move || {
             for (c, fallback) in choices.borrow().iter() {
-                c.fill_de(&data.borrow(), fallback);
+                c.fill_de(&data.borrow(), fallback, &rapido.borrow());
             }
         })
     };
@@ -273,9 +282,9 @@ pub fn create_page() -> gtk::Widget {
             options: RefCell::new(Vec::new()),
             filling: Cell::new(false),
         });
-        c.fill_de(&data.borrow(), &fallback);
+        c.fill_de(&data.borrow(), &fallback, &rapido.borrow());
         let (c2, refresh2) = (c.clone(), refresh.clone());
-        let (data2, fallback2) = (data.clone(), fallback.clone());
+        let (data2, fallback2, rapido2) = (data.clone(), fallback.clone(), rapido.clone());
         row.connect_selected_notify(move |r| {
             if c2.filling.get() {
                 return;
@@ -314,6 +323,29 @@ pub fn create_page() -> gtk::Widget {
                 );
                 return;
             }
+            if key == "modelo_corretor" && corretor_rejeita_referencia(&value, &rapido2.borrow()) {
+                let parent = r.root().and_downcast::<gtk::Window>();
+                let dialog = adw::MessageDialog::new(
+                    parent.as_ref(),
+                    Some("Corretor não pode usar este programa"),
+                    Some(
+                        "O Corretor precisa responder em menos de 1 segundo. Escolha outro modelo.",
+                    ),
+                );
+                dialog.add_response("ok", "Entendi");
+                dialog.set_default_response(Some("ok"));
+                dialog.present();
+                let (c3, data3, fallback3, rapido3) = (
+                    c2.clone(),
+                    data2.clone(),
+                    fallback2.clone(),
+                    rapido2.clone(),
+                );
+                gtk::glib::idle_add_local_once(move || {
+                    c3.fill_de(&data3.borrow(), &fallback3, &rapido3.borrow());
+                });
+                return;
+            }
             if conf::get(key).unwrap_or_default() != value {
                 conf::set(key, &value);
                 if let Some(origem) = copiar_esforco_de {
@@ -334,8 +366,15 @@ pub fn create_page() -> gtk::Widget {
                 restart_ai();
                 // A linha de nuvem de antes (com o esforço que ela mostrava) já não vale: o menu é refeito
                 // com o que ficou gravado, fora deste aviso, que ainda está tratando a escolha.
-                let (c3, data3, fallback3) = (c2.clone(), data2.clone(), fallback2.clone());
-                gtk::glib::idle_add_local_once(move || c3.fill_de(&data3.borrow(), &fallback3));
+                let (c3, data3, fallback3, rapido4) = (
+                    c2.clone(),
+                    data2.clone(),
+                    fallback2.clone(),
+                    rapido2.clone(),
+                );
+                gtk::glib::idle_add_local_once(move || {
+                    c3.fill_de(&data3.borrow(), &fallback3, &rapido4.borrow())
+                });
             }
         });
         group.add(&row);
@@ -419,6 +458,35 @@ pub fn create_page() -> gtk::Widget {
     tasks.set_description(Some(
         "Trocar de modelo entre uma tarefa e outra leva alguns segundos. Um modelo que não cabe na placa roda no processador.",
     ));
+    let banner_corretor = adw::ActionRow::new();
+    banner_corretor.set_visible(false);
+    let banner_btn = gtk::Button::with_label("Escolher modelo");
+    banner_btn.add_css_class("clip-btn");
+    banner_corretor.add_suffix(&banner_btn);
+    tasks.add(&banner_corretor);
+    let atualizar_banner = {
+        let banner = banner_corretor.clone();
+        let rapido = rapido.clone();
+        Rc::new(move || {
+            let modelo = conf::get("modelo_corretor").unwrap_or_default();
+            if corretor_rejeita_referencia(&modelo, &rapido.borrow()) {
+                let prog = nome_programa_corretor(&modelo);
+                banner.set_title(&format!(
+                    "O Corretor precisa responder em menos de 1 segundo e o {prog} leva vários. Enquanto isso o Corretor usa o dicionário. Escolha outro modelo."
+                ));
+                banner.set_visible(true);
+            } else {
+                banner.set_visible(false);
+            }
+        })
+    };
+    banner_btn.connect_clicked({
+        let page = page.clone();
+        move |_| {
+            let win = page.root().and_downcast::<gtk::Window>();
+            provedores::escolher_modelo_nuvem(win, Some("corretor"), Rc::new(|_| {}));
+        }
+    });
     for (key, title) in [
         ("modelo_corretor", "Corretor"),
         ("modelo_chat", "Chat com a IA"),
@@ -570,8 +638,25 @@ pub fn create_page() -> gtk::Widget {
     search.connect_entry_activated(move |_| find());
     page.add(&dl);
 
+    run_async(&["--provedores"], {
+        let rapido = rapido.clone();
+        let atualizar_banner = atualizar_banner.clone();
+        move |out| {
+            let dados = super::ia_ref::parse_json_resposta(&out);
+            *rapido.borrow_mut() = mapa_rapido_de_provedores(&dados);
+            atualizar_banner();
+        }
+    });
+
     // A escolha de uma tarefa também muda na página Provedores: ao voltar para esta, mostra o gravado.
-    page.connect_map(move |_| preencher());
+    page.connect_map({
+        let preencher = preencher.clone();
+        let atualizar_banner = atualizar_banner.clone();
+        move |_| {
+            preencher();
+            atualizar_banner();
+        }
+    });
 
     page.upcast()
 }

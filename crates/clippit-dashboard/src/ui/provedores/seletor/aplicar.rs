@@ -1,6 +1,6 @@
 //! O que mudaria ao gravar, o rótulo do botão principal e a dica visível (sem depender de GTK).
 
-use super::agente::{Agente, CHAVE_ACESSO, CHAVE_MODO};
+use super::agente::{Agente, CHAVE_ACESSO, CHAVE_AGENTE_COMPLETO, CHAVE_MODO};
 use super::tarefas::Tarefa;
 use crate::ui::esforco::chave as chave_esforco;
 use crate::ui::ia_ref::{referencia_nuvem, TAREFAS};
@@ -68,11 +68,15 @@ pub fn pares_gravacao(
     esforco_novo: Option<&str>,
     le: &LeConf,
     tem_menu_esforco: bool,
+    provedor_rapido: bool,
 ) -> Vec<(String, String)> {
     let alvo = referencia_nuvem(provedor, modelo);
     let uma = marcadas.len() == 1;
     let mut out = Vec::new();
     for tarefa in marcadas {
+        if tarefa.0 == "corretor" && !provedor_rapido {
+            continue;
+        }
         let muda_modelo = modelo_mudaria(*tarefa, provedor, modelo, le);
         let muda_esforco = esforco_mudaria(*tarefa, esforco_novo, le, tem_menu_esforco);
         let grava_esta = muda_modelo || (uma && muda_esforco);
@@ -103,6 +107,14 @@ pub fn agente_mudaria(agente: &Agente, acesso_novo: &str, modo_novo: &str, le: &
     let hoje_modo = conf_modo.as_deref();
     super::agente::normalizar_acesso(agente, hoje_acesso) != acesso_novo
         || super::agente::normalizar_modo(agente, hoje_modo) != modo_novo
+}
+
+pub fn agente_completo_mudaria(novo_ligado: bool, le: &LeConf) -> bool {
+    let hoje = le(CHAVE_AGENTE_COMPLETO)
+        .as_deref()
+        .map(|v| matches!(v, "true" | "sim" | "1"))
+        .unwrap_or(false);
+    hoje != novo_ligado
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -364,6 +376,7 @@ mod tests {
             Some("low"),
             &*le,
             true,
+            true,
         );
         let ch = |k: &str| pares.iter().any(|(c, v)| c == k && v == "low");
         assert!(!ch("esforco_chat"), "chat já estava neste modelo");
@@ -409,7 +422,15 @@ mod tests {
             true,
             true
         ));
-        let pares = pares_gravacao(&[chat], "cli-codex", "gpt-6-luna", Some("low"), &*le, true);
+        let pares = pares_gravacao(
+            &[chat],
+            "cli-codex",
+            "gpt-6-luna",
+            Some("low"),
+            &*le,
+            true,
+            true,
+        );
         assert_eq!(pares.len(), 1);
         assert_eq!(pares[0].0, "esforco_chat");
         assert_eq!(pares[0].1, "low");
@@ -417,6 +438,21 @@ mod tests {
 
     fn pairs_contains_modelo(pares: &[(String, String)], chave: &str, valor: &str) -> bool {
         pares.iter().any(|(c, v)| c == chave && v == valor)
+    }
+
+    #[test]
+    fn corretor_lento_nao_entra_na_gravacao() {
+        let corretor = TAREFAS[0];
+        let pares = pares_gravacao(
+            &[corretor],
+            "cli-codex",
+            "padrao",
+            None,
+            &*mapa(&[]),
+            false,
+            false,
+        );
+        assert!(pares.is_empty());
     }
 
     #[test]
