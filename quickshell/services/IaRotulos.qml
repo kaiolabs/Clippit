@@ -26,6 +26,55 @@ Singleton {
         return texto || (fallback === undefined ? "IA" : fallback);
     }
 
+    // How much of each subscription's limit is used ({"cli-codex": {texto: "limite 30 d: 38%"}}), from
+    // `clippit-correct --ia-uso`. It runs when the labels arrive and every 10 minutes: asking the program takes a
+    // moment, so a binding never triggers it.
+    property var uso: ({})
+    property bool carregandoUso: false
+
+    function textoUso(provedorId) {
+        const u = provedorId ? uso[provedorId] : null;
+        return u && u.texto ? u.texto : "";
+    }
+
+    // The footer text of an AI task: where you are, who answers for real and, on subscriptions, the limit used.
+    // Without the label yet, just the name of the place.
+    function rodape(tarefa, nomeDoLugar) {
+        const r = rotulos[tarefa];
+        if (!r)
+            return nomeDoLugar;
+        const quem = r.usa || r.completo || r.curto || "";
+        const assinatura = !r.local && !r.reserva_local;
+        return [nomeDoLugar, quem, assinatura ? textoUso(r.provedor_id) : ""].filter(t => t).join(" · ");
+    }
+
+    function atualizarUso() {
+        const usaAssinatura = Object.keys(rotulos).some(t => rotulos[t].provedor_id && !rotulos[t].local);
+        if (carregandoUso || !usaAssinatura)
+            return;
+        carregandoUso = true;
+        Sys.run(Sys.tool("clippit-correct").concat(["--ia-uso"]), null, 20).then(texto => {
+            try {
+                uso = JSON.parse(texto);
+            } catch (e) {
+                console.log("[clippit] uso da IA: " + e.message);
+            }
+            carregandoUso = false;
+        }, e => {
+            console.log("[clippit] uso da IA: " + e.message);
+            carregandoUso = false;
+        });
+    }
+
+    Timer {
+        interval: 600000
+        repeat: true
+        running: true
+        onTriggered: root.atualizarUso()
+    }
+
+    onRotulosChanged: atualizarUso()
+
     function atualizar() {
         if (carregando) {
             pendente = true; // the conf changed during the query: runs again when it ends

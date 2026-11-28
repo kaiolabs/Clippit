@@ -443,5 +443,29 @@ class ProvedorContaTest(unittest.TestCase):
         self.assertEqual(len(out["limites"]), 1)
 
 
+class TextoUsoTest(unittest.TestCase):
+    def test_mostra_cada_janela_com_o_nome_curto(self):
+        limites = [
+            {"id": "a", "nome": "x", "usado_pct": 42.4, "reinicia_em": 2000, "janela_min": 300},
+            {"id": "b", "nome": "y", "usado_pct": 31.0, "reinicia_em": 2000, "janela_min": 10080},
+        ]
+        self.assertEqual(comandos.texto_uso(limites, 1000), "limite 5 h: 42% · semana: 31%")
+
+    def test_janela_de_30_dias(self):
+        limites = [{"id": "a", "nome": "x", "usado_pct": 38, "reinicia_em": 2000, "janela_min": 43200}]
+        self.assertEqual(comandos.texto_uso(limites, 1000), "limite 30 d: 38%")
+
+    def test_janela_que_ja_reiniciou_e_sem_porcentagem_ficam_de_fora(self):
+        limites = [
+            {"id": "a", "nome": "x", "usado_pct": 90, "reinicia_em": 500, "janela_min": 300},
+            {"id": "b", "nome": "y", "usado_pct": None, "reinicia_em": 2000, "janela_min": 10080},
+        ]
+        self.assertEqual(comandos.texto_uso(limites, 1000), "")
+
+    def test_sem_limites_nao_inventa_nada(self):
+        self.assertEqual(comandos.texto_uso([], 1000), "")
+        self.assertEqual(comandos.texto_uso(None, 1000), "")
+
+
 if __name__ == "__main__":
     unittest.main()

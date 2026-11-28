@@ -935,6 +935,46 @@ function iaRotulo(tarefa, aoChegar = null) {
     return _iaRotulos.valores?.[tarefa] ?? null;
 }
 
+// Quanto do limite de cada assinatura já foi usado ("limite 5 h: 42% · semana: 31%"). Quem sabe é o
+// `clippit-correct --ia-uso` (lê o que ficou guardado ou pergunta ao programa): roda na primeira vez e de novo a
+// cada 5 minutos. Se falhar, só tenta outra vez depois desse prazo (nunca em laço, a cada redesenho).
+const _iaUso = {valores: null, quando: 0, carregando: false, aoChegar: null};
+const IA_USO_VALIDADE_MS = 5 * 60 * 1000;
+
+function iaUso(provedorId, aoChegar = null) {
+    if (!provedorId)
+        return '';
+    if (aoChegar)
+        _iaUso.aoChegar = aoChegar; // vale o último pedido de redesenho: o painel que está aberto agora
+    if (!_iaUso.carregando && (_iaUso.quando === 0 || Date.now() - _iaUso.quando > IA_USO_VALIDADE_MS)) {
+        _iaUso.carregando = true;
+        runProcess([CORRECTOR_CMD, '--ia-uso'], null, 20)
+            .then(texto => {
+                _iaUso.valores = JSON.parse(texto);
+            })
+            .catch(e => console.log(`${TAG} uso da IA: ${e.message}`))
+            .finally(() => {
+                _iaUso.quando = Date.now();
+                _iaUso.carregando = false;
+                _iaUso.aoChegar?.();
+            });
+    }
+    return _iaUso.valores?.[provedorId]?.texto ?? '';
+}
+
+// O que o rodapé de uma tarefa de IA diz: quem responde de verdade e, nas assinaturas, o limite usado.
+// `nome` é onde a pessoa está ("Corretor"); sem o rótulo ainda, só o nome.
+function iaRodapeTarefa(tarefa, nome, aoChegar = null) {
+    iaRotulo(tarefa, aoChegar);
+    const r = _iaRotulos.valores?.[tarefa];
+    if (!r)
+        return nome;
+    const quem = r.usa || r.completo || r.curto;
+    const usaAssinatura = !r.local && !r.reserva_local;
+    const uso = usaAssinatura ? iaUso(r.provedor_id, aoChegar) : '';
+    return [nome, quem, uso].filter(Boolean).join(' · ');
+}
+
 function iaRotuloRodape(tarefa, aoChegar = null) {
     iaRotulo(tarefa, aoChegar);
     const r = _iaRotulos.valores?.[tarefa];
@@ -945,7 +985,11 @@ function iaRotuloRodape(tarefa, aoChegar = null) {
             : (String(r.curto || '').split(' · ')[0] || 'IA');
         return `${nome} · modo terminal`;
     }
-    return r.completo ?? r.curto ?? null;
+    const quem = r.usa || r.completo || r.curto || null;
+    if (!quem)
+        return null;
+    const uso = (!r.local && !r.reserva_local) ? iaUso(r.provedor_id, aoChegar) : '';
+    return uso ? `${quem} · ${uso}` : quem;
 }
 // @ia-rotulo:end
 
@@ -1423,11 +1467,19 @@ class Assistente {
 
         // Rodapé padrão (o mesmo do lançador).
         const foot = makeFooter();
-        foot.set('Assistente', 'starred-symbolic', [{label: 'Inserir', key: '↵'}, {label: 'Ajustar', key: keyLabel('ajuste')},
-            {label: 'Outra', key: keyLabel('assistente')}, {label: 'Fechar', key: 'Esc'}]);
+        const footActions = [{label: 'Inserir', key: '↵'}, {label: 'Ajustar', key: keyLabel('ajuste')},
+            {label: 'Outra', key: keyLabel('assistente')}, {label: 'Fechar', key: 'Esc'}];
+        // "Assistente · Codex · gpt-6-luna · esforço Baixo · limite 30 d: 38%": o rodapé diz quem responde.
+        const refazerRodape = () => {
+            try {
+                if (this._footer === footer)
+                    foot.set(iaRodapeTarefa('assistente', 'Assistente', refazerRodape), 'starred-symbolic', footActions);
+            } catch (_e) {} // o painel já foi fechado
+        };
         const footer = foot.actor;
-        panel.add_child(footer);
         this._footer = footer;
+        refazerRodape();
+        panel.add_child(footer);
 
         // Editor de contexto (fica escondido até "ver/editar" ou "novo").
         this._editor = new St.BoxLayout({vertical: true, style: ASTYLE.edBox, visible: false});
@@ -6988,11 +7040,19 @@ export class Corretor {
 
         // Rodapé padrão (o mesmo do lançador).
         const foot = makeFooter();
-        foot.set('Corretor', 'tools-check-spelling-symbolic', [{label: 'Corrigir tudo', key: keyLabel('aplicar')},
-            {label: 'Fechar', key: 'Esc'}]);
+        const footActions = [{label: 'Corrigir tudo', key: keyLabel('aplicar')}, {label: 'Fechar', key: 'Esc'}];
+        // "Corretor · IA local · Qwen 3.5 0.8B": o rodapé diz quem corrige de verdade.
+        const refazerRodape = () => {
+            try {
+                if (this._panel === panel)
+                    foot.set(iaRodapeTarefa('corretor', 'Corretor', refazerRodape), 'tools-check-spelling-symbolic', footActions);
+            } catch (_e) {} // o painel já foi fechado
+        };
+        foot.set('Corretor', 'tools-check-spelling-symbolic', footActions);
         panel.add_child(foot.actor);
 
         this._panel = panel;
+        refazerRodape();
         this._updateKeyGrabs();
         Main.layoutManager.addTopChrome(panel);
 

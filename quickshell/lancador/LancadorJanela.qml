@@ -573,7 +573,9 @@ Scope {
             const nome = r.provedor || String(r.curto || "").split(" · ")[0] || "IA";
             return nome + " · modo terminal";
         }
-        return IaRotulos.nome("chat", "completo");
+        const quem = IaRotulos.nome("chat", "usa", "") || IaRotulos.nome("chat", "completo");
+        const uso = r && !r.local && !r.reserva_local ? IaRotulos.textoUso(r.provedor_id) : "";
+        return uso ? quem + " · " + uso : quem;
     }
 
     // ---- Footer per screen --------------------------------------------------

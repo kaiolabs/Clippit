@@ -281,10 +281,11 @@ class Cliente:
         except erros.ErroConfiguracao:
             cru = str(self.carregar_config().get(f"modelo_{tarefa}", "")).strip()
             return {"valido": False, "local": False, "nuvem": True, "provedor": "", "modelo": cru, "esforco": "",
-                    "ferramentas": True, "curto": cru, "completo": cru, **sem_agente}
+                    "ferramentas": True, "curto": cru, "completo": cru, "provedor_id": "", **sem_agente}
         if alvo.local:
             return {"valido": True, "local": True, "nuvem": False, "provedor": "IA local", "modelo": alvo.modelo,
-                    "esforco": "", "ferramentas": True, "curto": "IA local", "completo": "IA local", **sem_agente}
+                    "esforco": "", "ferramentas": True, "curto": "IA local", "completo": "IA local",
+                    "provedor_id": "", **sem_agente}
         # "Codex (sua assinatura ChatGPT)" → "Codex": o que vem entre parênteses é explicação do painel.
         nome = alvo.provedor.nome.split("(")[0].strip() or alvo.provedor.id
         modelo = "modelo padrão" if alvo.modelo in ("", "padrao") else alvo.modelo
@@ -299,7 +300,7 @@ class Cliente:
                       "acesso_nome": (agente_acesso.ACESSOS.get(acesso) or {}).get("nome") or acesso, "modo": modo}
         return {"valido": True, "local": False, "nuvem": alvo.provedor.nuvem, "provedor": nome,
                 "modelo": alvo.modelo, "esforco": nivel, "ferramentas": ferramentas,
-                "curto": curto, "completo": f"{curto} · esforço {nivel}" if nivel else curto, **agente}
+                "provedor_id": alvo.provedor.id, "curto": curto, "completo": f"{curto} · esforço {nivel}" if nivel else curto, **agente}
 
     # ---- pedidos
 

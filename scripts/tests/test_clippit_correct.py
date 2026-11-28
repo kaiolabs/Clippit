@@ -289,6 +289,13 @@ class SemFerramentasTest(ClippitCorrectNuvemTest):
         self.assertEqual(chat["curto"], "IA local")
         self.assertTrue(chat["local"] and chat["ferramentas"])
         self.assertIn("IA do seu computador", chat["apresentacao"])
+        # O que as telas mostram diz qual modelo do computador responde, não só "IA local".
+        self.assertTrue(chat["usa"].startswith("IA local"), chat["usa"])
+
+    def test_o_rotulo_usa_traz_o_nome_do_modelo_de_nuvem(self):
+        self.configurar(modelo_chat="so-texto:modelo-z", esforco_chat="low")
+        chat = json.loads(self.executar("--ia-rotulos").stdout)["chat"]
+        self.assertEqual(chat["usa"], "Só Texto · modelo-z · esforço Baixo")
 
     def test_rotulo_de_provedor_que_nao_existe_mostra_o_texto_da_configuracao(self):
         self.configurar(modelo_chat="fantasma:x")

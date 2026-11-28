@@ -5167,7 +5167,37 @@ def export_training():
 # ---- Comandos dos provedores de IA (o painel chama e lê o JSON) -------------------
 PROVIDER_COMMANDS = ("--provedores", "--provedor-modelos", "--provedor-testar", "--provedor-conta",
                      "--chave-salvar", "--chave-apagar", "--provedor-adicionar", "--provedor-remover",
-                     "--provedor-entrar", "--provedor-instalar", "--ia-rotulos")
+                     "--provedor-entrar", "--provedor-instalar", "--ia-rotulos", "--ia-uso")
+
+
+def _nome_do_modelo_local(tarefa):
+    """"Qwen 3.5 4B": o modelo do computador que atende a tarefa. Vale o que o servidor carregou agora; sem
+    servidor, o que está escolhido para a tarefa ou, na falta, o padrão."""
+    try:
+        with open(READY_FILE, encoding="utf-8") as f:
+            pronto = re.search(r"com (\S+\.gguf)", f.read())
+    except OSError:
+        pronto = None
+    cfg = load_config()
+    arquivo = os.path.basename(model_for(tarefa) or "") or (pronto.group(1) if pronto else "")
+    if not arquivo:
+        padrao = cfg["model"] or (cfg["model_gpu"] if os.path.exists(cfg["model_gpu"]) else cfg["model_cpu"])
+        arquivo = os.path.basename(padrao)
+    for item in CATALOG:
+        if item["arquivo"] == arquivo:
+            return item["nome"]
+    return re.sub(r"\.gguf$", "", arquivo)
+
+
+def _rotulos_com_modelo_local(rotulos):
+    """Põe em cada tarefa o texto que as telas mostram (`usa`): quem responde de verdade, com o nome do modelo."""
+    for tarefa, r in rotulos.items():
+        if r.get("local") or r.get("reserva_local"):
+            nome = _nome_do_modelo_local(tarefa)
+            r["usa"] = f"IA local · {nome}" if nome else "IA local"
+        else:
+            r["usa"] = r.get("completo") or r.get("curto") or ""
+    return rotulos
 
 
 def _opcao(args, nome):
@@ -5193,7 +5223,9 @@ def run_provider_command(arg, args):
         if arg == "--provedores":
             out = ia_comandos.provedores(IA)
         elif arg == "--ia-rotulos":
-            out = ia_comandos.rotulos(IA)
+            out = _rotulos_com_modelo_local(ia_comandos.rotulos(IA))
+        elif arg == "--ia-uso":
+            out = ia_comandos.uso(IA)
         elif arg == "--provedor-modelos":
             out = ia_comandos.modelos(IA, ident, gratis="--gratis" in args, tools="--tools" in args,
                                       visao="--visao" in args, busca=_opcao(args, "--busca"),

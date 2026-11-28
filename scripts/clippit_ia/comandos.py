@@ -140,8 +140,82 @@ def rotulos(cliente) -> dict:
     chat em vez de um "IA local" fixo); o do chat leva também o texto da tela vazia (`apresentacao`). Só lê a
     configuração: não sobe servidor nem fala com nenhum provedor."""
     saida = {tid: cliente.rotulo(tid) for tid in (cliente.tarefas or {})}
+    for tid, r in saida.items():
+        # O Corretor numa assinatura (lenta demais) é atendido pelo modelo do computador: o rótulo diz quem responde.
+        r["reserva_local"] = False
+        if tid == "corretor" and r["valido"] and not r["local"]:
+            try:
+                alvo = cliente.alvo(tid)
+                r["reserva_local"] = bool(
+                    alvo.provedor.protocolo == "cli" and not alvo.provedor.capacidade("rapido", True)
+                    and cliente.guarda.fallback_local())
+            except erros.ErroConfiguracao:
+                pass
     if "chat" in saida:
         saida["chat"]["apresentacao"] = _apresentacao_do_chat(saida["chat"])
+    return saida
+
+
+def _nome_janela(minutos) -> str:
+    """300 → "5 h", 10080 → "semana", 43200 → "30 d": o nome curto de uma janela de limite."""
+    try:
+        m = int(minutos)
+    except (TypeError, ValueError):
+        return ""
+    if m <= 0:
+        return ""
+    if m == 10080:
+        return "semana"
+    if m % 1440 == 0:
+        return f"{m // 1440} d"
+    if m % 60 == 0:
+        return f"{m // 60} h"
+    return f"{m} min"
+
+
+def texto_uso(limites, agora) -> str:
+    """"limite 5 h: 42% · semana: 31%": quanto de cada janela de limite já foi usado. Janela que já reiniciou não conta
+    (o número é de antes) e janela sem porcentagem fica de fora."""
+    partes = []
+    for lim in limites or []:
+        pct = lim.get("usado_pct")
+        if pct is None:
+            continue
+        reinicia = lim.get("reinicia_em")
+        if reinicia is not None and reinicia < agora:
+            continue
+        nome = _nome_janela(lim.get("janela_min")) or str(lim.get("nome") or "").strip()
+        partes.append(f"{nome}: {round(pct)}%" if nome else f"{round(pct)}%")
+    return "limite " + " · ".join(partes) if partes else ""
+
+
+_IDADE_USO = 300  # segundos: mais novo que isso vale sem perguntar de novo ao programa
+
+
+def uso(cliente, agora=time.time) -> dict:
+    """O limite usado em cada assinatura que alguma tarefa usa: {"cli-codex": {"texto", "atualizado"}}. Lê o que
+    ficou guardado há pouco; senão pergunta ao programa (leva um instante) e guarda. Nunca levanta exceção."""
+    ts = agora() if callable(agora) else agora
+    saida = {}
+    usados = {r.get("provedor_id") for r in rotulos(cliente).values() if r.get("provedor_id")}
+    for ident in sorted(usados):
+        p = cliente.registro.obter(ident)
+        if p is None or p.protocolo != "cli":
+            continue
+        cache = cache_limites.ler(cliente.state_dir, ident, max_idade=_IDADE_USO, agora=ts)
+        if not cache or not cache["limites"]:
+            try:
+                conta = provedor_conta(cliente, ident, agora=ts)
+            except Exception:  # noqa: BLE001
+                conta = {}
+            if conta.get("limites") and not conta.get("erro"):
+                if conta.get("origem") != "último pedido":
+                    cache_limites.gravar(cliente.state_dir, ident, conta["limites"], conta.get("plano") or "",
+                                         agora=ts)
+                cache = {"limites": conta["limites"], "atualizado": int(conta.get("atualizado") or ts)}
+            else:
+                cache = cache_limites.ler(cliente.state_dir, ident, agora=ts) or {"limites": [], "atualizado": 0}
+        saida[ident] = {"texto": texto_uso(cache["limites"], ts), "atualizado": int(cache["atualizado"])}
     return saida
 
 

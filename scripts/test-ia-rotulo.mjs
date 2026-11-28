@@ -21,7 +21,7 @@ let pendentes; // cada rodada espera ser respondida: {argv, resolve, reject}
 const logs = [];
 const api = new Function(
     'confValue', 'runProcess', 'CORRECTOR_CMD', 'TAG', 'console', '_confCache',
-    `${block}\nreturn {iaRotulo, iaRotuloRodape, _iaRotulos};`,
+    `${block}\nreturn {iaRotulo, iaRotuloRodape, iaRodapeTarefa, iaUso, _iaRotulos, _iaUso};`,
 )(
     () => null,
     (argv, input, timeout) => new Promise((resolve, reject) => {
@@ -31,7 +31,7 @@ const api = new Function(
     'clippit-correct', '[teste]', { log: texto => logs.push(texto) },
     new Proxy({}, { get: (_t, nome) => confCache[nome] }),
 );
-const { iaRotulo, iaRotuloRodape, _iaRotulos } = api;
+const { iaRotulo, iaRotuloRodape, iaRodapeTarefa, iaUso, _iaRotulos, _iaUso } = api;
 
 const reset = stamp => {
     confCache = { stamp };
@@ -39,6 +39,7 @@ const reset = stamp => {
     pendentes = [];
     logs.length = 0;
     Object.assign(_iaRotulos, { stamp: undefined, valores: null, carregando: false });
+    Object.assign(_iaUso, { valores: null, quando: 0, carregando: false, aoChegar: null });
 };
 const tick = () => new Promise(r => setImmediate(r));
 const RESPOSTA = JSON.stringify({
@@ -138,5 +139,43 @@ pendentes[0].resolve(JSON.stringify({
 }));
 await tick();
 assert.equal(iaRotuloRodape('chat'), 'Codex · gpt-6-luna · esforço Baixo');
+
+// Rodapé de uma tarefa: o nome do lugar, quem responde de verdade e, nas assinaturas, o limite usado.
+reset('rodape');
+assert.equal(iaRodapeTarefa('assistente', 'Assistente'), 'Assistente', 'sem o rótulo, só o nome do lugar');
+pendentes[0].resolve(JSON.stringify({
+    assistente: {completo: 'Codex · gpt-6-luna · esforço Alto', usa: 'Codex · gpt-6-luna · esforço Alto', local: false,
+        reserva_local: false, provedor_id: 'cli-codex'},
+    corretor: {completo: 'Codex · gpt-6-luna', usa: 'IA local · Qwen 3.5 0.8B', local: false, reserva_local: true,
+        provedor_id: 'cli-codex'},
+}));
+await tick();
+assert.equal(iaRodapeTarefa('assistente', 'Assistente'), 'Assistente · Codex · gpt-6-luna · esforço Alto',
+    'o uso ainda não chegou: o modelo já aparece');
+assert.deepEqual(rodadas[1].argv, ['clippit-correct', '--ia-uso']);
+let redesenhouUso = 0;
+iaRodapeTarefa('assistente', 'Assistente', () => redesenhouUso++);
+assert.equal(rodadas.length, 2, 'enquanto o uso chega, não pergunta de novo');
+pendentes[1].resolve(JSON.stringify({'cli-codex': {texto: 'limite 30 d: 38%', atualizado: 1}}));
+await tick();
+assert.equal(redesenhouUso, 1);
+assert.equal(iaRodapeTarefa('assistente', 'Assistente'), 'Assistente · Codex · gpt-6-luna · esforço Alto · limite 30 d: 38%');
+assert.equal(iaRodapeTarefa('corretor', 'Corretor'), 'Corretor · IA local · Qwen 3.5 0.8B',
+    'quem corrige é o modelo do computador: o limite do Codex não entra');
+assert.equal(iaRotuloRodape('assistente'), 'Codex · gpt-6-luna · esforço Alto · limite 30 d: 38%');
+assert.equal(rodadas.length, 2, 'com o uso fresco, não pergunta de novo');
+
+// Se o programa do uso falhar, só tenta de novo depois do prazo (nunca a cada redesenho).
+reset('uso-falha');
+iaRotulo('assistente');
+pendentes[0].resolve(JSON.stringify({assistente: {usa: 'Codex · x', local: false, provedor_id: 'cli-codex'}}));
+await tick();
+iaRodapeTarefa('assistente', 'Assistente');
+pendentes[1].reject(new Error('sem programa'));
+await tick();
+iaRodapeTarefa('assistente', 'Assistente');
+iaRodapeTarefa('assistente', 'Assistente');
+assert.equal(rodadas.length, 2, 'falhou: não repete em laço');
+assert.equal(iaUso('', null), '', 'sem provedor, sem uso');
 
 console.log('rótulos da IA (extensão): ok');
