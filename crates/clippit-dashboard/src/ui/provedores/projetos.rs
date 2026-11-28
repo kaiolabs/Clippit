@@ -4,7 +4,7 @@ use super::grupo::GrupoDinamico;
 use crate::ui::conf;
 use crate::ui::esforco::opcoes;
 use crate::ui::ia_ref::parse_json_resposta;
-use crate::ui::provedores::seletor::agente::parse_agente_provedor;
+use crate::ui::provedores::seletor::agente::{parse_agente_provedor, Acesso};
 use crate::ui::provedores::widgets::botao;
 use crate::ui::style;
 use adw::prelude::*;
@@ -47,16 +47,25 @@ fn parse_projeto(v: &Value) -> Option<Projeto> {
     })
 }
 
+/// Os projetos de um `projetos.json`. O Clippit grava `{"projetos": [...]}`, mas quem escreve à mão costuma
+/// usar só a lista, e o servidor (Python) aceita as duas formas: aqui também.
+fn projetos_do_json(v: &Value) -> Vec<Projeto> {
+    let itens = if v.is_array() {
+        v.as_array()
+    } else {
+        v["projetos"].as_array()
+    };
+    itens
+        .map(|a| a.iter().filter_map(parse_projeto).collect())
+        .unwrap_or_default()
+}
+
 pub fn ler() -> Vec<Projeto> {
     let p = caminho_arquivo();
     let Ok(texto) = std::fs::read_to_string(&p) else {
         return Vec::new();
     };
-    let v: Value = parse_json_resposta(&texto);
-    v["projetos"]
-        .as_array()
-        .map(|a| a.iter().filter_map(parse_projeto).collect())
-        .unwrap_or_default()
+    projetos_do_json(&parse_json_resposta(&texto))
 }
 
 pub fn gravar(projetos: &[Projeto]) -> Result<(), String> {
@@ -108,7 +117,39 @@ fn titulo_projeto(p: &Projeto) -> String {
         .unwrap_or_else(|| p.caminho.clone())
 }
 
-pub fn construir(dados: Rc<RefCell<Value>>) -> adw::PreferencesGroup {
+/// Os níveis de acesso que o provedor do chat (`modelo_chat`) oferece, na ordem do catálogo. Vazio enquanto a lista
+/// de provedores não chegou ou quando o chat não está num programa com agente.
+fn acessos_do_chat(dados: &Value, modelo_chat: &str) -> Vec<Acesso> {
+    let provedor = modelo_chat.split(':').next().unwrap_or("");
+    dados["provedores"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| p["id"].as_str() == Some(provedor))
+        .and_then(parse_agente_provedor)
+        .map(|a| a.acessos)
+        .unwrap_or_default()
+}
+
+/// O que as linhas dos projetos oferecem no "Acesso": muda quando a lista de provedores chega ou o chat troca de
+/// programa (e só então vale a pena refazer as linhas, sem tirar o foco de quem está digitando).
+fn chave_dos_acessos(dados: &Value, modelo_chat: &str) -> String {
+    let provedor = modelo_chat.split(':').next().unwrap_or("");
+    let ids: Vec<String> = acessos_do_chat(dados, modelo_chat)
+        .into_iter()
+        .map(|a| a.id)
+        .collect();
+    format!("{provedor}|{}", ids.join(","))
+}
+
+pub struct CartaoProjetos {
+    pub grupo: adw::PreferencesGroup,
+    /// Avisar quando `dados` (a lista de provedores) foi preenchida ou trocada: o card só se refaz se o que ele
+    /// oferece no "Acesso" mudou.
+    pub dados_mudaram: Rc<dyn Fn()>,
+}
+
+pub fn construir(dados: Rc<RefCell<Value>>) -> CartaoProjetos {
     let grupo = adw::PreferencesGroup::new();
     grupo.set_title("Projetos");
     grupo.set_description(Some(
@@ -123,13 +164,15 @@ pub fn construir(dados: Rc<RefCell<Value>>) -> adw::PreferencesGroup {
     // laço "tira o último filho" nunca termina (trava a janela inteira).
     let linhas = GrupoDinamico::novo(&grupo);
 
+    let ultima_chave: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let repintar: Rc<dyn Fn()> = {
-        let (linhas, projetos, dados, aviso, repintar_slot) = (
+        let (linhas, projetos, dados, aviso, repintar_slot, ultima_chave) = (
             linhas.clone(),
             projetos.clone(),
             dados.clone(),
             aviso.clone(),
             repintar_slot.clone(),
+            ultima_chave.clone(),
         );
         Rc::new(move || {
             linhas.limpar();
@@ -139,20 +182,9 @@ pub fn construir(dados: Rc<RefCell<Value>>) -> adw::PreferencesGroup {
                 row.add_css_class("error");
                 linhas.adicionar(&row);
             }
-            let prov = conf::get("modelo_chat")
-                .unwrap_or_default()
-                .split(':')
-                .next()
-                .unwrap_or("")
-                .to_string();
-            let acessos = dados.borrow()["provedores"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|p| p["id"].as_str() == Some(prov.as_str()))
-                .and_then(parse_agente_provedor)
-                .map(|a| a.acessos)
-                .unwrap_or_default();
+            let modelo_chat = conf::get("modelo_chat").unwrap_or_default();
+            *ultima_chave.borrow_mut() = Some(chave_dos_acessos(&dados.borrow(), &modelo_chat));
+            let acessos = acessos_do_chat(&dados.borrow(), &modelo_chat);
             let niveis: Vec<String> = ["minimal", "low", "medium", "high", "xhigh", "max"]
                 .iter()
                 .map(|s| s.to_string())
@@ -338,7 +370,22 @@ pub fn construir(dados: Rc<RefCell<Value>>) -> adw::PreferencesGroup {
 
     *repintar_slot.borrow_mut() = Some(repintar.clone());
     repintar();
-    grupo
+
+    let dados_mudaram: Rc<dyn Fn()> = {
+        let (repintar, dados, ultima_chave) =
+            (repintar.clone(), dados.clone(), ultima_chave.clone());
+        Rc::new(move || {
+            let modelo_chat = conf::get("modelo_chat").unwrap_or_default();
+            let agora = chave_dos_acessos(&dados.borrow(), &modelo_chat);
+            if ultima_chave.borrow().as_deref() != Some(agora.as_str()) {
+                repintar();
+            }
+        })
+    };
+    CartaoProjetos {
+        grupo,
+        dados_mudaram,
+    }
 }
 
 #[cfg(test)]
@@ -354,5 +401,60 @@ mod tests {
     fn parse_json_tolerante() {
         let v: Value = parse_json_resposta("{\"projetos\":[{\"caminho\":\"/tmp/x\"}]}");
         assert_eq!(v["projetos"][0]["caminho"], "/tmp/x");
+    }
+
+    #[test]
+    fn le_o_objeto_e_a_lista_solta() {
+        let objeto =
+            parse_json_resposta("{\"projetos\":[{\"caminho\":\"/tmp/a\",\"nome\":\"A\"}]}");
+        let lista = parse_json_resposta("[{\"caminho\":\"/tmp/a\",\"nome\":\"A\"}]");
+        assert_eq!(projetos_do_json(&objeto), projetos_do_json(&lista));
+        assert_eq!(projetos_do_json(&lista)[0].nome, "A");
+    }
+
+    fn provedores_de_teste() -> Value {
+        parse_json_resposta(
+            r#"{"provedores":[
+                {"id":"cli-codex","agente":{"formato":"codex-app-server","padrao":"perguntar",
+                  "acessos":[{"id":"perguntar","nome":"Pede aprovação"},{"id":"leitura","nome":"Só ler"},
+                             {"id":"automatico","nome":"Automático"}]}},
+                {"id":"openai","nome":"OpenAI"}]}"#,
+        )
+    }
+
+    #[test]
+    fn os_acessos_vem_do_provedor_do_chat() {
+        let dados = provedores_de_teste();
+        let ids: Vec<String> = acessos_do_chat(&dados, "cli-codex:gpt-5.6-terra")
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
+        assert_eq!(ids, ["perguntar", "leitura", "automatico"]);
+        // Provedor sem agente, provedor que não existe e lista que ainda não chegou: nenhum nível.
+        assert!(acessos_do_chat(&dados, "openai:gpt-5").is_empty());
+        assert!(acessos_do_chat(&dados, "fantasma:x").is_empty());
+        assert!(acessos_do_chat(&Value::Null, "cli-codex:padrao").is_empty());
+    }
+
+    #[test]
+    fn a_chave_muda_quando_a_lista_chega_e_quando_o_chat_troca_de_programa() {
+        let dados = provedores_de_teste();
+        let antes = chave_dos_acessos(&Value::Null, "cli-codex:padrao");
+        let depois = chave_dos_acessos(&dados, "cli-codex:padrao");
+        assert_ne!(
+            antes, depois,
+            "a lista chegou: as linhas precisam se refazer"
+        );
+        assert_eq!(depois, chave_dos_acessos(&dados, "cli-codex:outro-modelo"));
+        assert_ne!(depois, chave_dos_acessos(&dados, "openai:gpt-5"));
+    }
+
+    #[test]
+    fn ignora_o_que_nao_e_projeto() {
+        assert!(projetos_do_json(&parse_json_resposta("{}")).is_empty());
+        assert!(projetos_do_json(&parse_json_resposta(
+            "[{\"nome\":\"sem caminho\"}, 3, null]"
+        ))
+        .is_empty());
     }
 }

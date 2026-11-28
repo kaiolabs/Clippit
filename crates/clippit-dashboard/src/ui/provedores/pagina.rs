@@ -34,18 +34,23 @@ pub fn create_page() -> gtk::Widget {
 
     let dados_pagina: Rc<RefCell<serde_json::Value>> =
         Rc::new(RefCell::new(serde_json::Value::Null));
-    page.add(&super::projetos::construir(dados_pagina.clone()));
+    let projetos = super::projetos::construir(dados_pagina.clone());
+    page.add(&projetos.grupo);
+    let projetos_dados_mudaram = projetos.dados_mudaram.clone();
 
     type AtualizarProvedoresCb = Rc<dyn Fn(Rc<dyn Fn(serde_json::Value)>)>;
     let atualizar_para_conta: AtualizarProvedoresCb = {
         let dados_pagina = dados_pagina.clone();
+        let projetos_dados_mudaram = projetos_dados_mudaram.clone();
         Rc::new(move |ao_pronto| {
             run_async(&["--provedores"], {
                 let dados_pagina = dados_pagina.clone();
                 let ao_pronto = ao_pronto.clone();
+                let projetos_dados_mudaram = projetos_dados_mudaram.clone();
                 move |out| {
                     let dados = parse_json_resposta(&out);
                     *dados_pagina.borrow_mut() = dados.clone();
+                    projetos_dados_mudaram();
                     ao_pronto(dados);
                 }
             });
@@ -67,6 +72,7 @@ pub fn create_page() -> gtk::Widget {
             ultima_carga.clone(),
             dados_pagina.clone(),
         );
+        let projetos_dados_mudaram = projetos_dados_mudaram.clone();
         Rc::new(move || {
             ultima_carga.set(Instant::now());
             run_async(&["--provedores"], {
@@ -77,6 +83,7 @@ pub fn create_page() -> gtk::Widget {
                     refresh_slot.clone(),
                     dados_pagina.clone(),
                 );
+                let projetos_dados_mudaram = projetos_dados_mudaram.clone();
                 move |out| {
                     let dados = parse_json_resposta(&out);
                     grupos.limpar();
@@ -84,6 +91,7 @@ pub fn create_page() -> gtk::Widget {
                         uso_row.set_subtitle("Não consegui carregar o uso");
                     } else {
                         *dados_pagina.borrow_mut() = dados.clone();
+                        projetos_dados_mudaram();
                         uso_row.set_subtitle(&format_uso_hoje(&dados["uso_hoje"]));
                         if let Some(atualizar) = refresh_slot.borrow().clone() {
                             let ctx = Contexto {
