@@ -184,11 +184,17 @@ next to the model ("Claude Code · opus · esforço Alto"; "modelo padrão" is t
 account). If the program does not answer, the picker
 shows the short list from the catalog and says so.
 
-**Chat with Claude Code and Codex:** in the launcher chat, these programs work like in the terminal: they use
-**their own** tools on this computer (read files, run commands, search the web). They do **not** receive
-Clippit's tools (open apps with focus, window tiling, volume…). The empty chat screen describes what the
-chosen access level allows (`acesso_chat`); approvals in the chat are **Permit / Permit for this conversation /
-Deny**, last 10 minutes, and a new question clears a pending approval. When the launcher sends a `conversa` id,
+**Chat with Claude Code and Codex:** in the launcher chat, these programs work like in the terminal with
+**their own** shell and sandbox, **plus** Clippit's tools over a local MCP server (`clippit-correct --mcp`)
+that forwards calls to the running Clippit server (`POST /tool`, token in a `0600` file — never on the command
+line). Tools are grouped as read-only (`leitura`), light UI changes (`interface`), or tasks that show **Run** on
+the launcher (`confirma`). At `acesso_chat = leitura`, only read-only Clippit tools are listed; mixed tools
+(janelas, controles…) allow list/state actions only. `executar_comando` and `traduzir` are not exposed on MCP
+(the agent uses its own shell and translation). The empty chat screen describes what the chosen access level
+allows (`acesso_chat`); approvals in the chat are **Permit / Permit for this conversation / Deny**, last 10
+minutes, and a new question clears a pending approval. When a confirm-type tool returns a pending command,
+the launcher shows **Run**; resending with `confirmado` runs the command and feeds the output back into the
+same agent thread. When the launcher sends a `conversa` id,
 Clippit keeps the program process warm for about 10 minutes and only sends the new question (not the whole chat
 log again). After that, or when you change model, effort or access level, it resumes the same thread by id
 (stored in `~/.local/state/clippit/agente-sessoes.json`); persistent Codex threads appear in the Codex session list
@@ -201,6 +207,14 @@ falls back to the local model or Hunspell and writes `$XDG_RUNTIME_DIR/clippit-c
 launcher shows why instead of “Corrector unavailable”. An older program without agent mode falls back to text-only.
 The footer shows who answers (`Codex · gpt-6-luna · esforço Baixo`). `clippit-correct --ia-rotulos` prints labels
 (JSON).
+
+**Projects (`projetos.json`):** `~/.config/clippit/projetos.json` maps folders to optional `acesso`, `esforco`,
+`modelo` and `instrucoes` (only for chat). The server picks the project from the explicit `projeto` field on
+`/ask` or the longest path prefix matching an attachment. Missing or invalid file = no projects.
+
+**Account and limits:** `clippit-correct --provedor-conta <id>` prints JSON (always exit 0): login state, masked
+e-mail, plan, usage windows and credits when available. Limits are cached in
+`~/.local/state/clippit/limites-<provedor>.json` after each agent turn when the program reports them.
 
 **CLI bridges (experimental):** `cli-claude` and `cli-codex` run the official `claude` and `codex`
 programs you signed into with your subscription; Clippit does not read their tokens. Different tasks can use
