@@ -197,7 +197,7 @@
         "docs_url": "https://docs.anthropic.com/en/docs/claude-code/setup"
       },
       "agente": {
-        "formato": "claude-code",
+        "formato": "claude-controle",
         "padrao": "perguntar",
         "terminal": true,
         "acessos": [

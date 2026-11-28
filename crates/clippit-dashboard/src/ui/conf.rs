@@ -62,16 +62,15 @@ pub fn set_many(updates: &[(&str, &str)]) -> ConfResult {
     let p = config_path_resolvido();
     let lock = abrir_lock(&p);
     if let Some(l) = &lock {
+        // Sem o cadeado (um sistema de arquivos que não o aceita) a gravação continua: ela é atômica de qualquer
+        // jeito, e recusar salvar a escolha seria pior do que o raro cruzamento de duas janelas.
         if let Err(e) = l.lock() {
-            return Err(format!("Não consegui trancar {}: {e}", p.display()));
+            eprintln!("⚠️  Não consegui trancar {}: {}", p.display(), e);
         }
     }
 
     let text = std::fs::read_to_string(&p).unwrap_or_default();
     let mut lines: Vec<String> = text.lines().map(String::from).collect();
-    if !text.is_empty() && !text.ends_with('\n') && !lines.is_empty() {
-        // mantém linhas como estavam
-    }
 
     for (key, value) in updates {
         let mut found = false;

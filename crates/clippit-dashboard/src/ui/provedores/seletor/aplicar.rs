@@ -49,12 +49,12 @@ pub fn tarefa_mudaria(
     esforco_novo: Option<&str>,
     le: &LeConf,
     tem_menu_esforco: bool,
-    uma_sola_marcada: bool,
+    unica_marcada: bool,
 ) -> bool {
     if modelo_mudaria(tarefa, provedor, modelo, le) {
         return true;
     }
-    uma_sola_marcada && esforco_mudaria(tarefa, esforco_novo, le, tem_menu_esforco)
+    unica_marcada && esforco_mudaria(tarefa, esforco_novo, le, tem_menu_esforco)
 }
 
 /// Pares `chave = valor` a gravar no `corretor.conf` (mesma regra de esforço que `tarefa_mudaria`).
