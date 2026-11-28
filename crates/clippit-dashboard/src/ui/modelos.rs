@@ -8,7 +8,7 @@ use super::esforco;
 use super::ia_ref::{
     chave_e_tarefa_modelo, corretor_rejeita_referencia, iguais_outras_tarefas, is_referencia_nuvem,
     mapa_rapido_de_provedores, nome_programa_corretor, parse_referencia_nuvem, rotulo_curto_nuvem,
-    OPCAO_NUVEM,
+    texto_aviso_corretor, OPCAO_NUVEM,
 };
 use super::provedores;
 use super::provedores::seletor::agente::{
@@ -471,8 +471,9 @@ pub fn create_page() -> gtk::Widget {
             let modelo = conf::get("modelo_corretor").unwrap_or_default();
             if corretor_rejeita_referencia(&modelo, &rapido.borrow()) {
                 let prog = nome_programa_corretor(&modelo);
-                banner.set_title(&format!(
-                    "O Corretor precisa responder em menos de 1 segundo e o {prog} leva vários. Enquanto isso o Corretor usa o dicionário. Escolha outro modelo."
+                banner.set_title(&texto_aviso_corretor(
+                    &prog,
+                    conf::get_bool("nuvem_fallback_local", true),
                 ));
                 banner.set_visible(true);
             } else {

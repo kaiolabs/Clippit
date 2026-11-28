@@ -212,10 +212,34 @@ pub fn nome_programa_corretor(referencia: &str) -> String {
         .unwrap_or_else(|| "modelo escolhido".to_string())
 }
 
+/// O aviso de que o Corretor aponta para um programa lento. O que acontece enquanto isso depende de a pessoa deixar
+/// o modelo local assumir (`nuvem_fallback_local`, ligado de fábrica): sem ele, só o dicionário corrige.
+pub fn texto_aviso_corretor(programa: &str, reserva_local: bool) -> String {
+    let quem_corrige = if reserva_local {
+        "o modelo do seu computador"
+    } else {
+        "o dicionário"
+    };
+    format!(
+        "O Corretor precisa responder em menos de 1 segundo e o {programa} leva vários. \
+         Enquanto isso o Corretor usa {quem_corrige}. Escolha outro modelo."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn aviso_do_corretor_diz_quem_corrige_de_verdade() {
+        let com = texto_aviso_corretor("Codex", true);
+        let sem = texto_aviso_corretor("Codex", false);
+        assert!(com.contains("o Codex leva vários"));
+        assert!(com.contains("usa o modelo do seu computador"));
+        assert!(sem.contains("usa o dicionário"));
+        assert!(!sem.contains("modelo do seu computador"));
+    }
 
     #[test]
     fn reconhece_provedor_modelo() {

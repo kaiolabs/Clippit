@@ -64,9 +64,13 @@ pub fn texto_reinicia_em(reinicia_em: Option<i64>, agora: i64) -> String {
     if falta <= 0 {
         return "reiniciou".into();
     }
+    let dias = falta / 86_400;
     let horas = falta / 3600;
     let minutos = (falta % 3600) / 60;
-    if horas > 0 {
+    if dias > 0 {
+        // A janela da semana: "143 h 20 min" ninguém lê, "5 d 23 h" sim.
+        format!("reinicia em {dias} d {} h", (falta % 86_400) / 3600)
+    } else if horas > 0 {
         format!("reinicia em {horas} h {minutos} min")
     } else {
         format!("reinicia em {minutos} min")
@@ -334,6 +338,14 @@ mod tests {
         assert_eq!(
             texto_reinicia_em(Some(agora + 45 * 60), agora),
             "reinicia em 45 min"
+        );
+        assert_eq!(
+            texto_reinicia_em(Some(agora + (5 * 24 + 23) * 3600 + 13 * 60), agora),
+            "reinicia em 5 d 23 h"
+        );
+        assert_eq!(
+            texto_reinicia_em(Some(agora + 24 * 3600), agora),
+            "reinicia em 1 d 0 h"
         );
         assert_eq!(texto_reinicia_em(None, agora), "reinício desconhecido");
     }
