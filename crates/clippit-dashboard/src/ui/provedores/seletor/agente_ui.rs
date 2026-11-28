@@ -1,6 +1,9 @@
 //! Cartão "Acesso do agente" e modo Conversa|Terminal no seletor.
 
 use super::agente::{Agente, MODO_CONVERSA, MODO_TERMINAL};
+
+/// Valor inicial de `acesso_escolhido` (não confundir com `modo_chat`).
+pub(crate) const ACESSO_INICIAL: &str = "perguntar";
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
@@ -82,7 +85,7 @@ impl ControleAgente {
             terminal,
             ajuda_modo,
             agente: Rc::new(RefCell::new(None)),
-            acesso_escolhido: Rc::new(RefCell::new(MODO_CONVERSA.to_string())),
+            acesso_escolhido: Rc::new(RefCell::new(ACESSO_INICIAL.to_string())),
             modo_escolhido: Rc::new(RefCell::new(MODO_CONVERSA.to_string())),
             acesso_antes_risco: Rc::new(RefCell::new(String::new())),
             montando: Rc::new(Cell::new(false)),

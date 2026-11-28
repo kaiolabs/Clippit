@@ -127,6 +127,25 @@ mod tests {
     }
 
     #[test]
+    fn fixture_tem_cinco_tarefas_e_agente_nos_cli() {
+        let d = dados();
+        let tarefas = d["tarefas"].as_array().expect("tarefas");
+        assert_eq!(tarefas.len(), 5);
+        let ids: Vec<_> = tarefas.iter().filter_map(|t| t["id"].as_str()).collect();
+        for id in ["corretor", "chat", "assistente", "acoes", "doutor"] {
+            assert!(ids.contains(&id), "falta tarefa {id}");
+        }
+        for pid in ["cli-codex", "cli-claude"] {
+            let p = d["provedores"]
+                .as_array()
+                .and_then(|a| a.iter().find(|p| p["id"] == pid))
+                .unwrap_or_else(|| panic!("provedor {pid}"));
+            let agente = p.get("agente").expect("agente");
+            assert!(!agente["acessos"].as_array().unwrap().is_empty());
+        }
+    }
+
+    #[test]
     fn provedor_sem_id_fica_de_fora() {
         let v = serde_json::json!({"provedores": [{"nome": "Sem id"}, {"id": "x", "nome": "X"}]});
         let ids: Vec<String> = itens(&v).into_iter().map(|i| i.id).collect();

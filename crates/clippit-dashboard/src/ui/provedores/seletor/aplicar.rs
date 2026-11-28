@@ -19,7 +19,29 @@ fn esforco_normalizado(v: Option<String>) -> Option<String> {
     v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
-/// Uma tarefa marcada mudaria de modelo e/ou esforço?
+fn modelo_mudaria(tarefa: Tarefa, provedor: &str, modelo: &str, le: &LeConf) -> bool {
+    let alvo = referencia_nuvem(provedor, modelo);
+    le(tarefa.2).unwrap_or_default().trim() != alvo
+}
+
+fn esforco_mudaria(
+    tarefa: Tarefa,
+    esforco_novo: Option<&str>,
+    le: &LeConf,
+    tem_menu_esforco: bool,
+) -> bool {
+    if !tem_menu_esforco {
+        return false;
+    }
+    let guardado = esforco_normalizado(le(&chave_esforco(tarefa.0)));
+    let novo = esforco_normalizado(esforco_novo.map(str::to_string));
+    guardado != novo
+}
+
+/// Uma tarefa marcada mudaria de modelo e/ou esforço (para o botão e a dica)?
+///
+/// O esforço só conta sozinho quando há **uma** tarefa marcada: com várias marcadas, mudar o nível não
+/// altera tarefas que já usam este `provedor:modelo` (só as que trocam de modelo recebem o nível do menu).
 pub fn tarefa_mudaria(
     tarefa: Tarefa,
     provedor: &str,
@@ -27,18 +49,48 @@ pub fn tarefa_mudaria(
     esforco_novo: Option<&str>,
     le: &LeConf,
     tem_menu_esforco: bool,
+    uma_sola_marcada: bool,
 ) -> bool {
-    let alvo = referencia_nuvem(provedor, modelo);
-    let hoje = le(tarefa.2).unwrap_or_default();
-    if hoje.trim() != alvo {
+    if modelo_mudaria(tarefa, provedor, modelo, le) {
         return true;
     }
-    if !tem_menu_esforco {
-        return false;
+    uma_sola_marcada && esforco_mudaria(tarefa, esforco_novo, le, tem_menu_esforco)
+}
+
+/// Pares `chave = valor` a gravar no `corretor.conf` (mesma regra de esforço que `tarefa_mudaria`).
+pub fn pares_gravacao(
+    marcadas: &[Tarefa],
+    provedor: &str,
+    modelo: &str,
+    esforco_novo: Option<&str>,
+    le: &LeConf,
+    tem_menu_esforco: bool,
+) -> Vec<(String, String)> {
+    let alvo = referencia_nuvem(provedor, modelo);
+    let uma = marcadas.len() == 1;
+    let mut out = Vec::new();
+    for tarefa in marcadas {
+        let muda_modelo = modelo_mudaria(*tarefa, provedor, modelo, le);
+        let muda_esforco = esforco_mudaria(*tarefa, esforco_novo, le, tem_menu_esforco);
+        let grava_esta = muda_modelo || (uma && muda_esforco);
+        if !grava_esta {
+            continue;
+        }
+        if muda_modelo {
+            out.push((tarefa.2.to_string(), alvo.clone()));
+        }
+        if tem_menu_esforco && (muda_modelo || (uma && muda_esforco)) {
+            let chave = chave_esforco(tarefa.0);
+            match esforco_normalizado(esforco_novo.map(str::to_string)) {
+                Some(n) => out.push((chave, n)),
+                None if le(&chave).is_some_and(|v| !v.trim().is_empty()) => {
+                    out.push((chave, String::new()))
+                }
+                _ => {}
+            }
+        }
     }
-    let guardado = esforco_normalizado(le(&chave_esforco(tarefa.0)));
-    let novo = esforco_normalizado(esforco_novo.map(str::to_string));
-    guardado != novo
+    out
 }
 
 pub fn agente_mudaria(agente: &Agente, acesso_novo: &str, modo_novo: &str, le: &LeConf) -> bool {
@@ -86,9 +138,18 @@ pub fn decisao(
         };
     };
 
+    let uma = marcadas.len() == 1;
     let mut mudam = 0usize;
     for t in marcadas {
-        if tarefa_mudaria(*t, provedor, modelo, esforco_novo, le, tem_menu_esforco) {
+        if tarefa_mudaria(
+            *t,
+            provedor,
+            modelo,
+            esforco_novo,
+            le,
+            tem_menu_esforco,
+            uma,
+        ) {
             mudam += 1;
         }
     }
@@ -125,9 +186,9 @@ pub fn decisao(
             )
         }
     } else if marcadas.len() == 1 {
-        "Esta tarefa já usa este modelo, com este nível de esforço.".to_string()
+        "Esta tarefa já usa este modelo e este esforço. Marque outra em \"Usar em\", escolha outro modelo ou mude o nível de esforço.".to_string()
     } else {
-        "Nenhuma tarefa marcada mudaria: todas já usam este modelo e este esforço.".to_string()
+        "Nenhuma tarefa marcada mudaria. Para esforço diferente em cada função, salve uma tarefa por vez; com várias marcadas, o nível só vale para quem mudar de modelo.".to_string()
     };
 
     Decisao {
@@ -206,8 +267,12 @@ mod tests {
         ]);
         let chat = TAREFAS[1];
         let acoes = TAREFAS[3];
-        assert!(!tarefa_mudaria(chat, "groq", "llama", None, &*le, false));
-        assert!(tarefa_mudaria(acoes, "groq", "llama", None, &*le, false));
+        assert!(!tarefa_mudaria(
+            chat, "groq", "llama", None, &*le, false, false
+        ));
+        assert!(tarefa_mudaria(
+            acoes, "groq", "llama", None, &*le, false, false
+        ));
         // marcar chat+acoes com groq:llama — chat não muda, acoes muda
         let d = decisao(
             &[chat, acoes],
@@ -224,6 +289,77 @@ mod tests {
         );
         assert!(d.sensivel);
         assert_eq!(d.rotulo, "Usar em 2 tarefas");
+    }
+
+    #[test]
+    fn esforco_so_altera_quem_muda_modelo_com_varias_tarefas() {
+        let le = mapa(&[
+            ("modelo_chat", "cli-codex:gpt-6-luna"),
+            ("esforco_chat", "high"),
+            ("modelo_acoes", "groq:llama"),
+        ]);
+        let chat = TAREFAS[1];
+        let acoes = TAREFAS[3];
+        let pares = pares_gravacao(
+            &[chat, acoes],
+            "cli-codex",
+            "gpt-6-luna",
+            Some("low"),
+            &*le,
+            true,
+        );
+        let ch = |k: &str| pares.iter().any(|(c, v)| c == k && v == "low");
+        assert!(!ch("esforco_chat"), "chat já estava neste modelo");
+        assert!(pairs_contains_modelo(
+            &pares,
+            "modelo_acoes",
+            "cli-codex:gpt-6-luna"
+        ));
+        assert!(ch("esforco_acoes"));
+        assert!(!tarefa_mudaria(
+            chat,
+            "cli-codex",
+            "gpt-6-luna",
+            Some("low"),
+            &*le,
+            true,
+            false
+        ));
+        assert!(tarefa_mudaria(
+            acoes,
+            "cli-codex",
+            "gpt-6-luna",
+            Some("low"),
+            &*le,
+            true,
+            false
+        ));
+    }
+
+    #[test]
+    fn esforco_pode_mudar_so_com_uma_tarefa_marcada() {
+        let le = mapa(&[
+            ("modelo_chat", "cli-codex:gpt-6-luna"),
+            ("esforco_chat", "high"),
+        ]);
+        let chat = TAREFAS[1];
+        assert!(tarefa_mudaria(
+            chat,
+            "cli-codex",
+            "gpt-6-luna",
+            Some("low"),
+            &*le,
+            true,
+            true
+        ));
+        let pares = pares_gravacao(&[chat], "cli-codex", "gpt-6-luna", Some("low"), &*le, true);
+        assert_eq!(pares.len(), 1);
+        assert_eq!(pares[0].0, "esforco_chat");
+        assert_eq!(pares[0].1, "low");
+    }
+
+    fn pairs_contains_modelo(pares: &[(String, String)], chave: &str, valor: &str) -> bool {
+        pares.iter().any(|(c, v)| c == chave && v == valor)
     }
 
     #[test]

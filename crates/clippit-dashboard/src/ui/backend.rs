@@ -7,10 +7,14 @@ pub fn corrector() -> std::path::PathBuf {
 }
 
 /// Desliga o modelo local para a próxima tarefa subir com a escolha nova.
+///
+/// Roda em segundo plano: o `clippit-correct --stop` manda SIGTERM ao llama-server e pode esperar até
+/// ~8 s pelo processo; o servidor em modo `--serve` adia ainda mais se houver resposta em andamento.
 pub fn restart_ai() {
-    let _ = std::process::Command::new(corrector())
-        .arg("--stop")
-        .status();
+    let exe = corrector();
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new(exe).arg("--stop").status();
+    });
 }
 
 fn subprocess(args: &[&str], stdin: bool) -> Result<gtk::gio::Subprocess, gtk::glib::Error> {

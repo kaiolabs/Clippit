@@ -1,7 +1,10 @@
 //! Leitura e escrita do ~/.config/clippit/corretor.conf (chave = valor),
 //! o mesmo arquivo que o `clippit-correct` e a extensão do GNOME leem.
 
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+pub type ConfResult = Result<(), String>;
 
 pub fn path() -> PathBuf {
     dirs::config_dir()
@@ -34,57 +37,80 @@ pub fn get_bool(key: &str, default: bool) -> bool {
     }
 }
 
-/// Troca (ou acrescenta) uma chave mantendo o resto do arquivo como está.
-/// Ler, trocar e gravar acontece com o arquivo trancado (vale entre processos: duas janelas do painel
-/// salvando ao mesmo tempo não apagam a troca uma da outra) e a gravação é atômica (a extensão e os
-/// scripts nunca leem o arquivo pela metade).
-pub fn set(key: &str, value: &str) {
+fn config_path_resolvido() -> PathBuf {
     let p = path();
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    // Se o arquivo for um link (ex.: gerenciado por outra ferramenta), troca o destino e não o link.
-    let p = std::fs::canonicalize(&p).unwrap_or(p);
-    // O cadeado fica num arquivo ao lado: o próprio corretor.conf é trocado por outro a cada gravação.
-    let lock = std::fs::OpenOptions::new()
+    std::fs::canonicalize(&p).unwrap_or(p)
+}
+
+fn abrir_lock(p: &Path) -> Option<std::fs::File> {
+    std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .open(p.with_extension("conf.lock"))
-        .ok();
+        .ok()
+}
+
+/// Aplica várias trocas numa única leitura-escrita (mesmo cadeado e rename atômico).
+pub fn set_many(updates: &[(&str, &str)]) -> ConfResult {
+    if updates.is_empty() {
+        return Ok(());
+    }
+    let p = config_path_resolvido();
+    let lock = abrir_lock(&p);
     if let Some(l) = &lock {
         if let Err(e) = l.lock() {
-            eprintln!("⚠️  Não consegui trancar {}: {}", p.display(), e);
+            return Err(format!("Não consegui trancar {}: {e}", p.display()));
         }
     }
 
     let text = std::fs::read_to_string(&p).unwrap_or_default();
-    let mut found = false;
-    let mut lines: Vec<String> = text
-        .lines()
-        .map(|line| {
+    let mut lines: Vec<String> = text.lines().map(String::from).collect();
+    if !text.is_empty() && !text.ends_with('\n') && !lines.is_empty() {
+        // mantém linhas como estavam
+    }
+
+    for (key, value) in updates {
+        let mut found = false;
+        for line in lines.iter_mut() {
             let bare = line.split('#').next().unwrap_or("").trim();
             if let Some((k, _)) = bare.split_once('=') {
-                if k.trim() == key {
+                if k.trim() == *key {
+                    *line = format!("{key} = {value}");
                     found = true;
-                    return format!("{key} = {value}");
+                    break;
                 }
             }
-            line.to_string()
-        })
-        .collect();
-    if !found {
-        lines.push(format!("{key} = {value}"));
+        }
+        if !found {
+            lines.push(format!("{key} = {value}"));
+        }
     }
+
+    let body = lines.join("\n") + "\n";
     let tmp = p.with_extension(format!("conf.tmp{}", std::process::id()));
-    let saved =
-        std::fs::write(&tmp, lines.join("\n") + "\n").and_then(|_| std::fs::rename(&tmp, &p));
-    if let Err(e) = saved {
+    let mut f = std::fs::File::create(&tmp)
+        .map_err(|e| format!("Não consegui criar {}: {e}", tmp.display()))?;
+    f.write_all(body.as_bytes())
+        .map_err(|e| format!("Não consegui escrever {}: {e}", tmp.display()))?;
+    f.sync_all()
+        .map_err(|e| format!("Não consegui gravar {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &p).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
-        eprintln!("❌ Erro ao salvar {}: {}", p.display(), e);
-    }
-    // O cadeado solta quando `lock` sai de escopo.
+        format!("Não consegui salvar {}: {e}", p.display())
+    })?;
     drop(lock);
+    Ok(())
+}
+
+/// Troca (ou acrescenta) uma chave mantendo o resto do arquivo como está.
+pub fn set(key: &str, value: &str) {
+    if let Err(e) = set_many(&[(key, value)]) {
+        eprintln!("❌ {e}");
+    }
 }
 
 /// Abre um arquivo ou pasta no app padrão do sistema.
@@ -101,14 +127,32 @@ pub fn open(path: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Mutex, OnceLock};
+
+    fn config_lock() -> &'static Mutex<()> {
+        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| Mutex::new(()))
+    }
+
+    fn temp_config(rotulo: &str) -> PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static N: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "clippit-conf-{rotulo}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("XDG_CONFIG_HOME", &dir);
+        dir
+    }
 
     /// Várias gravações ao mesmo tempo (como duas janelas do painel) não podem perder nenhuma chave.
     #[test]
     fn concurrent_sets_keep_every_key() {
-        let dir = std::env::temp_dir().join(format!("clippit-conf-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("XDG_CONFIG_HOME", &dir);
+        let _guard = config_lock().lock().unwrap();
+        let dir = temp_config("concurrent");
 
         let handles: Vec<_> = (0..8)
             .map(|t| {
@@ -132,13 +176,47 @@ mod tests {
                 );
             }
         }
-        // Nenhum arquivo temporário sobrou.
         let leftovers = std::fs::read_dir(dir.join("clippit"))
             .unwrap()
             .filter_map(|e| e.ok())
             .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
             .count();
         assert_eq!(leftovers, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_many_grava_todas_as_chaves_juntas() {
+        let _guard = config_lock().lock().unwrap();
+        let dir = temp_config("many-ok");
+        set_many(&[("modelo_chat", "groq:a"), ("esforco_chat", "high")]).unwrap();
+        let text = std::fs::read_to_string(path()).unwrap();
+        assert!(text.contains("modelo_chat = groq:a"));
+        assert!(text.contains("esforco_chat = high"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_many_falha_sem_malterar_o_arquivo() {
+        let _guard = config_lock().lock().unwrap();
+        let dir = temp_config("many-fail");
+        let clippit = dir.join("clippit");
+        std::fs::create_dir_all(&clippit).unwrap();
+        std::fs::write(clippit.join("corretor.conf"), "a = 1\n").unwrap();
+        let mut perms = std::fs::metadata(&clippit).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&clippit, perms).unwrap();
+        let err = set_many(&[("b", "2")]).unwrap_err();
+        assert!(!err.is_empty());
+        let text = std::fs::read_to_string(path()).unwrap();
+        assert_eq!(text.trim(), "a = 1");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut p = std::fs::metadata(&clippit).unwrap().permissions();
+            p.set_mode(0o755);
+            std::fs::set_permissions(&clippit, p).unwrap();
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

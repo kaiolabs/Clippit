@@ -30,11 +30,29 @@
       "id": "chat",
       "nome": "Chat com a IA",
       "rapida": false
+    },
+    {
+      "id": "assistente",
+      "nome": "Assistente de resposta",
+      "rapida": false
+    },
+    {
+      "id": "acoes",
+      "nome": "Ações no texto",
+      "rapida": false
+    },
+    {
+      "id": "doutor",
+      "nome": "Doutor",
+      "rapida": false
     }
   ],
   "escolhas": {
     "corretor": "",
-    "chat": "openrouter:meta-llama/llama-3.3-70b-instruct:free"
+    "chat": "openrouter:meta-llama/llama-3.3-70b-instruct:free",
+    "assistente": "",
+    "acoes": "",
+    "doutor": ""
   },
   "provedores": [
     {
@@ -179,7 +197,9 @@
         "docs_url": "https://docs.anthropic.com/en/docs/claude-code/setup"
       },
       "agente": {
-        "formato": "claude-controle",
+        "formato": "claude-code",
+        "padrao": "perguntar",
+        "terminal": true,
         "acessos": [
           {
             "id": "perguntar",
@@ -205,9 +225,7 @@
             "descricao": "Faz tudo o que quiser, sem perguntar: instala, apaga e mexe em qualquer arquivo seu. Só use se confia no que está pedindo.",
             "risco": true
           }
-        ],
-        "padrao": "perguntar",
-        "terminal": true
+        ]
       },
       "sugeridos": [
         "padrao",
@@ -252,6 +270,8 @@
       },
       "agente": {
         "formato": "codex-app-server",
+        "padrao": "perguntar",
+        "terminal": true,
         "acessos": [
           {
             "id": "perguntar",
@@ -271,9 +291,7 @@
             "descricao": "Faz tudo o que quiser, sem perguntar: instala, apaga e mexe em qualquer arquivo seu. Só use se confia no que está pedindo.",
             "risco": true
           }
-        ],
-        "padrao": "perguntar",
-        "terminal": true
+        ]
       },
       "sugeridos": [
         "padrao"

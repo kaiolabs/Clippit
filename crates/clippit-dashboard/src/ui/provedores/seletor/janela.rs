@@ -19,7 +19,7 @@ use super::usar_em::rodape_multi;
 use crate::ui::backend::{restart_ai, run_async};
 use crate::ui::conf;
 use crate::ui::esforco::{chave as chave_do_esforco, nivel_inicial, Uso};
-use crate::ui::ia_ref::{argv_provedor_modelos, parse_json_resposta, referencia_nuvem, TAREFAS};
+use crate::ui::ia_ref::{argv_provedor_modelos, parse_json_resposta, TAREFAS};
 use adw::prelude::*;
 use gtk::glib;
 use gtk::prelude::*;
@@ -126,11 +126,6 @@ fn chamar0(fraco: &Weak<Janela>, f: fn(&Rc<Janela>)) -> impl Fn() + 'static {
             f(&j);
         }
     }
-}
-
-/// A chave tem algum valor no `corretor.conf`?
-fn tem_valor(chave: &str) -> bool {
-    conf::get(chave).is_some_and(|v| !v.trim().is_empty())
 }
 
 impl Janela {
@@ -767,6 +762,13 @@ impl Janela {
         self.rodape.usar.set_label(&decisao.rotulo);
         self.rodape.usar.set_sensitive(decisao.sensivel);
         self.rodape.dica.set_text(&decisao.dica);
+        self.rodape
+            .dica
+            .set_tooltip_text(if decisao.dica.is_empty() {
+                None
+            } else {
+                Some(decisao.dica.as_str())
+            });
         self.rodape.dica.set_visible(!decisao.dica.is_empty());
     }
 
@@ -812,7 +814,6 @@ impl Janela {
         if marcadas.is_empty() {
             return;
         }
-        let valor = referencia_nuvem(&item.id, &modelo.id);
         let nivel = self.esforco.escolhido();
         let tem_menu = !modelo.esforcos.is_empty();
         let chat_marcado = self.chat_marcado();
@@ -826,29 +827,37 @@ impl Janela {
         let gravar: Rc<dyn Fn()> = Rc::new({
             let win = self.win.clone();
             let ao_terminar = self.entrada.ao_terminar.clone();
+            let (item, modelo) = (item.clone(), modelo.clone());
             move || {
                 let le: &aplicar::LeConf = &|chave| conf::get(chave);
-                for tarefa in &marcadas {
-                    if aplicar::tarefa_mudaria(
-                        *tarefa,
-                        &item.id,
-                        &modelo.id,
-                        nivel.as_deref(),
-                        le,
-                        tem_menu,
-                    ) {
-                        conf::set(tarefa.2, &valor);
-                        let chave_esforco = chave_do_esforco(tarefa.0);
-                        match &nivel {
-                            Some(n) if tem_menu => conf::set(&chave_esforco, n),
-                            None if tem_valor(&chave_esforco) => conf::set(&chave_esforco, ""),
-                            _ => {}
+                let mut pares = aplicar::pares_gravacao(
+                    &marcadas,
+                    &item.id,
+                    &modelo.id,
+                    nivel.as_deref(),
+                    le,
+                    tem_menu,
+                );
+                if gravar_agente {
+                    if let Some(ag) = &item.agente {
+                        if aplicar::agente_mudaria(ag, &acesso, &modo, le) {
+                            pares.push((CHAVE_ACESSO.to_string(), acesso.clone()));
+                            pares.push((CHAVE_MODO.to_string(), modo.clone()));
                         }
                     }
                 }
-                if gravar_agente {
-                    conf::set(CHAVE_ACESSO, &acesso);
-                    conf::set(CHAVE_MODO, &modo);
+                let refs: Vec<(&str, &str)> = pares
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), v.as_str()))
+                    .collect();
+                if let Err(e) = conf::set_many(&refs) {
+                    let dialog =
+                        adw::MessageDialog::new(Some(&win), Some("Não consegui gravar"), Some(&e));
+                    dialog.add_response("ok", "Entendi");
+                    dialog.set_default_response(Some("ok"));
+                    dialog.connect_response(None, |d, _| d.close());
+                    dialog.present();
+                    return;
                 }
                 restart_ai();
                 win.close();

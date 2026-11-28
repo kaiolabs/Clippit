@@ -132,7 +132,7 @@ pub fn resumo_acesso_modo(agente: &Agente, acesso: &str, modo: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use crate::ui::provedores::seletor::agente_ui::ACESSO_INICIAL;
 
     const FIXTURE: &str = include_str!("../../../../tests/fixtures/provedores.json");
 
@@ -196,5 +196,11 @@ mod tests {
             resumo_acesso_modo(&a, "perguntar", MODO_CONVERSA),
             "Pedir aprovação · Conversa no Clippit"
         );
+    }
+
+    #[test]
+    fn acesso_inicial_antes_de_definir_nao_e_conversa() {
+        assert_ne!(ACESSO_INICIAL, MODO_CONVERSA);
+        assert_eq!(ACESSO_INICIAL, "perguntar");
     }
 }
