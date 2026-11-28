@@ -33,6 +33,31 @@ pub(crate) fn janela_de_cima(widget: &impl IsA<gtk::Widget>) -> Option<gtk::Wind
     }
 }
 
+/// A largura máxima do conteúdo de uma página. O `AdwPreferencesPage` limita a 600 px, e numa janela larga isso
+/// deixa faixas vazias dos dois lados e espreme as linhas (nomes de modelo cortados, botões amontoados).
+const LARGURA_MAXIMA_PAGINA: i32 = 1100;
+
+/// Alarga o `AdwClamp` interno da página (o único jeito: a biblioteca não expõe a medida).
+fn alargar_pagina(widget: &gtk::Widget) {
+    fn procurar(w: &gtk::Widget) -> Option<adw::Clamp> {
+        if let Some(c) = w.downcast_ref::<adw::Clamp>() {
+            return Some(c.clone());
+        }
+        let mut filho = w.first_child();
+        while let Some(f) = filho {
+            if let Some(c) = procurar(&f) {
+                return Some(c);
+            }
+            filho = f.next_sibling();
+        }
+        None
+    }
+    if let Some(clamp) = procurar(widget) {
+        clamp.set_maximum_size(LARGURA_MAXIMA_PAGINA);
+        clamp.set_tightening_threshold(LARGURA_MAXIMA_PAGINA * 3 / 4);
+    }
+}
+
 pub fn create_content() -> gtk::Widget {
     // Create header bar with window controls
     let header = adw::HeaderBar::new();
@@ -102,7 +127,9 @@ pub fn create_content() -> gtk::Widget {
     stack.set_vexpand(true);
 
     for (i, (_, _, build)) in paginas.iter().enumerate() {
-        stack.add_named(&build(), Some(&i.to_string()));
+        let pagina = build();
+        alargar_pagina(&pagina);
+        stack.add_named(&pagina, Some(&i.to_string()));
     }
 
     // Connect sidebar selection to stack
