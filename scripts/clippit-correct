@@ -4655,7 +4655,17 @@ class Runtime:
             # Um llama-server que sobrou de um servidor anterior segura a porta: o novo não subiria e o servidor
             # acharia que o modelo caiu. Sai da frente antes.
             liberar_modelos_orfaos((LLAMA_PORT,), os.getpid())
-            self.child = subprocess.Popen(self.args(vision), env=self.env, stdout=self.log, stderr=self.log)
+            try:
+                self.child = subprocess.Popen(self.args(vision), env=self.env, stdout=self.log, stderr=self.log)
+            except OSError as erro:
+                # Sem o llama-server (não instalado, sem permissão) o servidor segue de pé, só com o dicionário e os
+                # modelos de nuvem e de assinatura: derrubá-lo deixaria até o chat do Codex sem resposta.
+                self.child = None
+                self.vision = False
+                self.log.write(f"o llama-server não abriu: {erro}\n")
+                self.log.flush()
+                self.mark_ready("sem modelo local")
+                return
             self.vision = vision
             end = time.time() + 90
             while time.time() < end and self.child.poll() is None and not llama_healthy():

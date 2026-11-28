@@ -387,6 +387,34 @@ class CodexAutomaticoIndisponivelTest(AgenteServidorBase):
         self.assertTrue(any("Modo automático indisponível" in p for p in r2.get("passos") or []))
 
 
+class CorretorEmAssinaturaTest(AgenteServidorBase):
+    """O Corretor aponta para o Codex (assinatura, lenta para o que se digita) e a máquina não tem o llama-server."""
+
+    @classmethod
+    def configurar_estatico(cls, **extras):
+        super().configurar_estatico(ia_corretor="true", modelo_corretor="cli-codex:padrao", **extras)
+
+    def _aviso(self):
+        caminho = os.path.join(self.env["XDG_RUNTIME_DIR"], "clippit-correct", "corretor-aviso")
+        with open(caminho, encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_servidor_de_pe_e_corretor_cai_para_o_dicionario_com_o_motivo(self):
+        # O servidor não pode cair só porque o modelo local que serviria de reserva não abre.
+        antes = self.uso_registrado()
+        corrigido = self.post("oi voce esta ai", "/correct")
+        self.assertIn("você", corrigido)
+        aviso = self._aviso()
+        self.assertEqual(aviso["codigo"], "provedor_lento")
+        self.assertIn("Escolha outro modelo", aviso["texto"])
+        # A assinatura não foi chamada para corrigir texto (não gasta o limite do plano à toa).
+        self.assertEqual(self.uso_desde(antes)["pedidos"], 0)
+
+    def test_o_chat_segue_funcionando(self):
+        r = self.post({"pergunta": "oi", "historico": []})
+        self.assertIn("mundo", r["resposta"].lower())
+
+
 class CodexAuthTest(AgenteServidorBase):
     cenario = "auth"
 
