@@ -1,6 +1,7 @@
 //! Cartão "Acesso do agente" e modo Conversa|Terminal no seletor.
 
-use super::agente::{Agente, MODO_CONVERSA, MODO_TERMINAL};
+use super::agente::{Agente, CHAVE_AGENTE_COMPLETO, MODO_CONVERSA, MODO_TERMINAL};
+use crate::ui::conf;
 
 /// Valor inicial de `acesso_escolhido` (não confundir com `modo_chat`).
 pub(crate) const ACESSO_INICIAL: &str = "perguntar";
@@ -17,6 +18,10 @@ pub struct ControleAgente {
     conversa: gtk::ToggleButton,
     terminal: gtk::ToggleButton,
     ajuda_modo: gtk::Label,
+    completo_linha: gtk::Box,
+    titulo_completo: gtk::Label,
+    completo: gtk::Switch,
+    completo_ligado: Rc<RefCell<bool>>,
     agente: Rc<RefCell<Option<Agente>>>,
     acesso_escolhido: Rc<RefCell<String>>,
     modo_escolhido: Rc<RefCell<String>>,
@@ -74,6 +79,26 @@ impl ControleAgente {
         ajuda_modo.set_xalign(0.0);
         corpo.append(&ajuda_modo);
 
+        let completo_linha = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        completo_linha.set_margin_top(6);
+        let titulo_completo = gtk::Label::new(None);
+        titulo_completo.add_css_class("clip-nome");
+        titulo_completo.set_xalign(0.0);
+        titulo_completo.set_wrap(true);
+        completo_linha.append(&titulo_completo);
+        let sub_compl = gtk::Label::new(Some(
+            "Mais ferramentas, porém mais lento. Desligado, o agente usa só o necessário e as ferramentas do Clippit.",
+        ));
+        sub_compl.add_css_class("clip-muted");
+        sub_compl.set_wrap(true);
+        sub_compl.set_xalign(0.0);
+        completo_linha.append(&sub_compl);
+        let completo = gtk::Switch::new();
+        completo.set_halign(gtk::Align::Start);
+        completo.set_margin_top(4);
+        completo_linha.append(&completo);
+        corpo.append(&completo_linha);
+
         Rc::new(ControleAgente {
             raiz,
             menu_acesso,
@@ -81,6 +106,10 @@ impl ControleAgente {
             conversa,
             terminal,
             ajuda_modo,
+            completo_linha,
+            titulo_completo,
+            completo,
+            completo_ligado: Rc::new(RefCell::new(false)),
             agente: Rc::new(RefCell::new(None)),
             acesso_escolhido: Rc::new(RefCell::new(ACESSO_INICIAL.to_string())),
             modo_escolhido: Rc::new(RefCell::new(MODO_CONVERSA.to_string())),
@@ -89,15 +118,29 @@ impl ControleAgente {
         })
     }
 
-    pub fn definir(&self, agente: Option<&Agente>, acesso_inicial: &str, modo_inicial: &str) {
+    pub fn definir(
+        &self,
+        agente: Option<&Agente>,
+        acesso_inicial: &str,
+        modo_inicial: &str,
+        nome_programa: &str,
+    ) {
         *self.agente.borrow_mut() = agente.cloned();
         let mostrar = agente.is_some();
         self.raiz.set_visible(mostrar);
         let Some(ag) = agente else {
+            self.completo_linha.set_visible(false);
             return;
         };
 
+        self.titulo_completo.set_text(&format!(
+            "Usar também os plugins e MCPs do meu {nome_programa}"
+        ));
+        self.completo_linha.set_visible(true);
+        let ligado = conf::get_bool(CHAVE_AGENTE_COMPLETO, false);
         self.montando.set(true);
+        self.completo.set_active(ligado);
+        *self.completo_ligado.borrow_mut() = ligado;
         let nomes: Vec<&str> = ag.acessos.iter().map(|a| a.nome.as_str()).collect();
         self.menu_acesso
             .set_model(Some(&gtk::StringList::new(&nomes)));
@@ -155,6 +198,10 @@ impl ControleAgente {
 
     pub fn modo(&self) -> String {
         self.modo_escolhido.borrow().clone()
+    }
+
+    pub fn agente_completo(&self) -> bool {
+        *self.completo_ligado.borrow()
     }
 
     pub fn ligar(self: &Rc<Self>, ao_mudar: Rc<dyn Fn()>, widget_confirm: gtk::Widget) {
@@ -245,6 +292,7 @@ impl ControleAgente {
         {
             let fraco = Rc::downgrade(self);
             let modo = MODO_TERMINAL.to_string();
+            let ao_mudar = ao_mudar.clone();
             self.terminal.connect_toggled(move |b| {
                 if !b.is_active() {
                     return;
@@ -258,6 +306,22 @@ impl ControleAgente {
                 *ctrl.modo_escolhido.borrow_mut() = modo.clone();
                 ctrl.atualizar_ajuda_modo(&modo);
                 ao_mudar();
+            });
+        }
+        {
+            let fraco = Rc::downgrade(self);
+            let ao_mudar = ao_mudar.clone();
+            self.completo.connect_state_set(move |sw, on| {
+                let Some(ctrl) = fraco.upgrade() else {
+                    return gtk::glib::Propagation::Proceed;
+                };
+                if ctrl.montando.get() {
+                    return gtk::glib::Propagation::Proceed;
+                }
+                *ctrl.completo_ligado.borrow_mut() = on;
+                sw.set_active(on);
+                ao_mudar();
+                gtk::glib::Propagation::Stop
             });
         }
     }
