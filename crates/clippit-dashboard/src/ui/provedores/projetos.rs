@@ -1,5 +1,6 @@
 //! Card "Projetos": ajustes por pasta no `projetos.json`.
 
+use super::grupo::GrupoDinamico;
 use crate::ui::conf;
 use crate::ui::esforco::opcoes;
 use crate::ui::ia_ref::parse_json_resposta;
@@ -118,24 +119,25 @@ pub fn construir(dados: Rc<RefCell<Value>>) -> adw::PreferencesGroup {
     let aviso = Rc::new(RefCell::new(String::new()));
     type RepintarSlot = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
     let repintar_slot: RepintarSlot = Rc::new(RefCell::new(None));
+    // O grupo guarda as linhas que recebeu: `last_child()` devolve o box interno dele, que não sai, e um
+    // laço "tira o último filho" nunca termina (trava a janela inteira).
+    let linhas = GrupoDinamico::novo(&grupo);
 
     let repintar: Rc<dyn Fn()> = {
-        let (grupo, projetos, dados, aviso, repintar_slot) = (
-            grupo.clone(),
+        let (linhas, projetos, dados, aviso, repintar_slot) = (
+            linhas.clone(),
             projetos.clone(),
             dados.clone(),
             aviso.clone(),
             repintar_slot.clone(),
         );
         Rc::new(move || {
-            while let Some(c) = grupo.last_child() {
-                grupo.remove(&c);
-            }
+            linhas.limpar();
             if !aviso.borrow().is_empty() {
                 let row = adw::ActionRow::new();
                 row.set_title(aviso.borrow().as_str());
                 row.add_css_class("error");
-                grupo.add(&row);
+                linhas.adicionar(&row);
             }
             let prov = conf::get("modelo_chat")
                 .unwrap_or_default()
@@ -197,6 +199,13 @@ pub fn construir(dados: Rc<RefCell<Value>>) -> adw::PreferencesGroup {
                 );
                 exp.add_row(&esf);
 
+                // Texto livre no formato do chat ("provedor:modelo"); um valor que o Clippit não reconhece é
+                // ignorado e o projeto usa o modelo do chat.
+                let modelo = adw::EntryRow::new();
+                modelo.set_title("Modelo (opcional, ex.: cli-codex:gpt-5.6-terra)");
+                modelo.set_text(&pj.modelo);
+                exp.add_row(&modelo);
+
                 let inst = adw::EntryRow::new();
                 inst.set_title("Instruções");
                 inst.set_text(&pj.instrucoes);
@@ -215,6 +224,7 @@ pub fn construir(dados: Rc<RefCell<Value>>) -> adw::PreferencesGroup {
                     let caminho = caminho.clone();
                     let acesso = acesso.clone();
                     let esf = esf.clone();
+                    let modelo = modelo.clone();
                     let inst = inst.clone();
                     let acessos = acessos.clone();
                     let op_esforco = op_esforco.clone();
@@ -235,6 +245,7 @@ pub fn construir(dados: Rc<RefCell<Value>>) -> adw::PreferencesGroup {
                             .get(esf.selected() as usize)
                             .and_then(|o| o.nivel.clone())
                             .unwrap_or_default();
+                        p.modelo = modelo.text().trim().chars().take(120).collect();
                         p.instrucoes = inst.text().to_string().chars().take(2000).collect();
                         let copia = lista.clone();
                         drop(lista);
@@ -246,6 +257,10 @@ pub fn construir(dados: Rc<RefCell<Value>>) -> adw::PreferencesGroup {
                     move |_| salvar()
                 });
                 esf.connect_selected_notify({
+                    let salvar = salvar.clone();
+                    move |_| salvar()
+                });
+                modelo.connect_changed({
                     let salvar = salvar.clone();
                     move |_| salvar()
                 });
@@ -261,13 +276,13 @@ pub fn construir(dados: Rc<RefCell<Value>>) -> adw::PreferencesGroup {
                         r();
                     }
                 });
-                grupo.add(&exp);
+                linhas.adicionar(&exp);
             }
 
             let add = botao("Adicionar projeto…");
             let row_add = adw::ActionRow::new();
             row_add.add_suffix(&add);
-            grupo.add(&row_add);
+            linhas.adicionar(&row_add);
             add.connect_clicked({
                 let projetos = projetos.clone();
                 let aviso = aviso.clone();

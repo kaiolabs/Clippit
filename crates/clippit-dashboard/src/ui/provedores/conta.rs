@@ -1,12 +1,18 @@
 //! Card "Contas e uso" (`--provedor-conta`).
+//!
+//! A leitura da conta sobe o programa do provedor (alguns segundos): roda em segundo plano, nunca na
+//! thread da janela, e cada conta aparece como "Lendo a conta…" até a resposta chegar.
 
-use crate::ui::backend::corrector;
+use super::grupo::GrupoDinamico;
+use crate::ui::backend::run_async;
 use crate::ui::ia_ref::parse_json_resposta;
 use crate::ui::provedores::widgets::botao;
+use crate::ui::style;
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
 use serde_json::Value;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -88,6 +94,40 @@ pub fn texto_sem_comando() -> &'static str {
     "Esta versão do programa não informa o uso."
 }
 
+/// "k***@gmail.com · Plano Plus — Dado do último uso · há 3 min": o que aparece sob o nome da conta.
+pub fn subtitulo_conta(conta: &ContaResposta, agora: i64) -> String {
+    let mut sub = conta.conta.clone();
+    if !conta.plano.is_empty() {
+        if !sub.is_empty() {
+            sub.push_str(" · ");
+        }
+        sub.push_str(&format!("Plano {}", conta.plano));
+    }
+    let extra = texto_atualizado(&conta.origem, conta.atualizado, agora);
+    if !extra.is_empty() {
+        if !sub.is_empty() {
+            sub.push_str(" — ");
+        }
+        sub.push_str(&extra);
+    }
+    if sub.is_empty() {
+        "Conta conectada".to_string()
+    } else {
+        sub
+    }
+}
+
+/// A saída de `--provedor-conta` como resposta; vazia (programa que não existe, que travou) vira o aviso.
+pub fn conta_de_saida(saida: &str) -> ContaResposta {
+    if saida.trim().is_empty() {
+        return ContaResposta {
+            erro: texto_sem_comando().into(),
+            ..Default::default()
+        };
+    }
+    parse_conta(&parse_json_resposta(saida))
+}
+
 fn agora_epoch() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -112,38 +152,46 @@ fn ids_logados(dados: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-fn buscar_conta_sync(id: &str) -> ContaResposta {
-    let out = std::process::Command::new(corrector())
-        .arg("--provedor-conta")
-        .arg(id)
-        .output();
-    match out {
-        Ok(o) if !o.stdout.is_empty() => {
-            parse_conta(&parse_json_resposta(&String::from_utf8_lossy(&o.stdout)))
+/// As linhas de uma conta, que são refeitas a cada leitura. O `AdwExpanderRow`, como o grupo (ver
+/// `GrupoDinamico`), só tira o que recebeu em `add_row`: um laço "tira o último filho" nunca termina.
+#[derive(Clone)]
+struct LinhasDaConta {
+    exp: adw::ExpanderRow,
+    linhas: Rc<RefCell<Vec<gtk::Widget>>>,
+}
+
+impl LinhasDaConta {
+    fn nova(exp: &adw::ExpanderRow) -> Self {
+        Self {
+            exp: exp.clone(),
+            linhas: Rc::new(RefCell::new(Vec::new())),
         }
-        Ok(_) => ContaResposta {
-            erro: texto_sem_comando().into(),
-            ..Default::default()
-        },
-        Err(_) => ContaResposta {
-            erro: texto_sem_comando().into(),
-            ..Default::default()
-        },
+    }
+
+    fn adicionar(&self, linha: &impl IsA<gtk::Widget>) {
+        self.exp.add_row(linha);
+        self.linhas.borrow_mut().push(linha.clone().upcast());
+    }
+
+    fn limpar(&self) {
+        for linha in self.linhas.borrow_mut().drain(..) {
+            self.exp.remove(&linha);
+        }
     }
 }
 
-fn adicionar_linhas(exp: &adw::ExpanderRow, conta: &ContaResposta, agora: i64) {
+fn adicionar_linhas(ui: &LinhasDaConta, conta: &ContaResposta, agora: i64) {
     if !conta.erro.is_empty() {
         let row = adw::ActionRow::new();
         row.set_title(&conta.erro);
         row.add_css_class("warning");
-        exp.add_row(&row);
+        ui.adicionar(&row);
         return;
     }
     if conta.limites.is_empty() && conta.conta.is_empty() {
         let row = adw::ActionRow::new();
         row.set_title(texto_sem_comando());
-        exp.add_row(&row);
+        ui.adicionar(&row);
         return;
     }
     for lim in &conta.limites {
@@ -164,91 +212,71 @@ fn adicionar_linhas(exp: &adw::ExpanderRow, conta: &ContaResposta, agora: i64) {
         }
         bar.add_css_class(classe_barra(lim.usado_pct));
         row.add_suffix(&bar);
-        exp.add_row(&row);
+        ui.adicionar(&row);
     }
+}
+
+/// Mostra o que `--provedor-conta` respondeu, com o botão de ler de novo no fim.
+fn mostrar_conta(ui: &LinhasDaConta, id: &str, nome: &str, conta: &ContaResposta) {
+    ui.limpar();
+    let agora = agora_epoch();
+    ui.exp.set_title(nome);
+    ui.exp.set_subtitle(&subtitulo_conta(conta, agora));
+    adicionar_linhas(ui, conta, agora);
+    let btn = botao("Atualizar");
+    btn.set_icon_name("view-refresh-symbolic");
+    let row_btn = adw::ActionRow::new();
+    row_btn.add_suffix(&btn);
+    ui.adicionar(&row_btn);
+    btn.connect_clicked({
+        let ui = ui.clone();
+        let (id, nome) = (id.to_string(), nome.to_string());
+        move |_| carregar_conta(&ui, &id, &nome)
+    });
+}
+
+/// Lê a conta em segundo plano: a janela segue respondendo enquanto o programa do provedor sobe.
+fn carregar_conta(ui: &LinhasDaConta, id: &str, nome: &str) {
+    ui.limpar();
+    ui.exp.set_title(nome);
+    ui.exp.set_subtitle("Lendo a conta…");
+    let ui = ui.clone();
+    let (id_s, nome_s) = (id.to_string(), nome.to_string());
+    run_async(&["--provedor-conta", id], move |saida| {
+        mostrar_conta(&ui, &id_s, &nome_s, &conta_de_saida(&saida));
+    });
 }
 
 #[allow(clippy::type_complexity)]
 pub fn construir(atualizar_provedores: Rc<dyn Fn(Rc<dyn Fn(Value)>)>) -> adw::PreferencesGroup {
     let grupo = adw::PreferencesGroup::new();
     grupo.set_title("Contas e uso");
+    let linhas = GrupoDinamico::novo(&grupo);
 
     let repintar = {
-        let grupo = grupo.clone();
+        let linhas = linhas.clone();
         Rc::new(move || {
-            while let Some(c) = grupo.last_child() {
-                grupo.remove(&c);
-            }
+            linhas.limpar();
             let carregando = adw::ActionRow::new();
             carregando.set_title("Carregando…");
-            grupo.add(&carregando);
+            linhas.adicionar(&carregando);
             atualizar_provedores(Rc::new({
-                let grupo = grupo.clone();
+                let linhas = linhas.clone();
                 move |dados| {
-                    gtk::glib::idle_add_local_once({
-                        let grupo = grupo.clone();
-                        move || {
-                            while let Some(c) = grupo.last_child() {
-                                grupo.remove(&c);
-                            }
-                            let agora = agora_epoch();
-                            let contas = ids_logados(&dados);
-                            if contas.is_empty() {
-                                let row = adw::ActionRow::new();
-                                row.set_title("Nenhuma conta de assinatura conectada.");
-                                grupo.add(&row);
-                                return;
-                            }
-                            for (id, nome) in contas {
-                                let exp = adw::ExpanderRow::new();
-                                exp.set_title(&nome);
-                                let conta = buscar_conta_sync(&id);
-                                let mut sub = conta.conta.clone();
-                                if !conta.plano.is_empty() {
-                                    if !sub.is_empty() {
-                                        sub.push_str(" · ");
-                                    }
-                                    sub.push_str(&format!("Plano {}", conta.plano));
-                                }
-                                let extra =
-                                    texto_atualizado(&conta.origem, conta.atualizado, agora);
-                                if !extra.is_empty() {
-                                    if !sub.is_empty() {
-                                        sub.push_str(" — ");
-                                    }
-                                    sub.push_str(&extra);
-                                }
-                                let sub_final = if sub.is_empty() {
-                                    "Conta conectada".to_string()
-                                } else {
-                                    sub
-                                };
-                                exp.set_subtitle(&sub_final);
-                                adicionar_linhas(&exp, &conta, agora);
-                                let btn = botao("Atualizar");
-                                btn.set_icon_name("view-refresh-symbolic");
-                                let row_btn = adw::ActionRow::new();
-                                row_btn.add_suffix(&btn);
-                                exp.add_row(&row_btn);
-                                btn.connect_clicked({
-                                    let exp = exp.clone();
-                                    let id = id.clone();
-                                    let nome = nome.clone();
-                                    move |_| {
-                                        while let Some(r) = exp.last_child() {
-                                            exp.remove(&r);
-                                        }
-                                        exp.set_title(&nome);
-                                        exp.set_subtitle("Atualizando…");
-                                        let conta = buscar_conta_sync(&id);
-                                        exp.set_subtitle("Conta conectada");
-                                        adicionar_linhas(&exp, &conta, agora_epoch());
-                                    }
-                                });
-                                grupo.add(&exp);
-                            }
-                        }
-                    });
+                    linhas.limpar();
+                    let contas = ids_logados(&dados);
+                    if contas.is_empty() {
+                        let row = adw::ActionRow::new();
+                        row.set_title("Nenhuma conta de assinatura conectada.");
+                        linhas.adicionar(&row);
+                        return;
+                    }
+                    for (id, nome) in contas {
+                        let exp = adw::ExpanderRow::new();
+                        exp.add_action(&style::seta_expansor(&exp));
+                        linhas.adicionar(&exp);
+                        carregar_conta(&LinhasDaConta::nova(&exp), &id, &nome);
+                    }
                 }
             }));
         })
@@ -270,7 +298,29 @@ mod tests {
     fn parse_conta_campos_ausentes() {
         let c = parse_conta(&json!({}));
         assert!(c.limites.is_empty());
-        assert!(c.limites.is_empty());
+        assert!(c.conta.is_empty() && c.plano.is_empty() && c.erro.is_empty());
+    }
+
+    #[test]
+    fn parse_conta_do_contrato() {
+        let c = parse_conta(&json!({
+            "provedor": "cli-codex",
+            "logado": true,
+            "conta": "k***@gmail.com",
+            "plano": "Plus",
+            "limites": [
+                {"id": "primaria", "nome": "Janela de 5 horas", "usado_pct": 42.5, "reinicia_em": 1_000_600, "janela_min": 300},
+                {"id": "secundaria", "nome": "Semana", "usado_pct": null, "reinicia_em": null, "janela_min": 10080}
+            ],
+            "atualizado": 1_000_000,
+            "origem": "último pedido",
+            "erro": ""
+        }));
+        assert_eq!(c.conta, "k***@gmail.com");
+        assert_eq!(c.limites.len(), 2);
+        assert_eq!(c.limites[0].usado_pct, Some(42.5));
+        assert_eq!(c.limites[1].usado_pct, None);
+        assert_eq!(c.limites[1].reinicia_em, None);
     }
 
     #[test]
@@ -281,11 +331,64 @@ mod tests {
             texto_reinicia_em(Some(agora + 130 * 60), agora),
             "reinicia em 2 h 10 min"
         );
+        assert_eq!(
+            texto_reinicia_em(Some(agora + 45 * 60), agora),
+            "reinicia em 45 min"
+        );
+        assert_eq!(texto_reinicia_em(None, agora), "reinício desconhecido");
     }
 
     #[test]
     fn cor_barra_acima_de_80() {
         assert_eq!(classe_barra(Some(81.0)), "high");
+        assert_eq!(classe_barra(Some(10.0)), "normal");
         assert_eq!(classe_barra(None), "low");
+    }
+
+    #[test]
+    fn subtitulo_junta_conta_plano_e_origem() {
+        let agora = 1_000_000;
+        let c = ContaResposta {
+            conta: "k***@gmail.com".into(),
+            plano: "Plus".into(),
+            atualizado: agora - 180,
+            origem: "último pedido".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            subtitulo_conta(&c, agora),
+            "k***@gmail.com · Plano Plus — Dado do último uso · há 3 min"
+        );
+        let ao_vivo = ContaResposta {
+            plano: "Pro".into(),
+            origem: "ao vivo".into(),
+            ..Default::default()
+        };
+        assert_eq!(subtitulo_conta(&ao_vivo, agora), "Plano Pro");
+        assert_eq!(
+            subtitulo_conta(&ContaResposta::default(), agora),
+            "Conta conectada"
+        );
+    }
+
+    #[test]
+    fn saida_vazia_vira_o_aviso_e_json_ruim_nao_quebra() {
+        assert_eq!(conta_de_saida("").erro, texto_sem_comando());
+        assert_eq!(conta_de_saida("  \n").erro, texto_sem_comando());
+        let ruim = conta_de_saida("isto não é json");
+        assert!(ruim.limites.is_empty() && ruim.conta.is_empty());
+    }
+
+    #[test]
+    fn so_as_contas_logadas_aparecem() {
+        let dados = json!({"provedores": [
+            {"id": "cli-codex", "nome": "Codex", "cli": {"logado": true}},
+            {"id": "cli-claude", "nome": "Claude Code", "cli": {"logado": false}},
+            {"id": "openai", "nome": "OpenAI"}
+        ]});
+        assert_eq!(
+            ids_logados(&dados),
+            vec![("cli-codex".to_string(), "Codex".to_string())]
+        );
     }
 }
