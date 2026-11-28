@@ -24,6 +24,7 @@ class SessaoProcesso(SessaoAgente):
         self._aprovacao: Optional[Aprovacao] = None
         self._em_turno = False
         self._interrompido_por_nos = False
+        self._reserva: Optional[str] = None
 
     @property
     def aberta(self) -> bool:
@@ -101,7 +102,8 @@ class SessaoProcesso(SessaoAgente):
         self._drenar_restantes(self._processar_evento)
         return self._resultado_completo()
 
-    def enviar(self, texto: str, ao_mudar: Callable) -> Resultado:
+    def enviar(self, texto: str, ao_mudar: Callable, reserva: Optional[str] = None) -> Resultado:
+        self._reserva = reserva
         try:
             self._reset_turno()
             self._preparar_turno(texto)
@@ -115,7 +117,8 @@ class SessaoProcesso(SessaoAgente):
             self.fechar()
             raise
         finally:
-            if self._aprovacao is None:
+            # `manter_viva`: o dono (SessoesQuentes) quer o programa aberto para a próxima pergunta da conversa.
+            if self._aprovacao is None and not self.manter_viva:
                 self.fechar()
 
     def responder(self, aprovacao_id: str, decisao: str, ao_mudar: Callable) -> Resultado:
@@ -135,7 +138,7 @@ class SessaoProcesso(SessaoAgente):
         finally:
             # Um comando atrás do outro: se o programa já pediu a próxima aprovação, a sessão segue viva à espera
             # dela (fechar aqui matava o programa e a pessoa não conseguia mais responder).
-            if self._aprovacao is None:
+            if self._aprovacao is None and not self.manter_viva:
                 self.fechar()
 
     def fechar(self) -> None:

@@ -98,8 +98,16 @@ class SessaoAgente(ABC):
         """O id desta conversa no próprio programa (para retomar depois), se ele já deu um."""
         return None
 
+    @property
+    def retomou(self) -> Optional[bool]:
+        """None = ninguém pediu para retomar uma sessão; True = retomou de onde parou; False = pediu e não deu
+        (começou uma nova, e o texto usado foi a `reserva`): o servidor esquece o id que não serviu."""
+        return None
+
     @abstractmethod
-    def enviar(self, texto: str, ao_mudar: Callable) -> Resultado:
+    def enviar(self, texto: str, ao_mudar: Callable, reserva: Optional[str] = None) -> Resultado:
+        """Um turno. `texto` é só a pergunta quando a sessão continua (quente ou retomada); `reserva` é o texto a
+        usar no lugar se ela NÃO puder continuar (a retomada falhou): a pergunta com o histórico da conversa."""
         ...
 
     @abstractmethod
