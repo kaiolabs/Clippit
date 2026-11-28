@@ -53,6 +53,10 @@ class SessaoProcesso(SessaoAgente):
                 continue
             processar(msg)
 
+    def _extras_resultado(self) -> dict:
+        """Campos extras no `Resultado` (ex.: `sessao_id`, `limites` no Codex)."""
+        return {}
+
     def _resultado_aprovacao(self) -> Resultado:
         return Resultado(
             fim="aprovacao",
@@ -61,6 +65,7 @@ class SessaoProcesso(SessaoAgente):
             passos=list(self._passos.passos),
             uso=self._uso,
             modelo=self._modelo,
+            **self._extras_resultado(),
         )
 
     def _resultado_completo(self) -> Resultado:
@@ -71,6 +76,7 @@ class SessaoProcesso(SessaoAgente):
             passos=list(self._passos.passos),
             uso=self._uso,
             modelo=self._modelo,
+            **self._extras_resultado(),
         )
 
     def _texto_final(self) -> str:

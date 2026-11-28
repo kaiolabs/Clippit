@@ -17,6 +17,7 @@ from .evento import TIMEOUT_FILA, EfeitoEvento, FimTurno
 _LIMITE_LINHA = 4 * 1024 * 1024
 _LIMITE_STDERR = 64 * 1024
 _POLL = 0.25
+_POLL_TURNO = 0.05
 _ESPERA_RPC = 0.1
 _TEMPO_PARADA = 3.0
 _GRACA_DE_SAIDA = 0.3  # depois de fechar o stdin, quanto o programa tem para sair antes de ser encerrado
@@ -288,7 +289,8 @@ class ProcessoLinhas:
                 if self._fila.empty():
                     self._levantar_morte()
                 break
-            msg = self.consumir(timeout=_POLL)
+            # Bloqueio curto no turno: o fim chega assim que o evento está na fila, sem esperar o próximo poll.
+            msg = self.consumir(timeout=_POLL_TURNO if em_turno() else _POLL)
             if msg is TIMEOUT_FILA:
                 continue
             if msg is None:
