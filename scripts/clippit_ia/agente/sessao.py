@@ -105,17 +105,20 @@ class GerenteSessoes:
         self._vivas: set = set()
 
     def guardar(self, sessao: SessaoAgente, aprovacao: Aprovacao) -> None:
+        expulsas = []
         with self._lock:
             while len(self._por_id) >= self.maximo:
                 primeiro = next(iter(self._por_id))
-                entrada_antiga = self._por_id.pop(primeiro)
-                self._expirar_entrada(entrada_antiga)
+                expulsas.append(self._por_id.pop(primeiro))
             entrada = _EntradaGerente(sessao, aprovacao)
             if self.validade > 0:
                 entrada.timer = threading.Timer(self.validade, self._expirar_por_id, args=(aprovacao.id,))
                 entrada.timer.daemon = True
                 entrada.timer.start()
             self._por_id[aprovacao.id] = entrada
+        # Fora do lock: fechar uma sessão volta a pegá-lo (`remover_viva`) e o Lock não é reentrante.
+        for antiga in expulsas:
+            self._expirar_entrada(antiga)
 
     def _expirar_por_id(self, aprovacao_id: str) -> None:
         with self._lock:
