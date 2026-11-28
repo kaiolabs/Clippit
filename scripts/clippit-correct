@@ -75,10 +75,12 @@ Configuração opcional em ~/.config/clippit/corretor.conf (chave=valor):
 
 import ctypes
 import difflib
+import hmac
 import http.client
 import json
 import os
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -94,11 +96,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 # caminho real do script (a instalação é por link) ou por CLIPPIT_IA_DIR (o pacote do Nix copia cada script).
 sys.path.insert(0, os.environ.get("CLIPPIT_IA_DIR") or os.path.dirname(os.path.realpath(__file__)))
 from clippit_ia import cliente as ia_cliente, comandos as ia_comandos, erros as ia_erros  # noqa: E402
+from clippit_ia import ferramentas_clippit  # noqa: E402
 from clippit_ia import instalador as ia_instalador, oauth as ia_oauth  # noqa: E402
 from clippit_ia.agente import (  # noqa: E402
     GerenteSessoes, ProtocoloIndisponivel, SessoesQuentes, criar_sessao, id_conversa_valido,
 )
 from clippit_ia.agente import conversa as agente_conversa  # noqa: E402
+from clippit_ia.agente import acesso as agente_acesso, limites as agente_limites  # noqa: E402
+from clippit_ia.agente import utilitario as agente_utilitario  # noqa: E402
+from clippit_ia import projetos as ia_projetos  # noqa: E402
 
 HOME = os.path.expanduser("~")
 DATA = os.path.join(HOME, ".local/share/clippit")
@@ -348,11 +354,15 @@ IA = ia_cliente.Cliente(
     CONFIG_DIR, STATE_DIR, CACHE_DIR, LLAMA_URL, load_config,
     {tarefa: {"nome": nome, "rapida": tarefa == "corretor", "agente": tarefa == "chat"}
      for tarefa, nome in AI_TASKS.items()},
-    preparar_local=_preparar_modelo_local, local_pode_assumir=_local_pode_assumir, visao_local=_visao_local)
+    preparar_local=_preparar_modelo_local, local_pode_assumir=_local_pode_assumir, visao_local=_visao_local,
+    usar_motor_utilitario=True)
 
 GERENTE = GerenteSessoes(validade=600.0, maximo=3)
 QUENTES = SessoesQuentes(validade=600.0, maximo=3, arquivo=os.path.join(STATE_DIR, "agente-sessoes.json"))
 AGENTE_LOCK = threading.Lock()
+TOOL_LOCK = threading.Lock()
+MCP_TOKEN_FILE = os.path.join(RUN_DIR, "mcp-token")
+_MCP_TOKEN = None  # só em memória no processo do servidor; também gravado em MCP_TOKEN_FILE
 CORRETOR_AVISO = os.path.join(RUN_DIR, "corretor-aviso")
 
 
@@ -1443,7 +1453,7 @@ WEB_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)
 
 
 CANCEL_FILE = os.path.join(RUN_DIR, "cancelar")  # a extensão cria quando o usuário aperta Parar
-AGENT = {"rodando": False}
+AGENT = {"rodando": False, "acesso": "perguntar"}
 
 
 class Cancelled(BaseException):  # BaseException: o "except Exception" das ferramentas não engole
@@ -3735,7 +3745,8 @@ def ask_question(question, history=None, confirmed=None, attachments=None, aprov
     try:
         IA.preparar("chat")
         if IA.eh_agente("chat"):
-            return _ask_question_agente(question, history, attachments, aprovacao, conversa=conversa, projeto=projeto)
+            return _ask_question_agente(question, history, attachments, aprovacao, conversa=conversa, projeto=projeto,
+                                          confirmed=confirmed)
         return _ask_question(question, history, confirmed, attachments)
     except Cancelled:
         ACTIONS.clear()
@@ -3775,6 +3786,8 @@ def _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso):
         return
     if ag_uso:
         IA.registrar_uso_agente(ag_uso, res.uso)
+    if ag_uso and res.limites:
+        agente_limites.gravar(STATE_DIR, ag_uso.provedor.id, res.limites)
     if conversa_id and res.fim == "completo":
         if getattr(sessao, "retomou", None) is False:
             QUENTES.esquecer(conversa_id)
@@ -3792,13 +3805,180 @@ def _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso):
     _encerrar_sessao_turno(sessao)
 
 
-def _ask_question_agente(question, history=None, attachments=None, aprovacao=None, conversa=None, projeto=None):
-    """Chat com Codex ou Claude Code: ferramentas do programa, não do Clippit."""
+def _criar_token_mcp():
+    global _MCP_TOKEN
+    os.makedirs(RUN_DIR, mode=0o700, exist_ok=True)
+    _MCP_TOKEN = secrets.token_urlsafe(32)
+    fd = os.open(MCP_TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, _MCP_TOKEN.encode())
+    finally:
+        os.close(fd)
+
+
+def _apagar_token_mcp():
+    global _MCP_TOKEN
+    _MCP_TOKEN = None
+    try:
+        os.unlink(MCP_TOKEN_FILE)
+    except OSError:
+        pass
+
+
+def _config_mcp_agente(acesso):
+    return {
+        "clippit": {
+            "command": sys.executable,
+            "args": ["-I", os.path.realpath(__file__), "--mcp"],
+            "env": {
+                "CLIPPIT_PORT": str(PIPE_PORT),
+                "CLIPPIT_TOKEN_FILE": MCP_TOKEN_FILE,
+                "CLIPPIT_ACESSO": str(acesso or "perguntar"),
+            },
+        }
+    }
+
+
+def _limpar_canais_agente():
+    ACTIONS.clear()
+    QUESTION.clear()
+    IMAGES.clear()
+    OUTPUTS.clear()
+    PENDING.clear()
+    CONFIRMED.clear()
+
+
+def _extras_resposta_agente():
+    return {
+        "saidas": list(OUTPUTS),
+        "acoes": list(ACTIONS),
+        "escolha": QUESTION[0] if QUESTION else None,
+        "confirmar": PENDING[0] if PENDING else None,
+    }
+
+
+def _json_resultado_agente(res, trecho, passos_prefixo=None):
+    corpo = json.loads(agente_conversa.json_de_resultado(res, trecho, extras=_extras_resposta_agente()))
+    if passos_prefixo:
+        corpo["passos"] = list(passos_prefixo) + list(corpo.get("passos") or [])
+    return json.dumps(corpo, ensure_ascii=False)
+
+
+def _executar_confirmado_agente(confirmed):
+    CONFIRMED.add(confirmed)
+    task = confirmed.startswith(TASK_MARK)
+    if task:
+        tid, nome = _start_task(confirmed)
+        code, out = 0, (
+            f"A tarefa '{nome}' começou no fundo (id {tid}). O usuário recebe uma notificação "
+            "quando terminar; para ver o andamento use a ferramenta tarefas."
+        )
+    else:
+        code, out = run_command(confirmed)
+    saida = (out or "(sem saída)")[:4000]
+    nota = (
+        "O usuário confirmou na tela e o Clippit executou o comando.\n"
+        f"$ {confirmed}\n"
+        f"Código de saída {code}\n"
+        f"{saida}\n"
+        "Continue a partir daí e responda ao usuário."
+    )
+    return nota, f"Rodando comando: {confirmed}"
+
+
+def _responder_post_tool(cabecalhos, texto):
+    global _MCP_TOKEN
+    def _json_resposta(ok, msg, codigo):
+        return json.dumps({"ok": ok, "texto": msg}, ensure_ascii=False).encode(), codigo
+
+    token_cab = (cabecalhos.get("X-Clippit-Token") or "").strip()
+    if not _MCP_TOKEN or not token_cab or not hmac.compare_digest(token_cab, _MCP_TOKEN):
+        return _json_resposta(False, "Token inválido ou ausente.", 403)
+    if cabecalhos.get("Origin"):
+        return _json_resposta(False, "Origem não permitida.", 403)
+    host = (cabecalhos.get("Host") or "").strip().lower()
+    esperado = f"127.0.0.1:{PIPE_PORT}".lower()
+    if host and host != esperado:
+        return _json_resposta(False, "Host não permitido.", 403)
+    if not AGENT["rodando"]:
+        return _json_resposta(False, "Nenhum turno do agente está em andamento.", 409)
+    try:
+        dados = json.loads(texto or "{}")
+    except ValueError:
+        return _json_resposta(False, "Corpo inválido.", 400)
+    nome = str(dados.get("ferramenta") or "")
+    args = dados.get("args") if isinstance(dados.get("args"), dict) else {}
+    acesso_turno = AGENT.get("acesso") or "perguntar"
+    if nome not in ferramentas_clippit.oferecidas(acesso_turno):
+        return _json_resposta(False, f"A ferramenta {nome!r} não está disponível neste nível.", 403)
+    motivo = ferramentas_clippit.recusa(nome, args, acesso_turno)
+    if motivo:
+        return _json_resposta(False, motivo, 403)
+    fn = TOOLS.get(nome, (None,))[0]
+    if not fn:
+        return _json_resposta(False, f"A ferramenta {nome!r} não existe.", 403)
+    try:
+        _cancel_check()
+    except Cancelled:
+        return _json_resposta(False, "Parado.", 200)
+    with TOOL_LOCK:
+        try:
+            resultado = fn(args)
+        except Cancelled:
+            return _json_resposta(False, "Parado.", 200)
+        except Exception as e:
+            return _json_resposta(False, f"Erro: {e}", 200)
+    texto_saida = str(resultado or "")
+    if len(texto_saida) > 20000:
+        texto_saida = texto_saida[:20000] + "…"
+    return _json_resposta(True, texto_saida, 200)
+
+
+def _resolver_projeto_chat(projeto, attachments):
+    lista = ia_projetos.carregar(CONFIG_DIR)
+    entrada = ia_projetos.resolver(lista, anexos=attachments, explicito=projeto or "")
+    if not entrada:
+        return {}, "", ""
+    try:
+        alvo = IA.alvo("chat")
+        cli = (alvo.provedor.cli or {})
+        oferecidos = agente_acesso.ids_oferecidos(cli)
+    except ia_erros.ErroConfiguracao:
+        oferecidos = []
+    ef = ia_projetos.efetivo(entrada, oferecidos)
+    sobrescrever = {}
+    for chave in ("modelo", "esforco", "acesso"):
+        if ef.get(chave):
+            sobrescrever[chave] = ef[chave]
+    return sobrescrever, (ef.get("instrucoes") or "").strip(), (ef.get("cwd") or "").strip()
+
+
+def _cwd_do_agente(ag, cwd_projeto):
+    if cwd_projeto:
+        return cwd_projeto
+    if ag.acesso in ("automatico", "edicoes"):
+        pasta = os.path.join(DATA, "trabalho")
+        os.makedirs(pasta, mode=0o700, exist_ok=True)
+        return pasta
+    return None
+
+
+def _turno_agente_enviar(sessao, conversa_id, assinatura, quente, texto_novo, texto_hist, ao_mudar):
+    if conversa_id and quente:
+        return sessao.enviar(texto_novo, ao_mudar)
+    if conversa_id:
+        return sessao.enviar(texto_novo, ao_mudar, reserva=texto_hist)
+    return sessao.enviar(texto_hist, ao_mudar)
+
+
+def _ask_question_agente(question, history=None, attachments=None, aprovacao=None, conversa=None, projeto=None,
+                         confirmed=None):
+    """Chat com Codex ou Claude Code com ferramentas do Clippit via MCP."""
     conversa_id = id_conversa_valido(conversa)
-    _ = projeto  # o Dev 5 resolve o cwd; aqui só repassamos o parâmetro.
+    sob_proj, instr_proj, cwd_proj = _resolver_projeto_chat(projeto, attachments)
+    _limpar_canais_agente()
     cfg = load_config()
     names = my_names(cfg)
-    instr = agente_conversa.instrucoes(names[0] if names else "", tool_data_hora({}))
     trecho = agente_conversa.RastreadorTrecho(retomada=bool(aprovacao))
     sessao = None
     ag = None  # só da pergunta nova: é o que se devolve se o pedido não chegou a sair
@@ -3812,7 +3992,9 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
     def ao_mudar(passos, pensando, texto):
         agente_conversa.publicar_trecho(publicar, trecho, passos, pensando, texto)
 
+    passos_prefixo = []
     try:
+        AGENT["acesso"] = "perguntar"
         if aprovacao:
             ap_id = (aprovacao.get("id") or "").strip()
             decisao = (aprovacao.get("decisao") or "").strip()
@@ -3826,6 +4008,8 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
                 assinatura = ctx.get("assinatura") or assinatura
             else:
                 ag_uso = ctx
+            if ag_uso:
+                AGENT["acesso"] = ag_uso.acesso
             if decisao == agente_conversa.DECISAO_CANCELAR:
                 try:
                     sessao.fechar()
@@ -3843,16 +4027,35 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
                 return agente_conversa.json_resposta_curta(agente_conversa._DECISAO_INVALIDA)
         else:
             GERENTE.cancelar_todas()
-            ag = ag_uso = IA.agente("chat")
-            persistente = bool(conversa_id)
-            params = agente_conversa.parametros_sessao(
-                ag, instr, _cancel_check, conversa=conversa_id, persistente=persistente, cfg=cfg,
+            ag = ag_uso = IA.agente("chat", sobrescrever=sob_proj or None)
+            AGENT["acesso"] = ag.acesso
+            pasta_agente = _cwd_do_agente(ag, cwd_proj)
+            instr = agente_conversa.instrucoes(
+                names[0] if names else "",
+                tool_data_hora({}),
+                acesso=ag.acesso,
+                instrucoes_projeto=instr_proj,
             )
+            mcp = _config_mcp_agente(ag.acesso)
+            liberadas = ferramentas_clippit.liberadas(ag.acesso)
+            persistente = bool(conversa_id)
+            kwargs_sessao = dict(
+                conversa=conversa_id, persistente=persistente, cfg=cfg, mcp=mcp, liberadas=liberadas,
+                cwd=pasta_agente,
+            )
+            params = agente_conversa.parametros_sessao(ag, instr, _cancel_check, **kwargs_sessao)
             assinatura = agente_conversa.assinatura_para_agente(
-                ag, instr, _cancel_check, conversa=conversa_id, persistente=persistente, cfg=cfg,
+                ag, instr, _cancel_check, **kwargs_sessao,
             )
             texto_hist = agente_conversa.montar_texto(question, history, attachments)
             texto_novo = agente_conversa.montar_texto_continuacao(question, attachments)
+            enviar_novo = texto_novo
+            enviar_reserva = texto_hist
+            if confirmed:
+                nota, passo_cmd = _executar_confirmado_agente(confirmed)
+                passos_prefixo.append(passo_cmd)
+                enviar_novo = nota
+                enviar_reserva = (f"{texto_hist}\n\n{nota}".strip() if texto_hist.strip() else nota)
             sessao = QUENTES.pegar(conversa_id, assinatura) if conversa_id else None
             quente = sessao is not None
             if not sessao:
@@ -3866,19 +4069,23 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
             GERENTE.registrar_viva(sessao)
             publicar(json.dumps({"passos": [], "pensando": True, "texto": ""}, ensure_ascii=False))
             try:
-                if conversa_id and quente:
-                    res = sessao.enviar(texto_novo, ao_mudar)
-                elif conversa_id:
-                    res = sessao.enviar(texto_novo, ao_mudar, reserva=texto_hist)
+                if confirmed:
+                    if conversa_id and quente:
+                        res = sessao.enviar(enviar_novo, ao_mudar)
+                    elif conversa_id:
+                        res = sessao.enviar(enviar_novo, ao_mudar, reserva=enviar_reserva)
+                    else:
+                        res = sessao.enviar(enviar_reserva, ao_mudar)
                 else:
-                    res = sessao.enviar(texto_hist, ao_mudar)
+                    res = _turno_agente_enviar(sessao, conversa_id, assinatura, quente, texto_novo, texto_hist,
+                                               ao_mudar)
             except ProtocoloIndisponivel:
                 nome_prog = ag.nome
                 _encerrar_sessao_turno(sessao)
                 sessao = None
                 IA.devolver_agente(ag)
                 ag = None
-                resp = _ask_question(question, history, None, attachments,
+                resp = _ask_question(question, history, confirmed, attachments,
                                      aviso_inicial=agente_conversa.passo_protocolo_antigo_ao_vivo(nome_prog))
                 corpo = json.loads(resp)
                 info = agente_conversa.passo_protocolo_antigo(nome_prog)
@@ -3889,7 +4096,7 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
         if res is None:
             raise RuntimeError("turno do agente sem resultado")
         agente_conversa.publicar_trecho(publicar, trecho, res.passos, False, res.texto or "")
-        saida = agente_conversa.json_de_resultado(res, trecho)
+        saida = _json_resultado_agente(res, trecho, passos_prefixo or None)
         _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso)
         _status_flush()
         return saida
@@ -4522,6 +4729,16 @@ def serve(cfg):
             text = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
             mexer_busy(+1)  # pedido em andamento: não desliga por ociosidade
             try:
+                if self.path == "/tool":
+                    touch()
+                    corpo, codigo = _responder_post_tool(self.headers, text)
+                    touch()
+                    self.send_response(codigo)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(corpo)))
+                    self.end_headers()
+                    self.wfile.write(corpo)
+                    return
                 pedido_agente = self.path == "/ask" and ai_on("chat") and IA.eh_agente("chat")
                 trava = AGENTE_LOCK if pedido_agente else lock
                 with trava:
@@ -4575,12 +4792,15 @@ def serve(cfg):
             busy[0] += delta
 
     parar_depois = [0.0]  # desde quando pediram para desligar com uma resposta em andamento (0 = ninguém pediu)
+    _criar_token_mcp()
     httpd = ThreadingHTTPServer(("127.0.0.1", PIPE_PORT), Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
     def stop(*_):
         GERENTE.fechar_todas()
         QUENTES.fechar_todas()
+        agente_utilitario.fechar_global()
+        _apagar_token_mcp()
         RT.stop_all()
         for f in (PID_FILE, READY_FILE):
             try:
@@ -4865,9 +5085,9 @@ def export_training():
 
 
 # ---- Comandos dos provedores de IA (o painel chama e lê o JSON) -------------------
-PROVIDER_COMMANDS = ("--provedores", "--provedor-modelos", "--provedor-testar", "--chave-salvar", "--chave-apagar",
-                     "--provedor-adicionar", "--provedor-remover", "--provedor-entrar", "--provedor-instalar",
-                     "--ia-rotulos")
+PROVIDER_COMMANDS = ("--provedores", "--provedor-modelos", "--provedor-testar", "--provedor-conta",
+                     "--chave-salvar", "--chave-apagar", "--provedor-adicionar", "--provedor-remover",
+                     "--provedor-entrar", "--provedor-instalar", "--ia-rotulos")
 
 
 def _opcao(args, nome):
@@ -4900,6 +5120,8 @@ def run_provider_command(arg, args):
                                       atualizar="--atualizar" in args)
         elif arg == "--provedor-testar":
             out = ia_comandos.testar(IA, ident)
+        elif arg == "--provedor-conta":
+            out = ia_comandos.provedor_conta(IA, ident)
         elif arg == "--chave-salvar":
             out = ia_comandos.salvar_chave(IA, ident, sys.stdin.read().strip(), permitir_arquivo="--arquivo" in args)
         elif arg == "--chave-apagar":
@@ -4922,8 +5144,18 @@ def run_provider_command(arg, args):
 
 
 def main():
-    cfg = load_config()
     arg = sys.argv[1] if len(sys.argv) > 1 else ""
+    if arg == "--mcp":
+        from clippit_ia.agente import mcp as agente_mcp  # noqa: WPS433
+
+        agente_mcp.servir(
+            TOOLS,
+            porta=int(os.environ.get("CLIPPIT_PORT", PIPE_PORT)),
+            arquivo_token=os.environ.get("CLIPPIT_TOKEN_FILE", MCP_TOKEN_FILE),
+            acesso=os.environ.get("CLIPPIT_ACESSO", "perguntar"),
+        )
+        return
+    cfg = load_config()
     if arg == "--serve":
         serve(cfg)
     elif arg == "--warm":
