@@ -90,7 +90,7 @@ window.clippit-dashboard paned > separator {
 
 /* Páginas: título da seção pequeno e apagado, cartão translúcido. */
 window.clippit-dashboard preferencespage > scrolledwindow > viewport > clamp > box {
-    margin: 8px 0 24px 0;
+    margin: 8px 28px 24px 28px;
 }
 window.clippit-dashboard preferencesgroup > box > box.header {
     margin-bottom: 6px;
