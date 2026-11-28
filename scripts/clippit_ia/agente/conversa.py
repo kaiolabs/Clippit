@@ -97,18 +97,49 @@ def montar_texto(pergunta: str, historico=None, anexos=None) -> str:
     return "\n\n".join(p for p in partes if p)
 
 
-def instrucoes(nome_usuario: str = "", data_hora: str = "") -> str:
+def instrucoes(
+    nome_usuario: str = "",
+    data_hora: str = "",
+    *,
+    acesso: str = "perguntar",
+    com_ferramentas_clippit: bool = True,
+    instrucoes_projeto: str = "",
+) -> str:
     dono = f" de {nome_usuario}" if (nome_usuario or "").strip() else ""
     agora = data_hora or ""
-    return (
-        f"Você está respondendo dentro do Clippit, o assistente do computador{dono} "
-        "(Linux, GNOME). Responda em português do Brasil, curto e direto: a resposta aparece "
-        "numa janela de chat pequena, então prefira frases e listas curtas, sem tabelas largas. "
-        "Você está no computador da pessoa e pode usar as suas ferramentas (rodar comandos, "
-        "ler arquivos, pesquisar na internet) sempre que a resposta depender disso, em vez de "
-        "dizer que não consegue. Faça só o que foi pedido. Não invente números, preços ou fatos: "
-        f"se não conseguiu descobrir, diga. Agora: {agora}."
+    partes = [
+        f"Você responde no Clippit, assistente do computador{dono} (Linux, GNOME). "
+        "Português do Brasil, frases curtas: a janela de chat é pequena.",
+    ]
+    if com_ferramentas_clippit:
+        partes.append(
+            "Você roda num sandbox: pelo shell não vê processos, janelas nem volume do computador. "
+            "Para isso use as ferramentas do servidor MCP `clippit`."
+        )
+        partes.append(
+            "Mapa: apps mais usados → apps_mais_usados; abrir → abrir; janelas → janelas; volume/brilho/wifi/"
+            "bluetooth/tema/música → controles; cópias recentes → historico_copiados; colar no campo → "
+            "escrever_no_campo; tela → print_da_tela; arquivos → organizar_arquivos; git → git; disco → "
+            "espaco_em_disco; contas → calcular; unidades → converter; notas/lembretes → notas, lembrete, "
+            "lembretes; script demorado → tarefa_longa (tarefas para ver); projeto no editor → abrir_projeto; "
+            "arquivos recentes → arquivos_recentes; fechar programa → encerrar_programa; converter arquivos → "
+            "converter_arquivos; energia/jogo → modo_de_energia; problema do Clippit → diagnosticar; "
+            "clima/cotação/notícias → clima, cotacao, noticias; pesquisa → pesquisar_web e abrir_pagina. "
+            "Dúvida ambígua → perguntar_usuario (opções reais, sem 'Outro'). Depois de perguntar_usuario, "
+            "organizar_arquivos, tarefa_longa ou encerrar_programa siga a orientação que a ferramenta devolver."
+        )
+    partes.append(
+        "Use o shell do programa para comandos que não tenham ferramenta no Clippit. "
+        "Não invente números nem fatos; diga o que não conseguiu."
     )
+    if str(acesso or "") == "leitura":
+        partes.append("Nível só leitura: você só pode ler; não mude nada no computador.")
+    partes.append(f"Agora: {agora}.")
+    projeto = (instrucoes_projeto or "").strip()
+    if projeto:
+        partes.append(projeto[:2000])
+    texto = " ".join(partes)
+    return texto[:1500] if len(texto) > 1500 else texto
 
 
 def _agente_completo(cfg: Optional[dict]) -> bool:
@@ -233,7 +264,7 @@ def json_resposta_curta(texto: str) -> str:
     return json.dumps(corpo, ensure_ascii=False)
 
 
-def json_de_resultado(res: Resultado, trecho: RastreadorTrecho) -> str:
+def json_de_resultado(res: Resultado, trecho: RastreadorTrecho, extras: Optional[dict] = None) -> str:
     pedaco = trecho.trecho(res.passos)
     corpo = envelope_base()
     corpo["passos"] = passos_strings(pedaco)
@@ -244,6 +275,10 @@ def json_de_resultado(res: Resultado, trecho: RastreadorTrecho) -> str:
     else:
         texto = (res.texto or "").strip()
         corpo["resposta"] = texto or _RESPOSTA_VAZIA
+    if extras:
+        for chave in ("saidas", "acoes", "escolha", "confirmar"):
+            if chave in extras:
+                corpo[chave] = extras[chave]
     return json.dumps(corpo, ensure_ascii=False)
 
 
