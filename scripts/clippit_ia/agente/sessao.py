@@ -43,6 +43,18 @@ class ParametrosSessao:
     timeout_inatividade: float = 120.0
     timeout_total: float = 450.0
     cancel_check: Optional[Callable] = None
+    # ---- continuidade: a sessão que continua de onde parou, em vez de uma nova a cada pergunta
+    conversa: str = ""  # id da conversa no lançador ("" = sem continuidade: cada pergunta é uma sessão nova)
+    retomar: str = ""  # id da sessão do próprio programa (thread do Codex, session do Claude Code) a retomar
+    persistente: bool = False  # a conversa fica no histórico do programa (é o que permite retomar); False = efêmera
+    # ---- integração com o Clippit
+    mcp: Optional[dict] = None  # servidores MCP desta sessão: {"clippit": {"command": ..., "args": [...], "env": {...}}}
+    liberadas: tuple = ()  # ferramentas MCP que NÃO pedem cartão de aprovação (a política: ferramentas_clippit)
+    # Só o necessário: sem os plugins, hooks, memórias e servidores MCP da configuração pessoal do programa (que
+    # deixavam cada pergunta lenta e faziam o agente usar ferramentas que a pessoa nunca pediu). False = tudo.
+    enxuto: bool = True
+    # Sem ferramentas: só responde com texto (assistente, ações no texto, doutor). Não pede aprovação a ninguém.
+    somente_texto: bool = False
 
 
 @dataclass
@@ -62,9 +74,30 @@ class Resultado:
     passos: list
     uso: Optional[dict] = None
     modelo: Optional[str] = None
+    # O id da sessão no próprio programa: guardado, deixa a conversa continuar depois que ele fechar.
+    sessao_id: Optional[str] = None
+    # O que o programa contou do limite da assinatura neste pedido (ver `agente/conta.py`), se contou.
+    limites: Optional[dict] = None
+    # Quanto da janela de contexto a conversa já usa: {"usado": tokens, "janela": tokens}, se o programa disse.
+    contexto: Optional[dict] = None
 
 
 class SessaoAgente(ABC):
+    # Quem guarda a sessão (SessoesQuentes) liga isto: no fim do turno o programa fica aberto, esperando a próxima
+    # pergunta da conversa, em vez de ser encerrado.
+    manter_viva: bool = False
+
+    @property
+    def assinatura(self) -> str:
+        """O que tem de ser igual para a sessão aberta servir de novo (programa, modelo, esforço, acesso, pasta...).
+        Vazio = não dá para reaproveitar."""
+        return ""
+
+    @property
+    def sessao_id(self) -> Optional[str]:
+        """O id desta conversa no próprio programa (para retomar depois), se ele já deu um."""
+        return None
+
     @abstractmethod
     def enviar(self, texto: str, ao_mudar: Callable) -> Resultado:
         ...

@@ -155,8 +155,12 @@ class ComandosTest(unittest.TestCase):
     def test_programas_com_agente_dizem_os_niveis_de_acesso(self):
         por_id = {p["id"]: p for p in comandos.provedores(self.cliente)["provedores"]}
         niveis = lambda pid: [a["id"] for a in por_id[pid]["agente"]["acessos"]]  # noqa: E731
-        self.assertEqual(niveis("cli-codex"), ["perguntar", "leitura", "total"])  # o Codex não tem "aceitar edições"
-        self.assertEqual(niveis("cli-claude"), ["perguntar", "leitura", "edicoes", "total"])
+        # O Codex não tem "aceitar edições"; os dois têm o automático (approve for me / modo auto).
+        self.assertEqual(niveis("cli-codex"), ["perguntar", "leitura", "automatico", "total"])
+        self.assertEqual(niveis("cli-claude"), ["perguntar", "leitura", "edicoes", "automatico", "total"])
+        auto = {a["id"]: a for a in por_id["cli-codex"]["agente"]["acessos"]}["automatico"]
+        self.assertEqual(auto["nome"], "Automático")
+        self.assertFalse(auto["risco"])
         self.assertEqual(por_id["cli-codex"]["agente"]["padrao"], "perguntar")
         self.assertIsNone(por_id["openrouter"]["agente"])
         total = {a["id"]: a for a in por_id["cli-claude"]["agente"]["acessos"]}["total"]

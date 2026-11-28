@@ -2,8 +2,9 @@
 
 O Codex e o Claude Code são programas inteiros, com ferramentas próprias (rodar comandos, ler e editar
 arquivos, pesquisar na web). No chat eles usam essas ferramentas neste computador; o que muda de um nível para
-outro é quanto eles podem fazer sozinhos. Os quatro níveis seguem os "modos de permissão" do Orca (pedir
-aprovação, aceitar edições, aprovar por mim, acesso total), com o texto do Clippit.
+outro é quanto eles podem fazer sozinhos. Os níveis seguem os "modos de permissão" do Orca (pedir aprovação,
+aceitar edições, automático, acesso total), com o texto do Clippit. O automático é o "approve for me" do Codex
+(sandbox de trabalho + revisão automática dos pedidos) e o modo `auto` do Claude Code.
 
 Este módulo só descreve os níveis (nome, texto, risco) e diz quais cada programa oferece, lendo o bloco
 `cli.agente` do catálogo. Quem traduz um nível para os argumentos de cada programa são os módulos de cada
@@ -24,6 +25,7 @@ CHAVE_MODO = "modo_chat"
 
 PERGUNTAR = "perguntar"
 LEITURA = "leitura"
+AUTOMATICO = "automatico"
 EDICOES = "edicoes"
 TOTAL = "total"
 
@@ -46,6 +48,12 @@ ACESSOS = {
         "nome": "Só ler",
         "descricao": "Consulta o computador, mas nunca muda nada e não pergunta: o que exigir uma mudança "
                      "é recusado.",
+        "risco": False,
+    },
+    AUTOMATICO: {
+        "nome": "Automático",
+        "descricao": "Trabalha sozinho numa pasta de trabalho do Clippit (ou na do projeto) e a revisão automática "
+                     "do programa aprova o que é seguro e recusa o arriscado, sem te perguntar.",
         "risco": False,
     },
     EDICOES: {

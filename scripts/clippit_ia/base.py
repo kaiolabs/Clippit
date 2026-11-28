@@ -45,6 +45,17 @@ def rotulo_esforco(nivel) -> str:
     return texto[:1].upper() + texto[1:]
 
 
+# O esforço que o Clippit usa, nos programas de assinatura (Codex, Claude Code), quando a pessoa não escolheu um para a
+# tarefa. Sem isso o programa herda o da configuração pessoal dela, que pode ser o máximo: a mesma pergunta levou
+# 13,5 s no máximo e 5,1 s no baixo. Quem quer mais raciocínio escolhe o nível em Provedores de IA.
+ESFORCO_PADRAO_CLI = {"chat": "low", "assistente": "low", "acoes": "low", "doutor": "medium"}
+
+
+def esforco_padrao_cli(tarefa) -> str:
+    """O esforço de uma tarefa quando a pessoa não escolheu ("" = o programa decide: o corretor, que nem usa isto)."""
+    return ESFORCO_PADRAO_CLI.get(str(tarefa or ""), "")
+
+
 @dataclass
 class Provedor:
     """Um provedor do catálogo (catalogo.json), de um arquivo em provedores.d ou o modelo local.

@@ -17,6 +17,22 @@ class EsforcoValidoTest(unittest.TestCase):
             self.assertEqual(base.esforco_valido(lixo), "", repr(lixo))
 
 
+class EsforcoPadraoCliTest(unittest.TestCase):
+    def test_o_que_o_clippit_usa_quando_a_pessoa_nao_escolheu(self):
+        self.assertEqual(base.esforco_padrao_cli("chat"), "low")
+        self.assertEqual(base.esforco_padrao_cli("assistente"), "low")
+        self.assertEqual(base.esforco_padrao_cli("acoes"), "low")
+        self.assertEqual(base.esforco_padrao_cli("doutor"), "medium")
+
+    def test_corretor_e_tarefa_desconhecida_deixam_o_programa_decidir(self):
+        for tarefa in ("corretor", "", None, "inventada"):
+            self.assertEqual(base.esforco_padrao_cli(tarefa), "", repr(tarefa))
+
+    def test_todo_padrao_e_um_nivel_valido(self):
+        for tarefa, nivel in base.ESFORCO_PADRAO_CLI.items():
+            self.assertEqual(base.esforco_valido(nivel), nivel, tarefa)
+
+
 class RotuloEsforcoTest(unittest.TestCase):
     def test_niveis_conhecidos(self):
         for nivel, rotulo in (("none", "Nenhum"), ("minimal", "Mínimo"), ("low", "Baixo"), ("medium", "Médio"),

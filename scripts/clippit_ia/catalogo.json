@@ -248,7 +248,7 @@
       },
       "agente": {
         "formato": "claude-controle",
-        "acessos": ["perguntar", "leitura", "edicoes", "total"],
+        "acessos": ["perguntar", "leitura", "edicoes", "automatico", "total"],
         "terminal": true
       }
     },
@@ -293,7 +293,7 @@
       "sonda": {"formato": "codex-modelos", "args": ["debug", "models"]},
       "agente": {
         "formato": "codex-app-server",
-        "acessos": ["perguntar", "leitura", "total"],
+        "acessos": ["perguntar", "leitura", "automatico", "total"],
         "terminal": true
       }
     },
