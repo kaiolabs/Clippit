@@ -54,6 +54,9 @@ class Estado:
         self.turn_id = str(uuid.uuid4())
         self.aguardando_aprovacao = False
         self.aprovacoes_dadas = 0
+        self.aguardando_user_input = False
+        self.user_input_id = None
+        self.aguardando_tool_call = False
 
 
 def emitir_uso(est: Estado) -> None:
@@ -92,6 +95,32 @@ def rodar_turno(est: Estado, prm):
         emit({"method": "item/agentMessage/delta", "params": {"threadId": est.thread_id, "turnId": est.turn_id, "itemId": mid_f, "delta": "Aqui está o resultado."}})
         emit({"method": "item/completed", "params": {"threadId": est.thread_id, "item": {"id": mid_f, "type": "agentMessage", "phase": "final_answer", "text": "Aqui está o resultado."}}})
         emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
+        return
+
+    if CENARIO == "saida_segredo":
+        ic = "cmd-secret"
+        emit({"method": "item/started", "params": {"threadId": est.thread_id, "item": {"id": ic, "type": "commandExecution", "command": "env"}}})
+        emit({"method": "item/completed", "params": {"threadId": est.thread_id, "item": {"id": ic, "type": "commandExecution", "status": "completed", "exitCode": 0,
+              "aggregatedOutput": "OPENAI_API_KEY=sk-teste12345678901234567890ABCD\n"}}})
+        emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
+        return
+
+    if CENARIO == "tool_call":
+        est.aguardando_tool_call = True
+        emit({"id": 66, "method": "item/tool/call", "params": {"name": "noop", "arguments": {}}})
+        return
+
+    if CENARIO == "permissoes_aprovacao":
+        est.aguardando_aprovacao = True
+        emit({"id": 44, "method": "item/permissions/requestApproval", "params": {
+            "itemId": "perm-1",
+            "threadId": est.thread_id,
+            "turnId": est.turn_id,
+            "cwd": "/tmp",
+            "startedAtMs": 1,
+            "permissions": {"network": {"enabled": True}},
+            "reason": "precisa acessar a internet",
+        }})
         return
 
     if CENARIO == "command_declined":
@@ -134,7 +163,9 @@ def rodar_turno(est: Estado, prm):
         emit({"id": 99, "method": "item/commandExecution/requestApproval", "params": {"command": "rm arquivo.txt", "reason": "limpar"}})
         return
     if CENARIO == "request_user_input":
-        emit({"id": 88, "method": "item/tool/requestUserInput", "params": {"questions": [{"question": "Qual pasta?"}]}})
+        est.aguardando_user_input = True
+        est.user_input_id = 88
+        emit({"id": 88, "method": "item/tool/requestUserInput", "params": {"questions": [{"id": "q1", "question": "Qual pasta?"}]}})
         return
     if CENARIO == "leitura_sem_aprov":
         emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
@@ -194,8 +225,17 @@ def main():
             else:
                 emit({"id": rid, "result": {}})
         elif "id" in msg and "result" in msg:
+            if est.aguardando_user_input and msg.get("id") == est.user_input_id:
+                registrar({"user_input": msg.get("result")})
+                est.aguardando_user_input = False
+                continue
+            if est.aguardando_tool_call and msg.get("id") == 66:
+                registrar({"tool_call": msg.get("result")})
+                est.aguardando_tool_call = False
+                emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
+                continue
             if est.aguardando_aprovacao:
-                registrar({"aprovacao": msg.get("result")})
+                registrar({"aprovacao": msg.get("result"), "aprovacao_id": msg.get("id")})
                 if CENARIO == "duas_aprovacoes" and est.aprovacoes_dadas == 0:
                     # Um comando atrás do outro: o programa pede de novo e o turno continua parado.
                     est.aprovacoes_dadas = 1

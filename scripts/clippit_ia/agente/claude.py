@@ -306,7 +306,7 @@ class SessaoClaude(sessao_processo.SessaoProcesso):
                 if isinstance(cont, list):
                     cont = " ".join((c.get("text") or "") for c in cont if isinstance(c, dict))
                 estado = "erro" if erro else "feito"
-                resumo = passos.truncar(str(cont), 140, quebrar_palavra=False)
+                resumo = passos.resumo_tool(str(cont))
                 self._passos.concluir(tid, estado=estado, resumo=resumo)
         return EfeitoEvento(publicar=True, ferramenta_concluiu=True)
 

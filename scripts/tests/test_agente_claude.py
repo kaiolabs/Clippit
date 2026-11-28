@@ -1,5 +1,7 @@
+import json
 import os
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -42,6 +44,32 @@ class ClaudeAgenteTest(unittest.TestCase):
         r2 = s.responder(r1.aprovacao.id, "permitir", self._sem_mudar)
         self.assertEqual(r2.fim, "completo")
         self.assertIn("Permitido", r2.texto)
+
+    def test_aprovacao_sessao_updated_permissions(self):
+        with tempfile.NamedTemporaryFile("w+", delete=False) as tmp:
+            caminho = tmp.name
+        try:
+            env = dict(os.environ)
+            env["CLIPPIT_FAKE_CENARIO"] = "aprovacao"
+            env["CLIPPIT_FAKE_OUT"] = caminho
+            s = criar_sessao(params_claude("aprovacao", ambiente=env))
+            r1 = s.enviar("x", self._sem_mudar)
+            s.responder(r1.aprovacao.id, "sessao", self._sem_mudar)
+            with open(caminho, encoding="utf-8") as f:
+                obj = json.loads(f.readline())
+            perm = obj["aprovacao"]["response"]["response"]["updatedPermissions"]
+            self.assertTrue(perm)
+            self.assertEqual(perm[0].get("destination"), "session")
+        finally:
+            os.unlink(caminho)
+
+    def test_tool_result_redigido(self):
+        env = dict(os.environ)
+        env["CLIPPIT_FAKE_CENARIO"] = "saida_segredo"
+        r = criar_sessao(params_claude("simple", ambiente=env)).enviar("x", self._sem_mudar)
+        p = next(x for x in r.passos if x["ferramenta"] == "comando")
+        self.assertIn("***", p.get("resumo") or "")
+        self.assertNotIn("sk-", p.get("resumo") or "")
 
     def test_auth(self):
         with self.assertRaises(erros.ErroAutenticacao):

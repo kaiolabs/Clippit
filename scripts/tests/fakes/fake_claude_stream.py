@@ -81,6 +81,13 @@ def main():
                 time.sleep(float(os.environ.get("CLIPPIT_FAKE_LENTO_SEC", "30")))
                 emit({"type": "result", "subtype": "success", "is_error": False, "result": "tardio"})
                 continue
+            if CENARIO == "saida_segredo":
+                tid = "tu-secret"
+                emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": tid, "name": "Bash", "input": {"command": "echo x"}}]}})
+                emit({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tid,
+                      "content": "OPENAI_API_KEY=sk-teste12345678901234567890ABCD", "is_error": False}]}})
+                emit({"type": "result", "subtype": "success", "is_error": False, "result": "ok", "usage": {"input_tokens": 1, "output_tokens": 1}})
+                continue
             if CENARIO == "texto_antes_ferramenta":
                 emit({"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": "Vou ver. "}}})
                 tid = "tu-1"

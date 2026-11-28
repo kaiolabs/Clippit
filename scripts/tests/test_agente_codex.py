@@ -1,13 +1,15 @@
+import json
 import os
 import signal
 import sys
+import tempfile
 import threading
 import time
 import unittest
 
 from clippit_ia import erros
 from clippit_ia.agente import ProtocoloIndisponivel, criar_sessao
-from tests.test_agente_util import FAKE_CODEX, params_codex
+from tests.test_agente_util import FAKE_CODEX, params_codex, params_codex_cenario
 
 
 class Cancelado(Exception):
@@ -67,6 +69,62 @@ class CodexAgenteTest(unittest.TestCase):
         r = s.enviar("onde", self._sem_mudar)
         self.assertEqual(r.fim, "completo")
         self.assertIn("Qual pasta", r.texto)
+
+    def test_request_user_input_responde_json_rpc(self):
+        with tempfile.NamedTemporaryFile("w+", delete=False) as tmp:
+            caminho = tmp.name
+        try:
+            s = criar_sessao(params_codex_cenario("request_user_input", out_path=caminho))
+            s.enviar("onde", self._sem_mudar)
+            with open(caminho, encoding="utf-8") as f:
+                linhas = [json.loads(ln) for ln in f if ln.strip()]
+            ui = next(x["user_input"] for x in linhas if "user_input" in x)
+            self.assertIn("answers", ui)
+            self.assertIn("q1", ui["answers"])
+            self.assertEqual(ui["answers"]["q1"], {"answers": []})
+        finally:
+            os.unlink(caminho)
+
+    def test_permissoes_aprovacao_formato(self):
+        decisoes = (
+            ("permitir", {"permissions": {"network": {"enabled": True}}, "scope": "turn"}),
+            ("sessao", {"permissions": {"network": {"enabled": True}}, "scope": "session"}),
+            ("negar", {"permissions": {}, "scope": "turn"}),
+        )
+        for decisao, esperado in decisoes:
+            with self.subTest(decisao=decisao):
+                with tempfile.NamedTemporaryFile("w+", delete=False) as tmp:
+                    caminho = tmp.name
+                try:
+                    s = criar_sessao(params_codex_cenario("permissoes_aprovacao", out_path=caminho))
+                    r1 = s.enviar("x", self._sem_mudar)
+                    self.assertEqual(r1.fim, "aprovacao")
+                    self.assertEqual(r1.aprovacao.tipo, "permissao")
+                    self.assertIn("rede", r1.aprovacao.detalhe.lower())
+                    s.responder(r1.aprovacao.id, decisao, self._sem_mudar)
+                    with open(caminho, encoding="utf-8") as f:
+                        apr = next(json.loads(ln)["aprovacao"] for ln in f if "aprovacao" in ln)
+                    self.assertEqual(apr, esperado)
+                finally:
+                    os.unlink(caminho)
+
+    def test_tool_call_resposta_no_esquema(self):
+        with tempfile.NamedTemporaryFile("w+", delete=False) as tmp:
+            caminho = tmp.name
+        try:
+            r = criar_sessao(params_codex_cenario("tool_call", out_path=caminho)).enviar("x", self._sem_mudar)
+            self.assertEqual(r.fim, "completo")
+            with open(caminho, encoding="utf-8") as f:
+                tc = next(json.loads(ln)["tool_call"] for ln in f if "tool_call" in ln)
+            self.assertEqual(tc, {"contentItems": [], "success": False})
+        finally:
+            os.unlink(caminho)
+
+    def test_saida_comando_redigida(self):
+        r = criar_sessao(params_codex("saida_segredo")).enviar("x", self._sem_mudar)
+        p = next(x for x in r.passos if x["ferramenta"] == "comando")
+        self.assertNotIn("sk-", p.get("resumo") or "")
+        self.assertIn("***", p.get("resumo") or "")
 
     def test_auth(self):
         s = criar_sessao(params_codex("auth"))

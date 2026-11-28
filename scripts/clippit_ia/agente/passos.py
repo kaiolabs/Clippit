@@ -6,6 +6,8 @@ import re
 import time
 from typing import Optional
 
+from .. import rede
+
 _MAX_DETALHE = 120
 _MAX_RESUMO = 140
 _MAX_SAIDA = 4000
@@ -54,8 +56,21 @@ def limitar_saida(texto: str) -> str:
     return texto[: _MAX_SAIDA - 20] + "\n…(saída truncada)"
 
 
+def texto_passo(texto: str) -> str:
+    """Detalhe curto ao vivo: redige o que parece segredo, depois corta."""
+    return truncar(rede.redigir(texto or ""), _MAX_DETALHE)
+
+
+def saida_para_resumo(texto: str) -> str:
+    return limitar_saida(rede.redigir(texto or ""))
+
+
+def resumo_tool(texto: str) -> str:
+    return truncar(rede.redigir(texto or ""), _MAX_RESUMO, quebrar_palavra=False)
+
+
 def resumo_comando(codigo, saida: str) -> str:
-    saida = limitar_saida(saida)
+    saida = saida_para_resumo(saida)
     linha = ""
     for ln in saida.splitlines():
         if ln.strip():
@@ -140,7 +155,7 @@ def concluir_execucao(status, exit_code, saida: str = "") -> tuple:
     if st == "declined":
         return "erro", "negado por você"
     if st == "failed":
-        return "erro", truncar((saida or "").strip(), _MAX_RESUMO, quebrar_palavra=False)
+        return "erro", resumo_tool((saida or "").strip())
     if st == "completed" or not st:
         if exit_code not in (None, 0):
             return "erro", resumo_comando(exit_code, saida)
@@ -164,7 +179,7 @@ def concluir_arquivo(status) -> tuple:
 def concluir_mcp(status, error: str = "") -> tuple:
     st = str(status or "").lower()
     if st in ("failed", "error") or error:
-        return "erro", truncar(str(error or ""), _MAX_RESUMO, quebrar_palavra=False)
+        return "erro", resumo_tool(str(error or ""))
     if st == "declined":
         return "erro", "negado por você"
     return "feito", ""
@@ -172,43 +187,43 @@ def concluir_mcp(status, error: str = "") -> tuple:
 
 def detalhe_ferramenta_claude(nome: str, entrada: dict) -> str:
     if not isinstance(entrada, dict):
-        return truncar(str(entrada or ""), _MAX_DETALHE)
+        return texto_passo(str(entrada or ""))
     nome = nome or ""
     if nome == "Bash":
-        return truncar(str(entrada.get("command") or ""), _MAX_DETALHE)
+        return texto_passo(str(entrada.get("command") or ""))
     if nome in ("Read", "Edit", "Write", "MultiEdit", "NotebookEdit"):
         cam = entrada.get("file_path") or entrada.get("path") or entrada.get("notebook_path") or ""
-        base = truncar(str(cam), _MAX_DETALHE)
+        base = texto_passo(str(cam))
         extra = entrada.get("new_string") or entrada.get("content") or ""
         if nome != "Read" and extra:
-            trecho = truncar(str(extra), 80, quebrar_palavra=False)
-            return truncar(f"{base}\n{trecho}" if base else trecho, _MAX_DETALHE)
+            trecho = truncar(rede.redigir(str(extra)), 80, quebrar_palavra=False)
+            return texto_passo(f"{base}\n{trecho}" if base else trecho)
         return base
     if nome == "Glob":
         det = str(entrada.get("pattern") or "")
         if entrada.get("path"):
             det += f" em {entrada.get('path')}"
-        return truncar(det, _MAX_DETALHE)
+        return texto_passo(det)
     if nome == "Grep":
         det = str(entrada.get("pattern") or "")
         if entrada.get("path"):
             det += f" · {entrada.get('path')}"
-        return truncar(det, _MAX_DETALHE)
+        return texto_passo(det)
     if nome == "LS":
-        return truncar(str(entrada.get("path") or ""), _MAX_DETALHE)
+        return texto_passo(str(entrada.get("path") or ""))
     if nome in ("WebSearch",):
-        return truncar(str(entrada.get("query") or ""), _MAX_DETALHE)
+        return texto_passo(str(entrada.get("query") or ""))
     if nome == "WebFetch":
-        return truncar(str(entrada.get("url") or ""), _MAX_DETALHE)
+        return texto_passo(str(entrada.get("url") or ""))
     if nome.startswith("mcp__"):
         partes = nome.split("__")
-        return truncar(partes[-1] if len(partes) > 2 else nome, _MAX_DETALHE)
+        return texto_passo(partes[-1] if len(partes) > 2 else nome)
     if nome in ("Task", "Agent"):
-        return truncar(str(entrada.get("description") or ""), _MAX_DETALHE)
+        return texto_passo(str(entrada.get("description") or ""))
     for v in entrada.values():
         if isinstance(v, str) and v.strip():
-            return truncar(v, _MAX_DETALHE)
-    return truncar(str(entrada)[:200], _MAX_DETALHE)
+            return texto_passo(v)
+    return texto_passo(str(entrada)[:200])
 
 
 def detalhe_edicao_aprovacao(nome: str, entrada: dict) -> str:
@@ -217,7 +232,7 @@ def detalhe_edicao_aprovacao(nome: str, entrada: dict) -> str:
         return caminho
     extra = entrada.get("new_string") or entrada.get("content") or ""
     if extra:
-        trecho = str(extra)[:300]
+        trecho = rede.redigir(str(extra))[:300]
         if len(str(extra)) > 300:
             trecho += "…"
         return (caminho + "\n" + trecho).strip()[:2000]

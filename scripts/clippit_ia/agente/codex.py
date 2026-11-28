@@ -192,6 +192,38 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
             partes.append(motivo)
         return "\n".join(p for p in partes if p)
 
+    def _montar_aprovacao_permissao(self, params: dict) -> str:
+        linhas = []
+        perms = params.get("permissions") or {}
+        if isinstance(perms, dict):
+            rede_extra = perms.get("network")
+            if isinstance(rede_extra, dict) and rede_extra.get("enabled"):
+                linhas.append("Acesso à rede (internet)")
+            fs = perms.get("fileSystem")
+            if isinstance(fs, dict):
+                leitura = fs.get("read") or []
+                escrita = fs.get("write") or []
+                entradas = fs.get("entries") or []
+                if leitura:
+                    linhas.append("Ler pastas: " + ", ".join(str(p) for p in leitura[:5]))
+                if escrita:
+                    linhas.append("Escrever em pastas: " + ", ".join(str(p) for p in escrita[:5]))
+                if entradas and not (leitura or escrita):
+                    for e in entradas[:5]:
+                        if isinstance(e, dict):
+                            modo = e.get("access") or "?"
+                            cam = e.get("path")
+                            if isinstance(cam, dict):
+                                cam = cam.get("path") or cam.get("pattern") or ""
+                            linhas.append(f"{modo}: {cam}")
+        motivo = params.get("reason") or ""
+        if motivo:
+            linhas.append(str(motivo))
+        cwd = params.get("cwd") or ""
+        if cwd and not linhas:
+            linhas.append(f"Pasta de trabalho: {cwd}")
+        return "\n".join(l for l in linhas if l) or "Permissões adicionais"
+
     def _montar_aprovacao_arquivo(self, params: dict) -> str:
         item_id = params.get("itemId")
         item = self._item_registrado(item_id) if item_id else {}
@@ -243,10 +275,18 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
             return sessao.nova_aprovacao(
                 "permissao",
                 f"O {nome} pede permissões extras",
-                str(params.get("permissions") or params.get("scope") or "")[:2000],
-                opcoes=sessao.OPCOES_SEM_SESSAO,
+                self._montar_aprovacao_permissao(params),
+                opcoes=sessao.OPCOES_APROVACAO,
             )
         return sessao.nova_aprovacao("ferramenta", f"O {nome} pede aprovação", str(params)[:2000])
+
+    def _resposta_permissoes_extras(self, decisao: str) -> dict:
+        params = (self._pedido_srv or {}).get("params") or {}
+        if decisao == "negar":
+            return {"permissions": {}, "scope": "turn"}
+        pedido = params.get("permissions") or {}
+        escopo = "session" if decisao == "sessao" else "turn"
+        return {"permissions": pedido, "scope": escopo}
 
     def _resposta_aprovacao(self, decisao: str) -> dict:
         method = self._pedido_srv.get("method", "")
@@ -256,11 +296,24 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
             if decisao == "sessao":
                 return {"action": "accept", "content": None, "_meta": {"persist": "session"}}
             return {"action": "decline", "content": None, "_meta": None}
+        if method == "item/permissions/requestApproval":
+            return self._resposta_permissoes_extras(decisao)
         if decisao == "permitir":
             return {"decision": "accept"}
         if decisao == "sessao":
             return {"decision": "acceptForSession"}
         return {"decision": "decline"}
+
+    def _resposta_user_input_vazia(self, params: dict) -> dict:
+        perguntas = params.get("questions") or params.get("questionsLabelled") or []
+        respostas = {}
+        for i, q in enumerate(perguntas):
+            if isinstance(q, dict) and q.get("id") is not None:
+                chave = str(q["id"])
+            else:
+                chave = str(i)
+            respostas[chave] = {"answers": []}
+        return {"answers": respostas}
 
     def _apos_aprovacao(self, decisao: str) -> None:
         if not self._proc or not self._pedido_srv:
@@ -334,8 +387,18 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
     def _processar_pedido_servidor(self, msg: dict) -> EfeitoEvento:
         method = msg["method"]
         params = msg.get("params") or {}
+        req_id = msg["id"]
         if method == "account/chatgptAuthTokens/refresh":
-            self._proc.responder_erro(msg["id"], -32001, "not supported")
+            self._proc.responder_erro(req_id, -32001, "not supported")
+            return EfeitoEvento(publicar=True)
+        if method == "attestation/generate":
+            self._proc.responder_erro(req_id, -32001, "not supported")
+            return EfeitoEvento(publicar=True)
+        if method == "item/tool/call":
+            self._proc.responder_pedido(req_id, {"contentItems": [], "success": False})
+            return EfeitoEvento(publicar=True)
+        if method in ("applyPatchApproval", "execCommandApproval"):
+            self._proc.responder_pedido(req_id, {"decision": "abort"})
             return EfeitoEvento(publicar=True)
         if method == "item/tool/requestUserInput":
             return self._tratar_request_user_input(msg, params)
@@ -347,10 +410,12 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
             self._aprovacao = ap
             self._proc.set_aprovacao(True)
             return EfeitoEvento(fim=FimTurno.APROVACAO)
-        self._proc.responder_erro(msg["id"], -32601, "Method not found")
+        self._proc.responder_erro(req_id, -32601, "Method not found")
         return EfeitoEvento(publicar=True)
 
     def _tratar_request_user_input(self, msg: dict, params: dict) -> EfeitoEvento:
+        # O turno não destrava sem a resposta JSON-RPC; respostas vazias = a pessoa continua no próximo turno.
+        self._proc.responder_pedido(msg["id"], self._resposta_user_input_vazia(params))
         perguntas = params.get("questions") or params.get("questionsLabelled") or []
         texto_md = self._texto_final()
         if perguntas:
@@ -407,7 +472,7 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
             return EfeitoEvento(publicar=True)
         ferramenta = False
         if tipo == "commandExecution":
-            self._passos.iniciar(iid, "comando", "Rodando comando", item.get("command") or "")
+            self._passos.iniciar(iid, "comando", "Rodando comando", passos.texto_passo(item.get("command") or ""))
             ferramenta = True
         elif tipo == "fileChange":
             det = passos.caminhos_mudanca(item.get("changes"))
@@ -423,7 +488,7 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
         elif tipo == "dynamicToolCall":
             tool = item.get("tool") or "ferramenta"
             args = item.get("arguments")
-            det = passos.truncar(json.dumps(args, ensure_ascii=False) if args else "", 120)
+            det = passos.texto_passo(json.dumps(args, ensure_ascii=False) if args else "")
             self._passos.iniciar(iid, "ferramenta", f"Usando {tool}", det)
             ferramenta = True
         if ferramenta:
@@ -437,7 +502,7 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
             self._mensagens.item_concluido(iid, text=item.get("text") or "", phase=item.get("phase"))
             return EfeitoEvento(publicar=True)
         if tipo == "commandExecution":
-            saida = passos.limitar_saida(str(item.get("aggregatedOutput") or item.get("output") or ""))
+            saida = passos.saida_para_resumo(str(item.get("aggregatedOutput") or item.get("output") or ""))
             est, res = passos.concluir_execucao(item.get("status"), item.get("exitCode"), saida)
             self._passos.concluir(iid, estado=est, resumo=res)
             ferramenta = True
