@@ -77,7 +77,13 @@ class ClaudeAgenteTest(unittest.TestCase):
             r1 = s.enviar("x", self._sem_mudar)
             s.responder(r1.aprovacao.id, "sessao", self._sem_mudar)
             with open(caminho, encoding="utf-8") as f:
-                obj = json.loads(f.readline())
+                obj = None
+                for ln in f:
+                    candidato = json.loads(ln)
+                    if "aprovacao" in candidato:
+                        obj = candidato
+                        break
+                self.assertIsNotNone(obj)
             perm = obj["aprovacao"]["response"]["response"]["updatedPermissions"]
             self.assertTrue(perm)
             self.assertEqual(perm[0].get("destination"), "session")
