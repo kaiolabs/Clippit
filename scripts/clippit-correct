@@ -1426,11 +1426,17 @@ def chat_stream(body, on_text=None, timeout=180, tarefa="chat"):
 
 
 def _status(text):
+    # A tela lê este arquivo a cada 250 ms: escreve num ao lado e troca de nome, para ela nunca pegar pela metade.
+    tmp = f"{AGENT_STATUS}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
-        with open(AGENT_STATUS, "w", encoding="utf-8") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             f.write(text)
+        os.replace(tmp, AGENT_STATUS)
     except OSError:
-        pass
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
 
 
 def _run(argv, timeout=8):
@@ -3715,6 +3721,14 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
             if achado is None:
                 return agente_conversa.json_resposta_curta(agente_conversa._APROVACAO_EXPIRADA)
             sessao, ag_uso = achado
+            if decisao == agente_conversa.DECISAO_CANCELAR:
+                # A pessoa fechou o cartão sem decidir: encerra o programa já, em vez de deixá-lo parado até a
+                # aprovação vencer, e o agente não segue (nada foi aprovado nem negado em nome dela).
+                try:
+                    sessao.fechar()
+                finally:
+                    GERENTE.remover_viva(sessao)
+                return agente_conversa.json_resposta_curta(agente_conversa._APROVACAO_CANCELADA)
             GERENTE.registrar_viva(sessao)
             try:
                 res = sessao.responder(ap_id, decisao, ao_mudar)
@@ -4383,7 +4397,7 @@ def serve(cfg):
 
         def do_POST(self):
             text = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
-            busy[0] += 1  # pedido em andamento: não desliga por ociosidade
+            mexer_busy(+1)  # pedido em andamento: não desliga por ociosidade
             try:
                 pedido_agente = self.path == "/ask" and ai_on("chat") and IA.eh_agente("chat")
                 trava = AGENTE_LOCK if pedido_agente else lock
@@ -4418,7 +4432,7 @@ def serve(cfg):
             except Exception as e:
                 body, code = str(e).encode(), 500
             finally:
-                busy[0] -= 1
+                mexer_busy(-1)
                 touch()
             self.send_response(code)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -4427,6 +4441,14 @@ def serve(cfg):
             self.wfile.write(body)
 
     busy = [0]
+    busy_lock = threading.Lock()
+
+    def mexer_busy(delta):
+        # `busy[0] += 1` não é atômico: dois pedidos juntos (o chat e um /correct) perderiam uma conta e o servidor
+        # nunca mais desligaria por ociosidade (ou desligaria com uma resposta em andamento).
+        with busy_lock:
+            busy[0] += delta
+
     parar_depois = [0.0]  # desde quando pediram para desligar com uma resposta em andamento (0 = ninguém pediu)
     httpd = ThreadingHTTPServer(("127.0.0.1", PIPE_PORT), Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -4553,9 +4575,9 @@ def perguntar_cliente(entrada, cfg):
                 ab = agente_terminal.abrir(ag, pergunta, cwd=os.path.expanduser("~"), ambiente=dict(ag.ambiente or {}))
             except (ia_erros.ErroConfiguracao, ia_erros.ErroProvedor) as erro:
                 return json.dumps({"resposta": f"Não consegui falar com a IA. {erro}", **vazio}, ensure_ascii=False)
-            nome = ab.get("terminal") or ag.nome
+            terminal = ab.get("terminal") or "terminal"
             return json.dumps(
-                {"resposta": f"Abri o {nome} num terminal com a sua pergunta.", **vazio}, ensure_ascii=False
+                {"resposta": f"Abri o {ag.nome} no {terminal} com a sua pergunta.", **vazio}, ensure_ascii=False
             )
     return correct(json.dumps(d, ensure_ascii=False) if d else pergunta, cfg, "/ask")
 

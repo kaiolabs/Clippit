@@ -54,6 +54,9 @@ class AgenteAlvo:
     ambiente: dict
     dica_login: str  # o comando que entra na conta ("codex login")
     dia_contado: Optional[str] = None  # o dia que a guarda contou, para devolver se o pedido não chegar a sair
+    # As variáveis que ele não pode ver. O `ambiente` já vem sem elas, mas um terminal que já estava aberto (o
+    # servidor do gnome-terminal, o Ptyxis) não herda o ambiente de quem o chamou: o embrulho do terminal as tira.
+    remover_env: tuple = ()
 
 
 class Cliente:
@@ -196,7 +199,8 @@ class Cliente:
             modelo="" if alvo.modelo in ("", "padrao") else alvo.modelo, esforco=alvo.esforco,
             acesso=acesso, modo=modo,
             ambiente=cli_adaptador.ambiente_cli(cli, achado.caminho, self._ambiente, self._home),
-            dica_login=cli.get("entrar") or "", dia_contado=dia)
+            dica_login=cli.get("entrar") or "", dia_contado=dia,
+            remover_env=tuple(sorted(cli_adaptador.variaveis_removidas(cli))))
 
     def devolver_agente(self, agente: AgenteAlvo) -> None:
         """O pedido não chegou a sair (o programa nem abriu, sem rede): não gasta o limite do dia."""

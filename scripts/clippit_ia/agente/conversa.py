@@ -20,6 +20,9 @@ _APROVACAO_EXPIRADA = (
     "É só fazer a pergunta de novo."
 )
 _DECISAO_INVALIDA = "Não entendi essa escolha de aprovação. Tente de novo."
+# A tela fechou o cartão sem a pessoa decidir: o programa é encerrado, não negado nem aprovado em nome dela.
+DECISAO_CANCELAR = "cancelar"
+_APROVACAO_CANCELADA = "Cancelado."
 
 _RE_URL = re.compile(r"https?://[^\s\]\)\"']+")
 

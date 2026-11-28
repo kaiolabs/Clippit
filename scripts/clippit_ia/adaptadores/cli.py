@@ -129,13 +129,18 @@ class _LimitadorOnText:
             self.on_text(texto)
 
 
+def variaveis_removidas(cli: dict) -> frozenset:
+    """As variáveis que o programa não pode ver: desviariam da assinatura para a chave de API, Bedrock ou Vertex."""
+    remover = set(cli.get("remover_env") or ())
+    remover |= _ENV_CLAUDE_EXTRA if cli.get("comando") == "claude" else set()
+    return frozenset(remover)
+
+
 def ambiente_cli(cli: dict, caminho=None, ambiente=None, home=None) -> dict:
     """O ambiente do programa: PATH que acha o `node` e os vizinhos, sem as variáveis que o desviariam
     da assinatura (chaves de API, Bedrock, Vertex)."""
     env = programas.ambiente_de_execucao(caminho, ambiente, home)
-    remover = set(cli.get("remover_env") or ())
-    remover |= _ENV_CLAUDE_EXTRA if cli.get("comando") == "claude" else set()
-    for chave in remover:
+    for chave in variaveis_removidas(cli):
         env.pop(chave, None)
     return env
 

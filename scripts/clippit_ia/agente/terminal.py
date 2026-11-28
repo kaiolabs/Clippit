@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -11,13 +12,15 @@ from typing import Callable, Optional
 from .. import erros
 
 # O script é fixo: a pergunta do usuário nunca entra aqui (só no argv após o programa). Tem de rodar em `sh` puro
-# (dash no Debian e no Ubuntu): `$1` é o nome para a mensagem, o resto (`"$@"`) é o programa e os argumentos.
+# (dash no Debian e no Ubuntu): `$1` é o nome para a mensagem, `$2` a pasta onde o programa começa (um terminal que
+# já estava aberto ignora o `cwd` de quem o chamou) e o resto (`"$@"`) é o programa e os argumentos.
 _SCRIPT_ERRO = (
-    'nome=$1; shift; "$@"; s=$?; '
+    'nome=$1; pasta=$2; shift 2; case $pasta in /*) cd "$pasta" 2>/dev/null;; esac; "$@"; s=$?; '
     'if [ "$s" -ne 0 ]; then '
     'printf "\\n%s saiu com erro (%s).\\nAperte Enter para fechar." "$nome" "$s"; '
     'read _; fi; exit "$s"'
 )
+_NOME_DE_VARIAVEL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 _LIMITE_PERGUNTA = 8000
 
@@ -89,8 +92,11 @@ def _argv_programa(programa: list, pergunta: str) -> list:
     return argv
 
 
-def _argv_embrulho(programa_argv: list, nome: str) -> list:
-    return ["sh", "-c", _SCRIPT_ERRO, "sh", nome, *programa_argv]
+def _argv_embrulho(programa_argv: list, nome: str, pasta: str = "", remover: tuple = ()) -> list:
+    """`sh -c SCRIPT sh NOME PASTA [env -u VAR …] PROGRAMA ARGS`. O `env -u` tira de dentro do terminal o que ele
+    herdou da sessão (um terminal já aberto não herda o nosso ambiente, e a chave de API trocaria a assinatura)."""
+    sem = ["env", *(item for var in remover for item in ("-u", var))] if remover else []
+    return ["sh", "-c", _SCRIPT_ERRO, "sh", nome, pasta, *sem, *programa_argv]
 
 
 def _argv_de_string_unica(terminal: str, inner: list) -> list:
@@ -199,7 +205,9 @@ def abrir(
     nome = getattr(agente, "nome", None) or os.path.basename((agente.programa or ["programa"])[0])
     programa = list(agente.programa or [])
     texto = _normalizar_pergunta(pergunta)
-    interno = _argv_embrulho(_argv_programa(programa, texto), nome)
+    # Só nomes que são variáveis de verdade: o valor vai direto no argv do `env`, e um nome com `=` ou `-` o enganaria.
+    remover = tuple(sorted({v for v in (getattr(agente, "remover_env", None) or ()) if _NOME_DE_VARIAVEL.fullmatch(v)}))
+    interno = _argv_embrulho(_argv_programa(programa, texto), nome, diretorio, remover)
     terminal_caminho = _escolher_terminal(env, procurar)
     argv = _argv_terminal(terminal_caminho, interno)
     try:

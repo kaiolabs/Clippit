@@ -12,11 +12,12 @@ from clippit_ia import erros
 from clippit_ia.agente import terminal as term
 
 
-def _agente(programa=None, nome="Codex", ambiente=None):
+def _agente(programa=None, nome="Codex", ambiente=None, remover_env=()):
     return SimpleNamespace(
         programa=programa or ["/tmp/falso-codex"],
         nome=nome,
         ambiente=ambiente or {"DISPLAY": ":1", "HOME": "/home/ana", "PATH": ""},
+        remover_env=remover_env,
     )
 
 
@@ -101,7 +102,7 @@ class TerminalFalsoTest(unittest.TestCase):
         self.assertEqual(inner[:2], ["sh", "-c"])
         self.assertEqual(inner[2], term._SCRIPT_ERRO)
         self.assertEqual(inner[3], "sh")
-        return inner[4:]  # nome, programa, (pergunta…)
+        return inner[4:]  # nome, pasta, [env -u VAR …], programa, (pergunta…)
 
     def test_script_embrulho_e_fixo(self):
         self._abrir("gnome-terminal", 'texto "com aspas"')
@@ -169,7 +170,39 @@ class TerminalFalsoTest(unittest.TestCase):
     def test_pergunta_vazia(self):
         self._abrir("gnome-terminal", "")
         inner = self._comando_interno(self._argv_decodificado())
-        self.assertEqual(len(inner), 2)  # só nome e programa
+        self.assertEqual(len(inner), 3)  # só nome, pasta e programa
+
+    def test_a_pasta_vai_para_dentro_do_embrulho(self):
+        # Um terminal que já estava aberto (gnome-terminal-server, Ptyxis) ignora o cwd de quem o chamou.
+        self._script_terminal("gnome-terminal")
+        agente = _agente(ambiente=self.env)
+        term.abrir(agente, "oi", cwd="/home/ana/projetos", ambiente=self.env, lancar=self.lancar)
+        inner = self._comando_interno(self._argv_decodificado())
+        self.assertEqual(inner[:2], ["Codex", "/home/ana/projetos"])
+
+    def test_as_variaveis_que_o_catalogo_manda_tirar_saem_dentro_do_terminal(self):
+        # O `ambiente` do agente já vem sem elas, mas o terminal aberto usa o ambiente da sessão, que as tem.
+        self._script_terminal("gnome-terminal")
+        agente = _agente(programa=["/usr/bin/codex"], ambiente=self.env,
+                         remover_env=("OPENAI_API_KEY", "ANTHROPIC_API_KEY"))
+        term.abrir(agente, "oi", ambiente=self.env, lancar=self.lancar)
+        inner = self._comando_interno(self._argv_decodificado())
+        self.assertEqual(inner[2:], ["env", "-u", "ANTHROPIC_API_KEY", "-u", "OPENAI_API_KEY", "/usr/bin/codex", "oi"])
+
+    def test_nome_que_nao_e_variavel_nao_vira_argumento_do_env(self):
+        self._script_terminal("gnome-terminal")
+        agente = _agente(programa=["/usr/bin/codex"], ambiente=self.env,
+                         remover_env=("A=B", "-x", "", "COM ESPAÇO", "CHAVE_1"))
+        term.abrir(agente, "oi", ambiente=self.env, lancar=self.lancar)
+        inner = self._comando_interno(self._argv_decodificado())
+        self.assertEqual(inner[2:], ["env", "-u", "CHAVE_1", "/usr/bin/codex", "oi"])
+
+    def test_sem_variaveis_para_tirar_o_env_nem_aparece(self):
+        self._script_terminal("gnome-terminal")
+        agente = _agente(programa=["/usr/bin/codex"], ambiente=self.env)
+        term.abrir(agente, "oi", ambiente=self.env, lancar=self.lancar)
+        inner = self._comando_interno(self._argv_decodificado())
+        self.assertEqual(inner[2:], ["/usr/bin/codex", "oi"])
 
     def test_pergunta_longa_e_nul(self):
         longa = "a" * 9000 + "\0b"
@@ -285,10 +318,28 @@ class EmbrulhoExecutadoTest(unittest.TestCase):
                 'exit "${CODIGO_FALSO:-0}"\n'
             )
         os.chmod(self.programa, 0o755)
+        # Grava a pasta onde começou e o que viu da chave de API (a variável de teste não é uma chave de verdade).
+        self.sonda = os.path.join(self.tmp.name, "sonda")
+        with open(self.sonda, "w", encoding="utf-8") as f:
+            f.write('#!/bin/sh\n{ pwd -P; printf "%s\\n" "${OPENAI_API_KEY-AUSENTE}"; } > "$SAIDA_FALSA"\n')
+        os.chmod(self.sonda, 0o755)
+        self.inicio = os.path.join(self.tmp.name, "inicio")
+        os.makedirs(self.inicio)
 
     def _interpretadores(self):
         achados = [(nome, shutil.which(nome)) for nome in ("sh", "dash", "bash")]
         return [(nome, caminho) for nome, caminho in achados if caminho]
+
+    def _rodar_sonda(self, interpretador, *, pasta="", remover=()):
+        """Roda o embrulho com a sonda a partir de `inicio`; devolve (pasta onde o programa começou, chave vista)."""
+        argv = term._argv_embrulho([self.sonda], "Codex", pasta, remover)
+        argv[0] = interpretador
+        ambiente = dict(os.environ, SAIDA_FALSA=self.saida, OPENAI_API_KEY="chave-de-teste")
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=10, env=ambiente, cwd=self.inicio)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
+        with open(self.saida, encoding="utf-8") as f:
+            onde, chave = f.read().splitlines()
+        return onde, chave
 
     def _rodar(self, interpretador, pergunta, *, codigo=0, nome="Codex", entrada=""):
         argv = term._argv_embrulho(term._argv_programa([self.programa], pergunta), nome)
@@ -323,6 +374,25 @@ class EmbrulhoExecutadoTest(unittest.TestCase):
             with self.subTest(interpretador=nome):
                 self._rodar(caminho, "")
                 self.assertEqual(self._argv_recebido(), [])
+
+    def test_o_programa_comeca_na_pasta_pedida(self):
+        pasta = os.path.realpath(self.tmp.name)
+        for nome, caminho in self._interpretadores():
+            with self.subTest(interpretador=nome):
+                self.assertEqual(self._rodar_sonda(caminho, pasta=pasta)[0], pasta)
+
+    def test_pasta_que_nao_existe_ou_nao_e_absoluta_nao_derruba_o_programa(self):
+        inicio = os.path.realpath(self.inicio)
+        for nome, caminho in self._interpretadores():
+            for pasta in ("", "relativa", os.path.join(self.tmp.name, "nao-existe"), "-n"):
+                with self.subTest(interpretador=nome, pasta=pasta):
+                    self.assertEqual(self._rodar_sonda(caminho, pasta=pasta)[0], inicio)
+
+    def test_a_chave_de_api_some_so_quando_mandam_tirar(self):
+        for nome, caminho in self._interpretadores():
+            with self.subTest(interpretador=nome):
+                self.assertEqual(self._rodar_sonda(caminho)[1], "chave-de-teste")
+                self.assertEqual(self._rodar_sonda(caminho, remover=("OPENAI_API_KEY",))[1], "AUSENTE")
 
     def test_deu_certo_sai_calado_e_com_zero(self):
         for nome, caminho in self._interpretadores():

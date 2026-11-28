@@ -252,6 +252,26 @@ class CodexAprovacaoTest(AgenteServidorBase):
         r3 = self.post({"pergunta": "a", "historico": [], "aprovacao": {"id": r1["aprovar"]["id"], "decisao": "permitir"}})
         self.assertIn("expirou", r3["resposta"].lower())
 
+    def test_cancelar_encerra_o_programa_sem_aprovar_nem_negar(self):
+        # A tela fechou o cartão sem a pessoa decidir: o programa não pode ficar parado esperando até a aprovação vencer.
+        antes = self.uso_registrado()
+        r1 = self.post({"pergunta": "apague", "historico": []})
+        ap = r1["aprovar"]
+        self.assertEqual(len(self.programas_abertos_pelo_servidor()), 1, "o programa devia estar esperando a aprovação")
+        r2 = self.post({"pergunta": "", "historico": [], "aprovacao": {"id": ap["id"], "decisao": "cancelar"}})
+        self.assertEqual(r2["resposta"], "Cancelado.")
+        self.assertIsNone(r2.get("aprovar"))
+        self.assertEqual(self.programas_abertos_pelo_servidor(), [], "o programa continuou rodando")
+        # O pedido contou ao perguntar; o turno que ficou pela metade não traz tokens para somar.
+        self.assertEqual(self.uso_desde(antes), {"pedidos": 1, "tokens_entrada": 0, "tokens_saida": 0})
+        # E a mesma aprovação não vale mais.
+        r3 = self.post({"pergunta": "a", "historico": [], "aprovacao": {"id": ap["id"], "decisao": "permitir"}})
+        self.assertIn("expirou", r3["resposta"].lower())
+
+    def test_cancelar_uma_aprovacao_que_nao_existe_nao_da_erro(self):
+        r = self.post({"pergunta": "", "historico": [], "aprovacao": {"id": "nao-existe", "decisao": "cancelar"}})
+        self.assertIn("expirou", r["resposta"].lower())
+
 
 class CodexDuasAprovacoesTest(AgenteServidorBase):
     """Um comando atrás do outro: cada aprovação é uma ida ao servidor, e a sessão tem de seguir viva entre elas."""
@@ -392,7 +412,8 @@ class PerguntarTerminalTest(AgenteServidorBase):
     def test_perguntar_abre_terminal(self):
         fake_term = os.path.join(os.path.dirname(self.script), "fake-terminal")
         with open(fake_term, "w", encoding="utf-8") as f:
-            f.write("#!/bin/sh\ntouch " + shlex.quote(self.fake_log + ".term") + "\n")
+            # Um argumento por linha: é o que o terminal de verdade receberia para rodar.
+            f.write('#!/bin/sh\nprintf "%s\\n" "$@" > ' + shlex.quote(self.fake_log + ".term") + "\n")
         os.chmod(fake_term, 0o755)
         env = dict(self.env)
         env["TERMINAL"] = fake_term
@@ -406,8 +427,15 @@ class PerguntarTerminalTest(AgenteServidorBase):
         )
         self.assertEqual(r.returncode, 0, r.stderr)
         saida = json.loads(r.stdout)
-        self.assertIn("terminal", saida["resposta"].lower())
+        self.assertEqual(saida["resposta"], "Abri o Codex no fake-terminal com a sua pergunta.")
         self.assertTrue(os.path.exists(self.fake_log + ".term"))
+        with open(self.fake_log + ".term", encoding="utf-8") as f:
+            recebido = f.read().splitlines()
+        # O terminal já aberto usa o ambiente da sessão, não o nosso: a chave de API sai de dentro do embrulho.
+        i = recebido.index("env")
+        self.assertEqual(recebido[i:i + 3], ["env", "-u", "OPENAI_API_KEY"], recebido)
+        self.assertIn(self.env["HOME"], recebido)
+        self.assertEqual(recebido[-1], "como vai?")
 
 
 class ClaudeDuasAprovacoesTest(AgenteServidorBase):
