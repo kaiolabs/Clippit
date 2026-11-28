@@ -95,7 +95,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.environ.get("CLIPPIT_IA_DIR") or os.path.dirname(os.path.realpath(__file__)))
 from clippit_ia import cliente as ia_cliente, comandos as ia_comandos, erros as ia_erros  # noqa: E402
 from clippit_ia import instalador as ia_instalador, oauth as ia_oauth  # noqa: E402
-from clippit_ia.agente import GerenteSessoes, ProtocoloIndisponivel, criar_sessao  # noqa: E402
+from clippit_ia.agente import (  # noqa: E402
+    GerenteSessoes, ProtocoloIndisponivel, SessoesQuentes, criar_sessao, id_conversa_valido,
+)
 from clippit_ia.agente import conversa as agente_conversa  # noqa: E402
 
 HOME = os.path.expanduser("~")
@@ -349,7 +351,9 @@ IA = ia_cliente.Cliente(
     preparar_local=_preparar_modelo_local, local_pode_assumir=_local_pode_assumir, visao_local=_visao_local)
 
 GERENTE = GerenteSessoes(validade=600.0, maximo=3)
+QUENTES = SessoesQuentes(validade=600.0, maximo=3, arquivo=os.path.join(STATE_DIR, "agente-sessoes.json"))
 AGENTE_LOCK = threading.Lock()
+CORRETOR_AVISO = os.path.join(RUN_DIR, "corretor-aviso")
 
 
 # ---- Dicionário (hunspell via ctypes; carregado uma vez no servidor) --------
@@ -1177,10 +1181,34 @@ def looks_fine(text, words, bad):
     return not any(core(w).lower() in risky for w in words)
 
 
+def _escrever_corretor_aviso(codigo, texto):
+    os.makedirs(RUN_DIR, exist_ok=True)
+    tmp = f"{CORRETOR_AVISO}.{os.getpid()}.tmp"
+    corpo = json.dumps({"quando": int(time.time()), "codigo": codigo, "texto": texto}, ensure_ascii=False)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(corpo)
+        os.replace(tmp, CORRETOR_AVISO)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _apagar_corretor_aviso():
+    try:
+        os.unlink(CORRETOR_AVISO)
+    except OSError:
+        pass
+
+
 def _cai_para_o_dicionario(erro):
     """A nuvem não respondeu enquanto a pessoa digita: o corretor fica só com o dicionário em vez de dar erro.
     O que pede uma ação dela (chave recusada, créditos, configuração) e a falha do modelo local seguem como
     erro, para ela ver que algo está errado."""
+    if isinstance(erro, ia_erros.ProvedorLento):
+        return True
     if erro.provedor in (None, "local") or isinstance(erro, ia_erros.ErroConfiguracao):
         return False
     return erro.recuperavel or isinstance(erro, (ia_erros.ErroNuvemDesligada, ia_erros.ErroLimiteDia))
@@ -1197,9 +1225,18 @@ def correct_chunk(text):
     try:
         IA.preparar("corretor")
         out = ask_model(text, bad)
+        _apagar_corretor_aviso()
     except ia_erros.ErroProvedor as erro:
         if not _cai_para_o_dicionario(erro):
             raise
+        if isinstance(erro, ia_erros.ProvedorLento):
+            _escrever_corretor_aviso("provedor_lento", erro.mensagem)
+        elif erro.provedor:
+            _escrever_corretor_aviso(
+                "provedor_erro",
+                f"Não consegui usar o modelo escolhido para o corretor. {erro.mensagem} "
+                "Escolha outro modelo em Provedores de IA.",
+            )
         return " ".join(guard(words, words))
     # Proteção: se o modelo "respondeu" em vez de corrigir, mantém o original.
     if not out or len(out) > 2 * len(text) + 20 or len(out) < 0.5 * len(text):
@@ -1425,7 +1462,12 @@ def chat_stream(body, on_text=None, timeout=180, tarefa="chat"):
     return IA.completar(tarefa, body, on_text, timeout, True, _cancel_check)
 
 
-def _status(text):
+_STATUS_LOCK = threading.Lock()
+_STATUS_ULTIMA = [0.0]
+_STATUS_PENDENTE = [None]
+
+
+def _status_gravar(text):
     # A tela lê este arquivo a cada 250 ms: escreve num ao lado e troca de nome, para ela nunca pegar pela metade.
     tmp = f"{AGENT_STATUS}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
@@ -1437,6 +1479,27 @@ def _status(text):
             os.unlink(tmp)
         except OSError:
             pass
+
+
+def _status(text, forcar=False):
+    agora = time.monotonic()
+    with _STATUS_LOCK:
+        if AGENT["rodando"] and not forcar and agora - _STATUS_ULTIMA[0] < 0.1:
+            _STATUS_PENDENTE[0] = text
+            return
+        if forcar and _STATUS_PENDENTE[0]:
+            text = _STATUS_PENDENTE[0]
+        _STATUS_PENDENTE[0] = None
+        _STATUS_ULTIMA[0] = agora
+    _status_gravar(text)
+
+
+def _status_flush():
+    with _STATUS_LOCK:
+        pend = _STATUS_PENDENTE[0]
+        _STATUS_PENDENTE[0] = None
+    if pend:
+        _status(pend, forcar=True)
 
 
 def _run(argv, timeout=8):
@@ -3657,7 +3720,7 @@ def transform_text(d):
     return out["content"].strip()
 
 
-def ask_question(question, history=None, confirmed=None, attachments=None, aprovacao=None):
+def ask_question(question, history=None, confirmed=None, attachments=None, aprovacao=None, conversa=None, projeto=None):
     """Agente com botão de parar: o Parar da extensão cria CANCEL_FILE e tudo
     para no próximo pedaço (resposta, ferramenta ou comando)."""
     try:
@@ -3672,7 +3735,7 @@ def ask_question(question, history=None, confirmed=None, attachments=None, aprov
     try:
         IA.preparar("chat")
         if IA.eh_agente("chat"):
-            return _ask_question_agente(question, history, attachments, aprovacao)
+            return _ask_question_agente(question, history, attachments, aprovacao, conversa=conversa, projeto=projeto)
         return _ask_question(question, history, confirmed, attachments)
     except Cancelled:
         ACTIONS.clear()
@@ -3697,14 +3760,50 @@ def ask_question(question, history=None, confirmed=None, attachments=None, aprov
         AFTER_ANSWER.clear()
 
 
-def _ask_question_agente(question, history=None, attachments=None, aprovacao=None):
+def _encerrar_sessao_turno(sessao):
+    if not sessao:
+        return
+    try:
+        sessao.fechar()
+    finally:
+        GERENTE.remover_viva(sessao)
+
+
+def _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso):
+    if res.fim == "aprovacao" and res.aprovacao:
+        GERENTE.guardar(sessao, res.aprovacao, {"alvo": ag_uso, "conversa": conversa_id, "assinatura": assinatura})
+        return
+    if ag_uso:
+        IA.registrar_uso_agente(ag_uso, res.uso)
+    if conversa_id and res.fim == "completo":
+        if getattr(sessao, "retomou", None) is False:
+            QUENTES.esquecer(conversa_id)
+        sid = res.sessao_id or getattr(sessao, "sessao_id", None)
+        if ag_uso:
+            prov = ag_uso.provedor.id
+        elif hasattr(sessao, "params"):
+            prov = sessao.params.provedor
+        else:
+            prov = ""
+        if sid and prov:
+            QUENTES.lembrar(conversa_id, prov, sid)
+        QUENTES.devolver(conversa_id, assinatura, sessao)
+        return
+    _encerrar_sessao_turno(sessao)
+
+
+def _ask_question_agente(question, history=None, attachments=None, aprovacao=None, conversa=None, projeto=None):
     """Chat com Codex ou Claude Code: ferramentas do programa, não do Clippit."""
-    names = my_names(load_config())
+    conversa_id = id_conversa_valido(conversa)
+    _ = projeto  # o Dev 5 resolve o cwd; aqui só repassamos o parâmetro.
+    cfg = load_config()
+    names = my_names(cfg)
     instr = agente_conversa.instrucoes(names[0] if names else "", tool_data_hora({}))
     trecho = agente_conversa.RastreadorTrecho(retomada=bool(aprovacao))
     sessao = None
     ag = None  # só da pergunta nova: é o que se devolve se o pedido não chegou a sair
     ag_uso = None  # de quem contar os tokens no fim (numa retomada vem junto com a sessão parada)
+    assinatura = ""
     res = None
 
     def publicar(texto_json):
@@ -3720,40 +3819,62 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
             achado = GERENTE.retomar_com_contexto(ap_id)
             if achado is None:
                 return agente_conversa.json_resposta_curta(agente_conversa._APROVACAO_EXPIRADA)
-            sessao, ag_uso = achado
+            sessao, ctx = achado
+            if isinstance(ctx, dict):
+                ag_uso = ctx.get("alvo") or ag_uso
+                conversa_id = conversa_id or id_conversa_valido(ctx.get("conversa"))
+                assinatura = ctx.get("assinatura") or assinatura
+            else:
+                ag_uso = ctx
             if decisao == agente_conversa.DECISAO_CANCELAR:
-                # A pessoa fechou o cartão sem decidir: encerra o programa já, em vez de deixá-lo parado até a
-                # aprovação vencer, e o agente não segue (nada foi aprovado nem negado em nome dela).
                 try:
                     sessao.fechar()
                 finally:
                     GERENTE.remover_viva(sessao)
+                _status_flush()
                 return agente_conversa.json_resposta_curta(agente_conversa._APROVACAO_CANCELADA)
+            sessao.manter_viva = bool(conversa_id)
             GERENTE.registrar_viva(sessao)
             try:
                 res = sessao.responder(ap_id, decisao, ao_mudar)
             except ValueError:
-                try:
-                    sessao.fechar()
-                finally:
-                    GERENTE.remover_viva(sessao)
+                _encerrar_sessao_turno(sessao)
+                _status_flush()
                 return agente_conversa.json_resposta_curta(agente_conversa._DECISAO_INVALIDA)
         else:
             GERENTE.cancelar_todas()
             ag = ag_uso = IA.agente("chat")
-            texto = agente_conversa.montar_texto(question, history, attachments)
-            params = agente_conversa.parametros_sessao(ag, instr, _cancel_check)
-            sessao = criar_sessao(params)
+            persistente = bool(conversa_id)
+            params = agente_conversa.parametros_sessao(
+                ag, instr, _cancel_check, conversa=conversa_id, persistente=persistente, cfg=cfg,
+            )
+            assinatura = agente_conversa.assinatura_para_agente(
+                ag, instr, _cancel_check, conversa=conversa_id, persistente=persistente, cfg=cfg,
+            )
+            texto_hist = agente_conversa.montar_texto(question, history, attachments)
+            texto_novo = agente_conversa.montar_texto_continuacao(question, attachments)
+            sessao = QUENTES.pegar(conversa_id, assinatura) if conversa_id else None
+            quente = sessao is not None
+            if not sessao:
+                if conversa_id:
+                    retomar = QUENTES.lembrada(conversa_id, ag.provedor.id)
+                    if retomar:
+                        params.retomar = retomar
+                sessao = criar_sessao(params)
+                assinatura = sessao.assinatura or assinatura
+            sessao.manter_viva = bool(conversa_id)
             GERENTE.registrar_viva(sessao)
             publicar(json.dumps({"passos": [], "pensando": True, "texto": ""}, ensure_ascii=False))
             try:
-                res = sessao.enviar(texto, ao_mudar)
+                if conversa_id and quente:
+                    res = sessao.enviar(texto_novo, ao_mudar)
+                elif conversa_id:
+                    res = sessao.enviar(texto_novo, ao_mudar, reserva=texto_hist)
+                else:
+                    res = sessao.enviar(texto_hist, ao_mudar)
             except ProtocoloIndisponivel:
                 nome_prog = ag.nome
-                try:
-                    sessao.fechar()
-                finally:
-                    GERENTE.remover_viva(sessao)
+                _encerrar_sessao_turno(sessao)
                 sessao = None
                 IA.devolver_agente(ag)
                 ag = None
@@ -3762,22 +3883,15 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
                 corpo = json.loads(resp)
                 info = agente_conversa.passo_protocolo_antigo(nome_prog)
                 corpo["passos"] = [info] + list(corpo.get("passos") or [])
+                _status_flush()
                 return json.dumps(corpo, ensure_ascii=False)
 
         if res is None:
             raise RuntimeError("turno do agente sem resultado")
         agente_conversa.publicar_trecho(publicar, trecho, res.passos, False, res.texto or "")
         saida = agente_conversa.json_de_resultado(res, trecho)
-        if res.fim == "aprovacao" and res.aprovacao:
-            GERENTE.guardar(sessao, res.aprovacao, ag_uso)
-            return saida
-        if ag_uso:
-            IA.registrar_uso_agente(ag_uso, res.uso)
-        if sessao:
-            try:
-                sessao.fechar()
-            finally:
-                GERENTE.remover_viva(sessao)
+        _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso)
+        _status_flush()
         return saida
     except Cancelled:
         if sessao:
@@ -3785,17 +3899,10 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
                 sessao.interromper()
             except Exception:
                 pass
-            try:
-                sessao.fechar()
-            finally:
-                GERENTE.remover_viva(sessao)
+            _encerrar_sessao_turno(sessao)
         raise  # o Parar não devolve o pedido: a pergunta já saiu
     except Exception as erro:
-        if sessao:
-            try:
-                sessao.fechar()
-            finally:
-                GERENTE.remover_viva(sessao)
+        _encerrar_sessao_turno(sessao)
         if ag and res is None and agente_conversa.pedido_nao_saiu(erro):
             IA.devolver_agente(ag)
         raise
@@ -4349,6 +4456,22 @@ class Runtime:
             time.sleep(0.1)
         return False
 
+    def liberar_local(self):
+        """Tira o modelo local da memória sem matar o servidor HTTP (sessões quentes ainda ativas)."""
+        for p in (self.embedder, self.child):
+            if p and p.poll() is None:
+                p.terminate()
+        for p in (self.embedder, self.child):
+            if p:
+                try:
+                    p.wait(5)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+        self.embedder = None
+        self.child = None
+        self.vision = False
+        self.mark_ready("sem modelo local")
+
     def stop_all(self):
         for p in (self.embedder, self.child):
             if p and p.poll() is None:
@@ -4409,8 +4532,10 @@ def serve(cfg):
                         # Texto puro ou {"pergunta": ..., "historico": [...]} (chat)
                         if text.lstrip().startswith("{"):
                             d = json.loads(text)
-                            result = ask_question(d.get("pergunta", ""), d.get("historico"), d.get("confirmado"),
-                                                  d.get("anexos"), d.get("aprovacao"))
+                            result = ask_question(
+                                d.get("pergunta", ""), d.get("historico"), d.get("confirmado"),
+                                d.get("anexos"), d.get("aprovacao"), d.get("conversa"), d.get("projeto"),
+                            )
                         else:
                             result = ask_question(text)
                     elif self.path == "/diagnose":
@@ -4455,6 +4580,7 @@ def serve(cfg):
 
     def stop(*_):
         GERENTE.fechar_todas()
+        QUENTES.fechar_todas()
         RT.stop_all()
         for f in (PID_FILE, READY_FILE):
             try:
@@ -4524,6 +4650,10 @@ def serve(cfg):
         if busy[0]:
             continue
         if GERENTE.pendentes() > 0:
+            continue
+        if QUENTES.quentes() > 0:
+            if time.time() - last > idle and (RT.child or RT.embedder):
+                RT.liberar_local()
             continue
         if time.time() - last > idle:
             stop()

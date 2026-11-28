@@ -16,6 +16,7 @@ from clippit_ia.agente.conversa import (
     json_de_resultado,
     json_resposta_curta,
     montar_texto,
+    montar_texto_continuacao,
     parametros_sessao,
     passos_strings,
     pedido_nao_saiu,
@@ -34,6 +35,12 @@ class MontarTextoTest(unittest.TestCase):
         self.assertIn("Usuário: oi", texto)
         self.assertNotIn("system", texto)
         self.assertLessEqual(texto.count("Usuário:") + texto.count("Assistente:"), 12)
+
+    def test_continuacao_sem_historico(self):
+        texto = montar_texto_continuacao("só isso", [{"tipo": "app", "nome": "Firefox"}])
+        self.assertNotIn("Conversa até aqui", texto)
+        self.assertIn("só isso", texto)
+        self.assertIn("@Firefox", texto)
 
     def test_anexos(self):
         texto = montar_texto(
@@ -105,6 +112,12 @@ class ParametrosSessaoTest(unittest.TestCase):
     def test_sem_ambiente_o_programa_herda_o_do_processo(self):
         self.assertIsNone(parametros_sessao(self._alvo(None), "instrucoes").ambiente)
         self.assertIsNone(parametros_sessao(self._alvo({}), "instrucoes").ambiente)
+
+    def test_agente_completo_desliga_enxuto(self):
+        p = parametros_sessao(self._alvo({}), "i", cfg={"agente_completo": "true"})
+        self.assertFalse(p.enxuto)
+        p2 = parametros_sessao(self._alvo({}), "i", cfg={"agente_completo": "false"})
+        self.assertTrue(p2.enxuto)
 
 
 class ResultadoJsonTest(unittest.TestCase):

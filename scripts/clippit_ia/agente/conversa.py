@@ -51,6 +51,11 @@ class RastreadorTrecho:
         return list(passos[self._inicio :])
 
 
+def montar_texto_continuacao(pergunta: str, anexos=None) -> str:
+    """Só a pergunta nova (e anexos), para turnos seguintes com a sessão quente ou retomada."""
+    return montar_texto(pergunta, None, anexos)
+
+
 def montar_texto(pergunta: str, historico=None, anexos=None) -> str:
     partes = []
     if historico:
@@ -106,11 +111,29 @@ def instrucoes(nome_usuario: str = "", data_hora: str = "") -> str:
     )
 
 
+def _agente_completo(cfg: Optional[dict]) -> bool:
+    if not cfg:
+        return False
+    return str(cfg.get("agente_completo", "false")).strip().lower() in ("true", "1", "sim")
+
+
 def parametros_sessao(
     ag,
     instrucoes_texto: str,
     cancel_check: Optional[Callable] = None,
+    *,
+    conversa: str = "",
+    retomar: str = "",
+    persistente: bool = False,
+    enxuto: Optional[bool] = None,
+    mcp: Optional[dict] = None,
+    liberadas: tuple = (),
+    cwd: Optional[str] = None,
+    cfg: Optional[dict] = None,
 ) -> ParametrosSessao:
+    if enxuto is None:
+        enxuto = not _agente_completo(cfg)
+    pasta = (cwd or "").strip() or os.path.expanduser("~")
     return ParametrosSessao(
         provedor=ag.provedor.id,
         nome=ag.nome,
@@ -120,7 +143,7 @@ def parametros_sessao(
         esforco=ag.esforco,
         acesso=ag.acesso,
         instrucoes=instrucoes_texto,
-        cwd=os.path.expanduser("~"),
+        cwd=pasta,
         # O ambiente do agente já é o do processo menos o que desviaria da assinatura (`ambiente_cli`): somar o
         # `os.environ` de volta devolveria a chave de API e a assinatura deixaria de ser a usada.
         ambiente=dict(ag.ambiente) if ag.ambiente else None,
@@ -128,7 +151,21 @@ def parametros_sessao(
         timeout_inatividade=120.0,
         timeout_total=450.0,
         cancel_check=cancel_check,
+        conversa=conversa,
+        retomar=retomar,
+        persistente=persistente,
+        enxuto=enxuto,
+        mcp=mcp,
+        liberadas=tuple(liberadas or ()),
     )
+
+
+def assinatura_para_agente(ag, instrucoes_texto: str, cancel_check: Optional[Callable] = None, **kwargs) -> str:
+    """A assinatura que `criar_sessao` usaria com estes parâmetros (não abre processo)."""
+    from .sessao import criar_sessao  # import tardio: evita ciclo com codex/claude
+
+    params = parametros_sessao(ag, instrucoes_texto, cancel_check, **kwargs)
+    return criar_sessao(params).assinatura
 
 
 def pedido_nao_saiu(erro: BaseException) -> bool:
