@@ -21,7 +21,7 @@ let pendentes; // cada rodada espera ser respondida: {argv, resolve, reject}
 const logs = [];
 const api = new Function(
     'confValue', 'runProcess', 'CORRECTOR_CMD', 'TAG', 'console', '_confCache',
-    `${block}\nreturn {iaRotulo, _iaRotulos};`,
+    `${block}\nreturn {iaRotulo, iaRotuloRodape, _iaRotulos};`,
 )(
     () => null,
     (argv, input, timeout) => new Promise((resolve, reject) => {
@@ -31,7 +31,7 @@ const api = new Function(
     'clippit-correct', '[teste]', { log: texto => logs.push(texto) },
     new Proxy({}, { get: (_t, nome) => confCache[nome] }),
 );
-const { iaRotulo, _iaRotulos } = api;
+const { iaRotulo, iaRotuloRodape, _iaRotulos } = api;
 
 const reset = stamp => {
     confCache = { stamp };
@@ -122,5 +122,21 @@ pendentes[0].resolve(RESPOSTA);
 await tick();
 iaRotulo('chat', () => {});
 assert.equal(rodadas.length, 1);
+
+// Rodapé do chat em modo terminal: nome do programa, não modelo+esforço.
+reset('term');
+iaRotulo('chat');
+pendentes[0].resolve(JSON.stringify({
+    chat: {curto: 'Codex · gpt-6-luna', completo: 'Codex · gpt-6-luna · esforço Baixo', provedor: 'Codex', modo: 'terminal'},
+}));
+await tick();
+assert.equal(iaRotuloRodape('chat'), 'Codex · modo terminal');
+reset('conv');
+iaRotulo('chat');
+pendentes[0].resolve(JSON.stringify({
+    chat: {curto: 'Codex · gpt-6-luna', completo: 'Codex · gpt-6-luna · esforço Baixo', provedor: 'Codex', modo: 'conversa'},
+}));
+await tick();
+assert.equal(iaRotuloRodape('chat'), 'Codex · gpt-6-luna · esforço Baixo');
 
 console.log('rótulos da IA (extensão): ok');

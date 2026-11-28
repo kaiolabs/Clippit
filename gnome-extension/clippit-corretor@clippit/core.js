@@ -934,12 +934,27 @@ function iaRotulo(tarefa, aoChegar = null) {
     }
     return _iaRotulos.valores?.[tarefa] ?? null;
 }
+
+function iaRotuloRodape(tarefa, aoChegar = null) {
+    iaRotulo(tarefa, aoChegar);
+    const r = _iaRotulos.valores?.[tarefa];
+    if (!r)
+        return null;
+    if (r.modo === 'terminal') {
+        const nome = (typeof r.provedor === 'string' && r.provedor) ? r.provedor
+            : (String(r.curto || '').split(' · ')[0] || 'IA');
+        return `${nome} · modo terminal`;
+    }
+    return r.completo ?? r.curto ?? null;
+}
 // @ia-rotulo:end
 
 // Cartão de aprovação do chat com agente: normaliza o pedido do servidor, monta o JSON do --perguntar
 // e os rótulos depois da decisão (compartilhado com quickshell/lib/aprovacao.js, testado em Node).
 // @aprovacao:begin (o scripts/test-aprovacao.mjs testa este trecho)
 const CHAT_PERGUNTAR_TIMEOUT = 480;
+const CHAT_APPROVE_GUARD_MS = 600;
+const CHAT_APROVACAO_CANCEL_TIMEOUT = 5;
 
 function parseAprovar(raw) {
     if (raw == null || typeof raw !== 'object')
@@ -964,6 +979,20 @@ function bodyPerguntar({pergunta, historico, confirmado = null, anexos = [], apr
     return {pergunta, historico, confirmado, anexos, aprovacao};
 }
 
+function bodyAprovacaoCancelar(id) {
+    return bodyPerguntar({pergunta: '', historico: [], aprovacao: {id, decisao: 'cancelar'}});
+}
+
+function approveEnterAllowed(nowMs, answeredAt, guardMs = CHAT_APPROVE_GUARD_MS) {
+    if (answeredAt == null || !Number.isFinite(answeredAt))
+        return false;
+    return nowMs - answeredAt >= guardMs;
+}
+
+function approveOpcaoNegar(m) {
+    return (m?.approve?.opcoes ?? []).find(o => o?.id === 'negar') ?? null;
+}
+
 function approveStateLabel(state) {
     if (state === 'permitir')
         return 'Permitido.';
@@ -971,6 +1000,8 @@ function approveStateLabel(state) {
         return 'Permitido nesta conversa.';
     if (state === 'negar')
         return 'Negado.';
+    if (state === 'cancelado')
+        return 'Cancelado.';
     if (state === 'no')
         return 'Não respondido.';
     return '';
@@ -4985,6 +5016,11 @@ class Lancador {
     }
 
     _close() {
+        if (this._view === 'ia') {
+            const pendingAp = this._pendingApprove();
+            if (pendingAp)
+                this._cancelApprovalOnServer(pendingAp);
+        }
         if (this._panel && !this._consumed && (this._entry.text || (this._view === 'ia' && this._chat?.length))) {
             this._saved = {time: GLib.get_monotonic_time(), view: this._view, text: this._entry.text};
         } else if (this._consumed) {
@@ -5161,6 +5197,13 @@ class Lancador {
                 this._stopAsk();
                 return Clutter.EVENT_STOP;
             }
+            if (this._view === 'ia') {
+                const pendingAp = this._pendingApprove();
+                if (pendingAp && approveOpcaoNegar(pendingAp)) {
+                    this._approve(pendingAp, 'negar');
+                    return Clutter.EVENT_STOP;
+                }
+            }
             // Esc fecha tudo, de qualquer tela (o texto fica guardado por
             // 5 min). Para voltar ao início: seta ← ou Backspace no campo vazio.
             this._close();
@@ -5196,8 +5239,9 @@ class Lancador {
                     this._send(q);
                 } else if (last?.approve && !last.approveState) {
                     const o0 = last.approve?.opcoes?.[0];
-                    if (o0)
+                    if (o0 && approveEnterAllowed(Date.now(), last.answeredAt))
                         this._approve(last, o0.id);
+                    return Clutter.EVENT_STOP;
                 } else if (last?.confirm && !last.confirmState) {
                     this._confirm(last, true);
                 } else if (last && copy && last.sources?.length) {
@@ -5734,7 +5778,7 @@ class Lancador {
                 return row;
             })()
             : null;
-        this._setFooter(this._iaNome('chat', 'completo') ?? 'IA', 'starred-symbolic', busy ? [{label: 'Parar', key: keyLabel('fechar'), run: () => this._stopAsk()}]
+        this._setFooter(this._iaRodapeChat() ?? 'IA', 'starred-symbolic', busy ? [{label: 'Parar', key: keyLabel('fechar'), run: () => this._stopAsk()}]
             : footApprove ? footApprove
                 : asking ? [{label: 'Rodar', key: '↵'}, {label: 'Cancelar', key: keyLabel('fechar')}]
                 : [{label: 'Enviar', key: '↵'}, last?.sources?.length && {label: 'Abrir fonte', key: keyLabel('copiar')},
@@ -6045,7 +6089,7 @@ class Lancador {
             } catch (_e) {}
             Object.assign(reply, {pending: false, text: data.resposta, steps: last.passos ?? [], sources: data.fontes ?? [],
                 outputs: data.saidas ?? [], confirm: data.confirmar ?? null, approve: parseAprovar(data.aprovar),
-                choice: data.escolha ?? null, choiceSel: 0});
+                choice: data.escolha ?? null, choiceSel: 0, answeredAt: Date.now()});
             this._saveChat();
             if (data.acoes?.length && this._runActions(data.acoes)) {
                 // Abriu um app/site: sai da frente para ele ganhar o foco
@@ -6159,6 +6203,27 @@ class Lancador {
             if (this._panel)
                 this._render();
         })?.[tipo] ?? null;
+    }
+
+    _iaRodapeChat() {
+        return iaRotuloRodape('chat', () => {
+            if (this._panel)
+                this._render();
+        });
+    }
+
+    _pendingApprove() {
+        const last = [...(this._chat ?? [])].reverse().find(m => m.role === 'assistant' && !m.pending);
+        return last && approveOffersButtons(last) ? last : null;
+    }
+
+    _cancelApprovalOnServer(m) {
+        if (!m?.approve?.id || !approveOffersButtons(m))
+            return;
+        m.approveState = 'cancelado';
+        runProcess([CORRECTOR_CMD, '--perguntar'], JSON.stringify(bodyAprovacaoCancelar(m.approve.id)),
+            CHAT_APROVACAO_CANCEL_TIMEOUT).catch(() => {});
+        this._saveChat();
     }
 
     _render() {

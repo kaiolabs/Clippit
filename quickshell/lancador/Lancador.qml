@@ -224,7 +224,24 @@ Scope {
         });
     }
 
+    function pendingApprove() {
+        const lastA = chat.slice().reverse().find(m => m.role === "assistant" && !m.pending);
+        return lastA && Aprov.approveOffersButtons(lastA) ? lastA : null;
+    }
+
+    function cancelPendingApproval() {
+        const m = pendingApprove();
+        if (!m || !m.approve || !m.approve.id)
+            return;
+        m.approveState = "cancelado";
+        Sys.run(Sys.tool("clippit-correct").concat(["--perguntar"]),
+            JSON.stringify(Aprov.bodyAprovacaoCancelar(m.approve.id)), Aprov.CHAT_APROVACAO_CANCEL_TIMEOUT).catch(() => {});
+        saveChat();
+    }
+
     function close() {
+        if (view === "ia")
+            cancelPendingApproval();
         if (open && !consumed && (query || (view === "ia" && chat.length)))
             saved = {time: Date.now(), view, text: query};
         else if (consumed)
@@ -1604,8 +1621,6 @@ Scope {
         send(asked ? asked.text : "", {aprovacao: {id: m.approve.id, decisao: decisao}, upTo: chat.indexOf(asked)});
     }
 
-    readonly property int confirmGuardMs: 600
-
     // What the model may open: web pages and mail, or a file inside the home folder.
     // Its input includes web pages and OCR'd screens, so nothing else (smb://, custom handlers…).
     function safeUri(uri) {
@@ -1790,11 +1805,12 @@ Scope {
             send(q, {});
         } else if (lastA && lastA.approve && !lastA.approveState) {
             const o0 = lastA.approve.opcoes && lastA.approve.opcoes[0];
-            if (o0 && Date.now() - (lastA.answeredAt || 0) > confirmGuardMs)
+            if (o0 && Aprov.approveEnterAllowed(Date.now(), lastA.answeredAt))
                 approve(lastA, o0.id);
+            return;
         } else if (lastA && lastA.confirm && !lastA.confirmState) {
             // An Enter pressed out of habit right as the command shows up must not run it.
-            if (Date.now() - (lastA.answeredAt || 0) > confirmGuardMs)
+            if (Aprov.approveEnterAllowed(Date.now(), lastA.answeredAt))
                 confirm(lastA, true);
         } else if (lastA && ctrl && lastA.sources && lastA.sources.length && Busca.isWebUrl(lastA.sources[0])) {
             Sys.openUri(lastA.sources[0]);

@@ -3,6 +3,8 @@
 .pragma library
 
 var CHAT_PERGUNTAR_TIMEOUT = 480;
+var CHAT_APPROVE_GUARD_MS = 600;
+var CHAT_APROVACAO_CANCEL_TIMEOUT = 5;
 
 function parseAprovar(raw) {
     if (raw == null || typeof raw !== "object")
@@ -35,6 +37,26 @@ function bodyPerguntar(pergunta, historico, confirmado, anexos, aprovacao) {
     };
 }
 
+function bodyAprovacaoCancelar(id) {
+    return bodyPerguntar("", [], null, [], {id: id, decisao: "cancelar"});
+}
+
+function approveEnterAllowed(nowMs, answeredAt, guardMs) {
+    if (guardMs === undefined)
+        guardMs = CHAT_APPROVE_GUARD_MS;
+    if (answeredAt == null || !isFinite(answeredAt))
+        return false;
+    return nowMs - answeredAt >= guardMs;
+}
+
+function approveOpcaoNegar(m) {
+    var ops = m && m.approve && m.approve.opcoes ? m.approve.opcoes : [];
+    for (var i = 0; i < ops.length; i++)
+        if (ops[i] && ops[i].id === "negar")
+            return ops[i];
+    return null;
+}
+
 function approveStateLabel(state) {
     if (state === "permitir")
         return "Permitido.";
@@ -42,6 +64,8 @@ function approveStateLabel(state) {
         return "Permitido nesta conversa.";
     if (state === "negar")
         return "Negado.";
+    if (state === "cancelado")
+        return "Cancelado.";
     if (state === "no")
         return "Não respondido.";
     return "";

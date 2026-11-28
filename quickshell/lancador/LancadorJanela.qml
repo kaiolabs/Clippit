@@ -567,6 +567,15 @@ Scope {
         }
     }
 
+    function chatRodapeWhere() {
+        const r = IaRotulos.de("chat");
+        if (r && r.modo === "terminal") {
+            const nome = r.provedor || String(r.curto || "").split(" · ")[0] || "IA";
+            return nome + " · modo terminal";
+        }
+        return IaRotulos.nome("chat", "completo");
+    }
+
     // ---- Footer per screen --------------------------------------------------
     function footer() {
         const it = l.shown[l.sel];
@@ -581,7 +590,7 @@ Scope {
                 if (neg && lastA.approve.opcoes.length > 1)
                     footApprove.push({label: neg.rotulo, key: Conf.label("fechar")});
             }
-            return {where: IaRotulos.nome("chat", "completo"), icon: "sparkles", actions: l.busyChat ? [{label: "Parar", key: Conf.label("fechar"), run: () => l.stopAsk()}]
+            return {where: chatRodapeWhere(), icon: "sparkles", actions: l.busyChat ? [{label: "Parar", key: Conf.label("fechar"), run: () => l.stopAsk()}]
                 : footApprove ? footApprove
                 : asking ? [{label: "Rodar", key: "↵"}, {label: "Cancelar", key: Conf.label("fechar")}]
                 : [{label: "Enviar", key: "↵"}, lastA && lastA.sources && lastA.sources.length ? {label: "Abrir fonte", key: Conf.label("copiar")} : null,
@@ -745,6 +754,13 @@ Scope {
             if (l.view === "ia" && l.busyChat) {
                 l.stopAsk();
                 return stop();
+            }
+            if (l.view === "ia") {
+                const lastA = l.chat.slice().reverse().find(m => m.role === "assistant" && !m.pending);
+                if (lastA && Aprov.approveOffersButtons(lastA) && Aprov.approveOpcaoNegar(lastA)) {
+                    l.approve(lastA, "negar");
+                    return stop();
+                }
             }
             l.close();
             return stop();
