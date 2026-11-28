@@ -897,6 +897,137 @@ function makeRing(size = 14) {
     };
 }
 
+// ---- Movimento do chat ---------------------------------------------------------
+// Respeita o "reduzir animações" do GNOME: sem ele, tudo aparece de uma vez.
+function animacoesLigadas() {
+    try {
+        return St.Settings.get().enable_animations !== false;
+    } catch (_e) {
+        return true;
+    }
+}
+
+// Entra suave: sobe `dy` px e aparece. Só o que é novo na tela usa isto (o que já estava lá não pisca de novo).
+function animEntrada(actor, {dy = 10, duration = 260, delay = 0} = {}) {
+    if (!animacoesLigadas())
+        return;
+    actor.opacity = 0;
+    actor.translation_y = dy;
+    actor.ease({opacity: 255, translation_y: 0, duration, delay, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+}
+
+// Estoura de leve (o ✓ que acaba de aparecer).
+function animPop(actor, {duration = 320} = {}) {
+    if (!animacoesLigadas())
+        return;
+    actor.set_pivot_point(0.5, 0.5);
+    actor.scale_x = actor.scale_y = 0.3;
+    actor.opacity = 0;
+    actor.ease({scale_x: 1, scale_y: 1, opacity: 255, duration, mode: Clutter.AnimationMode.EASE_OUT_BACK});
+}
+
+// Roda `go` quando o ator já está na tela (antes disso o GNOME reclama de transição).
+function quandoMapeado(actor, go) {
+    if (actor.mapped) {
+        go();
+        return;
+    }
+    const id = actor.connect('notify::mapped', () => {
+        if (actor.mapped) {
+            actor.disconnect(id);
+            go();
+        }
+    });
+}
+
+// Pulsa sem parar (opacidade entre `de` e `ate`, e sobe `subir` px), com `atraso` só na primeira vez: é o "respirar"
+// das pontinhas e do traço azul. Para sozinho quando o ator some.
+function pulsar(actor, {de = 0.35, ate = 1, duration = 650, atraso = 0, subir = 0} = {}) {
+    let morto = false;
+    actor.connect('destroy', () => (morto = true));
+    const alto = Math.round(255 * ate);
+    const baixo = Math.round(255 * de);
+    const ciclo = sobe => {
+        if (morto)
+            return;
+        actor.ease({opacity: sobe ? alto : baixo, translation_y: sobe ? -subir : 0, duration,
+            mode: Clutter.AnimationMode.EASE_IN_OUT_SINE, onComplete: () => ciclo(!sobe)});
+    };
+    quandoMapeado(actor, () => {
+        if (atraso <= 0) {
+            ciclo(true);
+            return;
+        }
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, atraso, () => {
+            ciclo(true);
+            return GLib.SOURCE_REMOVE;
+        });
+    });
+}
+
+// Três pontinhas respirando em sequência: "a IA está pensando".
+function makeDots() {
+    const box = new St.BoxLayout({style: 'spacing: 4px;', y_align: Clutter.ActorAlign.CENTER});
+    [0, 1, 2].forEach(i => {
+        const d = new St.Widget({style: `background-color: ${C.accent}; border-radius: 3px; width: 6px; height: 6px;`,
+            opacity: 90, y_align: Clutter.ActorAlign.CENTER});
+        box.add_child(d);
+        if (animacoesLigadas())
+            pulsar(d, {de: 0.3, ate: 1, duration: 520, atraso: i * 170, subir: 3});
+        else
+            d.opacity = 255;
+    });
+    return box;
+}
+
+// O ícone e o nome de cada ferramenta que a IA usa, no jeito que a pessoa fala (scripts/test-passos.mjs testa o trecho).
+// @passos:begin
+const PASSO_ICONE_TIPO = {
+    comando: 'terminal', executar_comando: 'terminal', arquivo: 'file-text', busca: 'search', web: 'globe',
+    mcp: 'sparkles', agente: 'wand-sparkles', janelas: 'app-window', aviso: 'triangle-alert', info: 'info',
+    ferramenta: 'sparkles',
+};
+const PASSO_FERRAMENTA = {
+    info_sistema: ['monitor', 'Lendo o sistema'], processos: ['monitor', 'Vendo os processos'],
+    pesquisar_web: ['globe', 'Pesquisando na web'], noticias: ['globe', 'Buscando notícias'],
+    cotacao: ['calculator', 'Consultando a cotação'], abrir_pagina: ['globe', 'Lendo uma página'],
+    data_hora: ['clock', 'Vendo data e hora'], buscar_arquivos: ['search', 'Procurando arquivos'],
+    area_de_transferencia: ['clipboard-list', 'Lendo a área de transferência'],
+    apps_mais_usados: ['app-window', 'Vendo os apps mais usados'], git: ['github', 'Consultando o Git'],
+    espaco_em_disco: ['folder', 'Medindo o espaço em disco'], calcular: ['calculator', 'Calculando'],
+    converter: ['calculator', 'Convertendo'], arquivos_recentes: ['file-text', 'Vendo arquivos recentes'],
+    ler_arquivo: ['file-text', 'Lendo um arquivo'], clima: ['sun', 'Consultando o clima'],
+    janelas: ['app-window', 'Mexendo nas janelas'], controles: ['sliders-horizontal', 'Ajustando controles'],
+    historico_copiados: ['clipboard-list', 'Olhando o que você copiou'],
+    escrever_no_campo: ['text-cursor-input', 'Escrevendo no campo'], print_da_tela: ['camera', 'Tirando print da tela'],
+    notas: ['pencil', 'Mexendo nas notas'], tarefas: ['list', 'Mexendo nas tarefas'],
+    abrir_projeto: ['folder', 'Abrindo o projeto'], modo_de_energia: ['sliders-horizontal', 'Ajustando a energia'],
+    diagnosticar: ['monitor', 'Diagnosticando'], abrir: ['link', 'Abrindo'],
+    perguntar_usuario: ['circle-help', 'Perguntando a você'], lembrete: ['alarm-clock', 'Criando lembrete'],
+    lembretes: ['alarm-clock', 'Vendo lembretes'], criar_snippet: ['pencil', 'Criando snippet'],
+    converter_arquivos: ['file-text', 'Convertendo arquivos'], organizar_arquivos: ['folder', 'Organizando arquivos'],
+    tarefa_longa: ['terminal', 'Rodando uma tarefa longa'], encerrar_programa: ['power', 'Encerrando um programa'],
+};
+
+// Ícone + título + detalhe de um passo. Ferramentas do Clippit viram frases ("Medindo o espaço em disco");
+// as outras ficam com o nome que o programa deu.
+function passoAmigavel(p) {
+    const tipo = String(p.ferramenta ?? '');
+    const ferr = tipo === 'mcp' ? PASSO_FERRAMENTA[String(p.detalhe ?? '').trim()] : null;
+    if (ferr)
+        return {icone: ferr[0], titulo: ferr[1], detalhe: ''};
+    return {icone: PASSO_ICONE_TIPO[tipo] ?? 'sparkles', titulo: p.titulo ?? '', detalhe: p.detalhe || p.resumo || ''};
+}
+
+// "3,2 s" / "1 min 05 s": o tempo de um passo ou da resposta inteira.
+function tempoLegivel(seg) {
+    const s = Math.max(0, seg);
+    if (s < 60)
+        return `${(Math.round(s * 10) / 10).toFixed(1).replace('.', ',')} s`;
+    return `${Math.floor(s / 60)} min ${String(Math.floor(s % 60)).padStart(2, '0')} s`;
+}
+// @passos:end
+
 function runProcess(argv, input = null, timeoutS = 120) {
     return new Promise((resolve, reject) => {
         let proc;
@@ -3222,6 +3353,15 @@ class Lancador {
         const idx = this._prevWin?.get_monitor() ?? -1;
         this._mon = (idx >= 0 ? lm.monitors[idx] : null) ?? lm.currentMonitor ?? lm.primaryMonitor;
         this._applySize();
+        // A janela chega suave: sobe um pouco, cresce de 97% a 100% e aparece (nada disso com "reduzir animações").
+        if (animacoesLigadas()) {
+            panel.set_pivot_point(0.5, 0.3);
+            panel.opacity = 0;
+            panel.scale_x = panel.scale_y = 0.97;
+            panel.translation_y = 12;
+            panel.ease({opacity: 255, scale_x: 1, scale_y: 1, translation_y: 0, duration: 200,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+        }
 
         this._grab = Main.pushModal(panel, {actionMode: Shell.ActionMode.POPUP});
         this._c.setSuspended?.(true);
@@ -5830,6 +5970,10 @@ class Lancador {
                 bubble.clutter_text.line_wrap = true;
                 bubble.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
                 this._chatBox.add_child(bubble);
+                if (m.novo) {
+                    m.novo = false;
+                    animEntrada(bubble, {dy: 10, duration: 240});
+                }
                 continue;
             }
             const block = new St.BoxLayout({vertical: true, style: LSTYLE.aiBlock});
@@ -5839,7 +5983,7 @@ class Lancador {
                 this._stepsBox = steps; // atualizado ao vivo
                 this._stepsKey = null;
                 const live = m.live ?? {passos: [], pensando: true};
-                this._renderSteps({...live, pensando: live.pensando !== false && !live.texto}, m.elapsed ?? 0);
+                this._renderSteps({...live, pensando: live.pensando !== false && !live.texto}, m.elapsed ?? 0, false, (m._vistos ??= {}));
                 // A resposta aparece enquanto o modelo escreve.
                 this._liveText = new St.Label({style: LSTYLE.aiText});
                 this._liveText.clutter_text.line_wrap = true;
@@ -5862,15 +6006,33 @@ class Lancador {
                     block.add_child(this._outputBox(o));
                 text.clutter_text.set_markup(`${mdToMarkup(m.text)}${sources}`);
                 block.add_child(text);
+                const extras = [];
                 if (m.confirm)
-                    block.add_child(this._confirmBox(m));
+                    extras.push(this._confirmBox(m));
                 if (m.approve)
-                    block.add_child(this._approveBox(m));
+                    extras.push(this._approveBox(m));
                 if (m.choice)
-                    block.add_child(this._choiceBox(m));
+                    extras.push(this._choiceBox(m));
+                extras.forEach((e, k) => {
+                    block.add_child(e);
+                    if (m.extrasNovos)
+                        animEntrada(e, {dy: 12, duration: 300, delay: 120 + k * 80});
+                });
+                m.extrasNovos = false;
+                // "Concluído em 8,2 s · 3 passos": o que aconteceu, em uma linha apagada.
+                if (m.duracao >= 2 && !m.stopped) {
+                    const n = (m.steps ?? []).filter(p => p.estado !== 'info').length;
+                    block.add_child(new St.Label({
+                        text: `Concluído em ${tempoLegivel(m.duracao)}${n ? ` · ${n} ${n === 1 ? 'passo' : 'passos'}` : ''}`,
+                        style: LSTYLE.stepTime}));
+                }
                 this._stepsBox = null;
             }
             this._chatBox.add_child(block);
+            if (m.novo) {
+                m.novo = false;
+                animEntrada(block, {dy: 12, duration: 300, delay: 90});
+            }
         }
         const busy = this._chat.some(m => m.pending);
         const last = [...this._chat].reverse().find(m => m.role === 'assistant' && !m.pending);
@@ -6139,9 +6301,9 @@ class Lancador {
             : (this._attach ?? []).filter(a => question.includes(`@${a.nome}`));
         if (!continua) {
             this._attach = [];
-            this._chat.push({role: 'user', text: question, attachments});
+            this._chat.push({role: 'user', text: question, attachments, novo: true});
         }
-        const reply = {role: 'assistant', pending: true, live: {passos: [], pensando: true}, elapsed: 0};
+        const reply = {role: 'assistant', pending: true, live: {passos: [], pensando: true}, elapsed: 0, novo: true, _vistos: {}};
         this._chat.push(reply);
         this._chatTime = GLib.get_monotonic_time();
         if (!continua)
@@ -6169,16 +6331,23 @@ class Lancador {
             if (this._panel && this._view === 'ia' && this._stepsBox) {
                 const before = this._stepsBox.get_n_children();
                 const live = reply.live ?? {};
-                this._renderSteps({...live, pensando: live.pensando !== false && !live.texto}, reply.elapsed);
+                this._renderSteps({...live, pensando: live.pensando !== false && !live.texto}, reply.elapsed, false, reply._vistos);
                 let grew = this._stepsBox.get_n_children() !== before;
-                if (this._liveText && (live.texto ?? '') !== this._liveShown) {
-                    this._liveShown = live.texto ?? '';
-                    try {
-                        this._liveText.clutter_text.set_markup(mdToMarkup(this._liveShown));
-                    } catch (_e) {
-                        this._liveText.text = this._liveShown;
+                if (this._liveText) {
+                    // O cursor ▍ no fim do texto pisca enquanto a IA escreve (liga 2 tiques, desliga 2).
+                    const cursor = ((this._tiqueLive = (this._tiqueLive ?? 0) + 1) >> 1) % 2 === 0;
+                    const textoMudou = (live.texto ?? '') !== this._liveShown;
+                    if (textoMudou || (this._liveShown && cursor !== this._cursorLigado)) {
+                        this._liveShown = live.texto ?? '';
+                        this._cursorLigado = cursor;
+                        const ponta = cursor && this._liveShown ? ` <span foreground="${C.accent}">▍</span>` : '';
+                        try {
+                            this._liveText.clutter_text.set_markup(mdToMarkup(this._liveShown) + ponta);
+                        } catch (_e) {
+                            this._liveText.text = this._liveShown;
+                        }
+                        grew = grew || textoMudou;
                     }
-                    grew = true;
                 }
                 if (grew)
                     this._scrollChatToEnd();
@@ -6204,7 +6373,8 @@ class Lancador {
             } catch (_e) {}
             Object.assign(reply, {pending: false, text: data.resposta, steps: last.passos ?? [], sources: data.fontes ?? [],
                 outputs: data.saidas ?? [], confirm: data.confirmar ?? null, approve: parseAprovar(data.aprovar),
-                choice: data.escolha ?? null, choiceSel: 0, answeredAt: Date.now()});
+                choice: data.escolha ?? null, choiceSel: 0, answeredAt: Date.now(),
+                duracao: (GLib.get_monotonic_time() - started) / 1e6, extrasNovos: true});
             this._saveChat();
             if (data.acoes?.length && this._runActions(data.acoes)) {
                 // Abriu um app/site: sai da frente para ele ganhar o foco
@@ -6250,57 +6420,108 @@ class Lancador {
             this._renderChat();
     }
 
-    // Uma linha por ferramenta: círculo girando enquanto roda, ✓ e o tempo
-    // quando termina, com o detalhe (o que pesquisou, que página…) apagado.
-    _renderSteps(st, elapsed, final = false) {
+    // A frase de espera, que muda com o tempo e com o que já foi feito: parece que está acontecendo mesmo.
+    _frasePensando(passos, secs) {
+        const base = passos
+            ? ['Juntando o que encontrei', 'Montando a resposta', 'Escrevendo a resposta']
+            : ['Pensando', 'Analisando o pedido', 'Organizando as ideias', 'Ainda pensando'];
+        const frase = base[Math.min(base.length - 1, Math.floor(secs / 6))];
+        return secs > 2 ? `${frase} · ${secs} s` : `${frase}…`;
+    }
+
+    // Uma linha por ferramenta: ícone do que ela faz, nome em português, o detalhe apagado e, à direita, o círculo
+    // girando com o tempo correndo enquanto roda — ou o ✓ (que estoura de leve) e o tempo quando termina.
+    // `vistos` lembra o que já entrou na tela: só o que é novo anima.
+    _renderSteps(st, elapsed, final = false, vistos = null) {
         const secs = Math.floor(elapsed);
-        const thinkText = (st.passos ?? []).length ? 'Juntando o que encontrei…' : `Pensando${secs > 2 ? ` · ${secs} s` : '…'}`;
-        // O texto ao vivo não entra na chave (senão os círculos recomeçam a cada letra).
-        const key = JSON.stringify({p: st.passos, t: st.pensando}) + (final ? 'f' : '');
+        const steps = st.passos ?? [];
+        const thinkText = this._frasePensando(steps.length > 0, secs);
+        const agora = GLib.get_monotonic_time();
+        const fmtRodando = t0 => tempoLegivel((GLib.get_monotonic_time() - t0) / 1e6);
+        // O texto ao vivo e os segundos de quem ainda roda não entram na chave (senão tudo recomeçaria a cada tique).
+        const key = JSON.stringify({
+            p: steps.map(p => [p.ferramenta, p.titulo, p.detalhe, p.estado, p.resumo, p.estado === 'rodando' ? 0 : p.segundos]),
+            t: st.pensando,
+        }) + (final ? 'f' : '');
         if (key === this._stepsKey) {
-            // Só o tempo mudou: troca o texto, sem recriar os círculos girando.
-            if (this._thinkLabel)
+            // Só o tempo mudou: troca os textos, sem recriar os círculos girando.
+            if (this._thinkLabel && this._thinkLabel.text !== thinkText)
                 this._thinkLabel.text = thinkText;
+            for (const r of this._runTimes ?? [])
+                r.label.text = fmtRodando(r.t0);
             return;
         }
         this._thinkLabel = null;
+        this._runTimes = [];
         this._stepsKey = key;
         this._stepsBox.destroy_all_children();
-        const steps = st.passos ?? [];
-        for (const p of steps) {
-            const row = new St.BoxLayout({style: LSTYLE.step});
-            let icon;
-            if (p.estado === 'rodando') {
-                const ring = makeRing(14);
-                ring.start();
-                icon = ring.actor;
-            } else {
-                // `info`: um aviso que não é erro (ex.: o modelo só conversa, não usa as ferramentas).
-                const [n, c] = {erro: ['triangle-alert', 'err'], espera: ['circle-help', 'acc'], info: ['info', 'acc']}[p.estado]
-                    ?? ['check', 'ok'];
-                icon = new St.Icon({gicon: lucide(n, c), icon_size: 14});
+        steps.forEach((p, idx) => {
+            const info = passoAmigavel(p);
+            const calado = p.estado === 'info';
+            const vistoAntes = vistos?.[idx];
+            const novo = !final && vistos && !vistoAntes;
+            const virouFeito = !final && vistoAntes?.estado === 'rodando' && p.estado !== 'rodando';
+            if (vistos && !final)
+                vistos[idx] = {estado: p.estado, t0: vistoAntes?.t0 ?? agora};
+            const rodando = p.estado === 'rodando';
+            const row = new St.BoxLayout({style: calado ? `${LSTYLE.step} background-color: transparent;` : LSTYLE.step});
+            // O traço azul que respira só na linha que está trabalhando agora.
+            if (rodando) {
+                const barra = new St.Widget({style: `background-color: ${C.accent}; border-radius: 2px; width: 3px;`,
+                    y_expand: true, y_align: Clutter.ActorAlign.FILL});
+                row.add_child(barra);
+                if (animacoesLigadas())
+                    pulsar(barra, {de: 0.35, ate: 1, duration: 700});
             }
-            icon.y_align = Clutter.ActorAlign.CENTER;
-            row.add_child(icon);
-            row.add_child(new St.Label({text: p.titulo, style: LSTYLE.stepTitle, y_align: Clutter.ActorAlign.CENTER}));
-            const detail = new St.Label({text: p.detalhe || p.resumo || '', style: LSTYLE.stepDetail,
-                x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+            // O quadradinho com o ícone do tipo de passo.
+            const cor = rodando ? 'w' : 'g';
+            const gicon = lucide(info.icone, cor) ?? lucide(info.icone, 'g');
+            if (gicon) {
+                const tile = new St.Bin({style: `border-radius: ${T.r2}; padding: 4px; background-color: ${rodando ? T.accentSoft : T.hover};`,
+                    y_align: Clutter.ActorAlign.CENTER, child: new St.Icon({gicon, icon_size: 13})});
+                row.add_child(tile);
+            }
+            const titulo = new St.Label({text: info.titulo, style: calado ? LSTYLE.stepDetail : LSTYLE.stepTitle,
+                y_align: Clutter.ActorAlign.CENTER});
+            row.add_child(titulo);
+            const detail = new St.Label({text: info.detalhe, style: LSTYLE.stepDetail, x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER});
             detail.clutter_text.ellipsize = Pango.EllipsizeMode.END;
             row.add_child(detail);
-            if (p.segundos !== undefined)
-                row.add_child(new St.Label({text: `${String(p.segundos).replace('.', ',')} s`, style: LSTYLE.stepTime,
-                    y_align: Clutter.ActorAlign.CENTER}));
+            // Estado à direita.
+            if (rodando) {
+                const ring = makeRing(13);
+                ring.start();
+                ring.actor.y_align = Clutter.ActorAlign.CENTER;
+                row.add_child(ring.actor);
+                const t0 = vistos?.[idx]?.t0 ?? agora;
+                const rel = new St.Label({text: fmtRodando(t0), style: LSTYLE.stepTime, y_align: Clutter.ActorAlign.CENTER});
+                row.add_child(rel);
+                this._runTimes.push({label: rel, t0});
+            } else if (!calado) {
+                const [n, c] = {erro: ['triangle-alert', 'err'], espera: ['circle-help', 'acc']}[p.estado] ?? ['check', 'ok'];
+                const marca = new St.Icon({gicon: lucide(n, c), icon_size: 14, y_align: Clutter.ActorAlign.CENTER});
+                row.add_child(marca);
+                if (virouFeito)
+                    animPop(marca);
+                if (p.segundos !== undefined)
+                    row.add_child(new St.Label({text: tempoLegivel(p.segundos), style: LSTYLE.stepTime,
+                        y_align: Clutter.ActorAlign.CENTER}));
+            }
             this._stepsBox.add_child(row);
-        }
+            if (novo)
+                animEntrada(row, {dy: 8, duration: 240});
+        });
         if (!final && st.pensando !== false) {
-            const row = new St.BoxLayout({style: 'spacing: 10px; padding: 5px 10px;'});
-            const ring = makeRing(14);
-            ring.start();
-            ring.actor.y_align = Clutter.ActorAlign.CENTER;
-            row.add_child(ring.actor);
+            const row = new St.BoxLayout({style: 'spacing: 10px; padding: 6px 10px;'});
+            row.add_child(makeDots());
             this._thinkLabel = new St.Label({text: thinkText, style: LSTYLE.thinking, y_align: Clutter.ActorAlign.CENTER});
             row.add_child(this._thinkLabel);
             this._stepsBox.add_child(row);
+            if (vistos && !vistos.pensando) {
+                vistos.pensando = true; // a primeira vez entra suave; depois só troca de lugar
+                animEntrada(row, {dy: 6, duration: 220});
+            }
         }
         this._stepsBox.visible = this._stepsBox.get_n_children() > 0;
     }
