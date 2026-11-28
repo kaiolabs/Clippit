@@ -32,6 +32,7 @@ class CodexAgenteTest(unittest.TestCase):
         for nivel, ap, sb in (
             ("perguntar", "on-request", "read-only"),
             ("leitura", "never", "read-only"),
+            ("automatico", "on-request", "workspace-write"),
             ("total", "never", "danger-full-access"),
             ("edicoes", "on-request", "read-only"),
         ):

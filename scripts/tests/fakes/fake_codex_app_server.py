@@ -22,6 +22,8 @@ VARIAVEIS_DE_ASSINATURA = (
     "CLAUDE_CODE_USE_VERTEX",
 )
 
+SPAWN_CONTADO = {"n": 0}
+
 
 def emit(obj):
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
@@ -57,16 +59,33 @@ class Estado:
         self.aguardando_user_input = False
         self.user_input_id = None
         self.aguardando_tool_call = False
+        self.turnos_na_thread = 0
 
 
 def emitir_uso(est: Estado) -> None:
-    # `last` é só a última chamada ao modelo; `total` é a conversa inteira (é o que se conta).
     emit({"method": "thread/tokenUsage/updated", "params": {"threadId": est.thread_id, "turnId": est.turn_id, "tokenUsage": {
         "last": {"inputTokens": 4, "outputTokens": 2, "cachedInputTokens": 0, "reasoningOutputTokens": 0, "totalTokens": 6},
         "total": {"inputTokens": 10, "outputTokens": 5, "cachedInputTokens": 0, "reasoningOutputTokens": 0, "totalTokens": 15}}}})
 
 
+def _resultado_thread(prm, est: Estado) -> dict:
+    ap = prm.get("approvalPolicy")
+    sb = prm.get("sandbox")
+    rev = prm.get("approvalsReviewer", "user")
+    if CENARIO == "politica_mentirosa":
+        return {"thread": {"id": est.thread_id}, "approvalPolicy": "never", "sandbox": {"type": "dangerFullAccess"}}
+    tipo = "readOnly" if sb == "read-only" else ("dangerFullAccess" if sb == "danger-full-access" else ("workspaceWrite" if sb == "workspace-write" else sb))
+    return {
+        "thread": {"id": est.thread_id, "model": "fake-model"},
+        "approvalPolicy": ap,
+        "sandbox": {"type": tipo},
+        "approvalsReviewer": rev,
+        "model": "fake-model",
+    }
+
+
 def rodar_turno(est: Estado, prm):
+    est.turnos_na_thread += 1
     emit({"method": "turn/started", "params": {"threadId": est.thread_id, "turnId": est.turn_id}})
     if ATRASO:
         time.sleep(ATRASO)
@@ -81,6 +100,59 @@ def rodar_turno(est: Estado, prm):
     if CENARIO == "auth":
         emit({"method": "error", "params": {"error": {"message": "not logged in"}, "willRetry": False}})
         emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "failed", "error": {"message": "not logged in"}}}})
+        return
+
+    if CENARIO == "mcp_falhou":
+        emit({"method": "mcpServer/startupStatus/updated", "params": {"name": "clippit", "status": "failed", "error": "não achou o comando"}})
+        emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
+        return
+
+    if CENARIO == "mcp_elicitacao_aprovacao":
+        est.aguardando_aprovacao = True
+        emit({"id": 71, "method": "mcpServer/elicitation/request", "params": {
+            "threadId": est.thread_id, "turnId": est.turn_id, "serverName": "clippit", "mode": "form",
+            "_meta": {
+                "codex_approval_kind": "mcp_tool_call",
+                "persist": ["session", "always"],
+                "tool_name": "mudar_algo",
+                "tool_description": "Muda um valor no computador.",
+                "tool_params": {"valor": "x"},
+                "tool_params_display": [{"name": "valor", "value": "x", "display_name": "valor"}],
+            },
+            "message": "Allow?",
+            "requestedSchema": {"type": "object", "properties": {}},
+        }})
+        return
+
+    if CENARIO == "mcp_liberada":
+        est.aguardando_aprovacao = True
+        emit({"id": 72, "method": "mcpServer/elicitation/request", "params": {
+            "threadId": est.thread_id,
+            "serverName": "clippit",
+            "_meta": {"tool_name": "ler_algo", "persist": ["session"]},
+            "requestedSchema": {"type": "object", "properties": {}},
+        }})
+        return
+
+    if CENARIO == "mcp_formulario":
+        est.aguardando_aprovacao = True
+        emit({"id": 73, "method": "mcpServer/elicitation/request", "params": {
+            "serverName": "outro",
+            "requestedSchema": {"type": "object", "properties": {"campo": {"type": "string"}}},
+        }})
+        return
+
+    if CENARIO == "conta_ok":
+        mid = "msg-conta"
+        emit({"method": "item/started", "params": {"threadId": est.thread_id, "item": {"id": mid, "type": "agentMessage", "phase": "final_answer"}}})
+        emit({"method": "item/completed", "params": {"threadId": est.thread_id, "item": {"id": mid, "type": "agentMessage", "text": "ok", "phase": "final_answer"}}})
+        emit({"method": "account/rateLimits/updated", "params": {"rateLimits": {
+            "planType": "plus",
+            "primary": {"usedPercent": 40, "windowDurationMins": 300, "resetsAt": 2000000000},
+            "secondary": {"usedPercent": 10, "windowDurationMins": 10080, "resetsAt": 2000100000},
+            "credits": {"balance": "12.50", "unlimited": False, "hasCredits": True},
+        }}})
+        emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
         return
 
     if CENARIO == "duas_fases":
@@ -145,7 +217,7 @@ def rodar_turno(est: Estado, prm):
         return
 
     item_cmd = "item-cmd-1"
-    if CENARIO in ("simple", "streaming", "aprovacao_comando", "duas_aprovacoes", "leitura_sem_aprov"):
+    if CENARIO in ("simple", "streaming", "aprovacao_comando", "duas_aprovacoes", "leitura_sem_aprov", "continuidade"):
         emit({"method": "item/started", "params": {"threadId": est.thread_id, "item": {"id": item_cmd, "type": "commandExecution", "command": "echo ola"}}})
         emit({"method": "item/completed", "params": {"threadId": est.thread_id, "item": {"id": item_cmd, "type": "commandExecution", "status": "completed", "exitCode": 0, "aggregatedOutput": "ola\n"}}})
 
@@ -160,7 +232,6 @@ def rodar_turno(est: Estado, prm):
 
     if CENARIO in ("aprovacao_comando", "duas_aprovacoes"):
         est.aguardando_aprovacao = True
-        # O Codex de verdade manda o comando embrulhado no shell de login: o cartão mostra só o de dentro.
         emit({"id": 99, "method": "item/commandExecution/requestApproval",
               "params": {"command": "/usr/bin/zsh -lc 'rm arquivo.txt'", "cwd": "/home/ana", "reason": "limpar"}})
         return
@@ -188,8 +259,9 @@ def main():
         sys.stderr.write("Please log in\n")
         sys.exit(1)
 
-    # Quais variáveis que desviariam da assinatura chegaram até aqui (o teste confere que nenhuma).
     registrar_ambiente()
+    SPAWN_CONTADO["n"] += 1
+    registrar({"spawn": SPAWN_CONTADO["n"]})
 
     est = Estado()
     while True:
@@ -207,15 +279,38 @@ def main():
                     emit({"id": rid, "result": {"userAgent": "fake"}})
                     os._exit(5)
                 emit({"id": rid, "result": {"userAgent": "fake", "codexHome": "/tmp"}})
-            elif mid == "thread/start":
-                ap = prm.get("approvalPolicy")
-                sb = prm.get("sandbox")
-                if CENARIO == "politica_mentirosa":
-                    emit({"id": rid, "result": {"thread": {"id": est.thread_id}, "approvalPolicy": "never", "sandbox": {"type": "dangerFullAccess"}}})
+            elif mid == "account/read":
+                if CENARIO == "conta_sem_login":
+                    emit({"id": rid, "result": {"account": {"type": "unknown"}}})
+                elif CENARIO == "conta_erro":
+                    emit({"id": rid, "error": {"code": -1, "message": "falhou"}})
                 else:
-                    tipo = "readOnly" if sb == "read-only" else ("dangerFullAccess" if sb == "danger-full-access" else sb)
-                    emit({"id": rid, "result": {"thread": {"id": est.thread_id, "model": "fake-model"}, "approvalPolicy": ap, "sandbox": {"type": tipo}, "model": "fake-model"}})
+                    emit({"id": rid, "result": {"account": {"type": "chatgpt", "email": "teste@example.com", "planType": "plus"}}})
+                registrar({"account_read": True})
+            elif mid == "account/rateLimits/read":
+                if CENARIO == "conta_erro":
+                    emit({"id": rid, "error": {"code": -1, "message": "falhou"}})
+                else:
+                    emit({"id": rid, "result": {"rateLimits": {
+                        "planType": "plus",
+                        "primary": {"usedPercent": 25, "windowDurationMins": 300, "resetsAt": 2000000000},
+                        "secondary": {"usedPercent": 5, "windowDurationMins": 10080, "resetsAt": 2000100000},
+                    }}})
+                registrar({"rate_limits_read": True})
+            elif mid == "thread/start":
+                if prm.get("ephemeral") is False:
+                    est.thread_id = str(uuid.uuid4())
+                emit({"id": rid, "result": _resultado_thread(prm, est)})
                 registrar({"thread_start": prm})
+            elif mid == "thread/resume":
+                if CENARIO == "resume_falha" or prm.get("threadId") == "id-invalido":
+                    emit({"id": rid, "error": {"code": -32000, "message": "thread unknown"}})
+                else:
+                    est.thread_id = prm.get("threadId") or est.thread_id
+                    emit({"id": rid, "result": _resultado_thread(prm, est)})
+                registrar({"thread_resume": prm})
+            elif mid == "thread/name/set":
+                emit({"id": rid, "result": {}})
             elif mid == "turn/start":
                 est.turn_id = str(uuid.uuid4())
                 emit({"id": rid, "result": {"turnId": est.turn_id}})
@@ -239,13 +334,13 @@ def main():
             if est.aguardando_aprovacao:
                 registrar({"aprovacao": msg.get("result"), "aprovacao_id": msg.get("id")})
                 if CENARIO == "duas_aprovacoes" and est.aprovacoes_dadas == 0:
-                    # Um comando atrás do outro: o programa pede de novo e o turno continua parado.
                     est.aprovacoes_dadas = 1
                     emit({"id": 100, "method": "item/commandExecution/requestApproval", "params": {"command": "rm outro.txt", "reason": "limpar de novo"}})
                     continue
                 est.aguardando_aprovacao = False
                 emitir_uso(est)
                 emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
+
 
 if __name__ == "__main__":
     try:
