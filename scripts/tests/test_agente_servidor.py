@@ -230,6 +230,22 @@ class CodexRespostaTest(AgenteServidorBase):
         self.assertIsNotNone(st)
         self.assertFalse(st.get("pensando"))
 
+    def test_o_mcp_do_clippit_sobe_so_com_o_que_a_config_repassa(self):
+        """Quem abre o servidor MCP é o Codex, que só repassa o `env` do bloco: o pacote `clippit_ia` tem de ser achado
+        mesmo assim (com o script fora da pasta do pacote, como na instalação do Nix)."""
+        self.post({"pergunta": "olá", "historico": []})
+        inicios = [i["thread_start"] for i in self.ler_log_fake() if "thread_start" in i]
+        bloco = inicios[-1]["config"]["mcp_servers"]["clippit"]
+        self.assertEqual(bloco["env"].get("CLIPPIT_IA_DIR"), SCRIPTS)
+        # Só o PATH, o HOME e o que o bloco manda: nada do ambiente do servidor (nem o CLIPPIT_IA_DIR dele).
+        env = {"PATH": os.environ["PATH"], "HOME": self.env["HOME"], **bloco["env"]}
+        # O script que o servidor usa é uma cópia fora do pacote: é o caso em que só o `env` do bloco salva.
+        self.assertNotEqual(os.path.dirname(bloco["args"][-2]), SCRIPTS)
+        inicio = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}
+        r = subprocess.run([bloco["command"], *bloco["args"]], input=json.dumps(inicio) + "\n", env=env,
+                           capture_output=True, text=True, timeout=20)
+        self.assertIn('"serverInfo"', r.stdout, r.stderr[-500:])
+
 
 class CodexAprovacaoTest(AgenteServidorBase):
     cenario = "aprovacao_comando"

@@ -3849,15 +3849,21 @@ def _apagar_token_mcp():
 
 
 def _config_mcp_agente(acesso):
+    env = {
+        "CLIPPIT_PORT": str(PIPE_PORT),
+        "CLIPPIT_TOKEN_FILE": MCP_TOKEN_FILE,
+        "CLIPPIT_ACESSO": str(acesso or "perguntar"),
+    }
+    # Quem abre o servidor MCP é o Codex/Claude Code, que só repassa o `env` daqui: sem o `CLIPPIT_IA_DIR` o `-I` não
+    # acha o pacote `clippit_ia` quando o script não está ao lado dele (a instalação do Nix copia cada script) e o
+    # agente fica sem as ferramentas do Clippit ("MCP startup failed: handshaking").
+    if os.environ.get("CLIPPIT_IA_DIR"):
+        env["CLIPPIT_IA_DIR"] = os.environ["CLIPPIT_IA_DIR"]
     return {
         "clippit": {
             "command": sys.executable,
             "args": ["-I", os.path.realpath(__file__), "--mcp"],
-            "env": {
-                "CLIPPIT_PORT": str(PIPE_PORT),
-                "CLIPPIT_TOKEN_FILE": MCP_TOKEN_FILE,
-                "CLIPPIT_ACESSO": str(acesso or "perguntar"),
-            },
+            "env": env,
         }
     }
 
