@@ -95,6 +95,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.environ.get("CLIPPIT_IA_DIR") or os.path.dirname(os.path.realpath(__file__)))
 from clippit_ia import cliente as ia_cliente, comandos as ia_comandos, erros as ia_erros  # noqa: E402
 from clippit_ia import instalador as ia_instalador, oauth as ia_oauth  # noqa: E402
+from clippit_ia.agente import GerenteSessoes, ProtocoloIndisponivel, criar_sessao  # noqa: E402
+from clippit_ia.agente import conversa as agente_conversa  # noqa: E402
 
 HOME = os.path.expanduser("~")
 DATA = os.path.join(HOME, ".local/share/clippit")
@@ -342,8 +344,12 @@ def _visao_local():
 
 IA = ia_cliente.Cliente(
     CONFIG_DIR, STATE_DIR, CACHE_DIR, LLAMA_URL, load_config,
-    {tarefa: {"nome": nome, "rapida": tarefa == "corretor"} for tarefa, nome in AI_TASKS.items()},
+    {tarefa: {"nome": nome, "rapida": tarefa == "corretor", "agente": tarefa == "chat"}
+     for tarefa, nome in AI_TASKS.items()},
     preparar_local=_preparar_modelo_local, local_pode_assumir=_local_pode_assumir, visao_local=_visao_local)
+
+GERENTE = GerenteSessoes(validade=600.0, maximo=3)
+AGENTE_LOCK = threading.Lock()
 
 
 # ---- Dicionário (hunspell via ctypes; carregado uma vez no servidor) --------
@@ -3645,7 +3651,7 @@ def transform_text(d):
     return out["content"].strip()
 
 
-def ask_question(question, history=None, confirmed=None, attachments=None):
+def ask_question(question, history=None, confirmed=None, attachments=None, aprovacao=None):
     """Agente com botão de parar: o Parar da extensão cria CANCEL_FILE e tudo
     para no próximo pedaço (resposta, ferramenta ou comando)."""
     try:
@@ -3659,6 +3665,8 @@ def ask_question(question, history=None, confirmed=None, attachments=None):
     AFTER_ANSWER.clear()
     try:
         IA.preparar("chat")
+        if IA.eh_agente("chat"):
+            return _ask_question_agente(question, history, attachments, aprovacao)
         return _ask_question(question, history, confirmed, attachments)
     except Cancelled:
         ACTIONS.clear()
@@ -3681,6 +3689,106 @@ def ask_question(question, history=None, confirmed=None, attachments=None):
         for fn in AFTER_ANSWER:  # a resposta já está pronta; agora pode desligar a IA da placa etc.
             threading.Timer(1.5, fn).start()
         AFTER_ANSWER.clear()
+
+
+def _ask_question_agente(question, history=None, attachments=None, aprovacao=None):
+    """Chat com Codex ou Claude Code: ferramentas do programa, não do Clippit."""
+    names = my_names(load_config())
+    instr = agente_conversa.instrucoes(names[0] if names else "", tool_data_hora({}))
+    trecho = agente_conversa.RastreadorTrecho()
+    sessao = None
+    ag = None
+    res = None
+
+    def publicar(texto_json):
+        _status(texto_json)
+
+    def ao_mudar(passos, pensando, texto):
+        if aprovacao and trecho._inicio == 0 and passos:
+            trecho.preparar_retomada(passos)
+        agente_conversa.publicar_trecho(publicar, trecho, passos, pensando, texto)
+
+    try:
+        if aprovacao:
+            ap_id = (aprovacao.get("id") or "").strip()
+            decisao = (aprovacao.get("decisao") or "").strip()
+            sessao = GERENTE.retomar(ap_id)
+            if sessao is None:
+                return agente_conversa.json_resposta_curta(agente_conversa._APROVACAO_EXPIRADA)
+            GERENTE.registrar_viva(sessao)
+            trecho.preparar_retomada([])
+            try:
+                res = sessao.responder(ap_id, decisao, ao_mudar)
+            except ValueError:
+                try:
+                    sessao.fechar()
+                finally:
+                    GERENTE.remover_viva(sessao)
+                return agente_conversa.json_resposta_curta(agente_conversa._DECISAO_INVALIDA)
+        else:
+            GERENTE.cancelar_todas()
+            ag = IA.agente("chat")
+            texto = agente_conversa.montar_texto(question, history, attachments)
+            params = agente_conversa.parametros_sessao(ag, instr, _cancel_check)
+            sessao = criar_sessao(params)
+            GERENTE.registrar_viva(sessao)
+            trecho.reset()
+            publicar(json.dumps({"passos": [], "pensando": True, "texto": ""}, ensure_ascii=False))
+            try:
+                res = sessao.enviar(texto, ao_mudar)
+            except ProtocoloIndisponivel:
+                nome_prog = ag.nome
+                try:
+                    sessao.fechar()
+                finally:
+                    GERENTE.remover_viva(sessao)
+                sessao = None
+                IA.devolver_agente(ag)
+                ag = None
+                resp = _ask_question(question, history, None, attachments)
+                corpo = json.loads(resp)
+                info = agente_conversa.passo_protocolo_antigo(nome_prog)
+                corpo["passos"] = [info] + list(corpo.get("passos") or [])
+                return json.dumps(corpo, ensure_ascii=False)
+
+        if res is None:
+            raise RuntimeError("turno do agente sem resultado")
+        agente_conversa.publicar_trecho(publicar, trecho, res.passos, False, res.texto or "")
+        saida = agente_conversa.json_de_resultado(res, trecho)
+        trecho.marcar_fim(res.passos)
+        if res.fim == "aprovacao" and res.aprovacao:
+            GERENTE.guardar(sessao, res.aprovacao)
+            return saida
+        if ag:
+            IA.registrar_uso_agente(ag, res.uso)
+        if sessao:
+            try:
+                sessao.fechar()
+            finally:
+                GERENTE.remover_viva(sessao)
+        return saida
+    except Cancelled:
+        if sessao:
+            try:
+                sessao.interromper()
+            except Exception:
+                pass
+            try:
+                sessao.fechar()
+            finally:
+                GERENTE.remover_viva(sessao)
+        if ag:
+            IA.devolver_agente(ag)
+        raise
+    except Exception:
+        if sessao:
+            try:
+                sessao.fechar()
+            finally:
+                GERENTE.remover_viva(sessao)
+        if ag and res is None:
+            IA.devolver_agente(ag)
+        raise
 
 
 def _system_so_texto(names):
@@ -4244,7 +4352,7 @@ class Runtime:
 
 
 RT = None  # Runtime do servidor (None nos comandos de linha)
-ESPERA_PARADA = 240  # segundos que um pedido de desligar espera a resposta em andamento (o limite do cliente)
+ESPERA_PARADA = 480  # segundos que um pedido de desligar espera a resposta em andamento (o limite do cliente)
 
 
 def serve(cfg):
@@ -4279,7 +4387,9 @@ def serve(cfg):
             text = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
             busy[0] += 1  # pedido em andamento: não desliga por ociosidade
             try:
-                with lock:
+                pedido_agente = self.path == "/ask" and ai_on("chat") and IA.eh_agente("chat")
+                trava = AGENTE_LOCK if pedido_agente else lock
+                with trava:
                     touch()
                     if self.path == "/assist":
                         result = assist(json.loads(text))
@@ -4288,7 +4398,7 @@ def serve(cfg):
                         if text.lstrip().startswith("{"):
                             d = json.loads(text)
                             result = ask_question(d.get("pergunta", ""), d.get("historico"), d.get("confirmado"),
-                                                  d.get("anexos"))
+                                                  d.get("anexos"), d.get("aprovacao"))
                         else:
                             result = ask_question(text)
                     elif self.path == "/diagnose":
@@ -4324,6 +4434,7 @@ def serve(cfg):
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
     def stop(*_):
+        GERENTE.fechar_todas()
         RT.stop_all()
         for f in (PID_FILE, READY_FILE):
             try:
@@ -4392,6 +4503,8 @@ def serve(cfg):
         # enquanto houver pedido em andamento, conta como uso.
         if busy[0]:
             continue
+        if GERENTE.pendentes() > 0:
+            continue
         if time.time() - last > idle:
             stop()
 
@@ -4415,9 +4528,43 @@ def ensure_server(cfg, timeout=40):
     raise RuntimeError("modelo não subiu a tempo (veja server.log em " + RUN_DIR + ")")
 
 
+def perguntar_cliente(entrada, cfg):
+    """Processo cliente do lançador: modo terminal abre o programa na sessão gráfica; senão fala com o servidor."""
+    texto = (entrada or "").strip()
+    d = {}
+    if texto.lstrip().startswith("{"):
+        try:
+            d = json.loads(texto)
+        except ValueError:
+            d = {}
+    pergunta = (d.get("pergunta") or texto).strip() if d else texto
+    vazio = {"passos": [], "fontes": [], "saidas": [], "acoes": [], "escolha": None, "confirmar": None, "aprovar": None}
+    if not ai_on("chat"):
+        return json.dumps({"resposta": AI_OFF_MSG, **vazio}, ensure_ascii=False)
+    if d.get("aprovacao") or d.get("confirmado"):
+        return correct(json.dumps(d, ensure_ascii=False) if d else texto, cfg, "/ask")
+    if IA.eh_agente("chat"):
+        try:
+            ag = IA.agente("chat", contar=False)
+        except ia_erros.ErroProvedor as erro:
+            return json.dumps({"resposta": f"Não consegui falar com a IA. {erro}", **vazio}, ensure_ascii=False)
+        if ag and ag.modo == "terminal":
+            from clippit_ia.agente import terminal as agente_terminal  # noqa: WPS433
+
+            try:
+                ab = agente_terminal.abrir(ag, pergunta, cwd=os.path.expanduser("~"), ambiente=dict(ag.ambiente or {}))
+            except (ia_erros.ErroConfiguracao, ia_erros.ErroProvedor) as erro:
+                return json.dumps({"resposta": f"Não consegui falar com a IA. {erro}", **vazio}, ensure_ascii=False)
+            nome = ab.get("terminal") or ag.nome
+            return json.dumps(
+                {"resposta": f"Abri o {nome} num terminal com a sua pergunta.", **vazio}, ensure_ascii=False
+            )
+    return correct(json.dumps(d, ensure_ascii=False) if d else pergunta, cfg, "/ask")
+
+
 def correct(text, cfg, path="/correct"):
     # Perguntas à IA usam várias ferramentas e podem levar minutos.
-    timeout = 240 if path in ("/ask", "/transform") else 90
+    timeout = 480 if path == "/ask" else (240 if path == "/transform" else 90)
     # Pergunta e ação no texto gastam o pedido da nuvem (e a pergunta mexe no computador): se o servidor caiu depois
     # de receber, o pedido pode já ter sido feito, e repetir seria pagar duas vezes.
     repetir_se_caiu = path not in ("/ask", "/transform")
@@ -4649,7 +4796,7 @@ def main():
     elif arg == "--transformar":
         sys.stdout.write(correct(sys.stdin.read(), cfg, "/transform"))
     elif arg == "--perguntar":
-        sys.stdout.write(correct(sys.stdin.read(), cfg, "/ask"))
+        sys.stdout.write(perguntar_cliente(sys.stdin.read(), cfg))
     elif arg == "--diagnosticar":
         sys.stdout.write(correct(sys.stdin.read(), cfg, "/diagnose"))
     elif arg == "--assist":
