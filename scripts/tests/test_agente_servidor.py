@@ -40,6 +40,7 @@ def carregar_catalogo(ident):
 class AgenteServidorBase(unittest.TestCase):
     provedor = "cli-codex"
     cenario = "simple"
+    lento_sec = "2"  # quanto dura um turno do cenário "lento" do programa falso
 
     @classmethod
     def setUpClass(cls):
@@ -89,7 +90,7 @@ esac
             "XDG_RUNTIME_DIR": os.path.join(base, "run"),
             "CLIPPIT_IA_DIR": SCRIPTS,
             "CLIPPIT_FAKE_CENARIO": cls.cenario,
-            "CLIPPIT_FAKE_LENTO_SEC": "2",
+            "CLIPPIT_FAKE_LENTO_SEC": cls.lento_sec,
             # Estão no ambiente de quem abre o Clippit, mas quem paga é a assinatura: o agente não pode recebê-las.
             "OPENAI_API_KEY": "sk-teste-nao-pode-chegar",
             "ANTHROPIC_API_KEY": "sk-ant-teste-nao-pode-chegar",
@@ -110,10 +111,26 @@ esac
 
     @classmethod
     def tearDownClass(cls):
+        # Só os programas falsos que ESTE servidor abriu: matar por nome derrubaria os de quem roda outros testes.
+        sobrando = cls._filhos_do_servidor()
         subprocess.run([sys.executable, "-I", cls.script, "--stop"], env=cls.env, capture_output=True, timeout=60)
-        subprocess.run(["pkill", "-f", "fake_codex_app_server.py"], capture_output=True)
-        subprocess.run(["pkill", "-f", "fake_claude_stream.py"], capture_output=True)
+        for pid in sobrando:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
         cls.tmp.cleanup()
+
+    @classmethod
+    def _filhos_do_servidor(cls):
+        try:
+            with open(os.path.join(cls.env["XDG_RUNTIME_DIR"], "clippit-correct", "server.pid"), encoding="utf-8") as f:
+                servidor = int(f.read())
+        except (OSError, ValueError):
+            return []
+        r = subprocess.run(["pgrep", "-P", str(servidor), "-f", "fake_(codex_app_server|claude_stream)"],
+                           capture_output=True, text=True)
+        return [int(x) for x in r.stdout.split()]
 
     @classmethod
     def configurar_estatico(cls, **extras):
@@ -145,6 +162,14 @@ esac
             return []
         with open(self.fake_log, encoding="utf-8") as f:
             return [json.loads(ln) for ln in f if ln.strip()]
+
+    def pid_do_servidor(self):
+        with open(os.path.join(self.env["XDG_RUNTIME_DIR"], "clippit-correct", "server.pid"), encoding="utf-8") as f:
+            return int(f.read())
+
+    def programas_abertos_pelo_servidor(self):
+        """PIDs dos programas falsos que ESTE servidor abriu (não pega os de outros testes rodando juntos)."""
+        return self._filhos_do_servidor()
 
     def ambiente_que_o_programa_viu(self):
         """Uma lista por processo do programa falso: as variáveis de assinatura que chegaram até ele."""
@@ -209,6 +234,35 @@ class CodexAprovacaoTest(AgenteServidorBase):
         self.assertIn("expirou", r3["resposta"].lower())
 
 
+class CodexDuasAprovacoesTest(AgenteServidorBase):
+    """Um comando atrás do outro: cada aprovação é uma ida ao servidor, e a sessão tem de seguir viva entre elas."""
+
+    cenario = "duas_aprovacoes"
+
+    def _pedir_duas_vezes(self):
+        r1 = self.post({"pergunta": "apague", "historico": []})
+        ap1 = r1["aprovar"]
+        self.assertIsNotNone(ap1)
+        r2 = self.post({"pergunta": "apague", "historico": [], "aprovacao": {"id": ap1["id"], "decisao": "permitir"}})
+        ap2 = r2["aprovar"]
+        self.assertIsNotNone(ap2, f"a segunda aprovação não chegou: {r2.get('resposta')}")
+        self.assertNotEqual(ap2["id"], ap1["id"])
+        return ap2
+
+    def test_segunda_aprovacao_chega_e_a_resposta_final_tambem(self):
+        ap2 = self._pedir_duas_vezes()
+        r3 = self.post({"pergunta": "apague", "historico": [], "aprovacao": {"id": ap2["id"], "decisao": "permitir"}})
+        self.assertIsNone(r3.get("aprovar"))
+        self.assertTrue(r3["resposta"].strip())
+        self.assertNotIn("expirou", r3["resposta"].lower())
+
+    def test_negar_a_segunda(self):
+        ap2 = self._pedir_duas_vezes()
+        r3 = self.post({"pergunta": "apague", "historico": [], "aprovacao": {"id": ap2["id"], "decisao": "negar"}})
+        self.assertIsNone(r3.get("aprovar"))
+        self.assertNotIn("expirou", r3["resposta"].lower())
+
+
 class CodexMiscTest(AgenteServidorBase):
     def test_aprovacao_expirada(self):
         r = self.post({"pergunta": "x", "historico": [], "aprovacao": {"id": "nao-existe", "decisao": "permitir"}})
@@ -234,6 +288,11 @@ class CodexAuthTest(AgenteServidorBase):
 
 class CodexLentoTest(AgenteServidorBase):
     cenario = "lento"
+    lento_sec = "25"  # o turno só acabaria daqui a 25 s: o que passar disso é o Parar não funcionando
+
+    def parar(self):
+        os.makedirs(os.path.dirname(self.cancel_path), exist_ok=True)
+        open(self.cancel_path, "w").close()
 
     def test_parar(self):
         resultado = [None]
@@ -241,13 +300,15 @@ class CodexLentoTest(AgenteServidorBase):
         def rodar():
             resultado[0] = self.post({"pergunta": "demora", "historico": []}, timeout=90)
 
-        os.makedirs(os.path.dirname(self.cancel_path), exist_ok=True)
         th = threading.Thread(target=rodar)
         th.start()
         time.sleep(0.6)
-        open(self.cancel_path, "w").close()
-        th.join(75)
+        t0 = time.monotonic()
+        self.parar()
+        th.join(40)
         self.assertEqual(resultado[0]["resposta"], "Parado.")
+        self.assertLess(time.monotonic() - t0, 12.0, "o Parar esperou o turno do programa acabar")
+        self.assertEqual(self.programas_abertos_pelo_servidor(), [], "o programa continuou rodando")
 
     def test_correct_nao_bloqueia(self):
         def lento():
@@ -259,7 +320,8 @@ class CodexLentoTest(AgenteServidorBase):
         t0 = time.time()
         self.post(FRASE, caminho="/correct", timeout=30)
         self.assertLess(time.time() - t0, 2.0)
-        th.join(90)
+        self.parar()
+        th.join(40)
 
 
 class CodexStopTest(AgenteServidorBase):
@@ -268,12 +330,13 @@ class CodexStopTest(AgenteServidorBase):
     def test_stop_fecha_pendente(self):
         r = self.post({"pergunta": "x", "historico": []})
         self.assertIsNotNone(r.get("aprovar"))
-        pid_file = os.path.join(self.env["XDG_RUNTIME_DIR"], "clippit-correct", "server.pid")
-        pid = int(open(pid_file).read())
-        os.kill(pid, signal.SIGTERM)
-        time.sleep(2)
-        proc = subprocess.run(["pgrep", "-af", "fake_codex_app_server"], capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 1, proc.stdout)
+        abertos = self.programas_abertos_pelo_servidor()
+        self.assertEqual(len(abertos), 1, "o programa devia estar parado esperando a aprovação")
+        os.kill(self.pid_do_servidor(), signal.SIGTERM)
+        esperar_ate = time.monotonic() + 8
+        while time.monotonic() < esperar_ate and os.path.exists(f"/proc/{abertos[0]}"):
+            time.sleep(0.1)
+        self.assertFalse(os.path.exists(f"/proc/{abertos[0]}"), "o programa sobrou depois de desligar o servidor")
 
 
 class ClaudeServidorTest(AgenteServidorBase):
@@ -309,6 +372,22 @@ class PerguntarTerminalTest(AgenteServidorBase):
         saida = json.loads(r.stdout)
         self.assertIn("terminal", saida["resposta"].lower())
         self.assertTrue(os.path.exists(self.fake_log + ".term"))
+
+
+class ClaudeDuasAprovacoesTest(AgenteServidorBase):
+    provedor = "cli-claude"
+    cenario = "duas_aprovacoes"
+
+    def test_duas_aprovacoes_seguidas(self):
+        r1 = self.post({"pergunta": "x", "historico": []})
+        ap1 = r1["aprovar"]
+        r2 = self.post({"pergunta": "x", "historico": [], "aprovacao": {"id": ap1["id"], "decisao": "permitir"}})
+        ap2 = r2["aprovar"]
+        self.assertIsNotNone(ap2, f"a segunda aprovação não chegou: {r2.get('resposta')}")
+        self.assertNotEqual(ap2["id"], ap1["id"])
+        r3 = self.post({"pergunta": "x", "historico": [], "aprovacao": {"id": ap2["id"], "decisao": "permitir"}})
+        self.assertIsNone(r3.get("aprovar"))
+        self.assertIn("Permitido", r3["resposta"])
 
 
 class ClaudeAprovacaoTest(AgenteServidorBase):

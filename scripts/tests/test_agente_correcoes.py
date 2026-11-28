@@ -5,17 +5,19 @@ from __future__ import annotations
 import json
 import os
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import uuid
 
 from clippit_ia import erros
 from clippit_ia.agente import ProtocoloIndisponivel, criar_sessao
 from clippit_ia.agente import mensagens, passos
 from clippit_ia.agente.pensando import ControlePensando
-from tests.test_agente_util import params_claude, params_codex, params_codex_cenario
+from tests.test_agente_util import FAKE_CODEX, _env, params_claude, params_codex, params_codex_cenario
 
 
 class GestorMensagensTest(unittest.TestCase):
@@ -153,6 +155,102 @@ class ClaudeCorrecoesTest(unittest.TestCase):
         with self.assertRaises(erros.ErroAutenticacao):
             criar_sessao(params_claude("morre_handshake")).enviar("x", self._sem)
         self.assertLess(time.monotonic() - t0, 2.0)
+
+
+class AprovacoesEmSequenciaTest(unittest.TestCase):
+    """O programa pede aprovação, a pessoa permite e ele pede outra (um comando atrás do outro, o normal de um
+    agente): a sessão tem de seguir viva e esperando a segunda, não ser encerrada junto com a primeira."""
+
+    def _sem(self, *a):
+        pass
+
+    def _conferir(self, params):
+        s = criar_sessao(params)
+        try:
+            r1 = s.enviar("x", self._sem)
+            self.assertEqual(r1.fim, "aprovacao")
+            r2 = s.responder(r1.aprovacao.id, "permitir", self._sem)
+            self.assertEqual(r2.fim, "aprovacao", "a segunda aprovação foi perdida")
+            self.assertNotEqual(r2.aprovacao.id, r1.aprovacao.id)
+            self.assertTrue(s.aberta, "o programa foi encerrado com uma aprovação ainda pendente")
+            r3 = s.responder(r2.aprovacao.id, "permitir", self._sem)
+            self.assertEqual(r3.fim, "completo")
+            self.assertFalse(s.aberta)
+        finally:
+            s.fechar()
+
+    def test_codex(self):
+        self._conferir(params_codex("duas_aprovacoes"))
+
+    def test_claude(self):
+        self._conferir(params_claude("duas_aprovacoes"))
+
+    def test_negar_a_segunda_termina_o_turno(self):
+        s = criar_sessao(params_codex("duas_aprovacoes"))
+        try:
+            r1 = s.enviar("x", self._sem)
+            r2 = s.responder(r1.aprovacao.id, "permitir", self._sem)
+            r3 = s.responder(r2.aprovacao.id, "negar", self._sem)
+            self.assertEqual(r3.fim, "completo")
+        finally:
+            s.fechar()
+
+
+class _Parado(BaseException):
+    """Como o `Cancelled` do servidor: não é `Exception`, para as ferramentas não engolirem."""
+
+
+class FecharComOProgramaOcupadoTest(unittest.TestCase):
+    """Parar e o limite de tempo têm de acabar com o programa na hora, mesmo no meio de um turno: fechar o cano de
+    leitura com o programa ocupado esperava o turno acabar sozinho (e o Parar não parava nada)."""
+
+    def _sem(self, *a):
+        pass
+
+    def _params_lento(self, marca, **kw):
+        ambiente = _env("lento")
+        ambiente["CLIPPIT_FAKE_LENTO_SEC"] = "30"  # o turno só acabaria daqui a 30 s
+        return params_codex(
+            "lento", programa=[sys.executable, FAKE_CODEX, marca], ambiente=ambiente,
+            timeout_inatividade=60.0, timeout_total=120.0, **kw,
+        )
+
+    def _processos(self, marca):
+        r = subprocess.run(["pgrep", "-f", marca], capture_output=True, text=True)
+        return r.stdout.split()
+
+    def test_parar_encerra_o_programa_na_hora(self):
+        marca = f"--marca-{uuid.uuid4().hex}"
+        inicio = time.monotonic()
+
+        def cancelar():
+            if time.monotonic() - inicio > 0.5:
+                raise _Parado()
+
+        sessao = criar_sessao(self._params_lento(marca, cancel_check=cancelar))
+        with self.assertRaises(_Parado):
+            sessao.enviar("x", self._sem)
+        self.assertLess(time.monotonic() - inicio, 8.0, "o Parar esperou o turno acabar")
+        self.assertEqual(self._processos(marca), [], "o programa continuou rodando")
+
+    def test_limite_de_inatividade_encerra_o_programa_na_hora(self):
+        marca = f"--marca-{uuid.uuid4().hex}"
+        inicio = time.monotonic()
+        sessao = criar_sessao(self._params_lento(marca))
+        sessao.params.timeout_inatividade = 0.5
+        with self.assertRaises(erros.ErroRede):
+            sessao.enviar("x", self._sem)
+        self.assertLess(time.monotonic() - inicio, 8.0, "o limite de tempo esperou o turno acabar")
+        self.assertEqual(self._processos(marca), [], "o programa continuou rodando")
+
+    def test_fechar_de_novo_nao_faz_nada(self):
+        marca = f"--marca-{uuid.uuid4().hex}"
+        sessao = criar_sessao(params_codex(
+            "simple", programa=[sys.executable, FAKE_CODEX, marca], timeout_inatividade=5.0, timeout_total=10.0))
+        sessao.enviar("x", self._sem)
+        sessao.fechar()
+        sessao.fechar()
+        self.assertEqual(self._processos(marca), [])
 
 
 class PassosHelpersTest(unittest.TestCase):

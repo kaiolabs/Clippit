@@ -128,15 +128,15 @@ class SessaoProcesso(SessaoAgente):
             self._proc.set_aprovacao(False)  # type: ignore
             self._aprovacao = None
             self._em_turno = True
-            res = self._rodar_loop(ao_mudar)
-            self.fechar()
-            return res
-        except erros.ErroProvedor:
-            self.fechar()
-            raise
+            return self._rodar_loop(ao_mudar)
         except Exception:
             self.fechar()
             raise
+        finally:
+            # Um comando atrás do outro: se o programa já pediu a próxima aprovação, a sessão segue viva à espera
+            # dela (fechar aqui matava o programa e a pessoa não conseguia mais responder).
+            if self._aprovacao is None:
+                self.fechar()
 
     def fechar(self) -> None:
         if self._proc:

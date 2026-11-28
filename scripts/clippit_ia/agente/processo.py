@@ -19,6 +19,7 @@ _LIMITE_STDERR = 64 * 1024
 _POLL = 0.25
 _ESPERA_RPC = 0.1
 _TEMPO_PARADA = 3.0
+_GRACA_DE_SAIDA = 0.3  # depois de fechar o stdin, quanto o programa tem para sair antes de ser encerrado
 
 
 def _casa(params) -> str:
@@ -183,14 +184,15 @@ class ProcessoLinhas:
         )
 
     def escrever(self, obj: dict) -> None:
-        if self._fechado or self._proc is None or self._proc.stdin is None:
+        proc = self._proc  # `fechar` (outra thread) troca `self._proc` por None: usa a cópia
+        if self._fechado or proc is None or proc.stdin is None:
             return
         linha = json.dumps(obj, ensure_ascii=False) + "\n"
         with self._lock_escrita:
             try:
-                self._proc.stdin.write(linha)
-                self._proc.stdin.flush()
-            except OSError:
+                proc.stdin.write(linha)
+                proc.stdin.flush()
+            except (OSError, ValueError):  # ValueError: o cano foi fechado por outra thread (`fechar`)
                 pass
 
     def notificar(self, method: str, params: Optional[dict] = None) -> None:
@@ -313,26 +315,38 @@ class ProcessoLinhas:
         return FimTurno.CONTINUAR
 
     def fechar(self) -> None:
+        """Encerra o programa e tudo o que ele abriu. A ordem importa: o `close()` do stdout espera a thread que
+        está no `readline()` dele, e ela só volta quando o programa escreve ou morre. Fechar o stdout com o
+        programa ainda ocupado travava aqui até o turno acabar sozinho: o Parar e o limite de tempo não paravam nada."""
         if self._fechado:
             return
         self._fechado = True
         self._parar_leitores.set()
         proc = self._proc
         if proc:
-            for fluxo in (proc.stdin, proc.stdout, proc.stderr):
-                if fluxo:
-                    try:
-                        fluxo.close()
-                    except OSError:
-                        pass
-            if proc.poll() is None:
-                programas.matar_grupo(proc)
+            if proc.stdin:
+                try:
+                    proc.stdin.close()  # "acabou": um programa parado, à espera, sai sozinho
+                except (OSError, ValueError):
+                    pass
+            try:
+                proc.wait(timeout=_GRACA_DE_SAIDA)
+            except subprocess.TimeoutExpired:
+                programas.matar_grupo(proc)  # ocupado ou preso: encerra o grupo todo
             try:
                 proc.wait(timeout=_TEMPO_PARADA)
             except subprocess.TimeoutExpired:
                 programas.matar_grupo(proc)
+        for thr in (self._thr_out, self._thr_err):
+            if thr:
+                thr.join(timeout=2)
+        if proc:
+            # Com o programa morto os leitores já saíram e fechar não espera ninguém. Se algum neto que escapou
+            # do grupo segura o cano, a thread continua e o fluxo fica para ela (fechá-lo agora travaria).
+            for fluxo, thr in ((proc.stdout, self._thr_out), (proc.stderr, self._thr_err)):
+                if fluxo and not (thr and thr.is_alive()):
+                    try:
+                        fluxo.close()
+                    except (OSError, ValueError):
+                        pass
         self._proc = None
-        if self._thr_out:
-            self._thr_out.join(timeout=2)
-        if self._thr_err:
-            self._thr_err.join(timeout=2)

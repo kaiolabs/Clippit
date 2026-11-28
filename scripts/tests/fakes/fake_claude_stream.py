@@ -93,10 +93,15 @@ def main():
             emit({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tid, "content": "Linux", "is_error": False}]}})
             emit({"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": "Pronto: "}}})
             emit({"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": "Linux"}}})
-            if CENARIO == "aprovacao":
+            if CENARIO in ("aprovacao", "duas_aprovacoes"):
                 emit({"type": "control_request", "request_id": "perm-1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "touch x"}, "tool_use_id": "tu-2", "permission_suggestions": [{"type": "addRules", "rules": []}]}})
                 resp = ler()
                 registrar({"aprovacao": resp})
+                if CENARIO == "duas_aprovacoes":
+                    # Uma ferramenta atrás da outra: o programa pede de novo e o turno continua parado.
+                    emit({"type": "control_request", "request_id": "perm-2", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "touch y"}, "tool_use_id": "tu-3"}})
+                    resp = ler()
+                    registrar({"aprovacao": resp})
                 decisao = (resp or {}).get("response", {}).get("response", {}).get("behavior")
                 texto = "Permitido." if decisao == "allow" else "Negado."
                 emit({"type": "result", "subtype": "success", "is_error": False, "result": texto, "usage": {"input_tokens": 2, "output_tokens": 3}})

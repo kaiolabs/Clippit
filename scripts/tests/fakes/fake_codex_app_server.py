@@ -51,6 +51,7 @@ class Estado:
         self.thread_id = str(uuid.uuid4())
         self.turn_id = str(uuid.uuid4())
         self.aguardando_aprovacao = False
+        self.aprovacoes_dadas = 0
 
 
 def rodar_turno(est: Estado, prm):
@@ -104,7 +105,7 @@ def rodar_turno(est: Estado, prm):
         return
 
     item_cmd = "item-cmd-1"
-    if CENARIO in ("simple", "streaming", "aprovacao_comando", "leitura_sem_aprov"):
+    if CENARIO in ("simple", "streaming", "aprovacao_comando", "duas_aprovacoes", "leitura_sem_aprov"):
         emit({"method": "item/started", "params": {"threadId": est.thread_id, "item": {"id": item_cmd, "type": "commandExecution", "command": "echo ola"}}})
         emit({"method": "item/completed", "params": {"threadId": est.thread_id, "item": {"id": item_cmd, "type": "commandExecution", "status": "completed", "exitCode": 0, "aggregatedOutput": "ola\n"}}})
 
@@ -116,7 +117,7 @@ def rodar_turno(est: Estado, prm):
     emit({"method": "item/agentMessage/delta", "params": {"threadId": est.thread_id, "turnId": est.turn_id, "itemId": mid, "delta": "mundo!"}})
     emit({"method": "item/completed", "params": {"threadId": est.thread_id, "item": {"id": mid, "type": "agentMessage", "phase": "final_answer", "text": "Olá, mundo!"}}})
 
-    if CENARIO == "aprovacao_comando":
+    if CENARIO in ("aprovacao_comando", "duas_aprovacoes"):
         est.aguardando_aprovacao = True
         emit({"id": 99, "method": "item/commandExecution/requestApproval", "params": {"command": "rm arquivo.txt", "reason": "limpar"}})
         return
@@ -182,8 +183,13 @@ def main():
                 emit({"id": rid, "result": {}})
         elif "id" in msg and "result" in msg:
             if est.aguardando_aprovacao:
-                est.aguardando_aprovacao = False
                 registrar({"aprovacao": msg.get("result")})
+                if CENARIO == "duas_aprovacoes" and est.aprovacoes_dadas == 0:
+                    # Um comando atrás do outro: o programa pede de novo e o turno continua parado.
+                    est.aprovacoes_dadas = 1
+                    emit({"id": 100, "method": "item/commandExecution/requestApproval", "params": {"command": "rm outro.txt", "reason": "limpar de novo"}})
+                    continue
+                est.aguardando_aprovacao = False
                 emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
 
 if __name__ == "__main__":
