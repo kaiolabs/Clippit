@@ -292,11 +292,11 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
             return EfeitoEvento()
         if method == "thread/tokenUsage/updated":
             uso = params.get("tokenUsage") or params.get("usage") or params
-            ent = uso.get("inputTokens") or uso.get("prompt_tokens") or 0
-            sai = uso.get("outputTokens") or uso.get("completion_tokens") or 0
-            if "last" in uso and isinstance(uso["last"], dict):
-                ent = uso["last"].get("inputTokens") or ent
-                sai = uso["last"].get("outputTokens") or sai
+            # `total` soma todas as chamadas ao modelo da conversa (e a conversa é uma pergunta só); `last` é só a
+            # última chamada, e uma pergunta com ferramentas faz várias: contar `last` esconderia quase tudo.
+            parte = next((uso[k] for k in ("total", "last") if isinstance(uso.get(k), dict)), uso)
+            ent = parte.get("inputTokens") or parte.get("prompt_tokens") or 0
+            sai = parte.get("outputTokens") or parte.get("completion_tokens") or 0
             self._uso = {"tokens_entrada": int(ent or 0), "tokens_saida": int(sai or 0)}
             return EfeitoEvento(publicar=True)
         if method == "item/agentMessage/delta":

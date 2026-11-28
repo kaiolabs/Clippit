@@ -1,5 +1,5 @@
 """A vida do servidor do clippit-correct: o servidor de verdade (outro processo), um `llama-server` falso e um
-`codex` falso que demora para responder, como a assinatura de verdade.
+`codex` falso (o `app-server` do agente) que demora para responder, como a assinatura de verdade.
 
 O que estes testes protegem (um dia o chat com o Codex falhou por causa disto): sobrou um llama-server de um
 servidor que morreu, preso na porta do modelo. O servidor novo não conseguia subir o dele, achava que o modelo
@@ -9,6 +9,7 @@ repetia (mais um pedido gasto da assinatura) e a segunda também morria."""
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -19,29 +20,24 @@ import time
 import unittest
 import urllib.request
 
+from .test_agente_util import FAKE_CODEX
 from .test_clippit_correct import ORIGINAL, SCRIPTS, portas_livres
 
 RESPOSTA = "Oii, Kaio!"
 PERGUNTA = json.dumps({"pergunta": "oii", "historico": []})
 
-# O programa falso do Codex: guarda o que recebeu, demora e imprime o que o `codex exec --json` de verdade imprime.
+# O programa falso do Codex: o `app-server` (o chat é um agente) é o programa falso dos testes do agente, que guarda o
+# que recebeu, demora `atraso` segundos e responde; o resto que o Clippit pergunta ao programa (a versão) é uma linha.
+# O argumento `--marca-teste` põe a pasta temporária na linha de comando, para a limpeza achar o que sobrar.
 CODEX_FALSO = """\
-#!{python}
-import json, sys, time
-prompt = sys.stdin.read()
-with open({registro!r}, "a", encoding="utf-8") as f:
-    f.write(json.dumps({{"hora": time.time(), "argv": sys.argv[1:], "tamanho": len(prompt)}}) + "\\n")
-time.sleep({atraso})
-for evento in (
-    {{"type": "thread.started", "thread_id": "t1"}},
-    {{"type": "turn.started"}},
-    {{"type": "item.completed", "item": {{"id": "item_0", "type": "agent_message", "text": {resposta!r}}}}},
-    {{"type": "turn.completed", "usage": {{"input_tokens": 21431, "cached_input_tokens": 7808,
-                                         "cache_write_input_tokens": 0, "output_tokens": 11,
-                                         "reasoning_output_tokens": 0}}}},
-):
-    print(json.dumps(evento), flush=True)
-    time.sleep(0.4)
+#!/bin/sh
+case "$*" in
+  *app-server*)
+    CLIPPIT_FAKE_OUT={registro} CLIPPIT_FAKE_CENARIO=simple CLIPPIT_FAKE_ATRASO={atraso} \\
+    CLIPPIT_FAKE_RESPOSTA={resposta} exec {python} {fake} "$@" --marca-teste={base} ;;
+  *--version*) echo "codex-cli 0.171.0" ;;
+esac
+exit 0
 """
 
 # O llama-server falso: serve /health na porta que recebeu e, se a porta já estiver ocupada, sai com o mesmo
@@ -118,7 +114,8 @@ class ServidorVivoTest(unittest.TestCase):
         self.pasta_codex = os.path.join(base, "programas")
         os.makedirs(self.pasta_codex)
         self.escrever_executavel(os.path.join(self.pasta_codex, "codex"), CODEX_FALSO.format(
-            python=sys.executable, registro=self.registro, atraso=self.atraso_codex, resposta=RESPOSTA))
+            python=shlex.quote(sys.executable), fake=shlex.quote(FAKE_CODEX), registro=shlex.quote(self.registro),
+            atraso=self.atraso_codex, resposta=shlex.quote(RESPOSTA), base=shlex.quote(base)))
 
         # PATH só com o codex falso: nem o chaveiro nem a placa de vídeo de verdade de quem roda o teste.
         self.env = {
@@ -187,12 +184,16 @@ class ServidorVivoTest(unittest.TestCase):
         thread.start()
         return thread, resultado
 
-    def chamadas_do_codex(self):
+    def registro_do_codex(self):
         try:
             with open(self.registro, encoding="utf-8") as f:
                 return [json.loads(linha) for linha in f if linha.strip()]
         except OSError:
             return []
+
+    def chamadas_do_codex(self):
+        """Uma por turno que chegou ao programa: é o que gasta a assinatura."""
+        return [linha["turn_start"] for linha in self.registro_do_codex() if "turn_start" in linha]
 
     def pid_do_servidor(self):
         try:
@@ -231,12 +232,12 @@ class ModeloOrfaoTest(ServidorVivoTest):
         self.conferir_resposta(r)
         chamadas = self.chamadas_do_codex()
         self.assertEqual(len(chamadas), 1, "a pergunta foi repetida: cada pedido gasta a assinatura")
-        argv = chamadas[0]["argv"]
-        self.assertEqual(argv[argv.index("-m") + 1], "gpt-6-luna")
-        self.assertIn('model_reasoning_effort="low"', argv)
+        abertura = next(linha["thread_start"] for linha in self.registro_do_codex() if "thread_start" in linha)
+        self.assertEqual(abertura.get("model"), "gpt-6-luna")
+        self.assertEqual(chamadas[0].get("effort"), "low")
         uso = self.uso_da_nuvem()
         self.assertEqual(uso["por_provedor"]["cli-codex"],
-                         {"pedidos": 1, "tokens_entrada": 21431, "tokens_saida": 11})
+                         {"pedidos": 1, "tokens_entrada": 10, "tokens_saida": 5})
         # O que sobrou saiu da frente e o modelo de verdade subiu no lugar.
         self.assertIsNotNone(orfao.poll(), "o llama-server que sobrou continua preso na porta")
         self.assertTrue(esperar(self.modelo_saudavel, 5), "o modelo novo não subiu")

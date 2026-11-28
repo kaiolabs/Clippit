@@ -11,6 +11,8 @@ import uuid
 
 CENARIO = os.environ.get("CLIPPIT_FAKE_CENARIO", "simple")
 OUT = os.environ.get("CLIPPIT_FAKE_OUT", "")
+RESPOSTA = os.environ.get("CLIPPIT_FAKE_RESPOSTA", "Olá, mundo!")
+ATRASO = float(os.environ.get("CLIPPIT_FAKE_ATRASO", "0"))  # espera antes de começar a responder
 VARIAVEIS_DE_ASSINATURA = (
     "OPENAI_API_KEY",
     "ANTHROPIC_API_KEY",
@@ -56,6 +58,8 @@ class Estado:
 
 def rodar_turno(est: Estado, prm):
     emit({"method": "turn/started", "params": {"threadId": est.thread_id, "turnId": est.turn_id}})
+    if ATRASO:
+        time.sleep(ATRASO)
 
     if CENARIO == "morte":
         os._exit(1)
@@ -111,11 +115,12 @@ def rodar_turno(est: Estado, prm):
 
     mid = "msg-1"
     emit({"method": "item/started", "params": {"threadId": est.thread_id, "item": {"id": mid, "type": "agentMessage", "phase": "final_answer"}}})
-    emit({"method": "item/agentMessage/delta", "params": {"threadId": est.thread_id, "turnId": est.turn_id, "itemId": mid, "delta": "Olá, "}})
+    corte = len(RESPOSTA) // 2
+    emit({"method": "item/agentMessage/delta", "params": {"threadId": est.thread_id, "turnId": est.turn_id, "itemId": mid, "delta": RESPOSTA[:corte]}})
     if CENARIO == "streaming":
         time.sleep(0.08)
-    emit({"method": "item/agentMessage/delta", "params": {"threadId": est.thread_id, "turnId": est.turn_id, "itemId": mid, "delta": "mundo!"}})
-    emit({"method": "item/completed", "params": {"threadId": est.thread_id, "item": {"id": mid, "type": "agentMessage", "phase": "final_answer", "text": "Olá, mundo!"}}})
+    emit({"method": "item/agentMessage/delta", "params": {"threadId": est.thread_id, "turnId": est.turn_id, "itemId": mid, "delta": RESPOSTA[corte:]}})
+    emit({"method": "item/completed", "params": {"threadId": est.thread_id, "item": {"id": mid, "type": "agentMessage", "phase": "final_answer", "text": RESPOSTA}}})
 
     if CENARIO in ("aprovacao_comando", "duas_aprovacoes"):
         est.aguardando_aprovacao = True
@@ -128,7 +133,7 @@ def rodar_turno(est: Estado, prm):
         emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
         return
 
-    emit({"method": "thread/tokenUsage/updated", "params": {"threadId": est.thread_id, "tokenUsage": {"last": {"inputTokens": 10, "outputTokens": 5}}}})
+    emit({"method": "thread/tokenUsage/updated", "params": {"threadId": est.thread_id, "tokenUsage": {"last": {"inputTokens": 4, "outputTokens": 2, "cachedInputTokens": 0, "reasoningOutputTokens": 0, "totalTokens": 6}, "total": {"inputTokens": 10, "outputTokens": 5, "cachedInputTokens": 0, "reasoningOutputTokens": 0, "totalTokens": 15}}}})
     emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
 
 
