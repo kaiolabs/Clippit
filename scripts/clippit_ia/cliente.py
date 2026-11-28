@@ -72,7 +72,7 @@ class Cliente:
     def __init__(self, config_dir, state_dir, cache_dir, url_local, carregar_config, tarefas=None, *,
                  preparar_local: Optional[Callable] = None, local_pode_assumir: Optional[Callable] = None,
                  visao_local: Optional[Callable] = None, chaves_locais=CHAVES_LOCAIS, ambiente=None,
-                 executar=None, dormir=time.sleep, home=None):
+                 executar=None, dormir=time.sleep, home=None, usar_motor_utilitario: bool = False):
         self.config_dir = config_dir
         self.state_dir = state_dir
         self.cache_dir = cache_dir
@@ -90,6 +90,7 @@ class Cliente:
         self._visao_local = visao_local
         self._chaves_locais = tuple(chaves_locais)
         self._dormir = dormir
+        self._usar_motor_utilitario = bool(usar_motor_utilitario)
 
     # ---- provedores e tarefas
 
@@ -113,7 +114,11 @@ class Cliente:
         return self._registro
 
     def criar_adaptador(self, provedor):
-        return base.criar_adaptador(provedor, self.segredos.ler(provedor))
+        adaptador = base.criar_adaptador(provedor, self.segredos.ler(provedor))
+        if getattr(adaptador, "usar_motor", None) is not None:
+            adaptador.usar_motor = self._usar_motor_utilitario
+            adaptador.carregar_config = self.carregar_config
+        return adaptador
 
     def _resolver_esforco(self, tarefa, alvo: base.Alvo, cfg: dict) -> str:
         """Esforço da tarefa: o escolhido pela pessoa; senão, nos CLIs de assinatura, o padrão do Clippit."""
@@ -205,14 +210,30 @@ class Cliente:
             return False
         return bool(self._bloco_agente(tarefa, alvo))
 
-    def agente(self, tarefa, *, contar=True) -> Optional[AgenteAlvo]:
+    def agente(self, tarefa, *, contar=True, sobrescrever=None) -> Optional[AgenteAlvo]:
         """O agente que atende a tarefa, pronto para abrir uma sessão, ou `None` se ela não vai para um programa
         que trabalha sozinho (o modelo local, uma API, uma tarefa que só responde com texto).
 
         Levanta `ErroConfiguracao` (programa que não está instalado, `modelo_<tarefa>` quebrado) e, com `contar`,
         as recusas da nuvem (desligada, limite do dia, que já contam o pedido: quem não chegar a enviá-lo devolve
-        com `devolver_agente`). O modo terminal passa `contar=False`: quem conversa ali é a pessoa, não o Clippit."""
+        com `devolver_agente`). O modo terminal passa `contar=False`: quem conversa ali é a pessoa, não o Clippit.
+
+        `sobrescrever` (só na tarefa `chat`): `modelo`, `esforco` e `acesso` valem só nesta chamada."""
         alvo = self.alvo(tarefa)
+        if tarefa == "chat" and sobrescrever:
+            ref = sobrescrever.get("modelo")
+            if ref:
+                try:
+                    candidato = registro_mod.parse_ref(str(ref).strip(), self.registro)
+                    if (not candidato.local and candidato.provedor.protocolo == "cli"
+                            and (candidato.provedor.cli or {}).get("agente")):
+                        candidato.esforco = self._resolver_esforco(tarefa, candidato, self.carregar_config())
+                        alvo = candidato
+                except erros.ErroConfiguracao:
+                    pass
+            esf = base.esforco_valido(sobrescrever.get("esforco"))
+            if esf:
+                alvo = dataclasses.replace(alvo, esforco=esf)
         bloco = self._bloco_agente(tarefa, alvo)
         if not bloco:
             return None
@@ -222,6 +243,11 @@ class Cliente:
         if achado is None:
             raise erros.ErroConfiguracao(cli_adaptador.mensagem_nao_instalado(provedor), provedor=provedor.id)
         acesso, modo = agente_acesso.escolha_do_chat(self.carregar_config(), cli)
+        if tarefa == "chat" and sobrescrever:
+            pedido = str(sobrescrever.get("acesso") or "").strip()
+            oferecidos = agente_acesso.ids_oferecidos(cli)
+            if pedido in oferecidos:
+                acesso = pedido
         dia = self.guarda.verificar(provedor, tarefa) if contar else None
         return AgenteAlvo(
             tarefa=tarefa, provedor=provedor, nome=cli_adaptador.rotulo_app(provedor),

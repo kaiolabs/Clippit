@@ -603,6 +603,34 @@ class AgenteTest(ClienteTestBase):
         self.config["modelo_chat"] = "fantasma:x"
         self.assertFalse(c.rotulo("chat")["agente"])
 
+    def test_sobrescrever_modelo_só_no_chat_com_cli_agente(self):
+        self.instalar()
+        self.instalar("claude")
+        c = self.agente_cliente()
+        self.config["modelo_chat"] = "cli-codex:gpt-6-luna"
+        a = c.agente("chat", contar=False, sobrescrever={"modelo": "cli-claude:sonnet"})
+        self.assertEqual((a.provedor.id, a.modelo), ("cli-claude", "sonnet"))
+        a2 = c.agente("chat", contar=False, sobrescrever={"modelo": "nuvem:modelo-a"})
+        self.assertEqual((a2.provedor.id, a2.modelo), ("cli-codex", "gpt-6-luna"))
+        self.assertIsNone(c.agente("acoes", contar=False, sobrescrever={"modelo": "cli-claude:sonnet"}))
+
+    def test_sobrescrever_esforco_e_acesso(self):
+        self.instalar()
+        c = self.agente_cliente()
+        a = c.agente("chat", contar=False, sobrescrever={"esforco": "low", "acesso": "total"})
+        self.assertEqual((a.esforco, a.acesso), ("low", "total"))
+        a2 = c.agente("chat", contar=False, sobrescrever={"esforco": "--invalido", "acesso": "edicoes"})
+        self.assertEqual((a2.esforco, a2.acesso), ("high", "perguntar"))
+
+    def test_sobrescrever_conta_no_provedor_efetivo(self):
+        self.instalar()
+        self.instalar("claude")
+        c = self.agente_cliente()
+        self.config.update({"nuvem_limite_dia": "1"})
+        c.agente("chat", sobrescrever={"modelo": "cli-claude:sonnet"})
+        with self.assertRaises(erros.ErroLimiteDia):
+            c.agente("chat", sobrescrever={"modelo": "cli-claude:sonnet"})
+
     def test_provedor_de_programa_sem_bloco_agente_segue_so_com_texto(self):
         self.instalar("meucli")
         self.provedor(id="meu-cli", nome="Meu CLI", protocolo="cli", auth={"tipo": "nenhuma"},
