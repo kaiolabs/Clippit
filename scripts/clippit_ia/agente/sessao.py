@@ -102,6 +102,7 @@ class GerenteSessoes:
         self.maximo = maximo
         self._lock = threading.Lock()
         self._por_id: dict = {}
+        self._vivas: set = set()
 
     def guardar(self, sessao: SessaoAgente, aprovacao: Aprovacao) -> None:
         with self._lock:
@@ -122,13 +123,55 @@ class GerenteSessoes:
         if entrada:
             self._expirar_entrada(entrada)
 
+    def registrar_viva(self, sessao: SessaoAgente) -> None:
+        with self._lock:
+            self._vivas.add(sessao)
+
+    def remover_viva(self, sessao: SessaoAgente) -> None:
+        with self._lock:
+            self._vivas.discard(sessao)
+
     def _expirar_entrada(self, entrada: _EntradaGerente) -> None:
         if entrada.timer:
             entrada.timer.cancel()
+        self.remover_viva(entrada.sessao)
         try:
             entrada.sessao.fechar()
         except Exception:
             pass
+
+    def fechar_todas(self) -> int:
+        """Fecha sessões paradas e em turno (desligamento do servidor)."""
+        with self._lock:
+            paradas = list(self._por_id.values())
+            self._por_id.clear()
+            vivas = list(self._vivas)
+            self._vivas.clear()
+        vistos = set()
+        n = 0
+        for entrada in paradas:
+            if entrada.timer:
+                entrada.timer.cancel()
+            chave = id(entrada.sessao)
+            if chave in vistos:
+                continue
+            vistos.add(chave)
+            try:
+                entrada.sessao.fechar()
+            except Exception:
+                pass
+            n += 1
+        for sessao in vivas:
+            chave = id(sessao)
+            if chave in vistos:
+                continue
+            vistos.add(chave)
+            try:
+                sessao.fechar()
+            except Exception:
+                pass
+            n += 1
+        return n
 
     def retomar(self, aprovacao_id: str) -> Optional[SessaoAgente]:
         with self._lock:
