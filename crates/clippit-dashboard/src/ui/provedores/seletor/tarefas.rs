@@ -3,7 +3,7 @@
 //! Funções puras: dá para testar sem abrir janela.
 
 use super::modelo::Modelo;
-use crate::ui::ia_ref::{parse_referencia_nuvem, rotulo_referencia_nuvem_com_esforco, TAREFAS};
+use crate::ui::ia_ref::{parse_referencia_nuvem, rotulo_curto_nuvem, TAREFAS};
 
 /// `(id, nome, chave do corretor.conf)`, como em `ia_ref::TAREFAS`.
 pub type Tarefa = (&'static str, &'static str, &'static str);
@@ -80,22 +80,22 @@ pub fn inicial(tarefas: &[Tarefa], de_origem: Option<&str>) -> usize {
         .unwrap_or(0)
 }
 
-/// O que a tarefa usa hoje (valor + esforço), para a linha sob o checkbox.
+/// O que a tarefa usa hoje (valor + esforço), no mesmo texto da página Modelos de IA.
 pub fn descrever_atual(valor: &str, esforco: Option<&str>) -> String {
     let valor = valor.trim();
     if valor.is_empty() {
-        return "IA local/Padrão".to_string();
+        return "Padrão (IA no computador)".to_string();
     }
     if parse_referencia_nuvem(valor).is_some() {
-        return rotulo_referencia_nuvem_com_esforco(valor, esforco);
+        return rotulo_curto_nuvem(valor, esforco);
     }
     let arquivo = valor.rsplit('/').next().unwrap_or(valor);
     format!("modelo local {}", arquivo.trim_end_matches(".gguf"))
 }
 
-/// Texto da linha no popover: nome — o que usa hoje.
-pub fn linha_usar_em(nome: &str, valor: &str, esforco: Option<&str>) -> String {
-    format!("{nome} — {}", descrever_atual(valor, esforco))
+/// A linha sob o nome da tarefa no menu "Usar em": o que ela usa hoje. O nome já está no checkbox.
+pub fn linha_usar_em(valor: &str, esforco: Option<&str>) -> String {
+    format!("Hoje: {}", descrever_atual(valor, esforco))
 }
 
 /// De qual provedor é o modelo que a tarefa usa hoje, e qual é, se for um modelo da nuvem.
@@ -173,10 +173,19 @@ mod tests {
 
     #[test]
     fn o_que_a_tarefa_usa_hoje() {
-        assert_eq!(descrever_atual("", None), "IA local/Padrão");
+        assert_eq!(descrever_atual("", None), "Padrão (IA no computador)");
         assert_eq!(
             descrever_atual("cli-codex:gpt-6-luna", Some("low")),
-            "Nuvem · cli-codex: gpt-6-luna · esforço Baixo"
+            "Codex · gpt-6-luna · esforço Baixo"
+        );
+        assert_eq!(
+            descrever_atual("/home/ana/modelos/qwen.gguf", None),
+            "modelo local qwen"
+        );
+        // A linha do menu não repete o nome da tarefa (ele já está no checkbox).
+        assert_eq!(
+            linha_usar_em("cli-claude:padrao", Some("high")),
+            "Hoje: Claude Code · modelo padrão · esforço Alto"
         );
     }
 

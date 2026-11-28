@@ -55,13 +55,10 @@ impl ControleAgente {
         texto_acesso.set_height_request(40);
         corpo.append(&texto_acesso);
 
-        let como = gtk::Label::new(Some("Como conversar"));
-        como.add_css_class("clip-nome");
-        como.set_xalign(0.0);
-        como.set_margin_top(4);
-        corpo.append(&como);
-
+        // As duas formas de conversar com o programa: no chat do Clippit (o Clippit mostra o que ele faz e
+        // pergunta as aprovações) ou no terminal do próprio programa.
         let modo_linha = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        modo_linha.set_margin_top(4);
         let conversa = gtk::ToggleButton::with_label("Conversa no Clippit");
         conversa.add_css_class("clip-chip");
         let terminal = gtk::ToggleButton::with_label("Terminal");
@@ -147,7 +144,7 @@ impl ControleAgente {
         let texto = if modo == MODO_TERMINAL {
             "Abre o programa no terminal com a sua pergunta."
         } else {
-            "O Clippit conversa com o programa e mostra o que ele faz; aprovações ficam no chat."
+            "Você vê o que o programa faz e responde às aprovações no chat do Clippit."
         };
         self.ajuda_modo.set_text(texto);
     }

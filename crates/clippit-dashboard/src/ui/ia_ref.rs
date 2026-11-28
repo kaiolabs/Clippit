@@ -54,26 +54,6 @@ pub fn referencia_nuvem(provedor: &str, modelo: &str) -> String {
     format!("{provedor}:{modelo}")
 }
 
-/// Rótulo na lista de modelos do painel Modelos de IA.
-pub fn rotulo_referencia_nuvem(s: &str) -> String {
-    match parse_referencia_nuvem(s) {
-        Some((p, m)) => format!("Nuvem · {p}: {m}"),
-        None => s.to_string(),
-    }
-}
-
-/// O mesmo rótulo, com o esforço que a tarefa usa ("Nuvem · cli-claude: opus · esforço Alto"). Esforço
-/// vazio, ou um modelo que não é da nuvem, fica como `rotulo_referencia_nuvem`.
-pub fn rotulo_referencia_nuvem_com_esforco(s: &str, esforco: Option<&str>) -> String {
-    let rotulo = rotulo_referencia_nuvem(s);
-    match esforco.map(str::trim).filter(|e| !e.is_empty()) {
-        Some(nivel) if parse_referencia_nuvem(s).is_some() => {
-            format!("{rotulo} · esforço {}", super::esforco::rotulo(nivel))
-        }
-        _ => rotulo,
-    }
-}
-
 pub fn format_uso_hoje(u: &Value) -> String {
     let pedidos = u["pedidos"].as_u64().unwrap_or(0);
     let pedidos = if pedidos == 1 {
@@ -141,12 +121,23 @@ pub fn nome_provedor_curto(id: &str) -> String {
     }
 }
 
-/// "Codex · gpt-6-luna" ou com esforço.
+/// "padrao" é o modelo que o próprio programa escolhe; a pessoa lê "modelo padrão", como no lançador.
+fn nome_do_modelo(modelo: &str) -> &str {
+    if modelo == "padrao" {
+        "modelo padrão"
+    } else {
+        modelo
+    }
+}
+
+/// Como a página Modelos de IA e o seletor falam de uma escolha de nuvem: "Codex · gpt-6-luna" ou, com o
+/// esforço que a tarefa usa, "Codex · gpt-6-luna · esforço Baixo". É o mesmo texto que o lançador mostra
+/// (`clippit-correct --ia-rotulos`). Quem não é referência de nuvem (um caminho de arquivo) fica como veio.
 pub fn rotulo_curto_nuvem(s: &str, esforco: Option<&str>) -> String {
     let Some((prov, modelo)) = parse_referencia_nuvem(s) else {
         return s.to_string();
     };
-    let base = format!("{} · {}", nome_provedor_curto(prov), modelo);
+    let base = format!("{} · {}", nome_provedor_curto(prov), nome_do_modelo(modelo));
     match esforco.map(str::trim).filter(|e| !e.is_empty()) {
         Some(nivel) => format!("{base} · esforço {}", super::esforco::rotulo(nivel)),
         None => base,
@@ -197,35 +188,52 @@ mod tests {
     }
 
     #[test]
-    fn rotulo_nuvem() {
+    fn rotulo_com_o_nome_do_provedor() {
         assert_eq!(
-            rotulo_referencia_nuvem("openrouter:llama"),
-            "Nuvem · openrouter: llama"
+            rotulo_curto_nuvem("openrouter:llama", None),
+            "OpenRouter · llama"
+        );
+        // Um provedor que o painel não conhece fica com o id que o usuário deu.
+        assert_eq!(
+            rotulo_curto_nuvem("meu-servidor:qwen", None),
+            "meu-servidor · qwen"
         );
     }
 
     #[test]
-    fn rotulo_nuvem_com_esforco() {
+    fn rotulo_com_esforco() {
         let ref_claude = "cli-claude:claude-opus-4-7";
         assert_eq!(
-            rotulo_referencia_nuvem_com_esforco(ref_claude, Some("high")),
-            "Nuvem · cli-claude: claude-opus-4-7 · esforço Alto"
+            rotulo_curto_nuvem(ref_claude, Some("high")),
+            "Claude Code · claude-opus-4-7 · esforço Alto"
         );
         assert_eq!(
-            rotulo_referencia_nuvem_com_esforco(ref_claude, Some("xhigh")),
-            "Nuvem · cli-claude: claude-opus-4-7 · esforço Extra alto"
+            rotulo_curto_nuvem(ref_claude, Some("xhigh")),
+            "Claude Code · claude-opus-4-7 · esforço Extra alto"
         );
-        // Sem esforço guardado (ou só espaços): o rótulo de sempre.
+        // Sem esforço guardado (ou só espaços): só o modelo.
         for vazio in [None, Some(""), Some("  ")] {
             assert_eq!(
-                rotulo_referencia_nuvem_com_esforco(ref_claude, vazio),
-                "Nuvem · cli-claude: claude-opus-4-7"
+                rotulo_curto_nuvem(ref_claude, vazio),
+                "Claude Code · claude-opus-4-7"
             );
         }
         // Modelo local não tem esforço, mesmo que sobre um valor guardado.
         assert_eq!(
-            rotulo_referencia_nuvem_com_esforco("/home/ana/m.gguf", Some("high")),
+            rotulo_curto_nuvem("/home/ana/m.gguf", Some("high")),
             "/home/ana/m.gguf"
+        );
+    }
+
+    #[test]
+    fn o_modelo_padrao_do_programa_tem_nome_de_gente() {
+        assert_eq!(
+            rotulo_curto_nuvem("cli-codex:padrao", Some("high")),
+            "Codex · modelo padrão · esforço Alto"
+        );
+        assert_eq!(
+            rotulo_curto_nuvem("cli-claude:padrao", None),
+            "Claude Code · modelo padrão"
         );
     }
 

@@ -38,11 +38,13 @@ pub struct Detalhes {
 impl Detalhes {
     pub fn novo() -> Detalhes {
         // Largura fixa: o que o painel mostra muda de um modelo para outro e a lista do lado não pode
-        // ficar dançando. O que passar da altura rola.
+        // ficar dançando. A altura é a do que há para dizer: quem rola é a coluna inteira, na janela. Com
+        // rolagem automática aqui, a altura mínima seria quase nada e este cartão seria o primeiro a ser
+        // espremido quando os outros dois (esforço e acesso) tomam a coluna.
         let raiz = gtk::ScrolledWindow::new();
         raiz.add_css_class("clip-card");
         raiz.set_overflow(gtk::Overflow::Hidden);
-        raiz.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        raiz.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Never);
         raiz.set_size_request(300, -1);
         raiz.set_hexpand(false);
         let conteudo = gtk::Box::new(gtk::Orientation::Vertical, 0);

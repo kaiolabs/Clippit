@@ -7,7 +7,7 @@ use super::conf;
 use super::esforco;
 use super::ia_ref::{
     chave_e_tarefa_modelo, iguais_outras_tarefas, is_referencia_nuvem, parse_referencia_nuvem,
-    rotulo_referencia_nuvem_com_esforco, OPCAO_NUVEM,
+    rotulo_curto_nuvem, OPCAO_NUVEM,
 };
 use super::provedores;
 use super::provedores::seletor::agente::{
@@ -23,9 +23,8 @@ use std::rc::Rc;
 
 const PICK: &str = "__escolher__";
 /// Largura (em caracteres) da linha fechada de uma escolha de modelo: acima disso o nome é cortado no meio.
-const MAX_CHARS_COMPACTO: i32 = 30;
-/// A mesma, para um modelo de nuvem, que leva o provedor, o modelo e o esforço.
-const MAX_CHARS_NUVEM: i32 = 42;
+/// Cabe "Claude Code · claude-opus-4-7 · esforço Extra alto", que leva o provedor, o modelo e o esforço.
+const MAX_CHARS_COMPACTO: i32 = 46;
 
 pub use super::backend::restart_ai;
 
@@ -94,7 +93,7 @@ impl ModelChoice {
             let nivel = chave_e_tarefa_modelo(self.key)
                 .and_then(|(tarefa, _)| conf::get(&esforco::chave(tarefa)));
             opts.push((
-                rotulo_referencia_nuvem_com_esforco(&cur, nivel.as_deref()),
+                rotulo_curto_nuvem(&cur, nivel.as_deref()),
                 cur.clone(),
                 None,
             ));
@@ -111,7 +110,7 @@ impl ModelChoice {
                     opts.push((rotulo, referencia, Some(origem)));
                 }
             }
-            opts.push(("Nuvem…".into(), OPCAO_NUVEM.into(), None));
+            opts.push(("Escolher modelo…".into(), OPCAO_NUVEM.into(), None));
         }
         opts.push(("Escolher arquivo…".into(), PICK.into(), None));
         self.filling.set(true);
@@ -136,9 +135,8 @@ impl ModelChoice {
     }
 }
 
-/// Trocou o modelo de uma tarefa por um local (ou pelo padrão): o nível de esforço guardado era do modelo
-/// de nuvem de antes, e só o seletor sabe quais níveis um modelo novo aceita. Quem nunca usou esforço não
-/// ganha uma linha vazia no `corretor.conf`.
+/// "Agente · Pede aprovação · Conversa no Clippit": o que o Chat faz quando o modelo é um programa (Codex,
+/// Claude Code) que trabalha sozinho. Vazio para qualquer outro modelo.
 fn subtitulo_chat_agente() -> String {
     let valor = conf::get("modelo_chat").unwrap_or_default();
     let Some((prov, _)) = parse_referencia_nuvem(&valor) else {
@@ -156,6 +154,9 @@ fn subtitulo_chat_agente() -> String {
     )
 }
 
+/// Trocou o modelo de uma tarefa por um local (ou pelo padrão): o nível de esforço guardado era do modelo
+/// de nuvem de antes, e só o seletor sabe quais níveis um modelo novo aceita. Quem nunca usou esforço não
+/// ganha uma linha vazia no `corretor.conf`.
 fn esquecer_esforco(key: &str) {
     let Some((tarefa, _)) = chave_e_tarefa_modelo(key) else {
         return;
@@ -217,15 +218,6 @@ fn label_factory(compact: bool) -> gtk::SignalListItemFactory {
         let label = bx.first_child().and_downcast::<gtk::Label>().unwrap();
         label.set_text(&text);
         label.set_tooltip_text(Some(&text));
-        if compact {
-            // O rótulo de um modelo de nuvem ("Nuvem · cli-claude: opus · esforço Extra alto") leva o nome
-            // do modelo no meio: cortar o meio esconderia justo o que importa. Ganha mais largura.
-            label.set_max_width_chars(if text.starts_with("Nuvem · ") {
-                MAX_CHARS_NUVEM
-            } else {
-                MAX_CHARS_COMPACTO
-            });
-        }
         if let Some(check) = bx.last_child().and_downcast::<gtk::Image>() {
             check.set_opacity(if item.is_selected() { 1.0 } else { 0.0 });
         }

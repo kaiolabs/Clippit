@@ -145,16 +145,26 @@ reads it, so there is no **Remover…** for it.
 failure the result falls back to the dictionary only, or to the local model when it is already loaded
 and `nuvem_fallback_local` is on.
 
-**Choosing a model:** **Nuvem…** in **Settings → Modelos de IA**, and **Escolher…** / **Escolher modelos…**
-on a provider row, open the **Escolher modelo** window. Pick the provider at the top (each one shows whether
-it is ready, has no key, or is not installed), search by name or id, narrow the list to free models or to
-those with tools or vision, and sort by name, lowest price or largest context. Context and prices (US$ per
-million tokens) are shown only when the provider reports them. **Usar em** picks which task gets the
-model; the one it uses today is marked **Em uso** and selected when the list opens. Searching and
-filtering never call the provider: the whole list is fetched once (**Atualizar lista** fetches it again;
-it is otherwise kept for about an hour). Models that have no fixed price, such as OpenRouter's routers,
-show "—". Nothing is written until **Usar este modelo**, and if cloud AI is still off that is when
-Clippit asks for your OK.
+**Choosing a model:** **Escolher modelo…** in **Settings → Modelos de IA**, and **Escolher…** /
+**Escolher modelos…** on a provider row, open the **Escolher modelo** window. Pick the provider at the top
+(each one shows whether it is ready, has no key, or is not installed), search by name or id, narrow the list
+to free models or to those with tools or vision, and sort by name, lowest price or largest context. Context
+and prices (US$ per million tokens) are shown only when the provider reports them. The one the task uses
+today is marked **Em uso** and selected when the list opens. Searching and filtering never call the provider:
+the whole list is fetched once (**Atualizar lista** fetches it again; it is otherwise kept for about an
+hour). Models that have no fixed price, such as OpenRouter's routers, show "—". Nothing is written until
+**Usar este modelo**, and if cloud AI is still off that is when Clippit asks for your OK.
+
+**One model for many tasks, or a different one for each:** **Usar em** lists the five tasks (each with what it
+uses today) and you tick as many as you like. The same model can serve the chat and the text actions, and two
+tasks can use different models — or the same model with different effort levels — from the same provider; every
+task keeps its own `modelo_<tarefa>` and `esforco_<tarefa>`. With more than one task ticked the button reads
+**Usar em N tarefas** and writes them all at once (all or nothing); a task that already uses the model is left
+alone. Because of that, with several tasks ticked the effort level only goes to the tasks that switch models:
+to give each task its own level, save one task at a time. The line beside the button says what will happen, or
+why the button is off. On the **Modelos de IA** page each task's menu also offers **Igual ao …** to copy a
+model (and its effort) that another task already uses. The corrector is listed too, but it stays off for
+subscription programs (Codex, Claude Code): they are too slow to correct while you type.
 
 **Model version and effort (Claude Code, Codex):** the list is not written by hand: Clippit asks the
 program you already have, the same way its own model menu is filled, so a new model shows up without
@@ -169,7 +179,8 @@ to `modelo_<tarefa>` and reaches the program as `--effort <nível>` (Claude Code
 `-c model_reasoning_effort="<nível>"` (Codex). The level belongs to the model beside it: when the task
 already uses the selected model, only the level changed and the button reads **Aplicar esforço**; switching
 the task to a local model (or back to **Padrão**) clears the level. **Settings → Modelos de IA** shows it
-next to the model ("Nuvem · cli-claude: opus · esforço Alto"). If the program does not answer, the picker
+next to the model ("Claude Code · opus · esforço Alto"; "modelo padrão" is the one the program picks for your
+account). If the program does not answer, the picker
 shows the short list from the catalog and says so.
 
 **Chat with Claude Code and Codex:** in the launcher chat, these programs work like in the terminal: they use

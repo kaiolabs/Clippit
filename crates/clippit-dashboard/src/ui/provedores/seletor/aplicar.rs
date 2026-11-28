@@ -12,7 +12,10 @@ pub type LeConf = dyn Fn(&str) -> Option<String>;
 pub struct Decisao {
     pub rotulo: String,
     pub sensivel: bool,
+    /// A linha ao lado do botão: o que vai acontecer ou por que ele está desligado. Curta, para caber.
     pub dica: String,
+    /// O que mais vale saber, no balão da dica (vazio quando a dica já diz tudo).
+    pub explicacao: String,
 }
 
 fn esforco_normalizado(v: Option<String>) -> Option<String> {
@@ -121,6 +124,7 @@ pub fn decisao(
             rotulo: "Usar este modelo".to_string(),
             sensivel: false,
             dica: motivo.to_string(),
+            explicacao: String::new(),
         };
     }
     if marcadas.is_empty() {
@@ -128,6 +132,7 @@ pub fn decisao(
             rotulo: "Usar este modelo".to_string(),
             sensivel: false,
             dica: "Escolha pelo menos uma tarefa em \"Usar em\".".to_string(),
+            explicacao: String::new(),
         };
     }
     let Some(modelo) = modelo else {
@@ -135,6 +140,7 @@ pub fn decisao(
             rotulo: "Usar este modelo".to_string(),
             sensivel: false,
             dica: "Selecione um modelo na lista.".to_string(),
+            explicacao: String::new(),
         };
     };
 
@@ -186,15 +192,25 @@ pub fn decisao(
             )
         }
     } else if marcadas.len() == 1 {
-        "Esta tarefa já usa este modelo e este esforço. Marque outra em \"Usar em\", escolha outro modelo ou mude o nível de esforço.".to_string()
+        "Nada a mudar: esta tarefa já usa este modelo e este esforço.".to_string()
     } else {
-        "Nenhuma tarefa marcada mudaria. Para esforço diferente em cada função, salve uma tarefa por vez; com várias marcadas, o nível só vale para quem mudar de modelo.".to_string()
+        "Nada a mudar: as tarefas marcadas já usam este modelo.".to_string()
+    };
+    let explicacao = if sensivel {
+        String::new()
+    } else if marcadas.len() == 1 {
+        "Para gravar, marque outra tarefa em \"Usar em\", escolha outro modelo ou mude o nível de esforço."
+            .to_string()
+    } else {
+        "Para um esforço diferente em cada tarefa, grave uma de cada vez: com várias marcadas, o nível só vale para as que trocam de modelo."
+            .to_string()
     };
 
     Decisao {
         rotulo,
         sensivel,
         dica,
+        explicacao,
     }
 }
 
@@ -289,6 +305,47 @@ mod tests {
         );
         assert!(d.sensivel);
         assert_eq!(d.rotulo, "Usar em 2 tarefas");
+    }
+
+    fn decidir_groq_llama(marcadas: &[Tarefa], le: &LeConf) -> Decisao {
+        decisao(
+            marcadas,
+            "groq",
+            Some("llama"),
+            None,
+            false,
+            None,
+            le,
+            None,
+            false,
+            None,
+            None,
+        )
+    }
+
+    #[test]
+    fn quando_nada_muda_a_dica_e_curta_e_o_resto_vai_no_balao() {
+        let le = mapa(&[
+            ("modelo_chat", "groq:llama"),
+            ("modelo_acoes", "groq:llama"),
+        ]);
+        let uma = decidir_groq_llama(&[TAREFAS[1]], &*le);
+        assert!(!uma.sensivel);
+        assert!(uma.dica.starts_with("Nada a mudar"), "{}", uma.dica);
+        assert!(uma.dica.chars().count() <= 64, "{}", uma.dica);
+        assert!(uma.explicacao.contains("Usar em"));
+        let varias = decidir_groq_llama(&[TAREFAS[1], TAREFAS[3]], &*le);
+        assert!(!varias.sensivel);
+        assert!(varias.dica.chars().count() <= 64, "{}", varias.dica);
+        assert!(varias.explicacao.contains("uma de cada vez"));
+    }
+
+    #[test]
+    fn com_o_botao_ligado_nao_ha_explicacao_a_mais() {
+        let le = mapa(&[("modelo_chat", "openai:gpt")]);
+        let d = decidir_groq_llama(&[TAREFAS[1]], &*le);
+        assert!(d.sensivel);
+        assert!(d.explicacao.is_empty());
     }
 
     #[test]

@@ -32,18 +32,25 @@ impl UsarEm {
         rotulo_menu.set_xalign(0.0);
         menu.set_child(Some(&rotulo_menu));
 
+        // O botão fica no canto de baixo, à esquerda: o menu abre para cima e para a direita dele (centrado
+        // no botão, o GTK o estreitaria até caber na borda da tela). Quem escolhe o lado é o botão.
+        menu.set_direction(gtk::ArrowType::Up);
         let popover = gtk::Popover::new();
-        popover.set_parent(&menu);
         popover.set_has_arrow(true);
+        popover.set_halign(gtk::Align::Start);
 
         let lista = gtk::ListBox::new();
         lista.add_css_class("boxed-list");
         lista.set_selection_mode(gtk::SelectionMode::None);
         lista.set_activate_on_single_click(false);
 
+        // Sem `propagate_natural_height` a janela só pede a altura mínima e o menu abre com uma linha só;
+        // sem largura mínima os textos quebram em colunas estreitas.
         let rolagem = gtk::ScrolledWindow::new();
         rolagem.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        rolagem.set_max_content_height(280);
+        rolagem.set_propagate_natural_height(true);
+        rolagem.set_size_request(380, -1);
+        rolagem.set_max_content_height(360);
         rolagem.set_child(Some(&lista));
         rolagem.set_margin_top(8);
         rolagem.set_margin_bottom(8);
@@ -80,7 +87,7 @@ impl UsarEm {
             let (id, nome, chave) = linha.tarefa;
             let valor = conf::get(chave).unwrap_or_default();
             let esforco = conf::get(&chave_esforco(id));
-            let subtitulo = linha_usar_em(nome, &valor, esforco.as_deref());
+            let subtitulo = linha_usar_em(&valor, esforco.as_deref());
             let check = gtk::CheckButton::with_label(nome);
             check.set_active(set.contains(id));
             check.set_sensitive(linha.habilitada);
@@ -94,6 +101,8 @@ impl UsarEm {
             let detalhe = gtk::Label::new(Some(&subtitulo));
             detalhe.add_css_class("clip-muted");
             detalhe.set_wrap(true);
+            detalhe.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            detalhe.set_max_width_chars(46);
             detalhe.set_xalign(0.0);
             detalhe.set_margin_start(24);
             coluna.append(&detalhe);
@@ -101,6 +110,8 @@ impl UsarEm {
                 let aviso = gtk::Label::new(Some(motivo));
                 aviso.add_css_class("clip-warn");
                 aviso.set_wrap(true);
+                aviso.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+                aviso.set_max_width_chars(46);
                 aviso.set_xalign(0.0);
                 aviso.set_margin_start(24);
                 coluna.append(&aviso);
@@ -163,13 +174,15 @@ pub struct RodapeMulti {
 
 pub fn rodape_multi() -> RodapeMulti {
     let usar_em = UsarEm::novo();
+    // A dica diz por que o botão está desligado: quebra em até duas linhas em vez de cortar o fim.
     let dica = gtk::Label::new(Some(""));
     dica.add_css_class("clip-muted");
     dica.set_wrap(true);
+    dica.set_wrap_mode(gtk::pango::WrapMode::WordChar);
     dica.set_xalign(0.0);
     dica.set_hexpand(true);
-    dica.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    dica.set_max_width_chars(48);
+    dica.set_width_chars(24);
+    dica.set_max_width_chars(64);
 
     let cancelar = botao("Cancelar");
     let usar = super::super::widgets::botao_primario("Usar este modelo");

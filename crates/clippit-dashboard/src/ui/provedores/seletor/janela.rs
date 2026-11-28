@@ -132,7 +132,9 @@ impl Janela {
     fn nova(entrada: Entrada) -> Rc<Janela> {
         let win = adw::Window::new();
         win.set_title(Some("Escolher modelo"));
-        win.set_default_size(980, 740);
+        // Alta o bastante para os três cartões da direita aparecerem inteiros; numa tela menor o gerenciador
+        // de janelas encolhe, e a coluna rola.
+        win.set_default_size(980, 860);
         win.set_size_request(720, 520);
         win.set_modal(true);
         win.add_css_class("clippit-dashboard");
@@ -163,22 +165,30 @@ impl Janela {
         cartao.append(&pilha);
         let detalhes = Detalhes::novo();
         let esforco = Esforco::novo();
-        // Os detalhes ocupam a altura toda (e rolam se não couberem); o esforço, só para o modelo que
-        // tem essa escolha, fica embaixo deles.
+        // Os três cartões (detalhes, esforço e acesso do agente) ficam um sobre o outro, cada um do tamanho
+        // do que tem a dizer, e a coluna inteira rola quando a janela é baixa. O esforço só aparece para o
+        // modelo que tem essa escolha e o acesso só para os programas (Codex, Claude Code).
         let coluna = gtk::Box::new(gtk::Orientation::Vertical, 12);
         coluna.set_hexpand(false);
-        detalhes.raiz.set_vexpand(true);
         coluna.append(&detalhes.raiz);
         coluna.append(&esforco.raiz);
         let agente = ControleAgente::novo();
         coluna.append(&agente.raiz);
+        // Largura fixa, a dos cartões: a lista de modelos, ao lado, é quem ocupa o resto da janela.
+        let rolagem_coluna = gtk::ScrolledWindow::new();
+        rolagem_coluna.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        rolagem_coluna.set_min_content_width(300);
+        rolagem_coluna.set_max_content_width(300);
+        rolagem_coluna.set_hexpand(false);
+        rolagem_coluna.set_vexpand(true);
+        rolagem_coluna.set_child(Some(&coluna));
         let centro = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         centro.set_margin_start(16);
         centro.set_margin_end(16);
         centro.set_margin_bottom(12);
         centro.set_vexpand(true);
         centro.append(&cartao);
-        centro.append(&coluna);
+        centro.append(&rolagem_coluna);
 
         let rodape = rodape_multi();
 
@@ -762,13 +772,15 @@ impl Janela {
         self.rodape.usar.set_label(&decisao.rotulo);
         self.rodape.usar.set_sensitive(decisao.sensivel);
         self.rodape.dica.set_text(&decisao.dica);
+        // O balão tem o que não coube na linha; sem ele, repete a própria dica (para quem a vê cortada).
+        let balao = if decisao.explicacao.is_empty() {
+            decisao.dica.clone()
+        } else {
+            format!("{}\n{}", decisao.dica, decisao.explicacao)
+        };
         self.rodape
             .dica
-            .set_tooltip_text(if decisao.dica.is_empty() {
-                None
-            } else {
-                Some(decisao.dica.as_str())
-            });
+            .set_tooltip_text(if balao.is_empty() { None } else { Some(&balao) });
         self.rodape.dica.set_visible(!decisao.dica.is_empty());
     }
 
