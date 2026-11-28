@@ -7,11 +7,17 @@ import os
 import tempfile
 import unittest
 
-from clippit_ia.agente.utilitario import MotorUtilitario
+from clippit_ia.agente.utilitario import MotorUtilitario, fechar_global, motor_global
 from tests.test_agente_util import params_codex_cenario
 
 
 class MotorUtilitarioTest(unittest.TestCase):
+    def setUp(self):
+        fechar_global()
+
+    def tearDown(self):
+        fechar_global()
+
     def test_dois_pedidos_um_spawn(self):
         with tempfile.NamedTemporaryFile("w+", delete=False) as tmp:
             caminho = tmp.name
@@ -29,6 +35,13 @@ class MotorUtilitarioTest(unittest.TestCase):
         finally:
             os.unlink(caminho)
             os.unlink(caminho + ".ambiente")
+
+    def test_motor_global_idempotente(self):
+        m1 = motor_global()
+        m2 = motor_global()
+        self.assertIs(m1, m2)
+        fechar_global()
+        fechar_global()
 
 
 if __name__ == "__main__":

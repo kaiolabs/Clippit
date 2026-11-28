@@ -182,3 +182,23 @@ def rede_redigir(msg: str) -> str:
     from .. import rede
 
     return rede.redigir(msg or "")[:400]
+
+
+_motor_global: Optional[MotorUtilitario] = None
+_motor_lock = threading.Lock()
+
+
+def motor_global() -> MotorUtilitario:
+    global _motor_global
+    with _motor_lock:
+        if _motor_global is None:
+            _motor_global = MotorUtilitario()
+        return _motor_global
+
+
+def fechar_global() -> None:
+    global _motor_global
+    with _motor_lock:
+        if _motor_global is not None:
+            _motor_global.fechar()
+            _motor_global = None

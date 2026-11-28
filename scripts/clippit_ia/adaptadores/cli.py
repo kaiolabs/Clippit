@@ -16,7 +16,9 @@ import time
 from typing import Optional
 
 from .. import erros, programas, rede
-from ..base import Adaptador, Requisicao, adaptador, esforco_valido, modelo_info, resultado, teste, uso
+from ..agente import sessao as agente_sessao
+from ..agente.utilitario import motor_global
+from ..base import Adaptador, Requisicao, adaptador, esforco_padrao_cli, esforco_valido, modelo_info, resultado, teste, uso
 from . import cli_modelos
 
 _INTERVALO_ON_TEXT = 0.12
@@ -109,6 +111,29 @@ def _achatar_mensagens(mensagens) -> str:
     if turnos:
         blocos.append("\n".join(turnos))
     return "\n\n".join(blocos)
+
+
+def _separar_instrucoes(mensagens) -> tuple[str, str]:
+    sys_parts = []
+    resto = []
+    for msg in mensagens or []:
+        papel = msg.get("role")
+        texto = _parte_texto(msg.get("content"))
+        if not texto:
+            continue
+        if papel == "system":
+            sys_parts.append(texto)
+        else:
+            resto.append(msg)
+    instrucoes = "\n\n".join(sys_parts)
+    pedido = _achatar_mensagens(resto) if resto else _achatar_mensagens(mensagens)
+    return instrucoes, pedido
+
+
+def _agente_completo(cfg) -> bool:
+    if not cfg:
+        return False
+    return str(cfg.get("agente_completo", "false")).strip().lower() in ("true", "1", "sim")
 
 
 class _LimitadorOnText:
@@ -369,6 +394,60 @@ def _ler_stderr(proc, partes: list, evento_parada: threading.Event):
 
 @adaptador("cli")
 class AdaptadorCli(Adaptador):
+    def __init__(self, provedor, chave=None):
+        super().__init__(provedor, chave)
+        self.usar_motor = False
+        self.carregar_config = None
+
+    def _resolver_esforco_pedido(self, req: Requisicao) -> str:
+        nivel = esforco_valido(req.esforco)
+        if nivel:
+            return nivel
+        for tarefa in ("assistente", "acoes", "doutor", "chat"):
+            padrao = esforco_padrao_cli(tarefa)
+            if padrao:
+                return padrao
+        return ""
+
+    def _tentar_motor(self, req: Requisicao, comando: str, cli: dict) -> Optional[dict]:
+        instrucoes, pedido = _separar_instrucoes(req.mensagens)
+        cfg = self.carregar_config() if self.carregar_config else {}
+        esforco = self._resolver_esforco_pedido(req)
+        params = agente_sessao.ParametrosSessao(
+            provedor=self.provedor.id,
+            nome=_rotulo_app(self.provedor),
+            formato="codex-app-server",
+            programa=[comando],
+            modelo="" if (req.modelo or "").strip() in ("", "padrao") else req.modelo.strip(),
+            esforco=esforco,
+            acesso="leitura",
+            instrucoes=instrucoes,
+            cwd=os.path.expanduser("~"),
+            ambiente=ambiente_cli(cli, comando),
+            dica_login=cli.get("entrar") or "",
+            timeout_inatividade=min(req.timeout, 120.0),
+            timeout_total=req.timeout,
+            cancel_check=req.cancel_check,
+            somente_texto=True,
+            enxuto=not _agente_completo(cfg),
+        )
+        try:
+            res = motor_global().completar(params, pedido, req.on_text)
+        except agente_sessao.ProtocoloIndisponivel:
+            return None
+        except erros.ErroProvedor:
+            return None
+        uso_dict = None
+        if res.uso:
+            uso_dict = uso(res.uso.get("tokens_entrada"), res.uso.get("tokens_saida"))
+        return resultado(
+            content=res.texto,
+            tool_calls=[],
+            usage=uso_dict,
+            modelo=res.modelo or (None if req.modelo in ("", "padrao") else req.modelo),
+            finish_reason="stop",
+        )
+
     def executar(self, req: Requisicao) -> dict:
         cli = self.provedor.cli or {}
         if req.ferramentas:
@@ -380,6 +459,12 @@ class AdaptadorCli(Adaptador):
         if achado is None:
             raise erros.ErroConfiguracao(_mensagem_nao_instalado(self.provedor), provedor=self.provedor.id)
         comando = achado.caminho
+
+        agente_fmt = ((cli.get("agente") or {}).get("formato") or "")
+        if self.usar_motor and agente_fmt == "codex-app-server":
+            via_motor = self._tentar_motor(req, comando, cli)
+            if via_motor is not None:
+                return via_motor
 
         formato = cli.get("formato") or ""
         fab = _INTERPRETADORES.get(formato)

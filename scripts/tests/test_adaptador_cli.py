@@ -6,9 +6,10 @@ import tempfile
 import textwrap
 import time
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
-from clippit_ia import base, erros
+from clippit_ia import base, erros, programas
 from clippit_ia.adaptadores import cli as adaptador_cli
 from clippit_ia.adaptadores.cli import AdaptadorCli
 
@@ -634,6 +635,90 @@ class ListarModelosTest(unittest.TestCase):
         lista = AdaptadorCli(_provedor_claude()).listar_modelos()
         nomes = {m["id"]: m["nome"] for m in lista}
         self.assertEqual(nomes["padrao"], "Padrão da assinatura")
+
+
+class MotorCodexAdaptadorTest(FakeCliMixin):
+    def setUp(self):
+        super().setUp()
+        from clippit_ia.agente.utilitario import fechar_global
+        from tests.test_agente_util import FAKE_CODEX
+
+        fechar_global()
+        self.fake_codex = FAKE_CODEX
+        self.spawn_log = os.path.join(self.tmp.name, "spawns.jsonl")
+
+    def tearDown(self):
+        from clippit_ia.agente.utilitario import fechar_global
+
+        fechar_global()
+        super().tearDown()
+
+    def _codex_com_agente(self, **kw):
+        return _provedor_codex(
+            cli={
+                "agente": {"formato": "codex-app-server", "acessos": ["perguntar", "leitura"]},
+                **(kw or {}),
+            }
+        )
+
+    def _instalar_codex_fake(self, modo: str = "app") -> str:
+        if modo == "app":
+            path = os.path.join(self.tmp.name, "codex")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(f"#!/usr/bin/env {sys.executable}\nimport os, sys\n")
+                f.write("if len(sys.argv) > 1 and sys.argv[1] == 'app-server':\n")
+                f.write(f"  os.execv(sys.executable, [sys.executable, {self.fake_codex!r}] + sys.argv[1:])\n")
+                f.write("if len(sys.argv) > 1 and sys.argv[1] == 'exec':\n")
+                f.write("  import json\n  print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'exec'}}))\n")
+                f.write("  print(json.dumps({'type':'turn.completed','usage':{'input_tokens':1,'output_tokens':1}}))\n")
+                f.write("  sys.exit(0)\n")
+                f.write("sys.exit(1)\n")
+            os.chmod(path, stat.S_IRWXU)
+            return path
+        path = os.path.join(self.tmp.name, "codex-morto")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f"#!/usr/bin/env {sys.executable}\nimport sys, json\n")
+            f.write("if len(sys.argv) > 1 and sys.argv[1] == 'app-server':\n  sys.exit(3)\n")
+            f.write("if len(sys.argv) > 1 and sys.argv[1] == 'exec':\n")
+            f.write("  print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'exec'}}))\n")
+            f.write("  print(json.dumps({'type':'turn.completed','usage':{'input_tokens':1,'output_tokens':1}}))\n")
+            f.write("  sys.exit(0)\n")
+            f.write("sys.exit(1)\n")
+        os.chmod(path, stat.S_IRWXU)
+        return path
+
+    def _adaptador_motor(self, path, usar=True):
+        ad = AdaptadorCli(self._codex_com_agente(comando=path))
+        ad.usar_motor = usar
+        ad.carregar_config = lambda: {"agente_completo": "false"}
+        return ad
+
+    def test_dois_pedidos_um_app_server(self):
+        path = self._instalar_codex_fake()
+        env = dict(os.environ)
+        env["CLIPPIT_FAKE_CENARIO"] = "simple"
+        env["CLIPPIT_FAKE_OUT"] = self.spawn_log
+        with mock.patch.object(programas, "achar", return_value=SimpleNamespace(caminho=path, origem="teste")):
+            with mock.patch.object(adaptador_cli, "ambiente_cli", return_value=env):
+                ad = self._adaptador_motor(path)
+                ad.executar(_req())
+                ad.executar(_req())
+        with open(self.spawn_log, encoding="utf-8") as f:
+            spawns = [json.loads(ln) for ln in f if "spawn" in ln]
+        self.assertEqual(len(spawns), 1)
+
+    def test_usar_motor_falso_usa_exec(self):
+        path = self._instalar_codex_fake()
+        with mock.patch.object(programas, "achar", return_value=SimpleNamespace(caminho=path, origem="teste")):
+            r = self._adaptador_motor(path, usar=False).executar(_req())
+        self.assertIn("exec", r["content"])
+
+    def test_app_server_indisponivel_cai_para_exec(self):
+        path = self._instalar_codex_fake(modo="morte")
+        with mock.patch.object(programas, "achar", return_value=SimpleNamespace(caminho=path, origem="teste")):
+            with mock.patch.object(adaptador_cli, "ambiente_cli", return_value=dict(os.environ)):
+                r = self._adaptador_motor(path).executar(_req())
+        self.assertIn("exec", r["content"])
 
 
 if __name__ == "__main__":
