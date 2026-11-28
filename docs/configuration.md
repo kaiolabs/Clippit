@@ -38,7 +38,8 @@ Same switches in the settings app: **Geral → Inteligência artificial**.
 | `model` | — | If set, overrides both of the above. |
 | `modelo_corretor`, `modelo_chat`, `modelo_assistente`, `modelo_acoes`, `modelo_doutor` | — (default model) | Which model runs each AI feature. Empty, a path (`/…`, `~/…`, `.…`) or anything without `:` = **local** GGUF (default GPU/CPU models when empty). `provedor:modelo` = **remote** provider (only the first `:` splits; the provider id `local` is reserved for llama-server). `modeloA\|modeloB` after the colon lists fallbacks tried in order (on OpenRouter they become the `models` array). Switching between tasks with different local models reloads llama-server (a few seconds). Remote tasks do not load a local file for that job. |
 | `esforco_corretor`, `esforco_chat`, `esforco_assistente`, `esforco_acoes`, `esforco_doutor` | — (the program's own default) | Reasoning effort of each AI task when its model runs on a subscription program (Claude Code, Codex): `low`, `medium`, `high`, `xhigh`, `max`… — the levels a model accepts are the ones the program lists for it, shown in the model picker. Empty = the program decides. Only a plain lowercase word is ever sent (never an option); providers without the setting ignore it. Set it from the picker: a level the model does not accept makes the program fail. |
-| `acesso_chat` | `perguntar` | How much the chat's subscription program (Claude Code, Codex) may do on this computer with its own tools: `perguntar` (looks things up freely, asks in the chat before changing anything), `leitura` (read-only, never asks: anything that needs a change is refused), `edicoes` (Claude Code only: edits files in your home folder without asking, asks for the rest), `total` (no limits and no questions). A level the program does not offer falls back to `perguntar`. Set it in the model picker, with **Chat com a IA** selected. |
+| `acesso_chat` | `perguntar` | How much the chat's subscription program (Claude Code, Codex) may do on this computer with its own tools: `perguntar` (looks things up freely, asks in the chat before changing anything), `leitura` (read-only, never asks: anything that needs a change is refused), `edicoes` (Claude Code only: edits files in your home folder without asking, asks for the rest), `automatico` (Codex: sandbox workspace-write with automatic review; Claude Code: `auto` permission mode), `total` (no limits and no questions). A level the program does not offer falls back to `perguntar`. Set it in the model picker, with **Chat com a IA** selected. |
+| `agente_completo` | `false` | When `false` (default), the chat agent runs with a lean Codex/Claude Code config: Clippit's MCP only, no personal plugins, hooks, memories or extra MCP servers (faster turns). When `true`, the agent also uses everything enabled in the person's own Codex/Claude Code configuration. |
 | `modo_chat` | `conversa` | `conversa`: the chat talks to the subscription program, shows what it does and asks for approval inside the chat. `terminal`: opens the program in a terminal with your question instead. Only for programs that offer it. |
 | `model_embed` | `Qwen3-Embedding-0.6B-Q8_0.gguf` | Embedding model for the reply assistant's similarity search. |
 | `pastas_modelos` | — | Extra folders (comma-separated) to look for `.gguf` files. Already searched: the Clippit models folder, `~/models`, LM Studio, the Hugging Face and llama.cpp caches. |
@@ -187,16 +188,19 @@ shows the short list from the catalog and says so.
 **their own** tools on this computer (read files, run commands, search the web). They do **not** receive
 Clippit's tools (open apps with focus, window tiling, volume…). The empty chat screen describes what the
 chosen access level allows (`acesso_chat`); approvals in the chat are **Permit / Permit for this conversation /
-Deny**, last 10 minutes, and a new question clears a pending approval. Each question starts a new session with
-the conversation history so far — there is no automatic "approve for me" mode and no resumable sessions. **Access
-levels:** `perguntar` (default; looks things up freely, asks before changing anything), `leitura` (read-only),
-`edicoes` (**Claude Code only:** edits under your home without asking, asks for the rest), `total` (no limits —
-risky). **`modo_chat`:** `conversa` (answer in the chat, with steps and approvals) or `terminal` (Clippit opens
-the program in a terminal with your question). Other tasks (corrector, reply assistant, text actions, doctor)
-still get plain text only from these providers — no agent tools there, and the corrector stays without
-signatures because that path is too slow. An older program without agent mode falls back to a short text-only
-notice. The footer shows who answers (`Codex · gpt-6-luna · esforço Baixo`). `clippit-correct --ia-rotulos`
-prints labels and the empty-chat text (JSON).
+Deny**, last 10 minutes, and a new question clears a pending approval. When the launcher sends a `conversa` id,
+Clippit keeps the program process warm for about 10 minutes and only sends the new question (not the whole chat
+log again). After that, or when you change model, effort or access level, it resumes the same thread by id
+(stored in `~/.local/state/clippit/agente-sessoes.json`); persistent Codex threads appear in the Codex session list
+as **Clippit · …**. Empty `conversa` keeps the old behaviour: one-shot session and full history in the prompt.
+Subscription CLIs use `esforco_<tarefa>` when set; when empty, Clippit picks a low default per task (`low` for chat,
+assistant and actions, `medium` for the doctor) instead of inheriting the program's personal maximum. **Access
+levels:** `perguntar` (default), `leitura`, `edicoes` (Claude Code only), `automatico`, `total`. **`modo_chat`:**
+`conversa` or `terminal`. If you set the corrector to a slow subscription CLI (e.g. Codex “same as chat”), Clippit
+falls back to the local model or Hunspell and writes `$XDG_RUNTIME_DIR/clippit-correct/corretor-aviso` so the
+launcher shows why instead of “Corrector unavailable”. An older program without agent mode falls back to text-only.
+The footer shows who answers (`Codex · gpt-6-luna · esforço Baixo`). `clippit-correct --ia-rotulos` prints labels
+(JSON).
 
 **CLI bridges (experimental):** `cli-claude` and `cli-codex` run the official `claude` and `codex`
 programs you signed into with your subscription; Clippit does not read their tokens. Different tasks can use
