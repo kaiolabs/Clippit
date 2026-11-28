@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -90,6 +91,79 @@ class StatusAtomicoTest(unittest.TestCase):
         with mock.patch.object(self.correct.os, "replace", side_effect=OSError("disco cheio")):
             self.correct._status("x")
         self.assertEqual(os.listdir(self.tmp.name), [])
+
+
+class StatusEmRajadaTest(unittest.TestCase):
+    """Durante uma pergunta, atualizações coladas esperam o intervalo, mas a última NUNCA se perde: um passo novo
+    seguido de um comando demorado tem de aparecer na tela, mesmo que nenhuma outra atualização chegue."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.correct = carregar_correct()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.alvo = os.path.join(self.tmp.name, "agente-status")
+        patcher = mock.patch.object(self.correct, "AGENT_STATUS", self.alvo)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.correct.AGENT["rodando"] = True
+        self.correct._STATUS_ULTIMA[0] = 0.0
+        self.correct._STATUS_PENDENTE[0] = None
+        self.correct._STATUS_TIMER[0] = None
+        self.addCleanup(self._limpar)
+
+    def _limpar(self):
+        self.correct.AGENT["rodando"] = False
+        self.correct._status_flush()
+
+    def lido(self):
+        try:
+            with open(self.alvo, encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            return None
+
+    def esperar(self, esperado, prazo=1.5):
+        limite = time.monotonic() + prazo
+        while time.monotonic() < limite:
+            if self.lido() == esperado:
+                return True
+            time.sleep(0.01)
+        return self.lido() == esperado
+
+    def test_a_ultima_da_rajada_aparece_sozinha_depois_do_intervalo(self):
+        self.correct._status("a")
+        self.correct._status("b")
+        self.correct._status("c")
+        self.assertEqual(self.lido(), "a", "as coladas esperam o intervalo em vez de escrever uma por uma")
+        self.assertTrue(self.esperar("c"), f"a última atualização ficou presa: {self.lido()!r}")
+
+    def test_flush_escreve_na_hora_o_que_ficou_esperando(self):
+        self.correct._status("a")
+        self.correct._status("b")
+        self.correct._status_flush()
+        self.assertEqual(self.lido(), "b")
+
+    def test_flush_sem_nada_esperando_nao_mexe_no_arquivo(self):
+        self.correct._status("a")
+        self.correct._status_flush()
+        self.assertEqual(self.lido(), "a")
+
+    def test_fora_de_uma_pergunta_escreve_direto_sem_esperar(self):
+        self.correct.AGENT["rodando"] = False
+        self.correct._status("a")
+        self.correct._status("b")
+        self.assertEqual(self.lido(), "b")
+
+    def test_a_ordem_das_escritas_e_a_ordem_em_que_a_tela_as_ve(self):
+        for i in range(200):
+            self.correct._status(f"texto {i}")
+        self.correct._status_flush()
+        self.assertEqual(self.lido(), "texto 199")
+        time.sleep(0.2)  # o timer que sobrou não pode escrever uma atualização velha por cima
+        self.assertEqual(self.lido(), "texto 199")
 
 
 if __name__ == "__main__":

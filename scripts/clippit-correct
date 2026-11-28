@@ -1475,6 +1475,8 @@ def chat_stream(body, on_text=None, timeout=180, tarefa="chat"):
 _STATUS_LOCK = threading.Lock()
 _STATUS_ULTIMA = [0.0]
 _STATUS_PENDENTE = [None]
+_STATUS_TIMER = [None]
+_STATUS_INTERVALO = 0.1  # a tela lê a cada 250 ms: escrever mais vezes que isso por segundo é desperdício
 
 
 def _status_gravar(text):
@@ -1491,25 +1493,42 @@ def _status_gravar(text):
             pass
 
 
+def _status_agendar(agora):
+    """Com o `_STATUS_LOCK` na mão: garante que o que ficou esperando seja escrito logo depois do intervalo, mesmo
+    que nenhuma outra atualização chegue (um passo novo seguido de um comando demorado ficaria invisível)."""
+    if _STATUS_TIMER[0] is not None:
+        return
+    espera = max(0.0, _STATUS_INTERVALO - (agora - _STATUS_ULTIMA[0])) + 0.005
+    timer = threading.Timer(espera, _status_flush)
+    timer.daemon = True
+    _STATUS_TIMER[0] = timer
+    timer.start()
+
+
 def _status(text, forcar=False):
+    """Publica o que a tela mostra enquanto a IA trabalha. Durante uma pergunta, atualizações que chegam coladas
+    (cada pedaço do texto) esperam o intervalo e só a mais nova é escrita. Tudo é escrito com o lock na mão:
+    a ordem em que as escritas acontecem é a ordem em que a tela as vê."""
     agora = time.monotonic()
     with _STATUS_LOCK:
-        if AGENT["rodando"] and not forcar and agora - _STATUS_ULTIMA[0] < 0.1:
+        if AGENT["rodando"] and not forcar and agora - _STATUS_ULTIMA[0] < _STATUS_INTERVALO:
             _STATUS_PENDENTE[0] = text
+            _status_agendar(agora)
             return
-        if forcar and _STATUS_PENDENTE[0]:
-            text = _STATUS_PENDENTE[0]
         _STATUS_PENDENTE[0] = None
         _STATUS_ULTIMA[0] = agora
-    _status_gravar(text)
+        _status_gravar(text)
 
 
 def _status_flush():
+    """Escreve já a última atualização que ficou esperando (fim da pergunta, ou o intervalo que venceu)."""
     with _STATUS_LOCK:
+        _STATUS_TIMER[0] = None
         pend = _STATUS_PENDENTE[0]
         _STATUS_PENDENTE[0] = None
-    if pend:
-        _status(pend, forcar=True)
+        if pend:
+            _STATUS_ULTIMA[0] = time.monotonic()
+            _status_gravar(pend)
 
 
 def _run(argv, timeout=8):
@@ -3761,6 +3780,7 @@ def ask_question(question, history=None, confirmed=None, attachments=None, aprov
                            "saidas": OUTPUTS, "acoes": [], "escolha": None, "confirmar": None},
                           ensure_ascii=False)
     finally:
+        _status_flush()  # a última atualização da tela (o passo que acabou de chegar) não pode ficar esperando
         AGENT["rodando"] = False
         try:
             os.unlink(CANCEL_FILE)
