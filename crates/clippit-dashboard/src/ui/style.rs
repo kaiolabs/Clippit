@@ -302,6 +302,9 @@ window.clippit-dashboard .clip-card {
     background-color: alpha(white, 0.04); background-image: none;
     border-radius: 8px;
 }
+/* Aviso dentro de uma lista (ex.: o Corretor com um modelo lento): faixa âmbar, sem botão grande. */
+window.clippit-dashboard row.clip-aviso { background-color: alpha(#f5b14c, 0.10); background-image: none; }
+window.clippit-dashboard row.clip-aviso image.clip-aviso-icone { color: #f5b14c; }
 /* Nível de esforço: pílulas lado a lado (a escolhida em azul), como no Orca. */
 window.clippit-dashboard button.clip-nivel {
     min-height: 0; min-width: 0; padding: 4px 11px; border-radius: 999px; font-size: 9pt;

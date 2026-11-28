@@ -52,6 +52,9 @@ pub fn gpus(info: &Value) -> Vec<String> {
 }
 
 /// Uma lista de modelos ligada a uma chave do corretor.conf.
+/// Quem refaz o rótulo do modelo quando o atalho de esforço muda o nível.
+type Refazer = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+
 struct ModelChoice {
     row: adw::ComboRow,
     key: &'static str,
@@ -61,6 +64,11 @@ struct ModelChoice {
     /// Terceiro campo: copiar `esforco_<tarefa>` desta tarefa ao escolher.
     options: RefCell<Vec<(String, String, Option<&'static str>)>>,
     filling: Cell<bool>,
+    /// O atalho do esforço, ao lado do modelo (só nas tarefas que podem usar a nuvem): "Esforço · Baixo" abre as
+    /// pílulas sem passar pelo seletor grande.
+    chip: Option<gtk::MenuButton>,
+    /// Refaz o rótulo do modelo (que leva o nível) depois que o atalho muda o esforço.
+    refazer: Refazer,
 }
 
 impl ModelChoice {
@@ -96,15 +104,8 @@ impl ModelChoice {
             cur.clone()
         };
         if is_referencia_nuvem(&cur) {
-            // O nível de esforço que a tarefa guarda vai no rótulo: dá para ver o que ela usa sem abrir o
-            // seletor.
-            let nivel = chave_e_tarefa_modelo(self.key)
-                .and_then(|(tarefa, _)| conf::get(&esforco::chave(tarefa)));
-            opts.push((
-                rotulo_curto_nuvem(&cur, nivel.as_deref()),
-                cur.clone(),
-                None,
-            ));
+            // O nível de esforço não entra no nome: o atalho "Esforço · …" ao lado já o mostra.
+            opts.push((rotulo_curto_nuvem(&cur, None), cur.clone(), None));
         } else if !cur.is_empty() && !opts.iter().any(|o| o.1 == cur || o.1 == cur_full) {
             let name = std::path::Path::new(&cur_full)
                 .file_name()
@@ -134,6 +135,42 @@ impl ModelChoice {
         if self.key == "modelo_chat" {
             self.row.set_subtitle(&subtitulo_chat_agente());
         }
+        self.atualizar_chip();
+    }
+
+    /// Refaz o atalho de esforço com os níveis do modelo que a tarefa usa agora e o nível guardado. Some quando a
+    /// tarefa não usa um modelo de nuvem ou não se sabe os níveis dele.
+    fn atualizar_chip(&self) {
+        let Some(chip) = &self.chip else {
+            return;
+        };
+        let atual = conf::get(self.key).unwrap_or_default();
+        let tarefa = chave_e_tarefa_modelo(self.key).map(|(id, _)| id);
+        let niveis = match (tarefa, parse_referencia_nuvem(&atual)) {
+            (Some(_), Some((prov, modelo))) => esforco::niveis_guardados(prov, modelo),
+            _ => Vec::new(),
+        };
+        let Some(tarefa) = tarefa.filter(|_| !niveis.is_empty()) else {
+            chip.set_visible(false);
+            return;
+        };
+        let chave = esforco::chave(tarefa);
+        let guardado = conf::get(&chave)
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty());
+        chip.set_label(&format!(
+            "Esforço · {}",
+            guardado
+                .as_deref()
+                .map_or("Auto".to_string(), esforco::rotulo_pilula)
+        ));
+        chip.set_popover(Some(&popover_esforco(
+            &niveis,
+            guardado.as_deref(),
+            chave,
+            self.refazer.clone(),
+        )));
+        chip.set_visible(true);
     }
 
     /// `fill` com os modelos que a página já conhece (`data` é a resposta do `--modelos`).
@@ -160,6 +197,103 @@ fn subtitulo_chat_agente() -> String {
         rotulo_acesso_id(&acesso),
         rotulo_modo_curto(&modo)
     )
+}
+
+/// O que o atalho de esforço abre: pílulas (Auto, Baixo, Méd…) e a frase do nível escolhido. Escolher grava o
+/// `esforco_<tarefa>` na hora e manda refazer o nome do modelo, que leva o nível.
+fn popover_esforco(
+    niveis: &[String],
+    guardado: Option<&str>,
+    chave: String,
+    refazer: Refazer,
+) -> gtk::Popover {
+    let pop = gtk::Popover::new();
+    let corpo = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    corpo.set_margin_start(14);
+    corpo.set_margin_end(14);
+    corpo.set_margin_top(12);
+    corpo.set_margin_bottom(12);
+    corpo.set_size_request(300, -1);
+    let titulo = gtk::Label::new(Some("Esforço"));
+    titulo.add_css_class("clip-nome");
+    titulo.set_xalign(0.0);
+    corpo.append(&titulo);
+    let pilulas = gtk::FlowBox::new();
+    pilulas.set_selection_mode(gtk::SelectionMode::None);
+    pilulas.set_homogeneous(false);
+    pilulas.set_max_children_per_line(8);
+    pilulas.set_column_spacing(6);
+    pilulas.set_row_spacing(6);
+    corpo.append(&pilulas);
+    let frase = gtk::Label::new(None);
+    frase.add_css_class("clip-muted");
+    frase.set_wrap(true);
+    frase.set_xalign(0.0);
+    frase.set_yalign(0.0);
+    frase.set_height_request(36);
+    corpo.append(&frase);
+
+    let mut linhas: Vec<Option<String>> = vec![None];
+    linhas.extend(niveis.iter().cloned().map(Some));
+    let linhas = Rc::new(linhas);
+    let posicao = guardado
+        .and_then(|g| linhas.iter().position(|n| n.as_deref() == Some(g)))
+        .unwrap_or(0);
+    let montando = Rc::new(Cell::new(true));
+    let mut primeiro: Option<gtk::ToggleButton> = None;
+    for (i, nivel) in linhas.iter().enumerate() {
+        let texto = nivel
+            .as_deref()
+            .map_or("Auto".to_string(), esforco::rotulo_pilula);
+        let b = gtk::ToggleButton::with_label(&texto);
+        b.add_css_class("clip-nivel");
+        b.set_focus_on_click(false);
+        if let Some(p) = &primeiro {
+            b.set_group(Some(p));
+        } else {
+            primeiro = Some(b.clone());
+        }
+        b.set_active(i == posicao);
+        b.connect_toggled({
+            let (linhas, frase, montando, chave, refazer) = (
+                linhas.clone(),
+                frase.clone(),
+                montando.clone(),
+                chave.clone(),
+                refazer.clone(),
+            );
+            move |b| {
+                if !b.is_active() {
+                    return;
+                }
+                let nivel = linhas[i].clone();
+                frase.set_text(match &nivel {
+                    Some(n) => esforco::descricao(n),
+                    None => "O programa decide o nível de esforço para esta tarefa.",
+                });
+                if montando.get() {
+                    return;
+                }
+                let novo = nivel.unwrap_or_default();
+                if conf::get(&chave).unwrap_or_default().trim() != novo {
+                    conf::set(&chave, &novo);
+                }
+                let f = refazer.borrow().clone();
+                if let Some(f) = f {
+                    f();
+                }
+            }
+        });
+        pilulas.insert(&b, -1);
+    }
+    montando.set(false);
+    // A pílula que já nasce ligada não dispara o aviso: a frase dela entra aqui.
+    frase.set_text(match &linhas[posicao] {
+        Some(n) => esforco::descricao(n),
+        None => "O programa decide o nível de esforço para esta tarefa.",
+    });
+    pop.set_child(Some(&corpo));
+    pop
 }
 
 /// Trocou o modelo de uma tarefa por um local (ou pelo padrão): o nível de esforço guardado era do modelo
@@ -273,6 +407,15 @@ pub fn create_page() -> gtk::Widget {
         // Fechado: corta no meio (começo e fim do nome à vista). Aberto: nome inteiro.
         row.set_factory(Some(&label_factory(true)));
         row.set_list_factory(Some(&label_factory(false)));
+        let chip = permite_nuvem.then(|| {
+            let b = gtk::MenuButton::new();
+            b.add_css_class("clip-nivel");
+            b.set_valign(gtk::Align::Center);
+            b.set_visible(false);
+            b.set_tooltip_text(Some("Quanto o modelo raciocina nesta tarefa"));
+            row.add_suffix(&b);
+            b
+        });
         let c = Rc::new(ModelChoice {
             row: row.clone(),
             key,
@@ -281,7 +424,21 @@ pub fn create_page() -> gtk::Widget {
             permite_nuvem,
             options: RefCell::new(Vec::new()),
             filling: Cell::new(false),
+            chip,
+            refazer: Rc::new(RefCell::new(None)),
         });
+        // O atalho de esforço muda o nome do modelo ("… · esforço Alto"): refaz depois do clique, não durante.
+        *c.refazer.borrow_mut() = Some(Rc::new({
+            let (c, data, fallback, rapido) =
+                (c.clone(), data.clone(), fallback.clone(), rapido.clone());
+            move || {
+                let (c, data, fallback, rapido) =
+                    (c.clone(), data.clone(), fallback.clone(), rapido.clone());
+                gtk::glib::idle_add_local_once(move || {
+                    c.fill_de(&data.borrow(), &fallback, &rapido.borrow())
+                });
+            }
+        }));
         c.fill_de(&data.borrow(), &fallback, &rapido.borrow());
         let (c2, refresh2) = (c.clone(), refresh.clone());
         let (data2, fallback2, rapido2) = (data.clone(), fallback.clone(), rapido.clone());
@@ -465,8 +622,14 @@ pub fn create_page() -> gtk::Widget {
     ));
     let banner_corretor = adw::ActionRow::new();
     banner_corretor.set_visible(false);
-    let banner_btn = gtk::Button::with_label("Escolher modelo");
-    banner_btn.add_css_class("clip-btn");
+    banner_corretor.add_css_class("clip-aviso");
+    banner_corretor.set_title("Este modelo não serve para o Corretor");
+    let aviso_icone = gtk::Image::from_icon_name("dialog-warning-symbolic");
+    aviso_icone.add_css_class("clip-aviso-icone");
+    banner_corretor.add_prefix(&aviso_icone);
+    let banner_btn = gtk::Button::with_label("Trocar modelo");
+    banner_btn.add_css_class("clip-nivel");
+    banner_btn.set_valign(gtk::Align::Center);
     banner_corretor.add_suffix(&banner_btn);
     tasks.add(&banner_corretor);
     let atualizar_banner = {
@@ -476,7 +639,7 @@ pub fn create_page() -> gtk::Widget {
             let modelo = conf::get("modelo_corretor").unwrap_or_default();
             if corretor_rejeita_referencia(&modelo, &rapido.borrow()) {
                 let prog = nome_programa_corretor(&modelo);
-                banner.set_title(&texto_aviso_corretor(
+                banner.set_subtitle(&texto_aviso_corretor(
                     &prog,
                     conf::get_bool("nuvem_fallback_local", true),
                 ));
