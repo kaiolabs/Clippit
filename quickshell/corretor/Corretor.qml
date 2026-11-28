@@ -36,6 +36,7 @@ Scope {
     property var chunkCache: new Map()
     property var queue: []
     property string inFlight: ""
+    property string avisoCorretor: ""
     property double lastWarm: 0
     property int warmFocus: -1
     // Called by the assistant to hide the panel when it opens.
@@ -298,11 +299,31 @@ Scope {
 
     function setState(s) {
         state_ = s;
+        if (s === "error") {
+            Sys.read(Sys.runtimeDir + "/clippit-correct/corretor-aviso").then(raw => {
+                try {
+                    const aviso = JSON.parse((raw || "").trim() || "{}");
+                    const quando = aviso.quando || 0;
+                    if (aviso.texto && (Date.now() / 1000 - quando) <= 600)
+                        c.avisoCorretor = String(aviso.texto).trim();
+                    else
+                        c.avisoCorretor = "";
+                } catch (e) {
+                    c.avisoCorretor = "";
+                }
+                paintBadge();
+            }).catch(() => { c.avisoCorretor = ""; paintBadge(); });
+        } else
+            c.avisoCorretor = "";
         paintBadge();
     }
 
     function label() {
         const n = pending().length;
+        if (state_ === "error" && avisoCorretor) {
+            const curto = avisoCorretor.split(/(?<=[.!?])\s+/)[0] || avisoCorretor;
+            return curto.length > 72 ? curto.slice(0, 69) + "…" : curto;
+        }
         return {
             idle: "✎  Verificar", checking: "Verificando", ok: "✓  Sem erros",
             issues: n + " " + (n === 1 ? "sugestão" : "sugestões"), error: "⚠  Corretor indisponível",

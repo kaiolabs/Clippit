@@ -27,14 +27,17 @@ function parseAprovar(raw) {
     return {id: id || "sem-id", tipo: tipo, titulo: titulo || "Permissão necessária", detalhe: detalhe, opcoes: opcoes};
 }
 
-function bodyPerguntar(pergunta, historico, confirmado, anexos, aprovacao) {
-    return {
+function bodyPerguntar(pergunta, historico, confirmado, anexos, aprovacao, conversa) {
+    var body = {
         pergunta: pergunta,
         historico: historico,
         confirmado: confirmado == null ? null : confirmado,
         anexos: anexos || [],
         aprovacao: aprovacao == null ? null : aprovacao,
     };
+    if (conversa)
+        body.conversa = conversa;
+    return body;
 }
 
 function bodyAprovacaoCancelar(id) {

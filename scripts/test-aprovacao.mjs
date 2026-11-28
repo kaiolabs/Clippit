@@ -41,6 +41,12 @@ assert.deepEqual(parseAprovar({id: 'x', titulo: 'Rodar comando', detalhe: 'ls -l
 assert.deepEqual(bodyPerguntar({pergunta: 'oi', historico: [], confirmado: 'rm x', anexos: []}), {
     pergunta: 'oi', historico: [], confirmado: 'rm x', anexos: [], aprovacao: null,
 });
+assert.deepEqual(bodyPerguntar({pergunta: 'oi', historico: [], conversa: '1730000000'}), {
+    pergunta: 'oi', historico: [], confirmado: null, anexos: [], aprovacao: null, conversa: '1730000000',
+});
+assert.deepEqual(bodyPerguntar({pergunta: 'oi', historico: []}), {
+    pergunta: 'oi', historico: [], confirmado: null, anexos: [], aprovacao: null,
+});
 assert.deepEqual(bodyPerguntar({
     pergunta: 'oi', historico: [{role: 'user', content: 'oi'}], aprovacao: {id: 't1', decisao: 'permitir'},
 }), {

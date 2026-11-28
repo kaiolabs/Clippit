@@ -975,8 +975,11 @@ function parseAprovar(raw) {
     return {id: id || 'sem-id', tipo, titulo: titulo || 'Permissão necessária', detalhe, opcoes};
 }
 
-function bodyPerguntar({pergunta, historico, confirmado = null, anexos = [], aprovacao = null}) {
-    return {pergunta, historico, confirmado, anexos, aprovacao};
+function bodyPerguntar({pergunta, historico, confirmado = null, anexos = [], aprovacao = null, conversa = null}) {
+    const body = {pergunta, historico, confirmado, anexos, aprovacao};
+    if (conversa)
+        body.conversa = conversa;
+    return body;
 }
 
 function bodyAprovacaoCancelar(id) {
@@ -6073,10 +6076,13 @@ class Lancador {
             }
             return GLib.SOURCE_CONTINUE;
         });
+        if (!continua)
+            this._chatId ??= String(Date.now());
+        const conversa = this._chatId ? String(this._chatId) : '';
         try {
             const raw = (await runProcess([CORRECTOR_CMD, '--perguntar'],
                 JSON.stringify(bodyPerguntar({pergunta: question, historico: history, confirmado: opts.confirmed ?? null,
-                    anexos: attachments, aprovacao: opts.aprovacao ?? null})), CHAT_PERGUNTAR_TIMEOUT)).trim();
+                    anexos: attachments, aprovacao: opts.aprovacao ?? null, conversa: conversa || null})), CHAT_PERGUNTAR_TIMEOUT)).trim();
             if (reply.stopped)
                 return; // você apertou Parar: a resposta que chegou depois não vale
             let data = {resposta: raw, passos: [], fontes: []};
@@ -6816,6 +6822,28 @@ export class Corretor {
 
     // ---- Selo -----------------------------------------------------------
 
+    _textoAvisoCorretor(maxSeg = 600) {
+        try {
+            const path = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit-correct', 'corretor-aviso']);
+            const [, bytes] = GLib.file_get_contents(path);
+            const aviso = JSON.parse(new TextDecoder().decode(bytes).trim() || '{}');
+            const quando = aviso.quando ?? 0;
+            if (!aviso.texto || (Date.now() / 1000 - quando) > maxSeg)
+                return '';
+            return String(aviso.texto).trim();
+        } catch (_e) {
+            return '';
+        }
+    }
+
+    _rotuloErroCorretor() {
+        const aviso = this._textoAvisoCorretor(600);
+        if (!aviso)
+            return '⚠  Corretor indisponível';
+        const curto = aviso.split(/(?<=[.!?])\s+/)[0] ?? aviso;
+        return curto.length > 72 ? `${curto.slice(0, 69)}…` : curto;
+    }
+
     _setState(state) {
         this._state = state;
         const n = this._pending().length;
@@ -6824,8 +6852,12 @@ export class Corretor {
             checking: 'Verificando',
             ok: '✓  Sem erros',
             issues: `${n} ${n === 1 ? 'sugestão' : 'sugestões'}`,
-            error: '⚠  Corretor indisponível',
+            error: this._rotuloErroCorretor(),
         }[state];
+        if (state === 'error' && this._badgeLabel.text !== '⚠  Corretor indisponível')
+            this._badgeLabel.tooltip_text = this._textoAvisoCorretor(600);
+        else
+            this._badgeLabel.tooltip_text = '';
         this._paintBadge();
     }
 

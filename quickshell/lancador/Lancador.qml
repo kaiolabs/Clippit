@@ -1714,8 +1714,11 @@ Scope {
         list.push({role: "assistant", pending: true, rid: replyId, live: {passos: [], pensando: true}, elapsed: 0});
         chat = list;
         chatTime = Date.now();
-        if (!continua)
+        if (!continua) {
             setEntry("", 0);
+            if (!chatId)
+                chatId = String(Date.now());
+        }
         const g = ++askGen;
         const started = Date.now();
         Sys.write(statusFile, "");
@@ -1724,8 +1727,9 @@ Scope {
         livePoll.started = started;
         livePoll.start();
         const findReply = () => l.chat.find(m => m.rid === replyId);
+        const conversa = chatId || "";
         Sys.run(Sys.tool("clippit-correct").concat(["--perguntar"]), JSON.stringify(Aprov.bodyPerguntar(
-            question, history, opts.confirmed || null, attachments, opts.aprovacao || null)), Aprov.CHAT_PERGUNTAR_TIMEOUT).then(raw => {
+            question, history, opts.confirmed || null, attachments, opts.aprovacao || null, conversa || null)), Aprov.CHAT_PERGUNTAR_TIMEOUT).then(raw => {
             raw = raw.trim();
             const r = findReply();
             if (!r || r.stopped)
