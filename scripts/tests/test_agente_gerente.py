@@ -19,6 +19,27 @@ class GerenteSessoesTest(unittest.TestCase):
         self.assertIs(out, s)
         self.assertEqual(g.pendentes(), 0)
 
+    def test_o_contexto_volta_junto_com_a_sessao(self):
+        # O servidor guarda o alvo da pergunta para contar o uso quando a aprovação for respondida.
+        g = GerenteSessoes(validade=10.0, maximo=3)
+        s = criar_sessao(params_codex("aprovacao_comando"))
+        r = s.enviar("x", lambda *a: None)
+        g.guardar(s, r.aprovacao, contexto={"alvo": "cli-codex"})
+        sessao, contexto = g.retomar_com_contexto(r.aprovacao.id)
+        self.assertIs(sessao, s)
+        self.assertEqual(contexto, {"alvo": "cli-codex"})
+        self.assertIsNone(g.retomar_com_contexto(r.aprovacao.id), "uma aprovação só se retoma uma vez")
+        self.assertIsNone(g.retomar(r.aprovacao.id))
+        s.fechar()
+
+    def test_sem_contexto_ele_vem_vazio(self):
+        g = GerenteSessoes(validade=10.0, maximo=3)
+        s = criar_sessao(params_codex("aprovacao_comando"))
+        r = s.enviar("x", lambda *a: None)
+        g.guardar(s, r.aprovacao)
+        self.assertEqual(g.retomar_com_contexto(r.aprovacao.id), (s, None))
+        s.fechar()
+
     def test_expira(self):
         g = GerenteSessoes(validade=0.05, maximo=2)
         s = criar_sessao(params_codex("aprovacao_comando"))

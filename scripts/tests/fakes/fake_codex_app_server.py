@@ -56,6 +56,13 @@ class Estado:
         self.aprovacoes_dadas = 0
 
 
+def emitir_uso(est: Estado) -> None:
+    # `last` é só a última chamada ao modelo; `total` é a conversa inteira (é o que se conta).
+    emit({"method": "thread/tokenUsage/updated", "params": {"threadId": est.thread_id, "turnId": est.turn_id, "tokenUsage": {
+        "last": {"inputTokens": 4, "outputTokens": 2, "cachedInputTokens": 0, "reasoningOutputTokens": 0, "totalTokens": 6},
+        "total": {"inputTokens": 10, "outputTokens": 5, "cachedInputTokens": 0, "reasoningOutputTokens": 0, "totalTokens": 15}}}})
+
+
 def rodar_turno(est: Estado, prm):
     emit({"method": "turn/started", "params": {"threadId": est.thread_id, "turnId": est.turn_id}})
     if ATRASO:
@@ -133,7 +140,7 @@ def rodar_turno(est: Estado, prm):
         emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
         return
 
-    emit({"method": "thread/tokenUsage/updated", "params": {"threadId": est.thread_id, "tokenUsage": {"last": {"inputTokens": 4, "outputTokens": 2, "cachedInputTokens": 0, "reasoningOutputTokens": 0, "totalTokens": 6}, "total": {"inputTokens": 10, "outputTokens": 5, "cachedInputTokens": 0, "reasoningOutputTokens": 0, "totalTokens": 15}}}})
+    emitir_uso(est)
     emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
 
 
@@ -195,6 +202,7 @@ def main():
                     emit({"id": 100, "method": "item/commandExecution/requestApproval", "params": {"command": "rm outro.txt", "reason": "limpar de novo"}})
                     continue
                 est.aguardando_aprovacao = False
+                emitir_uso(est)
                 emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
 
 if __name__ == "__main__":

@@ -8,7 +8,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from clippit_ia.agente import GerenteSessoes, criar_sessao
+from clippit_ia import erros
+from clippit_ia.agente import GerenteSessoes, ProtocoloIndisponivel, criar_sessao
 from clippit_ia.agente.conversa import (
     RastreadorTrecho,
     instrucoes,
@@ -17,6 +18,7 @@ from clippit_ia.agente.conversa import (
     montar_texto,
     parametros_sessao,
     passos_strings,
+    pedido_nao_saiu,
 )
 from clippit_ia.agente.sessao import Aprovacao, Resultado, nova_aprovacao
 from tests.test_agente_util import params_codex
@@ -59,6 +61,24 @@ class InstrucoesTest(unittest.TestCase):
             self.assertNotIn("aqui você só conversa", t.lower())
         self.assertIn("de Kaio", com)
         self.assertNotIn("de Kaio", sem)
+
+
+class PedidoNaoSaiuTest(unittest.TestCase):
+    """Quando o pedido volta para o limite do dia: só se ele não chegou a ser atendido, como nos outros provedores."""
+
+    def test_devolve_quando_nao_saiu(self):
+        for erro in (erros.ErroRede("sem rede"), erros.ErroConfiguracao("não está instalado"),
+                     ProtocoloIndisponivel("antigo demais")):
+            with self.subTest(erro=type(erro).__name__):
+                self.assertTrue(pedido_nao_saiu(erro))
+
+    def test_nao_devolve_quando_a_pergunta_ja_saiu(self):
+        class Parado(BaseException):  # como o `Cancelled` do servidor
+            pass
+
+        for erro in (erros.ErroAutenticacao("entre"), erros.ErroServidor("quebrou"), RuntimeError("x"), Parado()):
+            with self.subTest(erro=type(erro).__name__):
+                self.assertFalse(pedido_nao_saiu(erro))
 
 
 class ParametrosSessaoTest(unittest.TestCase):
@@ -110,18 +130,43 @@ class ResultadoJsonTest(unittest.TestCase):
 
 
 class TrechoTest(unittest.TestCase):
-    def test_retomada_apos_aprovacao(self):
-        passos = [
+    def _passos(self):
+        return [
             {"titulo": "A", "detalhe": "1", "estado": "feito"},
             {"titulo": "B", "detalhe": "2", "estado": "espera"},
         ]
+
+    def test_pergunta_nova_mostra_tudo(self):
         t = RastreadorTrecho()
-        self.assertEqual(passos_strings(t.trecho(passos)), ["A: 1", "B: 2"])
-        t.marcar_fim(passos)
-        t.preparar_retomada(passos)
+        self.assertEqual(passos_strings(t.trecho(self._passos())), ["A: 1", "B: 2"])
+
+    def test_retomada_comeca_no_passo_que_esperava_e_segue_com_o_que_vem_depois(self):
+        passos = self._passos()
+        t = RastreadorTrecho(retomada=True)
+        # A primeira lista que chega depois da resposta: o passo já saiu da espera e é o último.
+        passos[1]["estado"] = "rodando"
+        self.assertEqual(passos_strings(t.trecho(passos)), ["B: 2"])
         passos[1]["estado"] = "feito"
         passos.append({"titulo": "C", "detalhe": "3", "estado": "feito"})
         self.assertEqual(passos_strings(t.trecho(passos)), ["B: 2", "C: 3"])
+
+    def test_retomada_com_o_primeiro_passo_esperando_nao_anda_depois(self):
+        # O passo em espera é o de índice 0: o início fica em 0 e não pode "andar" a cada nova lista.
+        passos = [{"titulo": "A", "detalhe": "1", "estado": "rodando"}]
+        t = RastreadorTrecho(retomada=True)
+        self.assertEqual(passos_strings(t.trecho(passos)), ["A: 1"])
+        passos[0]["estado"] = "feito"
+        passos += [{"titulo": "B", "detalhe": "2", "estado": "feito"}, {"titulo": "C", "detalhe": "3", "estado": "feito"}]
+        self.assertEqual(passos_strings(t.trecho(passos)), ["A: 1", "B: 2", "C: 3"])
+
+    def test_retomada_com_o_passo_ainda_em_espera(self):
+        passos = [{"titulo": "A", "detalhe": "1", "estado": "feito"}] + self._passos()
+        self.assertEqual(passos_strings(RastreadorTrecho(retomada=True).trecho(passos)), ["B: 2"])
+
+    def test_retomada_com_lista_vazia_espera_a_primeira_lista(self):
+        t = RastreadorTrecho(retomada=True)
+        self.assertEqual(t.trecho([]), [])
+        self.assertEqual(passos_strings(t.trecho(self._passos())), ["B: 2"])
 
 
 class SessaoFechaTest(unittest.TestCase):

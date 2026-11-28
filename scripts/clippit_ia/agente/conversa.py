@@ -7,6 +7,7 @@ import os
 import re
 from typing import Callable, Optional
 
+from .. import erros
 from .sessao import Aprovacao, ParametrosSessao, Resultado
 
 _MAX_TURNOS_HISTORICO = 12
@@ -24,25 +25,26 @@ _RE_URL = re.compile(r"https?://[^\s\]\)\"']+")
 
 
 class RastreadorTrecho:
-    """Cada chamada publica e devolve só os passos do trecho atual."""
+    """Cada chamada publica e devolve só os passos do trecho atual. Numa pergunta nova o trecho é tudo; ao retomar
+    depois de uma aprovação, ele começa no passo que estava esperando (que reaparece com o estado novo) e segue
+    com o que vier depois, sem repetir o que a tela já mostra."""
 
-    def __init__(self):
+    def __init__(self, retomada: bool = False):
         self._inicio = 0
+        self._falta_achar_inicio = retomada
 
-    def reset(self) -> None:
-        self._inicio = 0
-
-    def marcar_fim(self, passos: list) -> None:
-        self._inicio = len(passos)
-
-    def preparar_retomada(self, passos: list) -> None:
+    def _achar_inicio(self, passos: list) -> None:
         for i, p in enumerate(passos):
             if p.get("estado") == "espera":
                 self._inicio = i
                 return
+        # Quando o programa já tirou o passo do estado "espera", ele é o último: nada novo veio antes da resposta.
         self._inicio = max(0, len(passos) - 1)
 
     def trecho(self, passos: list) -> list:
+        if self._falta_achar_inicio and passos:
+            self._falta_achar_inicio = False  # acha uma vez só, na primeira lista que chega
+            self._achar_inicio(passos)
         return list(passos[self._inicio :])
 
 
@@ -124,6 +126,12 @@ def parametros_sessao(
         timeout_total=450.0,
         cancel_check=cancel_check,
     )
+
+
+def pedido_nao_saiu(erro: BaseException) -> bool:
+    """O pedido não chegou a ser atendido (sem rede, programa que não abre): não conta no limite do dia, como nos
+    outros provedores. O Parar não entra aqui: a pergunta já saiu e pode ter gasto a assinatura."""
+    return isinstance(erro, (erros.ErroRede, erros.ErroConfiguracao))
 
 
 def passos_strings(passos: list) -> list:
@@ -212,8 +220,22 @@ def publicar_trecho(
     )
 
 
-def passo_protocolo_antigo(nome_programa: str) -> str:
+def _aviso_protocolo_antigo(nome_programa: str) -> tuple:
     return (
-        f"Modo com ferramentas indisponível: O {nome_programa} deste computador é antigo demais "
-        f"para o modo com ferramentas; respondi só com texto. Atualize o {nome_programa}."
+        "Modo com ferramentas indisponível",
+        f"O {nome_programa} deste computador é antigo demais para o modo com ferramentas; "
+        f"respondi só com texto. Atualize o {nome_programa}.",
     )
+
+
+def passo_protocolo_antigo(nome_programa: str) -> str:
+    """O aviso como texto, para a lista `passos` da resposta."""
+    titulo, detalhe = _aviso_protocolo_antigo(nome_programa)
+    return f"{titulo}: {detalhe}"
+
+
+def passo_protocolo_antigo_ao_vivo(nome_programa: str) -> dict:
+    """O mesmo aviso como passo da tela: o chat do lançador mostra os passos do arquivo de status, não os da
+    resposta, então é por aqui que a pessoa fica sabendo que o programa dela é antigo."""
+    titulo, detalhe = _aviso_protocolo_antigo(nome_programa)
+    return {"ferramenta": "aviso", "titulo": titulo, "detalhe": detalhe, "estado": "info"}

@@ -163,6 +163,21 @@ esac
         with open(self.fake_log, encoding="utf-8") as f:
             return [json.loads(ln) for ln in f if ln.strip()]
 
+    def uso_registrado(self):
+        """O que o servidor anotou do programa deste teste no limite do dia: pedidos e tokens."""
+        caminho = os.path.join(self.env["XDG_STATE_HOME"], "clippit", "uso-nuvem.json")
+        try:
+            with open(caminho, encoding="utf-8") as f:
+                dados = json.load(f)
+        except (OSError, ValueError):
+            dados = {}
+        bruto = (dados.get("por_provedor") or {}).get(self.provedor) or {}
+        return {k: int(bruto.get(k) or 0) for k in ("pedidos", "tokens_entrada", "tokens_saida")}
+
+    def uso_desde(self, antes):
+        agora = self.uso_registrado()
+        return {k: agora[k] - antes[k] for k in agora}
+
     def pid_do_servidor(self):
         with open(os.path.join(self.env["XDG_RUNTIME_DIR"], "clippit-correct", "server.pid"), encoding="utf-8") as f:
             return int(f.read())
@@ -216,10 +231,14 @@ class CodexAprovacaoTest(AgenteServidorBase):
     cenario = "aprovacao_comando"
 
     def test_permitir(self):
+        antes = self.uso_registrado()
         r1 = self.post({"pergunta": "apague", "historico": []})
         ap = r1["aprovar"]
+        self.assertEqual(self.uso_desde(antes)["pedidos"], 1, "o pedido conta ao perguntar, não ao aprovar")
         r2 = self.post({"pergunta": "x", "historico": [], "aprovacao": {"id": ap["id"], "decisao": "permitir"}})
         self.assertIsNone(r2.get("aprovar"))
+        # Os tokens da pergunta inteira entram no fim, mesmo vindo de uma retomada, e o pedido não conta de novo.
+        self.assertEqual(self.uso_desde(antes), {"pedidos": 1, "tokens_entrada": 10, "tokens_saida": 5})
 
     def test_negar(self):
         r1 = self.post({"pergunta": "x", "historico": []})
@@ -277,6 +296,21 @@ class CodexSemAppTest(AgenteServidorBase):
         self.assertTrue(any("antigo demais" in p for p in r.get("passos") or []))
         self.assertIn("só com texto", r["resposta"])
 
+    def test_o_fallback_conta_um_pedido_so(self):
+        antes = self.uso_registrado()
+        self.post({"pergunta": "oi", "historico": []})
+        self.assertEqual(self.uso_desde(antes)["pedidos"], 1, "o pedido do agente devia ter sido devolvido")
+
+    def test_o_aviso_chega_a_tela(self):
+        # O chat do lançador mostra os passos do arquivo de status, não os da resposta.
+        self.post({"pergunta": "oi", "historico": []})
+        status = self.ler_status()
+        self.assertIsNotNone(status)
+        avisos = [p for p in status["passos"] if p.get("estado") == "info" and "antigo demais" in p.get("detalhe", "")]
+        self.assertEqual(len(avisos), 1, status["passos"])
+        # E o "este modelo não usa ferramentas" não repete a mesma notícia.
+        self.assertFalse([p for p in status["passos"] if "não usa ferramentas" in p.get("titulo", "")])
+
 
 class CodexAuthTest(AgenteServidorBase):
     cenario = "auth"
@@ -296,6 +330,7 @@ class CodexLentoTest(AgenteServidorBase):
 
     def test_parar(self):
         resultado = [None]
+        antes = self.uso_registrado()
 
         def rodar():
             resultado[0] = self.post({"pergunta": "demora", "historico": []}, timeout=90)
@@ -309,6 +344,7 @@ class CodexLentoTest(AgenteServidorBase):
         self.assertEqual(resultado[0]["resposta"], "Parado.")
         self.assertLess(time.monotonic() - t0, 12.0, "o Parar esperou o turno do programa acabar")
         self.assertEqual(self.programas_abertos_pelo_servidor(), [], "o programa continuou rodando")
+        self.assertEqual(self.uso_desde(antes)["pedidos"], 1, "o Parar devolveu um pedido que já tinha saído")
 
     def test_correct_nao_bloqueia(self):
         def lento():

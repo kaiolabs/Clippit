@@ -6,7 +6,7 @@ import secrets
 import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from .. import erros
 from . import acesso
@@ -92,6 +92,7 @@ class _EntradaGerente:
     sessao: SessaoAgente
     aprovacao: Aprovacao
     timer: Optional[threading.Timer] = None
+    contexto: Any = None  # o que quem guardou quer de volta ao retomar (o servidor guarda o alvo, para contar o uso)
 
 
 class GerenteSessoes:
@@ -104,13 +105,13 @@ class GerenteSessoes:
         self._por_id: dict = {}
         self._vivas: set = set()
 
-    def guardar(self, sessao: SessaoAgente, aprovacao: Aprovacao) -> None:
+    def guardar(self, sessao: SessaoAgente, aprovacao: Aprovacao, contexto: Any = None) -> None:
         expulsas = []
         with self._lock:
             while len(self._por_id) >= self.maximo:
                 primeiro = next(iter(self._por_id))
                 expulsas.append(self._por_id.pop(primeiro))
-            entrada = _EntradaGerente(sessao, aprovacao)
+            entrada = _EntradaGerente(sessao, aprovacao, contexto=contexto)
             if self.validade > 0:
                 entrada.timer = threading.Timer(self.validade, self._expirar_por_id, args=(aprovacao.id,))
                 entrada.timer.daemon = True
@@ -177,13 +178,18 @@ class GerenteSessoes:
         return n
 
     def retomar(self, aprovacao_id: str) -> Optional[SessaoAgente]:
+        achado = self.retomar_com_contexto(aprovacao_id)
+        return achado[0] if achado else None
+
+    def retomar_com_contexto(self, aprovacao_id: str) -> Optional[tuple]:
+        """`(sessão, contexto)` da aprovação, ou None se ela expirou (a sessão sai do gerenciador)."""
         with self._lock:
             entrada = self._por_id.pop(aprovacao_id, None)
         if entrada is None:
             return None
         if entrada.timer:
             entrada.timer.cancel()
-        return entrada.sessao
+        return entrada.sessao, entrada.contexto
 
     def cancelar_todas(self) -> int:
         with self._lock:

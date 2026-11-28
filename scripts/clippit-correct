@@ -3695,28 +3695,27 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
     """Chat com Codex ou Claude Code: ferramentas do programa, não do Clippit."""
     names = my_names(load_config())
     instr = agente_conversa.instrucoes(names[0] if names else "", tool_data_hora({}))
-    trecho = agente_conversa.RastreadorTrecho()
+    trecho = agente_conversa.RastreadorTrecho(retomada=bool(aprovacao))
     sessao = None
-    ag = None
+    ag = None  # só da pergunta nova: é o que se devolve se o pedido não chegou a sair
+    ag_uso = None  # de quem contar os tokens no fim (numa retomada vem junto com a sessão parada)
     res = None
 
     def publicar(texto_json):
         _status(texto_json)
 
     def ao_mudar(passos, pensando, texto):
-        if aprovacao and trecho._inicio == 0 and passos:
-            trecho.preparar_retomada(passos)
         agente_conversa.publicar_trecho(publicar, trecho, passos, pensando, texto)
 
     try:
         if aprovacao:
             ap_id = (aprovacao.get("id") or "").strip()
             decisao = (aprovacao.get("decisao") or "").strip()
-            sessao = GERENTE.retomar(ap_id)
-            if sessao is None:
+            achado = GERENTE.retomar_com_contexto(ap_id)
+            if achado is None:
                 return agente_conversa.json_resposta_curta(agente_conversa._APROVACAO_EXPIRADA)
+            sessao, ag_uso = achado
             GERENTE.registrar_viva(sessao)
-            trecho.preparar_retomada([])
             try:
                 res = sessao.responder(ap_id, decisao, ao_mudar)
             except ValueError:
@@ -3727,12 +3726,11 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
                 return agente_conversa.json_resposta_curta(agente_conversa._DECISAO_INVALIDA)
         else:
             GERENTE.cancelar_todas()
-            ag = IA.agente("chat")
+            ag = ag_uso = IA.agente("chat")
             texto = agente_conversa.montar_texto(question, history, attachments)
             params = agente_conversa.parametros_sessao(ag, instr, _cancel_check)
             sessao = criar_sessao(params)
             GERENTE.registrar_viva(sessao)
-            trecho.reset()
             publicar(json.dumps({"passos": [], "pensando": True, "texto": ""}, ensure_ascii=False))
             try:
                 res = sessao.enviar(texto, ao_mudar)
@@ -3745,7 +3743,8 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
                 sessao = None
                 IA.devolver_agente(ag)
                 ag = None
-                resp = _ask_question(question, history, None, attachments)
+                resp = _ask_question(question, history, None, attachments,
+                                     aviso_inicial=agente_conversa.passo_protocolo_antigo_ao_vivo(nome_prog))
                 corpo = json.loads(resp)
                 info = agente_conversa.passo_protocolo_antigo(nome_prog)
                 corpo["passos"] = [info] + list(corpo.get("passos") or [])
@@ -3755,12 +3754,11 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
             raise RuntimeError("turno do agente sem resultado")
         agente_conversa.publicar_trecho(publicar, trecho, res.passos, False, res.texto or "")
         saida = agente_conversa.json_de_resultado(res, trecho)
-        trecho.marcar_fim(res.passos)
         if res.fim == "aprovacao" and res.aprovacao:
-            GERENTE.guardar(sessao, res.aprovacao)
+            GERENTE.guardar(sessao, res.aprovacao, ag_uso)
             return saida
-        if ag:
-            IA.registrar_uso_agente(ag, res.uso)
+        if ag_uso:
+            IA.registrar_uso_agente(ag_uso, res.uso)
         if sessao:
             try:
                 sessao.fechar()
@@ -3777,16 +3775,14 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
                 sessao.fechar()
             finally:
                 GERENTE.remover_viva(sessao)
-        if ag:
-            IA.devolver_agente(ag)
-        raise
-    except Exception:
+        raise  # o Parar não devolve o pedido: a pergunta já saiu
+    except Exception as erro:
         if sessao:
             try:
                 sessao.fechar()
             finally:
                 GERENTE.remover_viva(sessao)
-        if ag and res is None:
+        if ag and res is None and agente_conversa.pedido_nao_saiu(erro):
             IA.devolver_agente(ag)
         raise
 
@@ -3804,10 +3800,11 @@ def _system_so_texto(names):
     )
 
 
-def _ask_question(question, history=None, confirmed=None, attachments=None):
+def _ask_question(question, history=None, confirmed=None, attachments=None, aviso_inicial=None):
     """Agente: pergunta livre → usa ferramentas quando precisa → resposta + passos.
     `history`: a conversa até aqui ([{role, content}]), para perguntas de seguimento.
-    `confirmed`: comando que o usuário autorizou no chat (roda antes de tudo)."""
+    `confirmed`: comando que o usuário autorizou no chat (roda antes de tudo).
+    `aviso_inicial`: um passo informativo que já aparece na tela (o Codex ou o Claude Code antigo demais)."""
     ACTIONS.clear()
     QUESTION.clear()
     IMAGES.clear()
@@ -3916,7 +3913,7 @@ def _ask_question(question, history=None, confirmed=None, attachments=None):
     steps, sources = [], []
     # Passo a passo para a tela (como no Claude): cada ferramenta aparece
     # "rodando" e depois "feita", com o tempo e um resumo do que achou.
-    live = []
+    live = [dict(aviso_inicial)] if aviso_inicial else []
 
     partial = {"texto": ""}
 
@@ -3935,7 +3932,8 @@ def _ask_question(question, history=None, confirmed=None, attachments=None):
                            "escolha": QUESTION[0] if QUESTION else None,
                            "confirmar": PENDING[0] if PENDING else None}, ensure_ascii=False)
 
-    avisados = set()
+    # O aviso inicial já diz que a resposta é só texto: o "este modelo não usa ferramentas" não precisa repetir.
+    avisados = {"sem_ferramentas"} if aviso_inicial else set()
     primeira = not history  # o que é só informação aparece uma vez, na primeira pergunta da conversa
 
     def avisar(msg):
