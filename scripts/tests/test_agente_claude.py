@@ -7,7 +7,7 @@ import time
 import unittest
 
 from clippit_ia import erros
-from clippit_ia.agente import criar_sessao
+from clippit_ia.agente import claude, criar_sessao
 from tests.test_agente_util import params_claude
 
 
@@ -41,9 +41,30 @@ class ClaudeAgenteTest(unittest.TestCase):
         s = criar_sessao(params_claude("aprovacao", acesso="perguntar"))
         r1 = s.enviar("mexe", self._sem_mudar)
         self.assertEqual(r1.fim, "aprovacao")
+        self.assertRegex(r1.aprovacao.titulo, r"^O .+ quer (rodar um comando|editar um arquivo|usar a ferramenta .+)$")
         r2 = s.responder(r1.aprovacao.id, "permitir", self._sem_mudar)
         self.assertEqual(r2.fim, "completo")
         self.assertIn("Permitido", r2.texto)
+
+    def test_titulo_do_cartao_tem_verbo_no_infinitivo(self):
+        # O título do passo é gerúndio ("Rodando comando") e dava "O Claude Code quer rodando comando".
+        casos = {
+            "Bash": "O Claude Code quer rodar um comando",
+            "Read": "O Claude Code quer ler um arquivo",
+            "Edit": "O Claude Code quer editar um arquivo",
+            "Write": "O Claude Code quer editar um arquivo",
+            "MultiEdit": "O Claude Code quer editar um arquivo",
+            "Glob": "O Claude Code quer procurar arquivos",
+            "WebSearch": "O Claude Code quer pesquisar na internet",
+            "WebFetch": "O Claude Code quer abrir uma página da internet",
+            "Task": "O Claude Code quer usar um subagente",
+            "mcp__github__criar_issue": "O Claude Code quer usar a ferramenta criar_issue",
+            "Qualquer": "O Claude Code quer usar a ferramenta Qualquer",
+            "": "O Claude Code quer usar a ferramenta desconhecida",
+        }
+        for ferramenta, esperado in casos.items():
+            with self.subTest(ferramenta=ferramenta):
+                self.assertEqual(claude.titulo_aprovacao("Claude Code", ferramenta), esperado)
 
     def test_aprovacao_sessao_updated_permissions(self):
         with tempfile.NamedTemporaryFile("w+", delete=False) as tmp:

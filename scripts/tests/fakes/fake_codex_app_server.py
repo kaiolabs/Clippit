@@ -160,7 +160,9 @@ def rodar_turno(est: Estado, prm):
 
     if CENARIO in ("aprovacao_comando", "duas_aprovacoes"):
         est.aguardando_aprovacao = True
-        emit({"id": 99, "method": "item/commandExecution/requestApproval", "params": {"command": "rm arquivo.txt", "reason": "limpar"}})
+        # O Codex de verdade manda o comando embrulhado no shell de login: o cartão mostra só o de dentro.
+        emit({"id": 99, "method": "item/commandExecution/requestApproval",
+              "params": {"command": "/usr/bin/zsh -lc 'rm arquivo.txt'", "cwd": "/home/ana", "reason": "limpar"}})
         return
     if CENARIO == "request_user_input":
         est.aguardando_user_input = True

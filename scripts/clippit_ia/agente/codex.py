@@ -183,6 +183,7 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
         if not cmd and item_id:
             item = self._item_registrado(item_id) or {}
             cmd = item.get("command") or ""
+        cmd = passos.comando_legivel(cmd)
         cwd = params.get("cwd") or ""
         motivo = params.get("reason") or ""
         partes = [cmd]
@@ -472,7 +473,9 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
             return EfeitoEvento(publicar=True)
         ferramenta = False
         if tipo == "commandExecution":
-            self._passos.iniciar(iid, "comando", "Rodando comando", passos.texto_passo(item.get("command") or ""))
+            self._passos.iniciar(
+                iid, "comando", "Rodando comando", passos.texto_passo(passos.comando_legivel(item.get("command") or ""))
+            )
             ferramenta = True
         elif tipo == "fileChange":
             det = passos.caminhos_mudanca(item.get("changes"))

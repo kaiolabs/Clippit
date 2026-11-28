@@ -46,6 +46,9 @@ class CodexAgenteTest(unittest.TestCase):
         self.assertEqual(r1.fim, "aprovacao")
         self.assertTrue(s.aberta)
         self.assertEqual(r1.aprovacao.tipo, "comando")
+        self.assertEqual(r1.aprovacao.titulo, "O Codex quer rodar um comando")
+        # O cartão mostra o comando que vai rodar, não o `zsh -lc '…'` que o Codex põe em volta.
+        self.assertEqual(r1.aprovacao.detalhe.splitlines(), ["rm arquivo.txt", "(pasta: /home/ana)", "limpar"])
         r2 = s.responder(r1.aprovacao.id, "negar", self._sem_mudar)
         self.assertEqual(r2.fim, "completo")
         self.assertFalse(s.aberta)

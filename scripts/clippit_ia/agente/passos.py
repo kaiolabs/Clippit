@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import shlex
 import time
 from typing import Optional
 
@@ -11,6 +13,21 @@ from .. import rede
 _MAX_DETALHE = 120
 _MAX_RESUMO = 140
 _MAX_SAIDA = 4000
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish"})
+_FLAGS_DE_COMANDO = frozenset({"-c", "-lc", "-cl", "-ic", "-ci", "-ilc", "-lic"})
+
+
+def comando_legivel(comando: str) -> str:
+    """O comando sem o `zsh -lc '…'` que o Codex põe em volta de tudo: é o que a pessoa lê para decidir se deixa
+    rodar. Se não for exatamente "shell, flag de comando, script", devolve o texto como veio."""
+    texto = (comando or "").strip()
+    try:
+        partes = shlex.split(texto)
+    except ValueError:
+        return texto
+    if len(partes) == 3 and os.path.basename(partes[0]) in _SHELLS and partes[1] in _FLAGS_DE_COMANDO:
+        return partes[2].strip() or texto
+    return texto
 
 
 def truncar(texto: str, limite: int, *, quebrar_palavra: bool = True) -> str:

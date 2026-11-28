@@ -52,6 +52,30 @@ def _tipo_aprovacao(tool_name: str) -> str:
     return "ferramenta"
 
 
+def titulo_aprovacao(programa: str, ferramenta: str) -> str:
+    """"O Claude Code quer rodar um comando": o título do passo é gerúndio ("Rodando comando") e não encaixa
+    depois de "quer", então o cartão tem o próprio verbo no infinitivo."""
+    if ferramenta == "Bash":
+        acao = "rodar um comando"
+    elif ferramenta == "Read":
+        acao = "ler um arquivo"
+    elif ferramenta in _EDIT_TOOLS:
+        acao = "editar um arquivo"
+    elif ferramenta in ("Glob", "Grep", "LS"):
+        acao = "procurar arquivos"
+    elif ferramenta == "WebSearch":
+        acao = "pesquisar na internet"
+    elif ferramenta == "WebFetch":
+        acao = "abrir uma página da internet"
+    elif ferramenta in ("Task", "Agent"):
+        acao = "usar um subagente"
+    elif ferramenta.startswith("mcp__"):
+        acao = f"usar a ferramenta {ferramenta.split('__')[-1] or ferramenta}"
+    else:
+        acao = f"usar a ferramenta {ferramenta or 'desconhecida'}"
+    return f"O {programa} quer {acao}"
+
+
 class SessaoClaude(sessao_processo.SessaoProcesso):
     def __init__(self, params: sessao.ParametrosSessao):
         super().__init__(params)
@@ -271,10 +295,9 @@ class SessaoClaude(sessao_processo.SessaoProcesso):
                 self._proc.escrever(self._resposta_permissao("negar", req))
                 return EfeitoEvento(publicar=True)
             self._pedido_ctrl = msg
-            ferr, tit = _mapear_ferramenta(tool)
             self._aprovacao = sessao.nova_aprovacao(
                 _tipo_aprovacao(tool),
-                f"O {self.params.nome} quer {tit.lower()}",
+                titulo_aprovacao(self.params.nome, tool),
                 self._detalhe_aprovacao(req),
             )
             self._proc.set_aprovacao(True)
