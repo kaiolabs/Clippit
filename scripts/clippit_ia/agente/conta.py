@@ -9,6 +9,35 @@ from .. import erros, rede
 from . import processo, sessao
 
 
+def _par_de_tokens(parte: dict) -> tuple:
+    ent = parte.get("inputTokens") or parte.get("prompt_tokens") or 0
+    sai = parte.get("outputTokens") or parte.get("completion_tokens") or 0
+    return int(ent or 0), int(sai or 0)
+
+
+def uso_do_turno(bruto: dict, base: Optional[tuple] = None) -> tuple:
+    """Os tokens gastos NESTE turno, a partir de um `thread/tokenUsage/updated`.
+
+    A notificação traz `total` (a conversa inteira até aqui) e `last` (a última chamada ao modelo). Numa conversa
+    que continua (sessão quente, retomada) usar o `total` contaria de novo o que os turnos anteriores já gastaram.
+    O uso do turno é o total de agora menos o total de antes da primeira chamada do turno (`total - last` da
+    primeira notificação, guardado em `base`). Devolve `(uso, base)`: passe a `base` de volta nas notificações
+    seguintes do mesmo turno (comece cada turno com `None`)."""
+    total = bruto.get("total") if isinstance(bruto.get("total"), dict) else None
+    ultimo = bruto.get("last") if isinstance(bruto.get("last"), dict) else None
+    if total is None:
+        ent, sai = _par_de_tokens(ultimo if ultimo is not None else bruto)
+        return {"tokens_entrada": ent, "tokens_saida": sai}, base
+    ent, sai = _par_de_tokens(total)
+    if base is None:
+        if ultimo is None:
+            base = (0, 0)  # sem o `last` não há como separar o turno: vale o total
+        else:
+            le, ls = _par_de_tokens(ultimo)
+            base = (max(0, ent - le), max(0, sai - ls))
+    return {"tokens_entrada": max(0, ent - base[0]), "tokens_saida": max(0, sai - base[1])}, base
+
+
 def mascarar_email(email: str) -> str:
     email = (email or "").strip()
     if not email or "@" not in email:

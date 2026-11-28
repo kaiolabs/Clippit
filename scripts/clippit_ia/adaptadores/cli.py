@@ -17,7 +17,6 @@ from typing import Optional
 
 from .. import erros, programas, rede
 from ..agente import sessao as agente_sessao
-from ..agente.utilitario import motor_global
 from ..base import Adaptador, Requisicao, adaptador, esforco_padrao_cli, esforco_valido, modelo_info, resultado, teste, uso
 from . import cli_modelos
 
@@ -410,6 +409,9 @@ class AdaptadorCli(Adaptador):
         return ""
 
     def _tentar_motor(self, req: Requisicao, comando: str, cli: dict) -> Optional[dict]:
+        # Aqui dentro e não no topo: `utilitario` importa o driver do Codex, que importa este pacote de adaptadores.
+        from ..agente.utilitario import motor_global
+
         instrucoes, pedido = _separar_instrucoes(req.mensagens)
         cfg = self.carregar_config() if self.carregar_config else {}
         esforco = self._resolver_esforco_pedido(req)
@@ -433,9 +435,11 @@ class AdaptadorCli(Adaptador):
         )
         try:
             res = motor_global().completar(params, pedido, req.on_text)
-        except agente_sessao.ProtocoloIndisponivel:
-            return None
+        except (erros.ErroAutenticacao, erros.ErroLimite, erros.ErroRede):
+            # O `exec` falharia do mesmo jeito (e depois de esperar tudo de novo, no caso do tempo esgotado).
+            raise
         except erros.ErroProvedor:
+            # O app-server não existe nesta versão, caiu ou recusou o pedido: o `exec` ainda pode atender.
             return None
         uso_dict = None
         if res.uso:

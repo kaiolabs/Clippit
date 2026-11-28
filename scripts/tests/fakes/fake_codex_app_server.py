@@ -60,12 +60,21 @@ class Estado:
         self.user_input_id = None
         self.aguardando_tool_call = False
         self.turnos_na_thread = 0
+        self.uso_total = [0, 0]  # a conversa inteira (entrada, saída): cresce a cada turno, como no Codex de verdade
 
 
 def emitir_uso(est: Estado) -> None:
-    emit({"method": "thread/tokenUsage/updated", "params": {"threadId": est.thread_id, "turnId": est.turn_id, "tokenUsage": {
-        "last": {"inputTokens": 4, "outputTokens": 2, "cachedInputTokens": 0, "reasoningOutputTokens": 0, "totalTokens": 6},
-        "total": {"inputTokens": 10, "outputTokens": 5, "cachedInputTokens": 0, "reasoningOutputTokens": 0, "totalTokens": 15}}}})
+    """Cada turno tem duas chamadas ao modelo (6+2 e 4+3 tokens = 10 de entrada e 5 de saída no turno). O `total` é
+    da CONVERSA (soma os turnos anteriores), o `last` é só da chamada: quem conta o uso tem de usar a diferença."""
+    for entrada, saida in ((6, 2), (4, 3)):
+        est.uso_total[0] += entrada
+        est.uso_total[1] += saida
+        emit({"method": "thread/tokenUsage/updated", "params": {"threadId": est.thread_id, "turnId": est.turn_id,
+                                                                  "tokenUsage": {
+            "last": {"inputTokens": entrada, "outputTokens": saida, "cachedInputTokens": 0,
+                     "reasoningOutputTokens": 0, "totalTokens": entrada + saida},
+            "total": {"inputTokens": est.uso_total[0], "outputTokens": est.uso_total[1], "cachedInputTokens": 0,
+                      "reasoningOutputTokens": 0, "totalTokens": sum(est.uso_total)}}}})
 
 
 def _resultado_thread(prm, est: Estado) -> dict:
@@ -86,7 +95,9 @@ def _resultado_thread(prm, est: Estado) -> dict:
 
 def rodar_turno(est: Estado, prm):
     est.turnos_na_thread += 1
-    emit({"method": "turn/started", "params": {"threadId": est.thread_id, "turnId": est.turn_id}})
+    # Como o Codex de verdade: o id do turno vem dentro de `turn`, não solto em `turnId`.
+    emit({"method": "turn/started", "params": {"threadId": est.thread_id,
+                                                "turn": {"id": est.turn_id, "status": "inProgress"}}})
     if ATRASO:
         time.sleep(ATRASO)
 
@@ -100,6 +111,11 @@ def rodar_turno(est: Estado, prm):
     if CENARIO == "auth":
         emit({"method": "error", "params": {"error": {"message": "not logged in"}, "willRetry": False}})
         emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "failed", "error": {"message": "not logged in"}}}})
+        return
+
+    if CENARIO == "turno_falhou":  # o turno acaba com erro, sem aviso `error` antes
+        emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {
+            "id": est.turn_id, "status": "failed", "error": {"message": "falha interna do servidor"}}}})
         return
 
     if CENARIO == "mcp_falhou":

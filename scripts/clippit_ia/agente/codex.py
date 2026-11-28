@@ -63,32 +63,37 @@ def _hash_mcp(mcp: Optional[dict]) -> str:
 
 
 def montar_config_codex(params: sessao.ParametrosSessao) -> Optional[dict]:
-    if not params.enxuto:
-        return None
-    cfg: dict = {
-        "features": {
+    """O `config` do thread (o mesmo que `-c` na linha de comando).
+
+    Modo enxuto (o padrão): desliga o que a pessoa configurou no Codex e que o Clippit não usa (plugins, ganchos,
+    memórias, apps, navegador, os MCPs pessoais) — é o que mais pesa na primeira resposta. Com `agente_completo` tudo
+    isso continua valendo, MAS as ferramentas do Clippit (o MCP `clippit`) vão do mesmo jeito: sem elas o agente
+    perderia justamente a integração com o Clippit."""
+    cfg: dict = {}
+    if params.enxuto:
+        cfg["features"] = {
             "plugins": False,
             "hooks": False,
             "memories": False,
             "apps": False,
             "browser_use": False,
             "computer_use": False,
-        },
-        "memories": {
+        }
+        cfg["memories"] = {
             "generate_memories": False,
             "use_memories": False,
-        },
-    }
+        }
     mcp_cfg: dict = {}
-    if not params.somente_texto:
+    if params.enxuto:
+        # Também no pedido só de texto: os MCPs pessoais não servem a ele e as ferramentas deles entram no prompt.
         for nome in _nomes_mcp_pessoal(params.ambiente):
             mcp_cfg[nome] = {"enabled": False}
-        if params.mcp:
-            for nome, bloco in params.mcp.items():
-                mcp_cfg[nome] = dict(bloco)
+    if not params.somente_texto and params.mcp:
+        for nome, bloco in params.mcp.items():
+            mcp_cfg[nome] = dict(bloco)
     if mcp_cfg:
         cfg["mcp_servers"] = mcp_cfg
-    return cfg
+    return cfg or None
 
 
 def _politica_thread(nivel: str, somente_texto: bool) -> tuple:
@@ -191,6 +196,7 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
         self._parar_pergunta = False
         self._retomou_valor: Optional[bool] = None
         self._limites_turno: Optional[dict] = None
+        self._uso_base: Optional[tuple] = None
 
     @property
     def assinatura(self) -> str:
@@ -321,6 +327,9 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
         if not thread_id:
             return False
         params = self._params_thread_base()
+        # `ephemeral` e `serviceName` só existem em `thread/start`: o `thread/resume` não os aceita.
+        params.pop("ephemeral", None)
+        params.pop("serviceName", None)
         params["threadId"] = thread_id
         params["excludeTurns"] = True
         try:
@@ -353,6 +362,8 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
         self._pedido_srv = None
         self._parar_pergunta = False
         self._limites_turno = None
+        self._uso_base = None  # o uso é contado a partir do total de antes deste turno
+        self._uso = None  # numa sessão quente o uso do turno anterior não pode ser contado de novo
 
         if self._saudavel():
             self._iniciar_turno(texto)
@@ -560,12 +571,13 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
         params = msg.get("params") or {}
         if self._thread_id and params.get("threadId") and params["threadId"] != self._thread_id:
             return EfeitoEvento()
-        if self._turn_id and params.get("turnId") and params["turnId"] != self._turn_id:
-            return EfeitoEvento()
-
         if method == "turn/started":
+            # Antes do filtro de turno: é este aviso que diz qual é o turno de agora (numa sessão quente o
+            # `_turn_id` ainda é o do turno anterior).
             turn = params.get("turn") or params
             self._turn_id = turn.get("id") or params.get("turnId")
+            return EfeitoEvento()
+        if self._turn_id and params.get("turnId") and params["turnId"] != self._turn_id:
             return EfeitoEvento()
         if method == "account/rateLimits/updated":
             rl = params.get("rateLimits") or params
@@ -585,11 +597,8 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
                 )
                 return EfeitoEvento(publicar=True)
         if method == "thread/tokenUsage/updated":
-            uso = params.get("tokenUsage") or params.get("usage") or params
-            parte = next((uso[k] for k in ("total", "last") if isinstance(uso.get(k), dict)), uso)
-            ent = parte.get("inputTokens") or parte.get("prompt_tokens") or 0
-            sai = parte.get("outputTokens") or parte.get("completion_tokens") or 0
-            self._uso = {"tokens_entrada": int(ent or 0), "tokens_saida": int(sai or 0)}
+            bruto = params.get("tokenUsage") or params.get("usage") or params
+            self._uso, self._uso_base = conta.uso_do_turno(bruto, self._uso_base)
             return EfeitoEvento(publicar=True)
         if method == "item/agentMessage/delta":
             item_id = params.get("itemId") or ""

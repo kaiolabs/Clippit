@@ -720,6 +720,35 @@ class MotorCodexAdaptadorTest(FakeCliMixin):
                 r = self._adaptador_motor(path).executar(_req())
         self.assertIn("exec", r["content"])
 
+    def _executar_com_cenario(self, cenario: str):
+        path = self._instalar_codex_fake()
+        env = dict(os.environ)
+        env["CLIPPIT_FAKE_CENARIO"] = cenario
+        with mock.patch.object(programas, "achar", return_value=SimpleNamespace(caminho=path, origem="teste")):
+            with mock.patch.object(adaptador_cli, "ambiente_cli", return_value=env):
+                return self._adaptador_motor(path).executar(_req())
+
+    def test_pedido_de_login_no_app_server_chega_a_pessoa_sem_repetir_no_exec(self):
+        """O `exec` pediria o mesmo login (depois de esperar de novo): a mensagem certa vem do app-server."""
+        with self.assertRaises(erros.ErroAutenticacao) as ctx:
+            self._executar_com_cenario("auth")
+        self.assertIn("codex login", str(ctx.exception))
+
+    def test_falha_desconhecida_do_app_server_ainda_tenta_o_exec(self):
+        r = self._executar_com_cenario("turno_falhou")
+        self.assertIn("exec", r["content"])
+
+    def test_tempo_esgotado_no_app_server_nao_espera_tudo_de_novo_no_exec(self):
+        path = self._instalar_codex_fake()
+        env = dict(os.environ)
+        env["CLIPPIT_FAKE_CENARIO"] = "lento"
+        with mock.patch.object(programas, "achar", return_value=SimpleNamespace(caminho=path, origem="teste")):
+            with mock.patch.object(adaptador_cli, "ambiente_cli", return_value=env):
+                inicio = time.monotonic()
+                with self.assertRaises(erros.ErroRede):
+                    self._adaptador_motor(path).executar(_req(timeout=0.8))
+        self.assertLess(time.monotonic() - inicio, 6.0)
+
 
 if __name__ == "__main__":
     unittest.main()
