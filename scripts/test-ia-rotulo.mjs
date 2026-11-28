@@ -21,7 +21,7 @@ let pendentes; // cada rodada espera ser respondida: {argv, resolve, reject}
 const logs = [];
 const api = new Function(
     'confValue', 'runProcess', 'CORRECTOR_CMD', 'TAG', 'console', '_confCache',
-    `${block}\nreturn {iaRotulo, iaRotuloRodape, iaRodapeTarefa, iaUso, _iaRotulos, _iaUso};`,
+    `${block}\nreturn {iaRotulo, iaRotuloRodape, iaRodapeTarefa, iaUso, iaUsoBarras, iaTempoCurto, _iaRotulos, _iaUso};`,
 )(
     () => null,
     (argv, input, timeout) => new Promise((resolve, reject) => {
@@ -31,7 +31,7 @@ const api = new Function(
     'clippit-correct', '[teste]', { log: texto => logs.push(texto) },
     new Proxy({}, { get: (_t, nome) => confCache[nome] }),
 );
-const { iaRotulo, iaRotuloRodape, iaRodapeTarefa, iaUso, _iaRotulos, _iaUso } = api;
+const { iaRotulo, iaRotuloRodape, iaRodapeTarefa, iaUso, iaUsoBarras, iaTempoCurto, _iaRotulos, _iaUso } = api;
 
 const reset = stamp => {
     confCache = { stamp };
@@ -156,13 +156,28 @@ assert.deepEqual(rodadas[1].argv, ['clippit-correct', '--ia-uso']);
 let redesenhouUso = 0;
 iaRodapeTarefa('assistente', 'Assistente', () => redesenhouUso++);
 assert.equal(rodadas.length, 2, 'enquanto o uso chega, não pergunta de novo');
-pendentes[1].resolve(JSON.stringify({'cli-codex': {texto: 'limite 30 d: 38%', atualizado: 1}}));
+assert.deepEqual(iaUsoBarras('assistente'), [], 'o uso ainda não chegou: sem barrinhas');
+const daqui = s => Date.now() / 1000 + s;
+pendentes[1].resolve(JSON.stringify({'cli-codex': {texto: 'limite 5 h: 38%', atualizado: 1, limites: [
+    {nome: '5h', usado_pct: 38, reinicia_em: daqui(3 * 3600)},
+    {nome: 'sem', usado_pct: 80, reinicia_em: daqui(-60)},
+    {nome: '30d', usado_pct: 10, reinicia_em: null},
+]}}));
 await tick();
 assert.equal(redesenhouUso, 1);
-assert.equal(iaRodapeTarefa('assistente', 'Assistente'), 'Assistente · Codex · gpt-6-luna · esforço Alto · limite 30 d: 38%');
+assert.equal(iaRodapeTarefa('assistente', 'Assistente'), 'Assistente · Codex · gpt-6-luna · esforço Alto',
+    'o limite não vai mais no texto: vai em barrinhas');
+assert.deepEqual(iaUsoBarras('assistente').map(l => l.nome), ['5h', '30d'], 'janela que já reiniciou não aparece');
+assert.deepEqual(iaUsoBarras('corretor'), [], 'quem corrige é o modelo local: sem barrinhas do Codex');
+assert.deepEqual(iaUsoBarras('nao-existe'), []);
+assert.equal(iaTempoCurto(daqui(4 * 3600 + 40 * 60 + 5)), '4h 40m');
+assert.equal(iaTempoCurto(daqui(24 * 3600 + 21 * 3600 + 30)), '1d 21h');
+assert.equal(iaTempoCurto(daqui(35 * 60 + 5)), '35m');
+assert.equal(iaTempoCurto(null), '');
+assert.equal(iaTempoCurto(daqui(-5)), '');
 assert.equal(iaRodapeTarefa('corretor', 'Corretor'), 'Corretor · IA local · Qwen 3.5 0.8B',
     'quem corrige é o modelo do computador: o limite do Codex não entra');
-assert.equal(iaRotuloRodape('assistente'), 'Codex · gpt-6-luna · esforço Alto · limite 30 d: 38%');
+assert.equal(iaRotuloRodape('assistente'), 'Codex · gpt-6-luna · esforço Alto');
 assert.equal(rodadas.length, 2, 'com o uso fresco, não pergunta de novo');
 
 // Se o programa do uso falhar, só tenta de novo depois do prazo (nunca a cada redesenho).

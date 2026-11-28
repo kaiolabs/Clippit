@@ -392,14 +392,36 @@ function makeFooter() {
     const where = new St.Label({style: TX.small, y_align: Clutter.ActorAlign.CENTER});
     // Nome comprido ("Codex · gpt-6-luna · esforço Baixo") encolhe com "…" em vez de empurrar as ações para fora.
     where.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+    // Limite da assinatura, como no Orca: "5h ▬▬ 1% 4h 40m · sem ▬▬ 80% 1d 21h" (barra, porcentagem e tempo que falta).
+    const uso = new St.BoxLayout({style: 'spacing: 10px;', y_align: Clutter.ActorAlign.CENTER, visible: false});
     const right = new St.BoxLayout({style: 'spacing: 8px;', x_expand: true, x_align: Clutter.ActorAlign.END});
     bar.add_child(icon);
     bar.add_child(where);
+    bar.add_child(uso);
     bar.add_child(right);
     const api = {
         actor: bar, primary: '',
-        set(whereText, iconName, actions = []) {
+        set(whereText, iconName, actions = [], limites = []) {
             where.text = whereText;
+            uso.destroy_all_children();
+            for (const lim of limites ?? []) {
+                const pct = Math.max(0, Math.min(100, Number(lim.usado_pct) || 0));
+                const item = new St.BoxLayout({style: 'spacing: 5px;', y_align: Clutter.ActorAlign.CENTER});
+                item.add_child(new St.Label({text: lim.nome, style: TX.small, y_align: Clutter.ActorAlign.CENTER}));
+                const trilho = new St.Bin({style: `background-color: ${C.border}; border-radius: 2px;`,
+                    y_align: Clutter.ActorAlign.CENTER, x_align: Clutter.ActorAlign.START});
+                trilho.set_size(36, 4);
+                const enchimento = new St.Widget({style: `background-color: ${pct >= 80 ? C.danger : C.accent}; border-radius: 2px;`});
+                enchimento.set_size(Math.max(2, Math.round(36 * pct / 100)), 4);
+                trilho.set_child(enchimento);
+                item.add_child(trilho);
+                item.add_child(new St.Label({text: `${Math.round(pct)}%`, style: TX.smallStrong, y_align: Clutter.ActorAlign.CENTER}));
+                const tempo = iaTempoCurto(lim.reinicia_em);
+                if (tempo)
+                    item.add_child(new St.Label({text: tempo, style: TX.small, y_align: Clutter.ActorAlign.CENTER}));
+                uso.add_child(item);
+            }
+            uso.visible = uso.get_n_children() > 0;
             where.visible = icon.visible = Boolean(whereText);
             const map = ICON_MAP[iconName];
             const gi = map ? lucide(map[0], 'g') : null;
@@ -962,6 +984,34 @@ function iaUso(provedorId, aoChegar = null) {
     return _iaUso.valores?.[provedorId]?.texto ?? '';
 }
 
+// As janelas de limite de uma assinatura, para as barrinhas do rodapé: [{nome: '5h', usado_pct: 42, reinicia_em}].
+// Vazio enquanto não chegou (ou se o programa não informa). Só quem usa a assinatura de verdade tem barrinhas.
+function iaUsoBarras(tarefa, aoChegar = null) {
+    const r = _iaRotulos.valores?.[tarefa];
+    if (!r || r.local || r.reserva_local || r.modo === 'terminal' || !r.provedor_id)
+        return [];
+    iaUso(r.provedor_id, aoChegar);
+    const agora = Date.now() / 1000;
+    return (_iaUso.valores?.[r.provedor_id]?.limites ?? []).filter(l => l.reinicia_em == null || l.reinicia_em >= agora);
+}
+
+// "4h 40m", "1d 21h", "35m": quanto falta para a janela reiniciar (o texto curto ao lado da barrinha).
+function iaTempoCurto(reiniciaEm, agora = Date.now() / 1000) {
+    if (reiniciaEm == null)
+        return '';
+    const falta = Math.round(reiniciaEm - agora);
+    if (falta <= 0)
+        return '';
+    const d = Math.floor(falta / 86400);
+    const h = Math.floor((falta % 86400) / 3600);
+    const m = Math.floor((falta % 3600) / 60);
+    if (d > 0)
+        return `${d}d ${h}h`;
+    if (h > 0)
+        return `${h}h ${m}m`;
+    return `${Math.max(m, 1)}m`;
+}
+
 // O que o rodapé de uma tarefa de IA diz: quem responde de verdade e, nas assinaturas, o limite usado.
 // `nome` é onde a pessoa está ("Corretor"); sem o rótulo ainda, só o nome.
 function iaRodapeTarefa(tarefa, nome, aoChegar = null) {
@@ -971,8 +1021,9 @@ function iaRodapeTarefa(tarefa, nome, aoChegar = null) {
         return nome;
     const quem = r.usa || r.completo || r.curto;
     const usaAssinatura = !r.local && !r.reserva_local;
-    const uso = usaAssinatura ? iaUso(r.provedor_id, aoChegar) : '';
-    return [nome, quem, uso].filter(Boolean).join(' · ');
+    if (usaAssinatura)
+        iaUso(r.provedor_id, aoChegar); // o limite aparece em barrinhas (iaUsoBarras), não no texto
+    return [nome, quem].filter(Boolean).join(' · ');
 }
 
 function iaRotuloRodape(tarefa, aoChegar = null) {
@@ -988,8 +1039,9 @@ function iaRotuloRodape(tarefa, aoChegar = null) {
     const quem = r.usa || r.completo || r.curto || null;
     if (!quem)
         return null;
-    const uso = (!r.local && !r.reserva_local) ? iaUso(r.provedor_id, aoChegar) : '';
-    return uso ? `${quem} · ${uso}` : quem;
+    if (!r.local && !r.reserva_local)
+        iaUso(r.provedor_id, aoChegar);
+    return quem;
 }
 // @ia-rotulo:end
 
@@ -1469,11 +1521,12 @@ class Assistente {
         const foot = makeFooter();
         const footActions = [{label: 'Inserir', key: '↵'}, {label: 'Ajustar', key: keyLabel('ajuste')},
             {label: 'Outra', key: keyLabel('assistente')}, {label: 'Fechar', key: 'Esc'}];
-        // "Assistente · Codex · gpt-6-luna · esforço Baixo · limite 30 d: 38%": o rodapé diz quem responde.
+        // "Assistente · Codex · gpt-6-luna · esforço Baixo · limite em barrinhas": o rodapé diz quem responde.
         const refazerRodape = () => {
             try {
                 if (this._footer === footer)
-                    foot.set(iaRodapeTarefa('assistente', 'Assistente', refazerRodape), 'starred-symbolic', footActions);
+                    foot.set(iaRodapeTarefa('assistente', 'Assistente', refazerRodape), 'starred-symbolic', footActions,
+                        iaUsoBarras('assistente', refazerRodape));
             } catch (_e) {} // o painel já foi fechado
         };
         const footer = foot.actor;
@@ -5837,7 +5890,11 @@ class Lancador {
             : footApprove ? footApprove
                 : asking ? [{label: 'Rodar', key: '↵'}, {label: 'Cancelar', key: keyLabel('fechar')}]
                 : [{label: 'Enviar', key: '↵'}, last?.sources?.length && {label: 'Abrir fonte', key: keyLabel('copiar')},
-                    {label: 'Nova', key: keyLabel('nova_conversa')}, {label: 'Conversas', key: keyLabel('conversas')}, {label: 'Copiados', key: keyLabel('lado')}]);
+                    {label: 'Nova', key: keyLabel('nova_conversa')}, {label: 'Conversas', key: keyLabel('conversas')}, {label: 'Copiados', key: keyLabel('lado')}],
+        iaUsoBarras('chat', () => {
+            if (this._panel)
+                this._render();
+        }));
         this._scrollChatToEnd();
     }
 
@@ -6250,8 +6307,8 @@ class Lancador {
 
     // ---- Desenho -------------------------------------------------------------
 
-    _setFooter(where, icon, actions = []) {
-        this._foot?.set(where, icon, actions);
+    _setFooter(where, icon, actions = [], limites = []) {
+        this._foot?.set(where, icon, actions, limites);
     }
 
     // Quem responde a tarefa de IA ("Codex · gpt-6-luna · esforço Baixo"; `tipo`: 'curto' ou 'completo'), ou null
@@ -7045,7 +7102,8 @@ export class Corretor {
         const refazerRodape = () => {
             try {
                 if (this._panel === panel)
-                    foot.set(iaRodapeTarefa('corretor', 'Corretor', refazerRodape), 'tools-check-spelling-symbolic', footActions);
+                    foot.set(iaRodapeTarefa('corretor', 'Corretor', refazerRodape), 'tools-check-spelling-symbolic', footActions,
+                        iaUsoBarras('corretor', refazerRodape));
             } catch (_e) {} // o painel já foi fechado
         };
         foot.set('Corretor', 'tools-check-spelling-symbolic', footActions);

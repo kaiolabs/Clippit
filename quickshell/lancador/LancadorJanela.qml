@@ -386,6 +386,7 @@ Scope {
                 Footer {
                     Layout.fillWidth: true
                     where: root.footer().where
+                    usage: root.footer().usage || []
                     icon: root.footer().icon
                     actions: root.footer().actions
                 }
@@ -573,9 +574,7 @@ Scope {
             const nome = r.provedor || String(r.curto || "").split(" · ")[0] || "IA";
             return nome + " · modo terminal";
         }
-        const quem = IaRotulos.nome("chat", "usa", "") || IaRotulos.nome("chat", "completo");
-        const uso = r && !r.local && !r.reserva_local ? IaRotulos.textoUso(r.provedor_id) : "";
-        return uso ? quem + " · " + uso : quem;
+        return IaRotulos.nome("chat", "usa", "") || IaRotulos.nome("chat", "completo");
     }
 
     // ---- Footer per screen --------------------------------------------------
@@ -592,7 +591,7 @@ Scope {
                 if (neg && lastA.approve.opcoes.length > 1)
                     footApprove.push({label: neg.rotulo, key: Conf.label("fechar")});
             }
-            return {where: chatRodapeWhere(), icon: "sparkles", actions: l.busyChat ? [{label: "Parar", key: Conf.label("fechar"), run: () => l.stopAsk()}]
+            return {where: chatRodapeWhere(), icon: "sparkles", usage: IaRotulos.barras("chat"), actions: l.busyChat ? [{label: "Parar", key: Conf.label("fechar"), run: () => l.stopAsk()}]
                 : footApprove ? footApprove
                 : asking ? [{label: "Rodar", key: "↵"}, {label: "Cancelar", key: Conf.label("fechar")}]
                 : [{label: "Enviar", key: "↵"}, lastA && lastA.sources && lastA.sources.length ? {label: "Abrir fonte", key: Conf.label("copiar")} : null,

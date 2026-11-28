@@ -6,13 +6,10 @@
 use super::grupo::GrupoDinamico;
 use crate::ui::backend::run_async;
 use crate::ui::ia_ref::parse_json_resposta;
-use crate::ui::provedores::widgets::botao;
-use crate::ui::style;
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
 use serde_json::Value;
-use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -21,6 +18,7 @@ pub struct LimiteUso {
     pub nome: String,
     pub usado_pct: Option<f64>,
     pub reinicia_em: Option<i64>,
+    pub janela_min: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -42,6 +40,7 @@ pub fn parse_conta(v: &Value) -> ContaResposta {
                     nome: l["nome"].as_str().unwrap_or("").to_string(),
                     usado_pct: l["usado_pct"].as_f64(),
                     reinicia_em: l["reinicia_em"].as_i64(),
+                    janela_min: l["janela_min"].as_i64(),
                 })
                 .collect()
         })
@@ -85,6 +84,41 @@ pub fn classe_barra(usado_pct: Option<f64>) -> &'static str {
     }
 }
 
+/// O nome curto de uma janela de limite, como nas barrinhas do Orca: 300 → "5h", 10080 → "sem", 43200 → "30d".
+pub fn nome_curto(janela_min: Option<i64>, nome: &str) -> String {
+    match janela_min {
+        Some(10080) => "sem".into(),
+        Some(m) if m > 0 && m % 1440 == 0 => format!("{}d", m / 1440),
+        Some(m) if m > 0 && m % 60 == 0 => format!("{}h", m / 60),
+        Some(m) if m > 0 => format!("{m}min"),
+        _ => nome.to_string(),
+    }
+}
+
+/// "Redefinição em 4 h 40 min" / "Redefinição em 12 dias 13 h": quando a janela que reinicia primeiro volta a zero.
+pub fn texto_redefinicao(limites: &[LimiteUso], agora: i64) -> String {
+    let Some(falta) = limites
+        .iter()
+        .filter_map(|l| l.reinicia_em)
+        .map(|e| e - agora)
+        .filter(|f| *f > 0)
+        .min()
+    else {
+        return String::new();
+    };
+    let dias = falta / 86_400;
+    let horas = (falta % 86_400) / 3600;
+    let minutos = (falta % 3600) / 60;
+    if dias > 0 {
+        let d = if dias == 1 { "dia" } else { "dias" };
+        format!("Redefinição em {dias} {d} {horas} h")
+    } else if falta >= 3600 {
+        format!("Redefinição em {horas} h {minutos} min")
+    } else {
+        format!("Redefinição em {} min", minutos.max(1))
+    }
+}
+
 pub fn texto_atualizado(origem: &str, atualizado: i64, agora: i64) -> String {
     if origem == "último pedido" && atualizado > 0 {
         let min = ((agora - atualizado).max(0)) / 60;
@@ -96,29 +130,6 @@ pub fn texto_atualizado(origem: &str, atualizado: i64, agora: i64) -> String {
 
 pub fn texto_sem_comando() -> &'static str {
     "Esta versão do programa não informa o uso."
-}
-
-/// "k***@gmail.com · Plano Plus — Dado do último uso · há 3 min": o que aparece sob o nome da conta.
-pub fn subtitulo_conta(conta: &ContaResposta, agora: i64) -> String {
-    let mut sub = conta.conta.clone();
-    if !conta.plano.is_empty() {
-        if !sub.is_empty() {
-            sub.push_str(" · ");
-        }
-        sub.push_str(&format!("Plano {}", conta.plano));
-    }
-    let extra = texto_atualizado(&conta.origem, conta.atualizado, agora);
-    if !extra.is_empty() {
-        if !sub.is_empty() {
-            sub.push_str(" — ");
-        }
-        sub.push_str(&extra);
-    }
-    if sub.is_empty() {
-        "Conta conectada".to_string()
-    } else {
-        sub
-    }
 }
 
 /// A saída de `--provedor-conta` como resposta; vazia (programa que não existe, que travou) vira o aviso.
@@ -156,98 +167,124 @@ fn ids_logados(dados: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-/// As linhas de uma conta, que são refeitas a cada leitura. O `AdwExpanderRow`, como o grupo (ver
-/// `GrupoDinamico`), só tira o que recebeu em `add_row`: um laço "tira o último filho" nunca termina.
+/// A linha de uma conta, no desenho do Orca: o nome e o plano à esquerda e, à direita, uma barrinha por janela de
+/// limite ("5h ▬▬ 1%", "sem ▬▬ 80%"). O quadro das barrinhas é nosso (um `gtk::Box`): refazê-lo é só esvaziá-lo.
 #[derive(Clone)]
-struct LinhasDaConta {
-    exp: adw::ExpanderRow,
-    linhas: Rc<RefCell<Vec<gtk::Widget>>>,
+struct LinhaDaConta {
+    row: adw::ActionRow,
+    barras: gtk::Box,
 }
 
-impl LinhasDaConta {
-    fn nova(exp: &adw::ExpanderRow) -> Self {
-        Self {
-            exp: exp.clone(),
-            linhas: Rc::new(RefCell::new(Vec::new())),
-        }
+impl LinhaDaConta {
+    fn nova(nome: &str, id: &str) -> Self {
+        let row = adw::ActionRow::new();
+        row.set_title(nome);
+        let barras = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+        barras.set_valign(gtk::Align::Center);
+        row.add_suffix(&barras);
+        let btn = gtk::Button::from_icon_name("view-refresh-symbolic");
+        btn.set_valign(gtk::Align::Center);
+        btn.add_css_class("flat");
+        btn.set_tooltip_text(Some("Atualizar o uso"));
+        row.add_suffix(&btn);
+        let linha = Self { row, barras };
+        btn.connect_clicked({
+            let linha = linha.clone();
+            let (id, nome) = (id.to_string(), nome.to_string());
+            move |_| carregar_conta(&linha, &id, &nome)
+        });
+        linha
     }
 
-    fn adicionar(&self, linha: &impl IsA<gtk::Widget>) {
-        self.exp.add_row(linha);
-        self.linhas.borrow_mut().push(linha.clone().upcast());
-    }
-
-    fn limpar(&self) {
-        for linha in self.linhas.borrow_mut().drain(..) {
-            self.exp.remove(&linha);
+    fn limpar_barras(&self) {
+        while let Some(filho) = self.barras.first_child() {
+            self.barras.remove(&filho);
         }
-    }
-}
-
-fn adicionar_linhas(ui: &LinhasDaConta, conta: &ContaResposta, agora: i64) {
-    if !conta.erro.is_empty() {
-        let row = adw::ActionRow::new();
-        row.set_title(&conta.erro);
-        row.add_css_class("warning");
-        ui.adicionar(&row);
-        return;
-    }
-    if conta.limites.is_empty() && conta.conta.is_empty() {
-        let row = adw::ActionRow::new();
-        row.set_title(texto_sem_comando());
-        ui.adicionar(&row);
-        return;
-    }
-    for lim in &conta.limites {
-        let row = adw::ActionRow::new();
-        row.set_title(&lim.nome);
-        let pct = match lim.usado_pct {
-            None => "uso não informado".into(),
-            Some(p) => format!("{p:.0}%"),
-        };
-        row.set_subtitle(&format!(
-            "{} — {}",
-            pct,
-            texto_reinicia_em(lim.reinicia_em, agora)
-        ));
-        let bar = gtk::LevelBar::for_interval(0.0, 1.0);
-        if let Some(p) = lim.usado_pct {
-            bar.set_value((p / 100.0).clamp(0.0, 1.0));
-        }
-        bar.add_css_class(classe_barra(lim.usado_pct));
-        row.add_suffix(&bar);
-        ui.adicionar(&row);
     }
 }
 
-/// Mostra o que `--provedor-conta` respondeu, com o botão de ler de novo no fim.
-fn mostrar_conta(ui: &LinhasDaConta, id: &str, nome: &str, conta: &ContaResposta) {
-    ui.limpar();
+/// Uma janela de limite: nome curto, barra, porcentagem em negrito.
+fn barra_de_limite(lim: &LimiteUso, agora: i64) -> gtk::Box {
+    let caixa = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    caixa.set_valign(gtk::Align::Center);
+    let nome = gtk::Label::new(Some(&nome_curto(lim.janela_min, &lim.nome)));
+    nome.add_css_class("dim-label");
+    nome.add_css_class("caption");
+    caixa.append(&nome);
+    let bar = gtk::LevelBar::for_interval(0.0, 1.0);
+    bar.set_size_request(70, -1);
+    bar.set_valign(gtk::Align::Center);
+    if let Some(p) = lim.usado_pct {
+        bar.set_value((p / 100.0).clamp(0.0, 1.0));
+    }
+    bar.add_css_class(classe_barra(lim.usado_pct));
+    caixa.append(&bar);
+    let pct = gtk::Label::new(Some(&match lim.usado_pct {
+        Some(p) => format!("{p:.0}%"),
+        None => "—".into(),
+    }));
+    pct.add_css_class("caption-heading");
+    caixa.append(&pct);
+    caixa.set_tooltip_text(Some(&format!(
+        "{} — {}",
+        lim.nome,
+        texto_reinicia_em(lim.reinicia_em, agora)
+    )));
+    caixa
+}
+
+/// Mostra o que `--provedor-conta` respondeu: plano e quando redefine no subtítulo, as barrinhas à direita.
+fn mostrar_conta(ui: &LinhaDaConta, nome: &str, conta: &ContaResposta) {
+    ui.limpar_barras();
     let agora = agora_epoch();
-    ui.exp.set_title(nome);
-    ui.exp.set_subtitle(&subtitulo_conta(conta, agora));
-    adicionar_linhas(ui, conta, agora);
-    let btn = botao("Atualizar");
-    btn.set_icon_name("view-refresh-symbolic");
-    let row_btn = adw::ActionRow::new();
-    row_btn.add_suffix(&btn);
-    ui.adicionar(&row_btn);
-    btn.connect_clicked({
-        let ui = ui.clone();
-        let (id, nome) = (id.to_string(), nome.to_string());
-        move |_| carregar_conta(&ui, &id, &nome)
-    });
+    ui.row.remove_css_class("warning");
+    if !conta.erro.is_empty() {
+        ui.row.set_title(nome);
+        ui.row.set_subtitle(&conta.erro);
+        ui.row.add_css_class("warning");
+        return;
+    }
+    let titulo = if conta.plano.is_empty() {
+        nome.to_string()
+    } else {
+        format!("{nome} · {}", conta.plano)
+    };
+    ui.row.set_title(&titulo);
+    let mut sub = texto_redefinicao(&conta.limites, agora);
+    for extra in [
+        conta.conta.clone(),
+        texto_atualizado(&conta.origem, conta.atualizado, agora),
+    ] {
+        if !extra.is_empty() {
+            if !sub.is_empty() {
+                sub.push_str(" · ");
+            }
+            sub.push_str(&extra);
+        }
+    }
+    if sub.is_empty() {
+        sub = if conta.limites.is_empty() {
+            "Conta conectada".into()
+        } else {
+            "Uso por janela de limite".into()
+        };
+    }
+    ui.row.set_subtitle(&sub);
+    for lim in &conta.limites {
+        ui.barras.append(&barra_de_limite(lim, agora));
+    }
 }
 
 /// Lê a conta em segundo plano: a janela segue respondendo enquanto o programa do provedor sobe.
-fn carregar_conta(ui: &LinhasDaConta, id: &str, nome: &str) {
-    ui.limpar();
-    ui.exp.set_title(nome);
-    ui.exp.set_subtitle("Lendo a conta…");
+fn carregar_conta(ui: &LinhaDaConta, id: &str, nome: &str) {
+    ui.limpar_barras();
+    ui.row.remove_css_class("warning");
+    ui.row.set_title(nome);
+    ui.row.set_subtitle("Lendo a conta…");
     let ui = ui.clone();
-    let (id_s, nome_s) = (id.to_string(), nome.to_string());
+    let nome_s = nome.to_string();
     run_async(&["--provedor-conta", id], move |saida| {
-        mostrar_conta(&ui, &id_s, &nome_s, &conta_de_saida(&saida));
+        mostrar_conta(&ui, &nome_s, &conta_de_saida(&saida));
     });
 }
 
@@ -276,10 +313,9 @@ pub fn construir(atualizar_provedores: Rc<dyn Fn(Rc<dyn Fn(Value)>)>) -> adw::Pr
                         return;
                     }
                     for (id, nome) in contas {
-                        let exp = adw::ExpanderRow::new();
-                        exp.add_action(&style::seta_expansor(&exp));
-                        linhas.adicionar(&exp);
-                        carregar_conta(&LinhasDaConta::nova(&exp), &id, &nome);
+                        let linha = LinhaDaConta::nova(&nome, &id);
+                        linhas.adicionar(&linha.row);
+                        carregar_conta(&linha, &id, &nome);
                     }
                 }
             }));
@@ -358,29 +394,44 @@ mod tests {
     }
 
     #[test]
-    fn subtitulo_junta_conta_plano_e_origem() {
-        let agora = 1_000_000;
-        let c = ContaResposta {
-            conta: "k***@gmail.com".into(),
-            plano: "Plus".into(),
-            atualizado: agora - 180,
-            origem: "último pedido".into(),
+    fn nomes_curtos_das_janelas() {
+        assert_eq!(nome_curto(Some(300), "x"), "5h");
+        assert_eq!(nome_curto(Some(10080), "x"), "sem");
+        assert_eq!(nome_curto(Some(43200), "x"), "30d");
+        assert_eq!(nome_curto(Some(45), "x"), "45min");
+        assert_eq!(nome_curto(None, "Semana"), "Semana");
+    }
+
+    #[test]
+    fn redefinicao_e_a_janela_que_reinicia_primeiro() {
+        let agora = 1_000_000i64;
+        let lim = |em: Option<i64>| LimiteUso {
+            reinicia_em: em,
             ..Default::default()
         };
+        let limites = [
+            lim(Some(agora + 4 * 3600 + 40 * 60)),
+            lim(Some(agora + 24 * 3600 + 21 * 3600)),
+            lim(Some(agora - 5)),
+            lim(None),
+        ];
         assert_eq!(
-            subtitulo_conta(&c, agora),
-            "k***@gmail.com · Plano Plus — Dado do último uso · há 3 min"
+            texto_redefinicao(&limites, agora),
+            "Redefinição em 4 h 40 min"
         );
-        let ao_vivo = ContaResposta {
-            plano: "Pro".into(),
-            origem: "ao vivo".into(),
-            ..Default::default()
-        };
-        assert_eq!(subtitulo_conta(&ao_vivo, agora), "Plano Pro");
         assert_eq!(
-            subtitulo_conta(&ContaResposta::default(), agora),
-            "Conta conectada"
+            texto_redefinicao(&[lim(Some(agora + 12 * 86_400 + 13 * 3600))], agora),
+            "Redefinição em 12 dias 13 h"
         );
+        assert_eq!(
+            texto_redefinicao(&[lim(Some(agora + 86_400 + 3600))], agora),
+            "Redefinição em 1 dia 1 h"
+        );
+        assert_eq!(
+            texto_redefinicao(&[lim(Some(agora + 30))], agora),
+            "Redefinição em 1 min"
+        );
+        assert_eq!(texto_redefinicao(&[lim(None)], agora), "");
     }
 
     #[test]

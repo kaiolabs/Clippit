@@ -417,6 +417,7 @@ PanelWindow {
             visible: as_.editing === undefined
             Layout.fillWidth: true
             where: IaRotulos.rodape("assistente", "Assistente")
+            usage: IaRotulos.barras("assistente")
             icon: "sparkles"
             actions: [{label: "Inserir", key: "↵"}, {label: "Ajustar", key: Conf.label("ajuste")}, {label: "Outra", key: Conf.label("assistente")}, {label: "Fechar", key: "Esc"}]
         }

@@ -462,6 +462,21 @@ class TextoUsoTest(unittest.TestCase):
         ]
         self.assertEqual(comandos.texto_uso(limites, 1000), "")
 
+    def test_limites_para_as_barrinhas(self):
+        limites = [
+            {"id": "a", "nome": "x", "usado_pct": 42.4, "reinicia_em": 2000, "janela_min": 300},
+            {"id": "b", "nome": "y", "usado_pct": 31.0, "reinicia_em": 9000, "janela_min": 10080},
+            {"id": "c", "nome": "z", "usado_pct": 38, "reinicia_em": 9000, "janela_min": 43200},
+            {"id": "d", "nome": "velha", "usado_pct": 90, "reinicia_em": 500, "janela_min": 300},
+            {"id": "e", "nome": "sem número", "usado_pct": None, "reinicia_em": 9000, "janela_min": 60},
+        ]
+        self.assertEqual(comandos.limites_uso(limites, 1000), [
+            {"nome": "5h", "usado_pct": 42, "reinicia_em": 2000},
+            {"nome": "sem", "usado_pct": 31, "reinicia_em": 9000},
+            {"nome": "30d", "usado_pct": 38, "reinicia_em": 9000},
+        ])
+        self.assertEqual(comandos.limites_uso(None, 1000), [])
+
     def test_sem_limites_nao_inventa_nada(self):
         self.assertEqual(comandos.texto_uso([], 1000), "")
         self.assertEqual(comandos.texto_uso(None, 1000), "")

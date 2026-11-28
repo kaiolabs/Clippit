@@ -173,6 +173,32 @@ def _nome_janela(minutos) -> str:
     return f"{m} min"
 
 
+def _nome_curto_janela(minutos, nome="") -> str:
+    """300 → "5h", 10080 → "sem", 43200 → "30d": o nome de uma janela do jeito curto das barrinhas."""
+    longo = _nome_janela(minutos)
+    if longo == "semana":
+        return "sem"
+    if longo:
+        return longo.replace(" ", "")
+    return str(nome or "").strip()
+
+
+def limites_uso(limites, agora) -> list:
+    """As janelas de limite que valem agora, para desenhar as barrinhas: [{nome, usado_pct, reinicia_em}]. Mesma
+    regra do `texto_uso`: sem porcentagem ou já reiniciada fica de fora."""
+    saida = []
+    for lim in limites or []:
+        pct = lim.get("usado_pct")
+        if pct is None:
+            continue
+        reinicia = lim.get("reinicia_em")
+        if reinicia is not None and reinicia < agora:
+            continue
+        saida.append({"nome": _nome_curto_janela(lim.get("janela_min"), lim.get("nome")),
+                      "usado_pct": round(pct), "reinicia_em": reinicia})
+    return saida
+
+
 def texto_uso(limites, agora) -> str:
     """"limite 5 h: 42% · semana: 31%": quanto de cada janela de limite já foi usado. Janela que já reiniciou não conta
     (o número é de antes) e janela sem porcentagem fica de fora."""
@@ -212,10 +238,12 @@ def uso(cliente, agora=time.time) -> dict:
                 if conta.get("origem") != "último pedido":
                     cache_limites.gravar(cliente.state_dir, ident, conta["limites"], conta.get("plano") or "",
                                          agora=ts)
-                cache = {"limites": conta["limites"], "atualizado": int(conta.get("atualizado") or ts)}
+                cache = {"limites": conta["limites"], "atualizado": int(conta.get("atualizado") or ts),
+                         "plano": conta.get("plano") or ""}
             else:
                 cache = cache_limites.ler(cliente.state_dir, ident, agora=ts) or {"limites": [], "atualizado": 0}
-        saida[ident] = {"texto": texto_uso(cache["limites"], ts), "atualizado": int(cache["atualizado"])}
+        saida[ident] = {"texto": texto_uso(cache["limites"], ts), "limites": limites_uso(cache["limites"], ts),
+                        "plano": cache.get("plano") or "", "atualizado": int(cache["atualizado"])}
     return saida
 
 

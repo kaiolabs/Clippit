@@ -45,7 +45,35 @@ Singleton {
             return nomeDoLugar;
         const quem = r.usa || r.completo || r.curto || "";
         const assinatura = !r.local && !r.reserva_local;
-        return [nomeDoLugar, quem, assinatura ? textoUso(r.provedor_id) : ""].filter(t => t).join(" · ");
+        return [nomeDoLugar, quem].filter(t => t).join(" · ");
+    }
+
+    // The limit windows of the subscription behind a task, for the bars in the footer:
+    // [{nome: "5h", usado_pct: 42, reinicia_em}]. Empty until they arrive, or when the task runs on the computer.
+    function barras(tarefa) {
+        const r = rotulos[tarefa];
+        if (!r || r.local || r.reserva_local || r.modo === "terminal" || !r.provedor_id)
+            return [];
+        const u = uso[r.provedor_id];
+        const agora = Date.now() / 1000;
+        return ((u && u.limites) || []).filter(l => l.reinicia_em === null || l.reinicia_em === undefined || l.reinicia_em >= agora);
+    }
+
+    // "4h 40m", "1d 21h", "35m": how long until the window resets.
+    function tempoCurto(reiniciaEm) {
+        if (reiniciaEm === null || reiniciaEm === undefined)
+            return "";
+        const falta = Math.round(reiniciaEm - Date.now() / 1000);
+        if (falta <= 0)
+            return "";
+        const d = Math.floor(falta / 86400);
+        const h = Math.floor((falta % 86400) / 3600);
+        const m = Math.floor((falta % 3600) / 60);
+        if (d > 0)
+            return d + "d " + h + "h";
+        if (h > 0)
+            return h + "h " + m + "m";
+        return Math.max(m, 1) + "m";
     }
 
     function atualizarUso() {
