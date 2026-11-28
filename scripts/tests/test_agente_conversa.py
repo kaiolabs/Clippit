@@ -69,6 +69,19 @@ class InstrucoesTest(unittest.TestCase):
         self.assertIn("de Kaio", com)
         self.assertNotIn("de Kaio", sem)
 
+    def test_aviso_sandbox_e_mapa_sem_executar_comando(self):
+        t = instrucoes("Ana", "2026-01-01", acesso="perguntar")
+        self.assertIn("sandbox", t.lower())
+        self.assertIn("mcp", t.lower())
+        self.assertIn("apps_mais_usados", t)
+        self.assertNotIn("executar_comando", t)
+        self.assertNotIn("traduzir", t)
+        self.assertLessEqual(len(t), 1500)
+
+    def test_nivel_so_ler(self):
+        t = instrucoes(acesso="leitura")
+        self.assertIn("só leitura", t.lower())
+
 
 class PedidoNaoSaiuTest(unittest.TestCase):
     """Quando o pedido volta para o limite do dia: só se ele não chegou a ser atendido, como nos outros provedores."""

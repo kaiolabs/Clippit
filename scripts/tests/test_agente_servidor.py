@@ -221,6 +221,8 @@ class CodexRespostaTest(AgenteServidorBase):
             instr = ts.get("developerInstructions") or instr
         self.assertNotIn("só conversa", instr.lower())
         self.assertNotIn("nao consegue", instr.lower())
+        self.assertIn("sandbox", instr.lower())
+        self.assertNotIn("executar_comando", instr)
         self.conferir_que_a_chave_de_api_nao_chegou()
         st = self.ler_status()
         self.assertIsNotNone(st)
