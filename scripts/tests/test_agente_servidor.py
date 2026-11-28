@@ -21,6 +21,11 @@ from tests.test_clippit_correct import FRASE, ORIGINAL, SCRIPTS, portas_livres
 
 FAKE_EXEC = os.path.join(os.path.dirname(__file__), "fakes", "fake_codex_exec.py")
 TAREFAS = ("corretor", "chat", "assistente", "acoes", "doutor")
+# O que o catálogo manda tirar do ambiente de cada programa (`remover_env`): usá-las trocaria a assinatura pela API.
+VARIAVEIS_QUE_DESVIAM_DA_ASSINATURA = {
+    "cli-codex": {"OPENAI_API_KEY"},
+    "cli-claude": {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK"},
+}
 
 
 def carregar_catalogo(ident):
@@ -85,6 +90,11 @@ esac
             "CLIPPIT_IA_DIR": SCRIPTS,
             "CLIPPIT_FAKE_CENARIO": cls.cenario,
             "CLIPPIT_FAKE_LENTO_SEC": "2",
+            # Estão no ambiente de quem abre o Clippit, mas quem paga é a assinatura: o agente não pode recebê-las.
+            "OPENAI_API_KEY": "sk-teste-nao-pode-chegar",
+            "ANTHROPIC_API_KEY": "sk-ant-teste-nao-pode-chegar",
+            "ANTHROPIC_AUTH_TOKEN": "token-teste-nao-pode-chegar",
+            "CLAUDE_CODE_USE_BEDROCK": "1",
         }
         os.makedirs(cls.env["HOME"], exist_ok=True)
         os.makedirs(cls.env["XDG_RUNTIME_DIR"], mode=0o700)
@@ -115,10 +125,11 @@ esac
             f.write("".join(f"{k} = {v}\n" for k, v in conf.items()))
 
     def setUp(self):
-        try:
-            os.unlink(self.fake_log)
-        except OSError:
-            pass
+        for caminho in (self.fake_log, self.fake_log + ".ambiente"):
+            try:
+                os.unlink(caminho)
+            except OSError:
+                pass
 
     def post(self, corpo, caminho="/ask", timeout=120):
         url = f"http://127.0.0.1:{self.pipe_port}{caminho}"
@@ -134,6 +145,21 @@ esac
             return []
         with open(self.fake_log, encoding="utf-8") as f:
             return [json.loads(ln) for ln in f if ln.strip()]
+
+    def ambiente_que_o_programa_viu(self):
+        """Uma lista por processo do programa falso: as variáveis de assinatura que chegaram até ele."""
+        try:
+            with open(self.fake_log + ".ambiente", encoding="utf-8") as f:
+                return [json.loads(ln) for ln in f if ln.strip()]
+        except OSError:
+            return []
+
+    def conferir_que_a_chave_de_api_nao_chegou(self):
+        proibidas = VARIAVEIS_QUE_DESVIAM_DA_ASSINATURA[self.provedor]
+        vistos = self.ambiente_que_o_programa_viu()
+        self.assertTrue(vistos, "o programa falso não registrou o ambiente que recebeu")
+        for presentes in vistos:
+            self.assertEqual(sorted(set(presentes) & proibidas), [], f"chegaram ao programa: {presentes}")
 
     def ler_status(self):
         try:
@@ -155,6 +181,7 @@ class CodexRespostaTest(AgenteServidorBase):
             instr = ts.get("developerInstructions") or instr
         self.assertNotIn("só conversa", instr.lower())
         self.assertNotIn("nao consegue", instr.lower())
+        self.conferir_que_a_chave_de_api_nao_chegou()
         st = self.ler_status()
         self.assertIsNotNone(st)
         self.assertFalse(st.get("pensando"))
@@ -255,6 +282,7 @@ class ClaudeServidorTest(AgenteServidorBase):
     def test_simples(self):
         r = self.post({"pergunta": "oi", "historico": []})
         self.assertIn("Linux", r["resposta"])
+        self.conferir_que_a_chave_de_api_nao_chegou()
 
 
 class PerguntarTerminalTest(AgenteServidorBase):

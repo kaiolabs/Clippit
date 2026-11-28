@@ -116,7 +116,9 @@ def parametros_sessao(
         acesso=ag.acesso,
         instrucoes=instrucoes_texto,
         cwd=os.path.expanduser("~"),
-        ambiente={**dict(os.environ), **dict(ag.ambiente or {})},
+        # O ambiente do agente já é o do processo menos o que desviaria da assinatura (`ambiente_cli`): somar o
+        # `os.environ` de volta devolveria a chave de API e a assinatura deixaria de ser a usada.
+        ambiente=dict(ag.ambiente) if ag.ambiente else None,
         dica_login=ag.dica_login,
         timeout_inatividade=120.0,
         timeout_total=450.0,

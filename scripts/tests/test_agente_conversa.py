@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import unittest
+from types import SimpleNamespace
+from unittest import mock
+
 from clippit_ia.agente import GerenteSessoes, criar_sessao
 from clippit_ia.agente.conversa import (
     RastreadorTrecho,
@@ -11,6 +15,7 @@ from clippit_ia.agente.conversa import (
     json_de_resultado,
     json_resposta_curta,
     montar_texto,
+    parametros_sessao,
     passos_strings,
 )
 from clippit_ia.agente.sessao import Aprovacao, Resultado, nova_aprovacao
@@ -54,6 +59,32 @@ class InstrucoesTest(unittest.TestCase):
             self.assertNotIn("aqui você só conversa", t.lower())
         self.assertIn("de Kaio", com)
         self.assertNotIn("de Kaio", sem)
+
+
+class ParametrosSessaoTest(unittest.TestCase):
+    def _alvo(self, ambiente):
+        return SimpleNamespace(
+            provedor=SimpleNamespace(id="cli-codex"), nome="Codex", formato="codex-app-server",
+            programa=["/x/codex"], modelo="gpt-6-luna", esforco="low", acesso="perguntar",
+            ambiente=ambiente, dica_login="codex login",
+        )
+
+    def test_o_ambiente_do_agente_nao_ganha_de_volta_o_que_foi_tirado(self):
+        # `ambiente_cli` tirou a chave de API de propósito (a assinatura é que paga): ela não pode voltar
+        # só porque o processo do Clippit também a tem.
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-teste", "ANTHROPIC_API_KEY": "sk-ant"}):
+            params = parametros_sessao(self._alvo({"PATH": "/bin", "HOME": "/h"}), "instrucoes")
+        self.assertEqual(params.ambiente, {"PATH": "/bin", "HOME": "/h"})
+
+    def test_ambiente_do_agente_e_uma_copia(self):
+        original = {"PATH": "/bin"}
+        params = parametros_sessao(self._alvo(original), "instrucoes")
+        params.ambiente["X"] = "1"
+        self.assertEqual(original, {"PATH": "/bin"})
+
+    def test_sem_ambiente_o_programa_herda_o_do_processo(self):
+        self.assertIsNone(parametros_sessao(self._alvo(None), "instrucoes").ambiente)
+        self.assertIsNone(parametros_sessao(self._alvo({}), "instrucoes").ambiente)
 
 
 class ResultadoJsonTest(unittest.TestCase):

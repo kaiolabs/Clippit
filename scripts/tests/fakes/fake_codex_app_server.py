@@ -11,6 +11,14 @@ import uuid
 
 CENARIO = os.environ.get("CLIPPIT_FAKE_CENARIO", "simple")
 OUT = os.environ.get("CLIPPIT_FAKE_OUT", "")
+VARIAVEIS_DE_ASSINATURA = (
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+)
 
 
 def emit(obj):
@@ -22,6 +30,13 @@ def registrar(extra: dict) -> None:
     if OUT:
         with open(OUT, "a", encoding="utf-8") as f:
             f.write(json.dumps(extra, ensure_ascii=False) + "\n")
+
+
+def registrar_ambiente() -> None:
+    """Num arquivo à parte (`<saída>.ambiente`): quem lê a primeira linha de `registrar` não muda."""
+    if OUT:
+        with open(OUT + ".ambiente", "a", encoding="utf-8") as f:
+            f.write(json.dumps(sorted(n for n in VARIAVEIS_DE_ASSINATURA if n in os.environ)) + "\n")
 
 
 def ler():
@@ -126,6 +141,9 @@ def main():
     if CENARIO == "morre_handshake":
         sys.stderr.write("Please log in\n")
         sys.exit(1)
+
+    # Quais variáveis que desviariam da assinatura chegaram até aqui (o teste confere que nenhuma).
+    registrar_ambiente()
 
     est = Estado()
     while True:
