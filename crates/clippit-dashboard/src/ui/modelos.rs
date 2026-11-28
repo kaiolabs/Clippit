@@ -61,6 +61,12 @@ struct ModelChoice {
     /// Terceiro campo: copiar `esforco_<tarefa>` desta tarefa ao escolher.
     options: RefCell<Vec<(String, String, Option<&'static str>)>>,
     filling: Cell<bool>,
+    /// "Esforço" da tarefa, logo abaixo do modelo (só nas tarefas que podem usar a nuvem): o mesmo modelo pode ter
+    /// um nível em cada tarefa sem abrir o seletor.
+    esforco_row: Option<adw::ComboRow>,
+    /// As linhas do menu de esforço: `None` é "Automático" (o programa decide).
+    esforco_niveis: RefCell<Vec<Option<String>>>,
+    esforco_filling: Cell<bool>,
 }
 
 impl ModelChoice {
@@ -134,6 +140,49 @@ impl ModelChoice {
         if self.key == "modelo_chat" {
             self.row.set_subtitle(&subtitulo_chat_agente());
         }
+        self.atualizar_esforco();
+    }
+
+    /// Refaz o menu de esforço com os níveis do modelo que a tarefa usa agora e o nível guardado. Some quando a
+    /// tarefa não usa um modelo de nuvem ou quando não se sabe os níveis dele.
+    fn atualizar_esforco(&self) {
+        let Some(row) = &self.esforco_row else {
+            return;
+        };
+        let atual = conf::get(self.key).unwrap_or_default();
+        let tarefa = chave_e_tarefa_modelo(self.key).map(|(id, _)| id);
+        let niveis = match (tarefa, parse_referencia_nuvem(&atual)) {
+            (Some(_), Some((prov, modelo))) => esforco::niveis_guardados(prov, modelo),
+            _ => Vec::new(),
+        };
+        let Some(tarefa) = tarefa.filter(|_| !niveis.is_empty()) else {
+            row.set_visible(false);
+            return;
+        };
+        let guardado = conf::get(&esforco::chave(tarefa))
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty());
+        let mut opcoes: Vec<Option<String>> = vec![None];
+        opcoes.extend(niveis.into_iter().map(Some));
+        let nomes: Vec<String> = opcoes
+            .iter()
+            .map(|o| match o {
+                None => "Automático".to_string(),
+                Some(n) => esforco::rotulo(n),
+            })
+            .collect();
+        self.esforco_filling.set(true);
+        row.set_model(Some(&gtk::StringList::new(
+            &nomes.iter().map(String::as_str).collect::<Vec<_>>(),
+        )));
+        let escolhido = guardado
+            .as_deref()
+            .and_then(|g| opcoes.iter().position(|o| o.as_deref() == Some(g)))
+            .unwrap_or(0);
+        row.set_selected(escolhido as u32);
+        *self.esforco_niveis.borrow_mut() = opcoes;
+        row.set_visible(true);
+        self.esforco_filling.set(false);
     }
 
     /// `fill` com os modelos que a página já conhece (`data` é a resposta do `--modelos`).
@@ -273,6 +322,15 @@ pub fn create_page() -> gtk::Widget {
         // Fechado: corta no meio (começo e fim do nome à vista). Aberto: nome inteiro.
         row.set_factory(Some(&label_factory(true)));
         row.set_list_factory(Some(&label_factory(false)));
+        let esforco_row = permite_nuvem.then(|| {
+            let r = adw::ComboRow::new();
+            r.set_title("Esforço");
+            r.set_subtitle(
+                "Quanto o modelo raciocina nesta tarefa. Cada tarefa pode ter o seu nível.",
+            );
+            r.set_visible(false);
+            r
+        });
         let c = Rc::new(ModelChoice {
             row: row.clone(),
             key,
@@ -281,6 +339,9 @@ pub fn create_page() -> gtk::Widget {
             permite_nuvem,
             options: RefCell::new(Vec::new()),
             filling: Cell::new(false),
+            esforco_row: esforco_row.clone(),
+            esforco_niveis: RefCell::new(Vec::new()),
+            esforco_filling: Cell::new(false),
         });
         c.fill_de(&data.borrow(), &fallback, &rapido.borrow());
         let (c2, refresh2) = (c.clone(), refresh.clone());
@@ -383,6 +444,41 @@ pub fn create_page() -> gtk::Widget {
             }
         });
         group.add(&row);
+        if let Some(er) = &esforco_row {
+            let (c4, data4, fallback4, rapido5) =
+                (c.clone(), data.clone(), fallback.clone(), rapido.clone());
+            er.connect_selected_notify(move |r| {
+                if c4.esforco_filling.get() {
+                    return;
+                }
+                let Some((tarefa, _)) = chave_e_tarefa_modelo(c4.key) else {
+                    return;
+                };
+                let nivel = c4
+                    .esforco_niveis
+                    .borrow()
+                    .get(r.selected() as usize)
+                    .cloned()
+                    .flatten()
+                    .unwrap_or_default();
+                let chave = esforco::chave(tarefa);
+                let hoje = conf::get(&chave).unwrap_or_default();
+                if hoje.trim() != nivel {
+                    conf::set(&chave, &nivel);
+                }
+                // O nome da linha do modelo leva o nível ("… · esforço Alto"): refaz depois deste aviso.
+                let (c5, data5, fallback5, rapido6) = (
+                    c4.clone(),
+                    data4.clone(),
+                    fallback4.clone(),
+                    rapido5.clone(),
+                );
+                gtk::glib::idle_add_local_once(move || {
+                    c5.fill_de(&data5.borrow(), &fallback5, &rapido6.borrow())
+                });
+            });
+            group.add(er);
+        }
         choices.borrow_mut().push((c, fallback));
     };
 

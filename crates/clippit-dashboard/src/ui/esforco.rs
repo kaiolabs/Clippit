@@ -49,6 +49,43 @@ pub fn descricao(nivel: &str) -> &'static str {
     }
 }
 
+/// Os níveis que um modelo aceita, lidos da lista que o seletor de modelos deixou guardada
+/// (`modelos-<provedor>.json`, na pasta de cache do Clippit). Vazio quando a lista ainda não foi guardada ou o
+/// modelo não tem níveis: aí a página não oferece o menu (só o seletor, que consulta o provedor).
+pub fn niveis_em(arquivo: &std::path::Path, modelo: &str) -> Vec<String> {
+    let Ok(texto) = std::fs::read_to_string(arquivo) else {
+        return Vec::new();
+    };
+    let Ok(dados) = serde_json::from_str::<serde_json::Value>(&texto) else {
+        return Vec::new();
+    };
+    let id = if modelo.is_empty() { "padrao" } else { modelo };
+    dados["modelos"]
+        .as_array()
+        .and_then(|lista| lista.iter().find(|m| m["id"].as_str() == Some(id)))
+        .and_then(|m| m["esforcos"].as_array())
+        .map(|niveis| {
+            niveis
+                .iter()
+                .filter_map(|n| n.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `niveis_em` na pasta de cache do usuário.
+pub fn niveis_guardados(provedor: &str, modelo: &str) -> Vec<String> {
+    let Some(cache) = dirs::cache_dir() else {
+        return Vec::new();
+    };
+    niveis_em(
+        &cache
+            .join("clippit")
+            .join(format!("modelos-{provedor}.json")),
+        modelo,
+    )
+}
+
 /// Uma linha do menu de esforço.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opcao {
@@ -326,5 +363,33 @@ mod tests {
     fn modelo_sem_menu_nao_tem_esforco_para_aplicar() {
         // Mesmo com um nível sobrando no conf: sem menu, o botão só olha o modelo.
         assert_eq!(acao(true, false, None, Some("high")), Acao::JaEmUso);
+    }
+
+    #[test]
+    fn niveis_do_cache_do_seletor() {
+        let pasta = std::env::temp_dir().join(format!("clippit-niveis-{}", std::process::id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        let arquivo = pasta.join("modelos-cli-codex.json");
+        std::fs::write(
+            &arquivo,
+            r#"{"formato": 2, "modelos": [
+                {"id": "padrao", "esforcos": ["low", "high"]},
+                {"id": "gpt-5.6-terra", "esforcos": ["low", "medium", "ultra"]},
+                {"id": "sem-niveis", "esforcos": []}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            niveis_em(&arquivo, "gpt-5.6-terra"),
+            ["low", "medium", "ultra"]
+        );
+        assert_eq!(
+            niveis_em(&arquivo, ""),
+            ["low", "high"],
+            "sem modelo vale o padrão"
+        );
+        assert!(niveis_em(&arquivo, "sem-niveis").is_empty());
+        assert!(niveis_em(&arquivo, "nao-existe").is_empty());
+        assert!(niveis_em(&pasta.join("nao-existe.json"), "padrao").is_empty());
+        std::fs::remove_dir_all(&pasta).unwrap();
     }
 }
