@@ -485,6 +485,19 @@ def provedor_conta(cliente, ident: str, agora=time.time) -> dict:
         saida["logado"] = logado
         if plano:
             saida["plano"] = plano
+        if logado:
+            try:  # o limite de verdade (5 h e semana): sem isso só se sabe do que o último pedido trouxe
+                from .agente import uso_claude
+
+                vivos = uso_claude.ler_uso(home=getattr(cliente, "_home", None),
+                                           ambiente=getattr(cliente, "_ambiente", None))
+                if vivos:
+                    saida["limites"] = vivos
+                    saida["atualizado"] = ts
+                    saida["origem"] = "ao vivo"
+                    cache_limites.gravar(cliente.state_dir, ident, vivos, saida["plano"], agora=ts)
+            except Exception:  # noqa: BLE001  (sem login/rede: fica o que estava guardado)
+                pass
         if achado is None and not saida["erro"]:
             saida["erro"] = "O Claude Code não está instalado."
         return saida

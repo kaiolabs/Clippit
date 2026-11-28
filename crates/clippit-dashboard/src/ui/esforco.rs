@@ -35,8 +35,8 @@ pub fn rotulo(nivel: &str) -> String {
 /// O nome do nível nas pílulas do seletor, que precisam caber lado a lado: "Méd" no lugar de "Médio".
 pub fn rotulo_pilula(nivel: &str) -> String {
     match nivel {
-        "medium" => "Méd".to_string(),
-        "minimal" => "Mín".to_string(),
+        "medium" => String::from("Méd"),
+        "minimal" => String::from("Mín"),
         outro => rotulo(outro),
     }
 }
