@@ -1,6 +1,8 @@
 import os
 import shlex
+import shutil
 import stat
+import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -255,6 +257,92 @@ class TerminalFalsoTest(unittest.TestCase):
         out = term.abrir(_agente(ambiente=self.env), "oi", ambiente=self.env, lancar=self.lancar)
         self.assertIn("argv", out)
         self.assertTrue(out["argv"])
+
+
+class EmbrulhoExecutadoTest(unittest.TestCase):
+    """O embrulho roda de verdade num `sh`: o dash do Debian e do Ubuntu não tem o `${@:3}` do bash, e os testes
+    que só olham o argv não pegam isso."""
+
+    PERGUNTAS = [
+        "oi",
+        'aspas "duplas" e \'simples\'',
+        "$(echo perigo) `crase` $HOME ${HOME}",
+        "ponto e vírgula; && | > < *",
+        "acentuação ção 🦀",
+        "quebra\nde linha",
+        "  espaços  nas pontas  ",
+    ]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.saida = os.path.join(self.tmp.name, "argv.bin")
+        self.programa = os.path.join(self.tmp.name, "programa-falso")
+        with open(self.programa, "w", encoding="utf-8") as f:
+            f.write(
+                '#!/bin/sh\n: > "$SAIDA_FALSA"\n'
+                'for a in "$@"; do printf "%s\\0" "$a" >> "$SAIDA_FALSA"; done\n'
+                'exit "${CODIGO_FALSO:-0}"\n'
+            )
+        os.chmod(self.programa, 0o755)
+
+    def _interpretadores(self):
+        achados = [(nome, shutil.which(nome)) for nome in ("sh", "dash", "bash")]
+        return [(nome, caminho) for nome, caminho in achados if caminho]
+
+    def _rodar(self, interpretador, pergunta, *, codigo=0, nome="Codex", entrada=""):
+        argv = term._argv_embrulho(term._argv_programa([self.programa], pergunta), nome)
+        argv[0] = interpretador
+        ambiente = dict(os.environ, SAIDA_FALSA=self.saida, CODIGO_FALSO=str(codigo))
+        return subprocess.run(argv, input=entrada, capture_output=True, text=True, timeout=10, env=ambiente)
+
+    def _argv_recebido(self):
+        with open(self.saida, "rb") as f:
+            bruto = f.read()
+        return [parte.decode("utf-8") for parte in bruto.split(b"\0")[:-1]]
+
+    def test_ha_um_interpretador_para_testar(self):
+        self.assertTrue(self._interpretadores())
+
+    def test_o_programa_recebe_a_pergunta_inteira_como_um_argumento(self):
+        for nome, caminho in self._interpretadores():
+            for pergunta in self.PERGUNTAS:
+                with self.subTest(interpretador=nome, pergunta=pergunta[:20]):
+                    r = self._rodar(caminho, pergunta)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertEqual(self._argv_recebido(), [pergunta])
+
+    def test_pergunta_que_comeca_com_hifen_vai_depois_de_dois_tracos(self):
+        for nome, caminho in self._interpretadores():
+            with self.subTest(interpretador=nome):
+                self._rodar(caminho, "-n e outra coisa")
+                self.assertEqual(self._argv_recebido(), ["--", "-n e outra coisa"])
+
+    def test_sem_pergunta_o_programa_abre_sem_argumentos(self):
+        for nome, caminho in self._interpretadores():
+            with self.subTest(interpretador=nome):
+                self._rodar(caminho, "")
+                self.assertEqual(self._argv_recebido(), [])
+
+    def test_deu_certo_sai_calado_e_com_zero(self):
+        for nome, caminho in self._interpretadores():
+            with self.subTest(interpretador=nome):
+                r = self._rodar(caminho, "oi", codigo=0)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
+
+    def test_com_erro_avisa_espera_o_enter_e_devolve_o_codigo(self):
+        for nome, caminho in self._interpretadores():
+            with self.subTest(interpretador=nome):
+                r = self._rodar(caminho, "oi", codigo=3, nome="Claude Code", entrada="\n")
+                self.assertEqual(r.returncode, 3)
+                self.assertIn("Claude Code saiu com erro (3).", r.stdout)
+                self.assertIn("Aperte Enter para fechar.", r.stdout)
+
+    def test_com_erro_e_sem_teclado_nao_fica_esperando(self):
+        for nome, caminho in self._interpretadores():
+            with self.subTest(interpretador=nome):
+                r = self._rodar(caminho, "oi", codigo=7, entrada="")
+                self.assertEqual(r.returncode, 7)
 
 
 if __name__ == "__main__":

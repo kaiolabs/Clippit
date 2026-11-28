@@ -10,11 +10,12 @@ from typing import Callable, Optional
 
 from .. import erros
 
-# O script é fixo: a pergunta do usuário nunca entra aqui (só no argv após o programa).
+# O script é fixo: a pergunta do usuário nunca entra aqui (só no argv após o programa). Tem de rodar em `sh` puro
+# (dash no Debian e no Ubuntu): `$1` é o nome para a mensagem, o resto (`"$@"`) é o programa e os argumentos.
 _SCRIPT_ERRO = (
-    '"$2" "${@:3}"; s=$?; '
+    'nome=$1; shift; "$@"; s=$?; '
     'if [ "$s" -ne 0 ]; then '
-    'printf "\\n%s saiu com erro (%s).\\nAperte Enter para fechar." "$1" "$s"; '
+    'printf "\\n%s saiu com erro (%s).\\nAperte Enter para fechar." "$nome" "$s"; '
     'read _; fi; exit "$s"'
 )
 
