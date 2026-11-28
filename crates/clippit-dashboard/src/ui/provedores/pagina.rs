@@ -31,6 +31,27 @@ pub fn create_page() -> gtk::Widget {
     let nuvem = nuvem::construir();
     let uso_row = nuvem.uso.clone();
     page.add(&nuvem.grupo);
+
+    let dados_pagina: Rc<RefCell<serde_json::Value>> =
+        Rc::new(RefCell::new(serde_json::Value::Null));
+    page.add(&super::projetos::construir(dados_pagina.clone()));
+
+    type AtualizarProvedoresCb = Rc<dyn Fn(Rc<dyn Fn(serde_json::Value)>)>;
+    let atualizar_para_conta: AtualizarProvedoresCb = {
+        let dados_pagina = dados_pagina.clone();
+        Rc::new(move |ao_pronto| {
+            run_async(&["--provedores"], {
+                let dados_pagina = dados_pagina.clone();
+                let ao_pronto = ao_pronto.clone();
+                move |out| {
+                    let dados = parse_json_resposta(&out);
+                    *dados_pagina.borrow_mut() = dados.clone();
+                    ao_pronto(dados);
+                }
+            });
+        })
+    };
+    page.add(&super::conta::construir(atualizar_para_conta));
     for grupo in grupos.para_a_pagina() {
         page.add(grupo);
     }
@@ -38,21 +59,23 @@ pub fn create_page() -> gtk::Widget {
     let refresh_slot: SlotAtualizar = Rc::new(RefCell::new(None));
     let ultima_carga = Rc::new(Cell::new(Instant::now()));
     let refresh: AtualizarLista = {
-        let (grupos, uso_row, memoria, refresh_slot, ultima_carga) = (
+        let (grupos, uso_row, memoria, refresh_slot, ultima_carga, dados_pagina) = (
             grupos.clone(),
             uso_row.clone(),
             memoria.clone(),
             refresh_slot.clone(),
             ultima_carga.clone(),
+            dados_pagina.clone(),
         );
         Rc::new(move || {
             ultima_carga.set(Instant::now());
             run_async(&["--provedores"], {
-                let (grupos, uso_row, memoria, refresh_slot) = (
+                let (grupos, uso_row, memoria, refresh_slot, dados_pagina) = (
                     grupos.clone(),
                     uso_row.clone(),
                     memoria.clone(),
                     refresh_slot.clone(),
+                    dados_pagina.clone(),
                 );
                 move |out| {
                     let dados = parse_json_resposta(&out);
@@ -60,6 +83,7 @@ pub fn create_page() -> gtk::Widget {
                     if dados.is_null() {
                         uso_row.set_subtitle("Não consegui carregar o uso");
                     } else {
+                        *dados_pagina.borrow_mut() = dados.clone();
                         uso_row.set_subtitle(&format_uso_hoje(&dados["uso_hoje"]));
                         if let Some(atualizar) = refresh_slot.borrow().clone() {
                             let ctx = Contexto {
