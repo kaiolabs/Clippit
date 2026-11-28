@@ -82,6 +82,20 @@ class InstrucoesTest(unittest.TestCase):
         t = instrucoes(acesso="leitura")
         self.assertIn("só leitura", t.lower())
 
+    def test_instrucoes_do_projeto_chegam_inteiras_depois_da_parte_fixa(self):
+        regra = "Neste projeto use pnpm e escreva os commits em inglês. " * 30  # ~1.700 caracteres
+        sem = instrucoes("Ana", "hoje 10h", acesso="leitura")
+        com = instrucoes("Ana", "hoje 10h", acesso="leitura", instrucoes_projeto=regra)
+        self.assertTrue(com.startswith(sem), "a parte fixa não pode mudar por causa do projeto")
+        self.assertIn("só leitura", com.lower())  # a regra de segurança não pode ser empurrada para fora
+        self.assertIn("Agora: hoje 10h.", com)
+        self.assertTrue(com.endswith(regra.strip()), "as instruções do projeto foram cortadas")
+
+    def test_instrucoes_do_projeto_tem_teto_proprio(self):
+        com = instrucoes("", "hoje", instrucoes_projeto="x" * 5000)
+        base = instrucoes("", "hoje")
+        self.assertEqual(len(com) - len(base), len(" Instruções deste projeto: ") + 2000)
+
 
 class PedidoNaoSaiuTest(unittest.TestCase):
     """Quando o pedido volta para o limite do dia: só se ele não chegou a ser atendido, como nos outros provedores."""

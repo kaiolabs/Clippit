@@ -80,6 +80,20 @@ class ProjetosTest(unittest.TestCase):
         self.assertEqual(
             projetos.resolver(lista, anexos=[{"caminho": dentro}], home=self.home)["nome"], "longo")
 
+    def test_projetos_um_dentro_do_outro_vale_o_mais_especifico(self):
+        pai = os.path.join(self.home, "mono")
+        filho = os.path.join(pai, "pacotes", "web")
+        os.makedirs(filho)
+        arq = os.path.join(filho, "index.ts")
+        open(arq, "w", encoding="utf-8").close()
+        for ordem in ([{"caminho": pai, "nome": "mono"}, {"caminho": filho, "nome": "web"}],
+                      [{"caminho": filho, "nome": "web"}, {"caminho": pai, "nome": "mono"}]):
+            with self.subTest(primeiro=ordem[0]["nome"]):
+                self.assertEqual(projetos.resolver(ordem, explicito=arq, home=self.home)["nome"], "web")
+                self.assertEqual(
+                    projetos.resolver(ordem, anexos=[{"caminho": arq}], home=self.home)["nome"], "web")
+                self.assertEqual(projetos.resolver(ordem, explicito=pai, home=self.home)["nome"], "mono")
+
     def test_efetivo_acesso_nao_oferecido(self):
         proj = {"caminho": self.app, "nome": "a", "acesso": "total", "esforco": "low", "modelo": "m", "instrucoes": ""}
         oferecidos = agente_acesso.ids_oferecidos({"agente": {"formato": "codex-app-server",

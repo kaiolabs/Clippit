@@ -13,6 +13,8 @@ from .sessao import Aprovacao, ParametrosSessao, Resultado
 _MAX_TURNOS_HISTORICO = 12
 _MAX_CHARS_TURNO = 4000
 _MAX_TEXTO_ANEXO = 6000
+_MAX_INSTRUCOES_BASE = 1500
+_MAX_INSTRUCOES_PROJETO = 2000
 
 _RESPOSTA_VAZIA = "O programa terminou sem escrever uma resposta."
 _APROVACAO_EXPIRADA = (
@@ -135,11 +137,15 @@ def instrucoes(
     if str(acesso or "") == "leitura":
         partes.append("Nível só leitura: você só pode ler; não mude nada no computador.")
     partes.append(f"Agora: {agora}.")
+    # A parte fixa tem um teto (é custo de tokens a cada conversa nova); as instruções do projeto vêm depois dele,
+    # inteiras (até 2000 caracteres): cortar o total deixaria a regra da pessoa pela metade.
+    texto = " ".join(partes)
+    if len(texto) > _MAX_INSTRUCOES_BASE:
+        texto = texto[:_MAX_INSTRUCOES_BASE]
     projeto = (instrucoes_projeto or "").strip()
     if projeto:
-        partes.append(projeto[:2000])
-    texto = " ".join(partes)
-    return texto[:1500] if len(texto) > 1500 else texto
+        texto = f"{texto} Instruções deste projeto: {projeto[:_MAX_INSTRUCOES_PROJETO]}"
+    return texto
 
 
 def _agente_completo(cfg: Optional[dict]) -> bool:

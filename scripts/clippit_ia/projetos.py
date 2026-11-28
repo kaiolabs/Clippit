@@ -144,11 +144,13 @@ def resolver(
             exp = os.path.realpath(exp)
         except OSError:
             return None
+        melhor_exp = None
         for proj in projetos:
             cam = proj.get("caminho") or ""
-            if _contem_pasta(cam, exp):
-                return proj
-        return None
+            # Projetos um dentro do outro: vale o mais específico (o de maior caminho), como nos anexos.
+            if cam and _contem_pasta(cam, exp) and (melhor_exp is None or len(cam) > len(melhor_exp["caminho"])):
+                melhor_exp = proj
+        return melhor_exp
     melhor = None
     melhor_len = -1
     for proj in projetos:
