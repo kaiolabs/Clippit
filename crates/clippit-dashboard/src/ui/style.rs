@@ -302,6 +302,15 @@ window.clippit-dashboard .clip-card {
     background-color: alpha(white, 0.04); background-image: none;
     border-radius: 8px;
 }
+/* Nível de esforço: pílulas lado a lado (a escolhida em azul), como no Orca. */
+window.clippit-dashboard button.clip-nivel {
+    min-height: 0; min-width: 0; padding: 4px 11px; border-radius: 999px; font-size: 9pt;
+    background-color: alpha(white, 0.06); background-image: none; box-shadow: none; color: @clip_muted;
+}
+window.clippit-dashboard button.clip-nivel:hover { background-color: alpha(white, 0.11); color: @clip_text; }
+window.clippit-dashboard button.clip-nivel:checked {
+    background-color: alpha(@clip_accent, 0.2); color: @clip_accent; font-weight: 600;
+}
 window.clippit-dashboard label.clip-muted { color: @clip_muted; font-size: 9pt; }
 window.clippit-dashboard label.clip-titulo { color: @clip_text; font-size: 11pt; font-weight: 600; }
 window.clippit-dashboard label.clip-nome { color: @clip_text; font-size: 10pt; font-weight: 600; }

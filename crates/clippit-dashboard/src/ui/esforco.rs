@@ -32,6 +32,15 @@ pub fn rotulo(nivel: &str) -> String {
     }
 }
 
+/// O nome do nível nas pílulas do seletor, que precisam caber lado a lado: "Méd" no lugar de "Médio".
+pub fn rotulo_pilula(nivel: &str) -> String {
+    match nivel {
+        "medium" => "Méd".to_string(),
+        "minimal" => "Mín".to_string(),
+        outro => rotulo(outro),
+    }
+}
+
 /// O que o nível significa, numa frase. Vazio para um nível que o painel não conhece: melhor calar do
 /// que inventar o que ele faz.
 pub fn descricao(nivel: &str) -> &'static str {
@@ -49,43 +58,6 @@ pub fn descricao(nivel: &str) -> &'static str {
     }
 }
 
-/// Os níveis que um modelo aceita, lidos da lista que o seletor de modelos deixou guardada
-/// (`modelos-<provedor>.json`, na pasta de cache do Clippit). Vazio quando a lista ainda não foi guardada ou o
-/// modelo não tem níveis: aí a página não oferece o menu (só o seletor, que consulta o provedor).
-pub fn niveis_em(arquivo: &std::path::Path, modelo: &str) -> Vec<String> {
-    let Ok(texto) = std::fs::read_to_string(arquivo) else {
-        return Vec::new();
-    };
-    let Ok(dados) = serde_json::from_str::<serde_json::Value>(&texto) else {
-        return Vec::new();
-    };
-    let id = if modelo.is_empty() { "padrao" } else { modelo };
-    dados["modelos"]
-        .as_array()
-        .and_then(|lista| lista.iter().find(|m| m["id"].as_str() == Some(id)))
-        .and_then(|m| m["esforcos"].as_array())
-        .map(|niveis| {
-            niveis
-                .iter()
-                .filter_map(|n| n.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// `niveis_em` na pasta de cache do usuário.
-pub fn niveis_guardados(provedor: &str, modelo: &str) -> Vec<String> {
-    let Some(cache) = dirs::cache_dir() else {
-        return Vec::new();
-    };
-    niveis_em(
-        &cache
-            .join("clippit")
-            .join(format!("modelos-{provedor}.json")),
-        modelo,
-    )
-}
-
 /// Uma linha do menu de esforço.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opcao {
@@ -93,6 +65,17 @@ pub struct Opcao {
     pub nivel: Option<String>,
     pub rotulo: String,
     pub descricao: String,
+}
+
+impl Opcao {
+    /// O texto da pílula: o nível curto, ou "Auto" / "Padrão" para a linha em que o programa decide.
+    pub fn pilula(&self) -> String {
+        match &self.nivel {
+            Some(n) => rotulo_pilula(n),
+            None if self.rotulo.starts_with("Automático") => "Auto".to_string(),
+            None => "Padrão".to_string(),
+        }
+    }
 }
 
 /// Rótulo da primeira linha do menu para provedores de assinatura (`esforco_padrao` no JSON).
@@ -205,6 +188,19 @@ mod tests {
 
     fn niveis(lista: &[&str]) -> Vec<String> {
         lista.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn textos_das_pilulas() {
+        assert_eq!(rotulo_pilula("medium"), "Méd");
+        assert_eq!(rotulo_pilula("xhigh"), "Extra alto");
+        assert_eq!(rotulo_pilula("ultra"), "Ultra");
+        let linhas = opcoes(&niveis(&["low", "medium"]), None);
+        let textos: Vec<String> = linhas.iter().map(Opcao::pilula).collect();
+        assert_eq!(textos, ["Padrão", "Baixo", "Méd"]);
+        let mapa = std::collections::HashMap::from([("chat".to_string(), "low".to_string())]);
+        let auto = opcoes_assinatura(&niveis(&["low"]), None, "chat", &mapa);
+        assert_eq!(auto[0].pilula(), "Auto");
     }
 
     #[test]
@@ -363,33 +359,5 @@ mod tests {
     fn modelo_sem_menu_nao_tem_esforco_para_aplicar() {
         // Mesmo com um nível sobrando no conf: sem menu, o botão só olha o modelo.
         assert_eq!(acao(true, false, None, Some("high")), Acao::JaEmUso);
-    }
-
-    #[test]
-    fn niveis_do_cache_do_seletor() {
-        let pasta = std::env::temp_dir().join(format!("clippit-niveis-{}", std::process::id()));
-        std::fs::create_dir_all(&pasta).unwrap();
-        let arquivo = pasta.join("modelos-cli-codex.json");
-        std::fs::write(
-            &arquivo,
-            r#"{"formato": 2, "modelos": [
-                {"id": "padrao", "esforcos": ["low", "high"]},
-                {"id": "gpt-5.6-terra", "esforcos": ["low", "medium", "ultra"]},
-                {"id": "sem-niveis", "esforcos": []}]}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            niveis_em(&arquivo, "gpt-5.6-terra"),
-            ["low", "medium", "ultra"]
-        );
-        assert_eq!(
-            niveis_em(&arquivo, ""),
-            ["low", "high"],
-            "sem modelo vale o padrão"
-        );
-        assert!(niveis_em(&arquivo, "sem-niveis").is_empty());
-        assert!(niveis_em(&arquivo, "nao-existe").is_empty());
-        assert!(niveis_em(&pasta.join("nao-existe.json"), "padrao").is_empty());
-        std::fs::remove_dir_all(&pasta).unwrap();
     }
 }
