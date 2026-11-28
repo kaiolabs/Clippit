@@ -100,10 +100,7 @@ def ler_plano_initialize(proc: processo.ProcessoLinhas, timeout: float = 10.0) -
     )
     proc.esperar_evento(evento, timeout)
     proc._interceptar = None
-    corpo = resposta.get("corpo") or {}
-    plano = conta_claude.rotulo_plano_claude(str(corpo.get("subscriptionType") or corpo.get("planType") or ""))
-    logado = bool(plano or corpo.get("loggedIn") or corpo.get("apiKeySource"))
-    return plano, logado
+    return conta_claude.plano_e_login_do_initialize(resposta.get("corpo") or {})
 
 
 def _mapear_ferramenta(nome: str) -> tuple:
@@ -252,8 +249,8 @@ class SessaoClaude(sessao_processo.SessaoProcesso):
         ]
         if self.params.enxuto:
             argv += ["--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands"]
-        else:
-            argv += ["--setting-sources", "user"]
+        # Modo completo (`agente_completo`): sem `--setting-sources`, vale o padrão do Claude Code (usuário, projeto
+        # e local) — é o que a pessoa espera de um "Claude Code completo" (CLAUDE.md e configurações do projeto).
         if not self.params.somente_texto:
             if self.params.mcp and self._mcp_arquivo:
                 argv += ["--mcp-config", self._mcp_arquivo]
@@ -359,7 +356,7 @@ class SessaoClaude(sessao_processo.SessaoProcesso):
     def _confere_modo_automatico(self, corpo_init: dict) -> None:
         if self._acesso_pedido != acesso.AUTOMATICO:
             return
-        modo = str(corpo_init.get("permissionMode") or corpo_init.get("permission_mode") or "").lower()
+        modo = conta_claude.modo_de_permissao_do_initialize(corpo_init)
         if modo and modo != "auto":
             raise sessao.ProtocoloIndisponivel(
                 "O modo automático do Claude Code não está disponível nesta conta ou modelo. "
@@ -373,8 +370,8 @@ class SessaoClaude(sessao_processo.SessaoProcesso):
         if sid:
             self._session_id = str(sid)
             self._session_id_mem = self._session_id
-        modo = dados.get("permissionMode") or dados.get("permission_mode")
-        if self._acesso_pedido == acesso.AUTOMATICO and modo and str(modo).lower() != "auto":
+        modo = conta_claude.modo_de_permissao_do_initialize(dados)
+        if self._acesso_pedido == acesso.AUTOMATICO and modo and modo != "auto":
             raise sessao.ProtocoloIndisponivel(
                 "O modo automático do Claude Code não está disponível nesta conta ou modelo. "
                 "Escolha outro acesso em Provedores de IA.",
@@ -454,6 +451,7 @@ class SessaoClaude(sessao_processo.SessaoProcesso):
         self._texto_final_str = ""
         self._pedido_ctrl = None
         self._limites_turno = None
+        self._uso = None  # numa sessão quente o uso do turno anterior não pode ser contado de novo
         self._resume_pendente_verificar = False
 
         if self._saudavel():

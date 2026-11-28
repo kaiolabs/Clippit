@@ -108,18 +108,34 @@ class Estado:
         self.turnos = 0
 
 
+CONTA_DE_TESTE = {
+    "apiProvider": "firstParty",
+    "email": "teste@example.com",
+    "organization": "Organização de Teste",
+    "subscriptionType": "Claude Pro",
+}
+
+
+def corpo_initialize(modo: str) -> dict:
+    """O corpo da resposta ao `initialize` (só as chaves que o Clippit lê, com os nomes reais)."""
+    return {
+        "commands": [],
+        "agents": [],
+        "output_style": "default",
+        "models": [{"value": "default", "displayName": "Default", "supportsAutoMode": True}],
+        "account": dict(CONTA_DE_TESTE),
+        "pid": os.getpid(),
+        "current_permission_mode": modo,
+    }
+
+
 def init_resposta(rid, est: Estado):
     modo_pedido = modo_permission_mode()
     modo_resp = "auto" if modo_pedido == "auto" else "default"
     if CENARIO == "auto_indisponivel":
         modo_resp = "default"
-    corpo = {
-        "commands": [],
-        "subscriptionType": "pro",
-        "loggedIn": True,
-        "permissionMode": modo_resp,
-        "session_id": est.session_id,
-    }
+    # Como o `initialize` do Claude Code de verdade: a conta vai em `account` e o modo em `current_permission_mode`.
+    corpo = corpo_initialize(modo_resp)
     if CENARIO == "resume_falha" and resume_na_argv():
         corpo["resumeFailed"] = True
         emit({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": corpo}})
@@ -129,15 +145,13 @@ def init_resposta(rid, est: Estado):
         "model": "fake-claude",
         "permissionMode": modo_resp,
         "session_id": est.session_id,
-        "subscriptionType": "pro",
+        "apiKeySource": "none",
     }
     if CENARIO == "mcp_falhou":
         init_msg["mcp_servers"] = [{"name": "clippit", "status": "failed", "error": "falha de conexão"}]
     elif CENARIO in ("mcp_elicitacao", "mcp_liberada"):
         init_msg["mcp_servers"] = [{"name": "clippit", "status": "connected"}]
-    emit({"type": "system", "subtype": "init", "message": init_msg})
-    if CENARIO == "conta_ok":
-        corpo["planType"] = "pro"
+    emit({"type": "system", "subtype": "init", **init_msg})  # a mensagem de init é plana, como no Claude de verdade
     return True
 
 
@@ -150,7 +164,6 @@ def emit_rate_limit():
             "utilization": 0.37,
             "resetsAt": 1764290000,
             "windowDurationMins": 300,
-            "subscriptionType": "pro",
         },
     })
 
@@ -277,7 +290,7 @@ def main():
                         "response": {
                             "subtype": "success",
                             "request_id": rid,
-                            "response": {"subscriptionType": "pro", "loggedIn": True, "permissionMode": "default"},
+                            "response": corpo_initialize("default"),
                         },
                     })
                 else:

@@ -134,8 +134,10 @@ class ClaudeContinuidadeTest(unittest.TestCase):
             criar_sessao(_params("simple", caminho, enxuto=False)).enviar("x", self._sem_mudar)
             with open(caminho, encoding="utf-8") as f:
                 argv = next(json.loads(ln)["argv"] for ln in f if '"argv"' in ln)
-            self.assertIn("user", argv)
+            # Completo é o Claude Code como a pessoa o configurou: usuário, projeto e local (o padrão dele).
+            self.assertNotIn("--setting-sources", argv)
             self.assertNotIn("--strict-mcp-config", argv)
+            self.assertNotIn("--disable-slash-commands", argv)
         finally:
             os.unlink(caminho)
             os.unlink(caminho + ".ambiente")

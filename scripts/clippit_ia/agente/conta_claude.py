@@ -10,7 +10,10 @@ from . import processo, sessao
 
 
 def rotulo_plano_claude(subscription_type: str) -> str:
-    t = (subscription_type or "").strip().lower()
+    """"Claude Pro" (como o `initialize` do Claude Code devolve), "pro", "max_5x"… → "Pro", "Pro", "Max 5x"."""
+    t = (subscription_type or "").strip().lower().replace(" ", "_")
+    if t.startswith("claude_"):
+        t = t[len("claude_"):]
     if not t:
         return ""
     mapa = {
@@ -25,6 +28,30 @@ def rotulo_plano_claude(subscription_type: str) -> str:
     if t in mapa:
         return mapa[t]
     return t.replace("_", " ").title()
+
+
+def plano_e_login_do_initialize(corpo: dict) -> tuple:
+    """`(plano, logado)` da resposta do `initialize` do Claude Code, sem devolver nada da conta.
+
+    Os dados da pessoa vêm em `account` (`subscriptionType` como "Claude Pro", `apiProvider`, `organization` e o
+    e-mail). Daqui sai só o rótulo do plano e se há alguém logado: o resto nunca é guardado nem repassado."""
+    if not isinstance(corpo, dict):
+        return "", False
+    conta = corpo.get("account") if isinstance(corpo.get("account"), dict) else {}
+    plano = rotulo_plano_claude(str(conta.get("subscriptionType") or corpo.get("subscriptionType") or corpo.get("planType") or ""))
+    logado = bool(
+        conta.get("email") or conta.get("subscriptionType") or conta.get("organization") or conta.get("apiKeySource")
+        or plano or corpo.get("loggedIn") or corpo.get("apiKeySource")
+    )
+    return plano, logado
+
+
+def modo_de_permissao_do_initialize(corpo: dict) -> str:
+    """O modo de permissão em vigor: `current_permission_mode` no `initialize` (`permissionMode` no `system/init`)."""
+    if not isinstance(corpo, dict):
+        return ""
+    bruto = corpo.get("current_permission_mode") or corpo.get("permissionMode") or corpo.get("permission_mode") or ""
+    return str(bruto).strip().lower()
 
 
 def _nome_janela(rate_limit_type: str, window_mins: Optional[int]) -> str:
