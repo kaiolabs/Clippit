@@ -76,7 +76,18 @@ class InstrucoesTest(unittest.TestCase):
         self.assertIn("apps_mais_usados", t)
         self.assertNotIn("executar_comando", t)
         self.assertNotIn("traduzir", t)
-        self.assertLessEqual(len(t), 1500)
+        self.assertLessEqual(len(t), 1700)
+
+    def test_processos_e_memoria_apontam_para_as_ferramentas_do_clippit(self):
+        """Pelo shell do sandbox só se vê os processos do próprio sandbox: "o que usa mais memória?" tem de ir para o MCP."""
+        t = instrucoes("Ana", "2026-01-01", acesso="perguntar")
+        self.assertIn("processos, memória e CPU em uso → processos", t)
+        self.assertIn("info_sistema", t)
+
+    def test_a_parte_fixa_nao_perde_o_fim_com_nome_e_data_compridos(self):
+        t = instrucoes("Maria Aparecida de Albuquerque Souza", "sexta-feira, 27 de novembro de 2026, 23:40", acesso="leitura")
+        self.assertIn("Nível só leitura", t)
+        self.assertTrue(t.endswith("23:40."), t[-80:])
 
     def test_nivel_so_ler(self):
         t = instrucoes(acesso="leitura")

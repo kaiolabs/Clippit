@@ -13,7 +13,7 @@ from .sessao import Aprovacao, ParametrosSessao, Resultado
 _MAX_TURNOS_HISTORICO = 12
 _MAX_CHARS_TURNO = 4000
 _MAX_TEXTO_ANEXO = 6000
-_MAX_INSTRUCOES_BASE = 1500
+_MAX_INSTRUCOES_BASE = 1700
 _MAX_INSTRUCOES_PROJETO = 2000
 
 _RESPOSTA_VAZIA = "O programa terminou sem escrever uma resposta."
@@ -119,7 +119,8 @@ def instrucoes(
             "Para isso use as ferramentas do servidor MCP `clippit`."
         )
         partes.append(
-            "Mapa: apps mais usados → apps_mais_usados; abrir → abrir; janelas → janelas; volume/brilho/wifi/"
+            "Mapa: processos, memória e CPU em uso → processos; RAM, GPU e bateria → info_sistema; apps mais "
+            "usados → apps_mais_usados; abrir → abrir; janelas → janelas; volume/brilho/wifi/"
             "bluetooth/tema/música → controles; cópias recentes → historico_copiados; colar no campo → "
             "escrever_no_campo; tela → print_da_tela; arquivos → organizar_arquivos; git → git; disco → "
             "espaco_em_disco; contas → calcular; unidades → converter; notas/lembretes → notas, lembrete, "
