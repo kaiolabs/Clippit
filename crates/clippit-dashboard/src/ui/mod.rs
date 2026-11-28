@@ -16,6 +16,23 @@ use gtk::prelude::*;
 use libadwaita as adw;
 use rust_i18n::t;
 
+/// A janela que está por cima de `widget`: a dele ou, se ela tem outra aberta por cima (o seletor de modelo, por
+/// exemplo), a última da fila. Um aviso preso à janela de baixo abriria escondido atrás da de cima, e a de cima
+/// ficaria travada esperando por ele.
+pub(crate) fn janela_de_cima(widget: &impl IsA<gtk::Widget>) -> Option<gtk::Window> {
+    let mut atual = widget.root().and_downcast::<gtk::Window>()?;
+    loop {
+        let filha = gtk::Window::list_toplevels()
+            .into_iter()
+            .filter_map(|w| w.downcast::<gtk::Window>().ok())
+            .find(|w| *w != atual && w.is_visible() && w.transient_for().as_ref() == Some(&atual));
+        match filha {
+            Some(f) => atual = f,
+            None => return Some(atual),
+        }
+    }
+}
+
 pub fn create_content() -> gtk::Widget {
     // Create header bar with window controls
     let header = adw::HeaderBar::new();

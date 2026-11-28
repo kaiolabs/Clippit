@@ -120,7 +120,7 @@ pub(super) fn salvar_chave(
                 return;
             }
             if v["codigo"].as_str() == Some("sem_keyring") && !arquivo {
-                let parent = widget.root().and_downcast::<gtk::Window>();
+                let parent = crate::ui::janela_de_cima(&widget);
                 let dialog = adw::MessageDialog::new(
                     parent.as_ref(),
                     Some("Guardar chave em arquivo?"),

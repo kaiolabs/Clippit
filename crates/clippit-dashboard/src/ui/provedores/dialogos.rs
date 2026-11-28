@@ -57,7 +57,7 @@ pub(super) fn confirmar(
     pergunta: &Pergunta,
     on_ok: impl Fn() + 'static,
 ) {
-    let parent = widget.root().and_downcast::<gtk::Window>();
+    let parent = crate::ui::janela_de_cima(widget);
     let dialog =
         adw::MessageDialog::new(parent.as_ref(), Some(pergunta.titulo), Some(pergunta.texto));
     if let Some(comando) = pergunta.comando {
@@ -87,7 +87,7 @@ pub(super) fn confirmar(
 
 /// Caixa com um botão só, para o erro que a pessoa precisa ler.
 pub(super) fn avisar(widget: &impl IsA<gtk::Widget>, titulo: &str, texto: &str) {
-    let parent = widget.root().and_downcast::<gtk::Window>();
+    let parent = crate::ui::janela_de_cima(widget);
     let dialog = adw::MessageDialog::new(parent.as_ref(), Some(titulo), Some(texto));
     dialog.add_response("ok", "OK");
     dialog.set_default_response(Some("ok"));

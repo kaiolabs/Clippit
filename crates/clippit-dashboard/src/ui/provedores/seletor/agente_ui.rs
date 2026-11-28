@@ -234,7 +234,7 @@ impl ControleAgente {
                     let menu = menu.clone();
                     let ctrl2 = ctrl.clone();
                     let ao_mudar2 = ao_mudar.clone();
-                    let parent = widget.root().and_downcast::<gtk::Window>();
+                    let parent = crate::ui::janela_de_cima(&widget);
                     let dialog = adw::MessageDialog::new(
                         parent.as_ref(),
                         Some("Acesso total?"),

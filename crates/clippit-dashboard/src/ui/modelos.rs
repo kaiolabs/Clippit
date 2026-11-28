@@ -323,8 +323,13 @@ pub fn create_page() -> gtk::Widget {
                 );
                 return;
             }
-            if key == "modelo_corretor" && corretor_rejeita_referencia(&value, &rapido2.borrow()) {
-                let parent = r.root().and_downcast::<gtk::Window>();
+            // Só quando a pessoa troca para um programa lento: o que já está gravado não abre aviso (ele
+            // reaparecia sozinho a cada atualização da página, por baixo de outra janela).
+            if key == "modelo_corretor"
+                && conf::get(key).unwrap_or_default() != value
+                && corretor_rejeita_referencia(&value, &rapido2.borrow())
+            {
+                let parent = crate::ui::janela_de_cima(r);
                 let dialog = adw::MessageDialog::new(
                     parent.as_ref(),
                     Some("Corretor não pode usar este programa"),
