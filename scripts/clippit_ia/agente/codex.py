@@ -2,21 +2,104 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
+import time
+import tomllib
 from typing import Callable, Optional
 
-from .. import base, erros
+from .. import base, erros, rede
 from ..adaptadores import cli_modelos
-from . import acesso, classificar, mensagens, passos, processo, sessao, sessao_processo
-from .evento import EfeitoEvento, FimTurno
+from . import acesso, classificar, conta, mensagens, passos, processo, sessao, sessao_processo
+from .evento import TIMEOUT_FILA, EfeitoEvento, FimTurno
+
+_CLIPPIT_SHARE = os.path.join(os.path.expanduser("~"), ".local", "share", "clippit")
 
 
-def _politica_thread(nivel: str) -> tuple:
+def handshake_codex(proc: processo.ProcessoLinhas) -> None:
+    proc.pedir(
+        "initialize",
+        {
+            "clientInfo": {"name": "clippit", "title": "Clippit", "version": "0.0.0"},
+            "capabilities": {"experimentalApi": True},
+        },
+        timeout=10,
+    )
+    proc.notificar("initialized")
+
+
+def _codex_home(ambiente: Optional[dict]) -> str:
+    env = ambiente if ambiente is not None else os.environ
+    return (env.get("CODEX_HOME") or os.path.join(env.get("HOME") or os.path.expanduser("~"), ".codex"))
+
+
+def _nomes_mcp_pessoal(ambiente: Optional[dict]) -> list:
+    caminho = os.path.join(_codex_home(ambiente), "config.toml")
+    try:
+        with open(caminho, "rb") as f:
+            dados = tomllib.load(f)
+        servidores = dados.get("mcp_servers") or {}
+        if isinstance(servidores, dict):
+            return [str(k) for k in servidores if k != "clippit"]
+    except OSError:
+        pass
+    except Exception:
+        pass
+    return []
+
+
+def _hash_mcp(mcp: Optional[dict]) -> str:
+    if not mcp:
+        return ""
+    partes = []
+    for nome in sorted(mcp):
+        bloco = mcp[nome] or {}
+        cmd = str(bloco.get("command") or "")
+        args = bloco.get("args") or []
+        partes.append(f"{nome}:{cmd}:{'|'.join(str(a) for a in args)}")
+    return hashlib.sha1("|".join(partes).encode()).hexdigest()[:12]
+
+
+def montar_config_codex(params: sessao.ParametrosSessao) -> Optional[dict]:
+    if not params.enxuto:
+        return None
+    cfg: dict = {
+        "features": {
+            "plugins": False,
+            "hooks": False,
+            "memories": False,
+            "apps": False,
+            "browser_use": False,
+            "computer_use": False,
+        },
+        "memories": {
+            "generate_memories": False,
+            "use_memories": False,
+        },
+    }
+    mcp_cfg: dict = {}
+    if not params.somente_texto:
+        for nome in _nomes_mcp_pessoal(params.ambiente):
+            mcp_cfg[nome] = {"enabled": False}
+        if params.mcp:
+            for nome, bloco in params.mcp.items():
+                mcp_cfg[nome] = dict(bloco)
+    if mcp_cfg:
+        cfg["mcp_servers"] = mcp_cfg
+    return cfg
+
+
+def _politica_thread(nivel: str, somente_texto: bool) -> tuple:
+    if somente_texto:
+        return "never", "read-only", "user"
     if nivel == acesso.LEITURA:
         return "never", "read-only", "user"
     if nivel == acesso.TOTAL:
         return "never", "danger-full-access", "user"
+    if nivel == acesso.AUTOMATICO:
+        return "on-request", "workspace-write", "auto_review"
     return "on-request", "read-only", "user"
 
 
@@ -28,57 +111,122 @@ def _sandbox_tipo(sandbox) -> str:
     return ""
 
 
+def _norm_ap(a) -> str:
+    return str(a or "").lower()
+
+
+def _norm_sb(sandbox_raw) -> str:
+    t = _sandbox_tipo(sandbox_raw)
+    mapa = {
+        "readonly": "read-only",
+        "dangerfullaccess": "danger-full-access",
+        "workspacewrite": "workspace-write",
+    }
+    if t in mapa:
+        return mapa[t]
+    return str(sandbox_raw).lower().replace("_", "-") if isinstance(sandbox_raw, str) else t
+
+
 def _confere_politica(pedido: tuple, resultado: dict) -> None:
-    approval_pedido, sandbox_pedido, _ = pedido
+    approval_pedido, sandbox_pedido, reviewer_pedido = pedido
     approval = resultado.get("approvalPolicy")
     sandbox_raw = resultado.get("sandbox")
+    reviewer = resultado.get("approvalsReviewer")
     if approval is None and isinstance(resultado.get("thread"), dict):
-        approval = resultado["thread"].get("approvalPolicy")
-    if sandbox_raw is None:
-        sandbox_raw = resultado.get("sandbox") or (resultado.get("thread") or {}).get("sandbox")
+        thread = resultado["thread"]
+        approval = thread.get("approvalPolicy")
+        sandbox_raw = sandbox_raw or thread.get("sandbox")
+        reviewer = reviewer or thread.get("approvalsReviewer")
 
-    def norm_ap(a):
-        return str(a or "").lower()
-
-    def norm_sb(s):
-        t = _sandbox_tipo(s)
-        mapa = {
-            "readonly": "read-only",
-            "dangerfullaccess": "danger-full-access",
-            "workspacewrite": "workspace-write",
-        }
-        if t in mapa:
-            return mapa[t]
-        return str(s).lower().replace("_", "-") if isinstance(s, str) else t
-
-    approval_ok = norm_ap(approval) == norm_ap(approval_pedido)
-    sb_ok = norm_sb(sandbox_raw) == norm_sb(sandbox_pedido) or _sandbox_tipo(sandbox_raw) == sandbox_pedido.replace("-", "")
+    approval_ok = _norm_ap(approval) == _norm_ap(approval_pedido)
+    sb_ok = _norm_sb(sandbox_raw) == _norm_sb(sandbox_pedido)
 
     mais_permissiva = False
-    if approval_pedido == "on-request" and norm_ap(approval) == "never" and sandbox_pedido == "read-only":
+    if approval_pedido == "on-request" and _norm_ap(approval) == "never" and sandbox_pedido == "read-only":
         mais_permissiva = True
-    if sandbox_pedido == "read-only" and "danger" in norm_sb(sandbox_raw):
+    if sandbox_pedido == "read-only" and "danger" in _norm_sb(sandbox_raw):
         mais_permissiva = True
-    if sandbox_pedido == "read-only" and "workspace" in norm_sb(sandbox_raw):
+    if sandbox_pedido == "read-only" and "workspace" in _norm_sb(sandbox_raw):
         mais_permissiva = True
 
-    if mais_permissiva or not approval_ok or not sb_ok:
-        raise sessao.ProtocoloIndisponivel(
-            "O Codex devolveu permissões diferentes do que você escolheu. Atualize o Codex ou use outro nível.",
-            provedor=None,
-        )
+    reviewer_ok = True
+    if reviewer_pedido == "auto_review" and _norm_ap(reviewer) != "auto_review":
+        reviewer_ok = False
+
+    if mais_permissiva or not approval_ok or not sb_ok or not reviewer_ok:
+        msg = "O Codex devolveu permissões diferentes do que você escolheu. Atualize o Codex ou use outro nível."
+        if not reviewer_ok:
+            msg = "O modo automático não está ativo no Codex (revisor diferente de revisão automática)."
+        raise sessao.ProtocoloIndisponivel(msg, provedor=None)
+
+
+def _garantir_cwd(cwd: str) -> str:
+    cwd = (cwd or "").strip() or os.path.expanduser("~")
+    try:
+        base_share = os.path.realpath(_CLIPPIT_SHARE)
+        destino = os.path.realpath(cwd)
+        if destino == base_share or destino.startswith(base_share + os.sep):
+            os.makedirs(destino, mode=0o700, exist_ok=True)
+    except OSError:
+        pass
+    return cwd
+
+
+def _titulo_thread(pergunta: str) -> str:
+    palavras = re.findall(r"\S+", (pergunta or "").strip())[:6]
+    titulo = "Clippit · " + " ".join(palavras)
+    return titulo[:60]
 
 
 class SessaoCodex(sessao_processo.SessaoProcesso):
     def __init__(self, params: sessao.ParametrosSessao):
         super().__init__(params)
         self._thread_id: Optional[str] = None
+        self._thread_id_mem: Optional[str] = None
         self._turn_id: Optional[str] = None
         self._mensagens = mensagens.GestorMensagensAgente()
         self._itens: dict = {}
         self._pedido_srv: Optional[dict] = None
         self._politica: Optional[tuple] = None
         self._parar_pergunta = False
+        self._retomou_valor: Optional[bool] = None
+        self._limites_turno: Optional[dict] = None
+
+    @property
+    def assinatura(self) -> str:
+        modelo, esforco = self._validar_modelo_esforco()
+        nivel = acesso.acesso_valido(
+            self.params.acesso,
+            {"agente": {"formato": "codex-app-server", "acessos": list(acesso.ACESSOS)}},
+        )
+        cwd = (self.params.cwd or "").strip() or os.path.expanduser("~")
+        enx = "enxuto" if self.params.enxuto else "completo"
+        persist = "persistente" if self.params.persistente else "efemera"
+        modo = "texto" if self.params.somente_texto else "agente"
+        return "|".join(
+            [
+                self.params.provedor,
+                modelo or "padrao",
+                esforco or "",
+                nivel,
+                cwd,
+                enx,
+                _hash_mcp(self.params.mcp if not self.params.somente_texto else None),
+                persist,
+                modo,
+            ]
+        )
+
+    @property
+    def sessao_id(self) -> Optional[str]:
+        return self._thread_id or self._thread_id_mem
+
+    @property
+    def retomou(self) -> Optional[bool]:
+        return self._retomou_valor
+
+    def _extras_resultado(self) -> dict:
+        return {"sessao_id": self.sessao_id, "limites": self._limites_turno}
 
     def _argv(self) -> list:
         return list(self.params.programa) + ["app-server"]
@@ -99,6 +247,9 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
         t = self._mensagens.texto_final()
         return t if t else self._texto_vivo
 
+    def _saudavel(self) -> bool:
+        return bool(self._proc and self._proc.aberta and self._thread_id)
+
     def _garantir_processo(self) -> None:
         if self._proc and self._proc.aberta:
             return
@@ -106,51 +257,84 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
         self._proc.abrir()
         if self._proc._proc and self._proc._proc.poll() is not None:
             self._proc._levantar_morte()
+        handshake_codex(self._proc)
 
-    def _handshake(self) -> None:
-        assert self._proc
-        self._proc.pedir(
-            "initialize",
-            {
-                "clientInfo": {"name": "clippit", "title": "Clippit", "version": "0.0.0"},
-                "capabilities": {"experimentalApi": True},
-            },
-            timeout=10,
-        )
-        self._proc.notificar("initialized")
-
-    def _abrir_thread(self) -> None:
-        assert self._proc
+    def _params_thread_base(self) -> dict:
         modelo, _ = self._validar_modelo_esforco()
         nivel = acesso.acesso_valido(
             self.params.acesso,
             {"agente": {"formato": "codex-app-server", "acessos": list(acesso.ACESSOS)}},
         )
-        self._politica = _politica_thread(nivel)
+        self._politica = _politica_thread(nivel, self.params.somente_texto)
         approval, sandbox, reviewer = self._politica
-        cwd = (self.params.cwd or "").strip() or os.path.expanduser("~")
-        params = {
+        cwd = _garantir_cwd(self.params.cwd)
+        params: dict = {
             "cwd": cwd,
             "approvalPolicy": approval,
             "sandbox": sandbox,
             "approvalsReviewer": reviewer,
-            "ephemeral": True,
+            "ephemeral": not self.params.persistente,
             "serviceName": "clippit",
         }
-        if self.params.instrucoes:
-            params["developerInstructions"] = self.params.instrucoes
+        instrucoes = (self.params.instrucoes or "").strip()
+        if self.params.somente_texto:
+            if instrucoes:
+                params["developerInstructions"] = instrucoes
+        elif instrucoes:
+            params["developerInstructions"] = instrucoes
         if modelo:
             params["model"] = modelo
-        resultado = self._proc.pedir("thread/start", params, timeout=10)
+        cfg = montar_config_codex(self.params)
+        if cfg is not None:
+            params["config"] = cfg
+        return params
+
+    def _aplicar_thread(self, resultado: dict) -> None:
         try:
-            _confere_politica(self._politica, resultado)
+            _confere_politica(self._politica, resultado)  # type: ignore
         except sessao.ProtocoloIndisponivel as e:
             e.provedor = self.params.provedor
-            self.fechar()
             raise
         thread = resultado.get("thread") or {}
         self._thread_id = thread.get("id") or resultado.get("threadId")
+        self._thread_id_mem = self._thread_id
         self._modelo = thread.get("model") or resultado.get("model")
+
+    def _abrir_thread(self, titulo: str = "") -> None:
+        assert self._proc
+        params = self._params_thread_base()
+        resultado = self._proc.pedir("thread/start", params, timeout=15)
+        try:
+            self._aplicar_thread(resultado)
+        except sessao.ProtocoloIndisponivel:
+            self.fechar()
+            raise
+        if self.params.persistente and self._thread_id and titulo:
+            try:
+                self._proc.pedir("thread/name/set", {"threadId": self._thread_id, "name": titulo}, timeout=5)
+            except erros.ErroProvedor:
+                pass
+
+    def _retomar_thread(self) -> bool:
+        assert self._proc
+        thread_id = (self.params.retomar or "").strip()
+        if not thread_id:
+            return False
+        params = self._params_thread_base()
+        params["threadId"] = thread_id
+        params["excludeTurns"] = True
+        try:
+            resultado = self._proc.pedir("thread/resume", params, timeout=15)
+        except erros.ErroProvedor:
+            return False
+        thread = resultado.get("thread") if isinstance(resultado.get("thread"), dict) else None
+        if not thread and not resultado.get("threadId"):
+            return False
+        try:
+            self._aplicar_thread(resultado)
+        except sessao.ProtocoloIndisponivel:
+            return False
+        return bool(self._thread_id)
 
     def _iniciar_turno(self, texto: str) -> None:
         assert self._proc and self._thread_id
@@ -164,15 +348,36 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
         self._proc.pedir("turn/start", params, timeout=10)
 
     def _preparar_turno(self, texto: str) -> None:
-        self.fechar()
         self._mensagens = mensagens.GestorMensagensAgente()
         self._itens = {}
         self._pedido_srv = None
         self._parar_pergunta = False
+        self._limites_turno = None
+
+        if self._saudavel():
+            self._iniciar_turno(texto)
+            return
+
+        if self._proc and not self._proc.aberta:
+            self.fechar()
+
+        texto_turno = texto
+        self._retomou_valor = None
+        retomar_id = (self.params.retomar or "").strip()
+
         self._garantir_processo()
-        self._handshake()
-        self._abrir_thread()
-        self._iniciar_turno(texto)
+
+        if retomar_id:
+            self._retomou_valor = self._retomar_thread()
+            if self._retomou_valor:
+                texto_turno = texto
+            else:
+                texto_turno = self._reserva or texto
+                self._abrir_thread(_titulo_thread(texto_turno))
+        else:
+            self._abrir_thread(_titulo_thread(texto))
+
+        self._iniciar_turno(texto_turno)
 
     def _item_registrado(self, item_id: str) -> Optional[dict]:
         return self._itens.get(item_id)
@@ -236,6 +441,27 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
         linhas = [caminhos or grant, motivo]
         return "\n".join(l for l in linhas if l)
 
+    def _detalhe_mcp(self, params: dict, meta: dict) -> str:
+        linhas = []
+        for item in meta.get("tool_params_display") or []:
+            if not isinstance(item, dict):
+                continue
+            val = str(item.get("value") or "")
+            val = passos.truncar(rede.redigir(val), 200)
+            nome = item.get("display_name") or item.get("name") or ""
+            if nome:
+                linhas.append(f"{nome}: {val}")
+            elif val:
+                linhas.append(val)
+        if not linhas:
+            params_raw = meta.get("tool_params")
+            if params_raw:
+                linhas.append(passos.truncar(rede.redigir(json.dumps(params_raw, ensure_ascii=False)), 200))
+        desc = meta.get("tool_description")
+        if desc:
+            linhas.insert(0, str(desc)[:200])
+        return "\n".join(linhas) if linhas else ""
+
     def _mapear_aprovacao(self, method: str, params: dict) -> Optional[sessao.Aprovacao]:
         nome = self.params.nome
         if method == "item/commandExecution/requestApproval":
@@ -251,27 +477,20 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
                 self._montar_aprovacao_arquivo(params),
             )
         if method == "mcpServer/elicitation/request":
-            if params.get("form") or params.get("fields"):
-                self._proc.responder_pedido(
-                    self._pedido_srv["id"], {"action": "decline", "content": None, "_meta": None}
-                )
-                self._passos.adicionar(passos.passo_info("Formulário recusado", "MCP pediu formulário; negado automaticamente."))
+            schema = params.get("requestedSchema") or {}
+            props = schema.get("properties") if isinstance(schema, dict) else None
+            if isinstance(props, dict) and props:
                 return None
-            ferramenta = params.get("toolName") or params.get("name") or "ferramenta MCP"
-            servidor = params.get("serverName") or params.get("mcpServer") or ""
-            detalhe = ferramenta
-            if servidor:
-                detalhe = f"{servidor} / {ferramenta}"
             meta = params.get("_meta") or {}
+            servidor = params.get("serverName") or params.get("mcpServer") or "MCP"
+            ferramenta = meta.get("tool_name") or params.get("toolName") or "ferramenta"
+            titulo = f"Usar a ferramenta {ferramenta} de {servidor}"
+            detalhe = self._detalhe_mcp(params, meta if isinstance(meta, dict) else {})
             opcoes = list(sessao.OPCOES_APROVACAO)
-            if not (isinstance(meta, dict) and meta.get("persist") == "session"):
+            persist_lista = meta.get("persist") if isinstance(meta, dict) else None
+            if not (isinstance(persist_lista, (list, tuple)) and "session" in persist_lista):
                 opcoes = [o for o in opcoes if o["id"] != "sessao"]
-            return sessao.nova_aprovacao(
-                "ferramenta",
-                f"O {nome} quer usar a ferramenta {ferramenta}",
-                detalhe,
-                opcoes=opcoes,
-            )
+            return sessao.nova_aprovacao("ferramenta", titulo, detalhe, opcoes=opcoes)
         if method == "item/permissions/requestApproval":
             return sessao.nova_aprovacao(
                 "permissao",
@@ -290,12 +509,16 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
         return {"permissions": pedido, "scope": escopo}
 
     def _resposta_aprovacao(self, decisao: str) -> dict:
-        method = self._pedido_srv.get("method", "")
+        method = (self._pedido_srv or {}).get("method", "")
         if method == "mcpServer/elicitation/request":
             if decisao == "permitir":
                 return {"action": "accept", "content": None, "_meta": None}
             if decisao == "sessao":
-                return {"action": "accept", "content": None, "_meta": {"persist": "session"}}
+                meta = (self._pedido_srv.get("params") or {}).get("_meta") or {}
+                pl = meta.get("persist") if isinstance(meta, dict) else None
+                if isinstance(pl, (list, tuple)) and "session" in pl:
+                    return {"action": "accept", "content": None, "_meta": {"persist": "session"}}
+                return {"action": "accept", "content": None, "_meta": None}
             return {"action": "decline", "content": None, "_meta": None}
         if method == "item/permissions/requestApproval":
             return self._resposta_permissoes_extras(decisao)
@@ -344,10 +567,25 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
             turn = params.get("turn") or params
             self._turn_id = turn.get("id") or params.get("turnId")
             return EfeitoEvento()
+        if method == "account/rateLimits/updated":
+            rl = params.get("rateLimits") or params
+            if isinstance(rl, dict):
+                self._limites_turno = conta.normalizar_snapshot_rate_limits(rl)
+            return EfeitoEvento(publicar=True)
+        if method == "mcpServer/startupStatus/updated":
+            nome_srv = params.get("name") or ""
+            status = str(params.get("status") or "").lower()
+            if nome_srv == "clippit" and status in ("failed", "error"):
+                motivo = params.get("error") or params.get("message") or status
+                self._passos.adicionar(
+                    passos.passo_info(
+                        "Ferramentas do Clippit",
+                        f"As ferramentas do Clippit não subiram: {passos.truncar(str(motivo), 120)}",
+                    )
+                )
+                return EfeitoEvento(publicar=True)
         if method == "thread/tokenUsage/updated":
             uso = params.get("tokenUsage") or params.get("usage") or params
-            # `total` soma todas as chamadas ao modelo da conversa (e a conversa é uma pergunta só); `last` é só a
-            # última chamada, e uma pergunta com ferramentas faz várias: contar `last` esconderia quase tudo.
             parte = next((uso[k] for k in ("total", "last") if isinstance(uso.get(k), dict)), uso)
             ent = parte.get("inputTokens") or parte.get("prompt_tokens") or 0
             sai = parte.get("outputTokens") or parte.get("completion_tokens") or 0
@@ -385,6 +623,24 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
             raise classificar.erro_servidor(msg_e, provedor=self.params.provedor, nome=self.params.nome)
         return EfeitoEvento()
 
+    def _mcp_auto_aceitar(self, msg: dict) -> bool:
+        params = msg.get("params") or {}
+        meta = params.get("_meta") or {}
+        servidor = params.get("serverName") or ""
+        ferramenta = meta.get("tool_name") if isinstance(meta, dict) else ""
+        if servidor != "clippit" or not ferramenta:
+            return False
+        liberadas = set(self.params.liberadas or ())
+        if ferramenta not in liberadas:
+            return False
+        schema = params.get("requestedSchema") or {}
+        props = schema.get("properties") if isinstance(schema, dict) else None
+        if isinstance(props, dict) and props:
+            return False
+        self._proc.responder_pedido(msg["id"], {"action": "accept", "content": None, "_meta": None})  # type: ignore
+        self._passos.adicionar(passos.passo_info(f"Usou {ferramenta}", "Ferramenta liberada nesta conversa."))
+        return True
+
     def _processar_pedido_servidor(self, msg: dict) -> EfeitoEvento:
         method = msg["method"]
         params = msg.get("params") or {}
@@ -403,6 +659,17 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
             return EfeitoEvento(publicar=True)
         if method == "item/tool/requestUserInput":
             return self._tratar_request_user_input(msg, params)
+        if method == "mcpServer/elicitation/request":
+            schema = params.get("requestedSchema") or {}
+            props = schema.get("properties") if isinstance(schema, dict) else None
+            if isinstance(props, dict) and props:
+                self._proc.responder_pedido(req_id, {"action": "decline", "content": None, "_meta": None})
+                self._passos.adicionar(
+                    passos.passo_info("Formulário recusado", "O MCP pediu formulário; negado automaticamente.")
+                )
+                return EfeitoEvento(publicar=True)
+            if self._mcp_auto_aceitar(msg):
+                return EfeitoEvento(publicar=True)
         if method.endswith("requestApproval") or method == "mcpServer/elicitation/request":
             self._pedido_srv = msg
             ap = self._mapear_aprovacao(method, params)
@@ -415,7 +682,6 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
         return EfeitoEvento(publicar=True)
 
     def _tratar_request_user_input(self, msg: dict, params: dict) -> EfeitoEvento:
-        # O turno não destrava sem a resposta JSON-RPC; respostas vazias = a pessoa continua no próximo turno.
         self._proc.responder_pedido(msg["id"], self._resposta_user_input_vazia(params))
         perguntas = params.get("questions") or params.get("questionsLabelled") or []
         texto_md = self._texto_final()
@@ -526,11 +792,37 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
 
     def interromper(self) -> None:
         self._interrompido_por_nos = True
-        if self._proc:
-            self._proc.interromper()
-            if self._thread_id and self._turn_id and self._proc.aberta:
-                try:
-                    self._proc.pedir("turn/interrupt", {"threadId": self._thread_id, "turnId": self._turn_id}, timeout=3)
-                except erros.ErroProvedor:
-                    pass
-            self._em_turno = False
+        if not self._proc:
+            return
+        self._proc.interromper()
+        if self._thread_id and self._turn_id and self._proc.aberta:
+            try:
+                self._proc.pedir("turn/interrupt", {"threadId": self._thread_id, "turnId": self._turn_id}, timeout=3)
+            except erros.ErroProvedor:
+                self.fechar()
+                return
+            if self._em_turno:
+                fim = time.monotonic() + 3.0
+                while self._em_turno and time.monotonic() < fim and self._proc.aberta:
+                    msg = self._proc.consumir(timeout=0.1)
+                    if msg is None:
+                        break
+                    if msg is TIMEOUT_FILA:
+                        continue
+                    if isinstance(msg, dict):
+                        try:
+                            self._processar_evento(msg)
+                        except erros.ErroProvedor:
+                            self.fechar()
+                            return
+                if self._em_turno or not self._proc.aberta:
+                    self.fechar()
+                    return
+        self._em_turno = False
+
+    def fechar(self) -> None:
+        if self._thread_id:
+            self._thread_id_mem = self._thread_id
+        self._thread_id = None
+        self._turn_id = None
+        super().fechar()
