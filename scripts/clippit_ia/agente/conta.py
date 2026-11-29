@@ -159,7 +159,8 @@ def normalizar_snapshot_rate_limits(rate_limits: dict) -> dict:
     }
 
 
-def ler_conta_codex(programa: list, ambiente: Optional[dict], timeout: float = 10.0) -> dict:
+def ler_conta_codex(programa: list, ambiente: Optional[dict], timeout: float = 10.0,
+                    *, com_limites: bool = True) -> dict:
     """Sobe um app-server curto, lê conta e limites, e fecha. Sempre pode devolver `erro`."""
     base = {
         "provedor": "cli-codex",
@@ -190,7 +191,9 @@ def ler_conta_codex(programa: list, ambiente: Optional[dict], timeout: float = 1
         proc.abrir()
         codex.handshake_codex(proc)
         conta_resp = proc.pedir("account/read", {}, timeout=timeout)
-        limits_resp = proc.pedir("account/rateLimits/read", {}, timeout=timeout)
+        limits_resp = {}
+        if com_limites:
+            limits_resp = proc.pedir("account/rateLimits/read", {}, timeout=timeout)
         acc = conta_resp.get("account") if isinstance(conta_resp.get("account"), dict) else conta_resp
         if isinstance(acc, dict):
             if acc.get("type") == "chatgpt" or acc.get("email"):

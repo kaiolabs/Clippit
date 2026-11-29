@@ -12,6 +12,7 @@ from .agente import acesso as agente_acesso, limites as cache_limites
 from .agente.conta import ler_conta_codex
 
 _CACHE_TTL = 3600
+_LIMITE_CACHE_MODELOS = 8 << 20  # bytes
 # Muda quando a lista de modelos ganha campos: o cache de uma versão antiga não tem os novos (esforço) e
 # não pode esconder a lista nova por uma hora.
 _FORMATO_CACHE = 2
@@ -254,8 +255,11 @@ def _caminho_cache(cliente, provedor_id: str) -> str:
 def _ler_cache(cliente, provedor_id: str, ignorar_ttl: bool = False):
     caminho = _caminho_cache(cliente, provedor_id)
     try:
-        with open(caminho, encoding="utf-8") as f:
-            dados = json.load(f)
+        with open(caminho, "rb") as f:
+            bruto = f.read(_LIMITE_CACHE_MODELOS + 1)
+        if len(bruto) > _LIMITE_CACHE_MODELOS:
+            return None
+        dados = json.loads(bruto.decode("utf-8"))
         if not ignorar_ttl and (dados.get("formato") != _FORMATO_CACHE
                                 or time.time() - float(dados.get("quando") or 0) > _CACHE_TTL):
             return None
@@ -265,13 +269,18 @@ def _ler_cache(cliente, provedor_id: str, ignorar_ttl: bool = False):
 
 
 def _gravar_cache(cliente, provedor_id: str, modelos: list) -> None:
-    os.makedirs(cliente.cache_dir, exist_ok=True)
+    os.makedirs(cliente.cache_dir, mode=0o700, exist_ok=True)
     caminho = _caminho_cache(cliente, provedor_id)
     tmp = caminho + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"formato": _FORMATO_CACHE, "quando": time.time(), "modelos": modelos}, f, ensure_ascii=False)
         f.write("\n")
+    os.chmod(tmp, 0o600)
     os.replace(tmp, caminho)
+    try:
+        os.chmod(caminho, 0o600)
+    except OSError:
+        pass
 
 
 def _sugeridos_como_modelos(p) -> list:
@@ -412,8 +421,14 @@ def _conta_vazia(provedor: str, agora: float) -> dict:
         "creditos": None,
         "atualizado": int(agora),
         "origem": "ao vivo",
+        "limites_ao_vivo": False,
         "erro": "",
     }
+
+
+def _limites_ao_vivo(cliente) -> bool:
+    guarda = getattr(cliente, "guarda", None)
+    return guarda is None or guarda.nuvem_ligada()
 
 
 def provedor_conta(cliente, ident: str, agora=time.time) -> dict:
@@ -436,9 +451,20 @@ def provedor_conta(cliente, ident: str, agora=time.time) -> dict:
         cli = provedor.cli or {}
         ambiente = cli_adaptador.ambiente_cli(cli, achado.caminho, getattr(cliente, "_ambiente", None),
                                               getattr(cliente, "_home", None))
-        dados = ler_conta_codex([achado.caminho], ambiente, timeout=10)
+        ao_vivo = _limites_ao_vivo(cliente)
+        dados = ler_conta_codex([achado.caminho], ambiente, timeout=10, com_limites=ao_vivo)
         dados["provedor"] = ident
         dados["atualizado"] = int(dados.get("atualizado") or ts)
+        dados.setdefault("limites_ao_vivo", ao_vivo and bool(dados.get("limites")) and not dados.get("erro"))
+        if not ao_vivo:
+            cache = cache_limites.ler(cliente.state_dir, ident)
+            if cache:
+                dados["limites"] = cache["limites"]
+                if not dados.get("plano"):
+                    dados["plano"] = cache.get("plano") or ""
+                dados["atualizado"] = cache["atualizado"]
+                dados["origem"] = "último pedido"
+            dados["limites_ao_vivo"] = False
         if dados.get("erro"):
             dados["erro"] = _erro_conta_curto(dados["erro"])
             cache = cache_limites.ler(cliente.state_dir, ident)
@@ -485,7 +511,8 @@ def provedor_conta(cliente, ident: str, agora=time.time) -> dict:
         saida["logado"] = logado
         if plano:
             saida["plano"] = plano
-        if logado:
+        saida["limites_ao_vivo"] = False
+        if logado and _limites_ao_vivo(cliente):
             try:  # o limite de verdade (5 h e semana): sem isso só se sabe do que o último pedido trouxe
                 from .agente import uso_claude
 
@@ -495,6 +522,7 @@ def provedor_conta(cliente, ident: str, agora=time.time) -> dict:
                     saida["limites"] = vivos
                     saida["atualizado"] = ts
                     saida["origem"] = "ao vivo"
+                    saida["limites_ao_vivo"] = True
                     cache_limites.gravar(cliente.state_dir, ident, vivos, saida["plano"], agora=ts)
             except Exception:  # noqa: BLE001  (sem login/rede: fica o que estava guardado)
                 pass
