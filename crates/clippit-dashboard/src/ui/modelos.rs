@@ -442,6 +442,7 @@ pub fn create_page() -> gtk::Widget {
             b.set_valign(gtk::Align::Center);
             b.set_visible(false);
             b.set_tooltip_text(Some("Quanto o modelo raciocina nesta tarefa"));
+            b.update_property(&[gtk::accessible::Property::Label("Esforço do modelo")]);
             row.add_suffix(&b);
             b
         });
@@ -665,6 +666,7 @@ pub fn create_page() -> gtk::Widget {
     let banner_btn = gtk::Button::with_label("Trocar modelo");
     banner_btn.add_css_class("clip-nivel");
     banner_btn.set_valign(gtk::Align::Center);
+    banner_btn.update_property(&[gtk::accessible::Property::Label("Trocar modelo")]);
     banner_corretor.add_suffix(&banner_btn);
     tasks.add(&banner_corretor);
     let atualizar_banner = {

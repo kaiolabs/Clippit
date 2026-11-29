@@ -120,6 +120,7 @@ pub fn preencher(grupo: &adw::PreferencesGroup, linhas: &Linhas) {
         rm.add_css_class("flat");
         rm.set_valign(gtk::Align::Center);
         rm.set_tooltip_text(Some("Remover"));
+        rm.update_property(&[gtk::accessible::Property::Label("Remover")]);
         rm.connect_clicked({
             let (grupo, linhas, id) = (grupo.clone(), linhas.clone(), id.clone());
             move |_| {

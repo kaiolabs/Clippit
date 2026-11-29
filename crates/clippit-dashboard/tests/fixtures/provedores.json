@@ -78,6 +78,7 @@
       "personalizado": false,
       "cli": null,
       "agente": null,
+      "esforco_padrao": {},
       "sugeridos": [
         "openrouter/auto"
       ]
@@ -105,6 +106,7 @@
       "personalizado": false,
       "cli": null,
       "agente": null,
+      "esforco_padrao": {},
       "sugeridos": [
         "gpt-4o-mini"
       ]
@@ -132,6 +134,7 @@
       "personalizado": false,
       "cli": null,
       "agente": null,
+      "esforco_padrao": {},
       "sugeridos": [
         "llama-3.3-70b-versatile",
         "llama-3.1-8b-instant"
@@ -160,6 +163,7 @@
       "personalizado": false,
       "cli": null,
       "agente": null,
+      "esforco_padrao": {},
       "sugeridos": []
     },
     {
@@ -344,6 +348,7 @@
       "personalizado": true,
       "cli": null,
       "agente": null,
+      "esforco_padrao": {},
       "sugeridos": []
     }
   ],

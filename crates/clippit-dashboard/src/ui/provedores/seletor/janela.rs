@@ -97,6 +97,20 @@ struct Janela {
     entrada: Entrada,
 }
 
+fn rotulo_botao_fechar(hb: &gtk::Widget) {
+    let mut child = hb.first_child();
+    while let Some(c) = child {
+        if let Ok(btn) = c.clone().downcast::<gtk::Button>() {
+            if btn.icon_name().as_deref() == Some("window-close-symbolic") {
+                btn.set_tooltip_text(Some("Fechar"));
+                btn.update_property(&[gtk::accessible::Property::Label("Fechar")]);
+                return;
+            }
+        }
+        child = c.next_sibling();
+    }
+}
+
 pub fn abrir(entrada: Entrada) {
     let janela = Janela::nova(entrada);
     janela.ligar();
@@ -202,6 +216,7 @@ impl Janela {
                 "Só provedores que respondem em menos de 1 segundo",
             )));
         }
+        cabecalho.connect_realize(|hb| rotulo_botao_fechar(hb.upcast_ref()));
         raiz.append(&cabecalho);
         raiz.append(&barra.raiz);
         raiz.append(&aviso);

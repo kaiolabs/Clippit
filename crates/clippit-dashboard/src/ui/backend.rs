@@ -65,7 +65,10 @@ pub fn stream(args: &[&str], on_line: impl Fn(&str) + 'static, on_end: impl Fn(b
         Ok(p) => p,
         Err(_) => return on_end(false),
     };
-    let input = gtk::gio::DataInputStream::new(&proc.stdout_pipe().unwrap());
+    let Some(stdout) = proc.stdout_pipe() else {
+        return on_end(false);
+    };
+    let input = gtk::gio::DataInputStream::new(&stdout);
     ler_linhas(
         input,
         std::rc::Rc::new(on_line),
