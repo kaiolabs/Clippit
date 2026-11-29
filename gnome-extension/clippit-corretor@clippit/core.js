@@ -258,6 +258,102 @@ function aiOffNotice(what) {
 }
 
 const confOn = (key, fallback = true) => !['false', 'nao', 'não', '0'].includes(String(confValue(key, fallback)).toLowerCase());
+
+// @corretorconf:begin
+const _CORRETOR_RESULT_KEYS = [
+    'corrigir_ortografia', 'corrigir_acentos', 'corrigir_pontuacao', 'corrigir_maiusculas', 'corrigir_girias', 'idiomas_corretor',
+];
+
+function corretorClampInt(raw, min, max, def) {
+    const n = parseInt(String(raw ?? '').trim(), 10);
+    if (!Number.isFinite(n))
+        return def;
+    return Math.min(max, Math.max(min, n));
+}
+
+function corretorPausaMs() {
+    return corretorClampInt(confValue('pausa_ms', 500), 150, 3000, 500);
+}
+
+function corretorChunkWords() {
+    return corretorClampInt(confValue('trecho_palavras', 16), 6, 40, 16);
+}
+
+function corretorVerificarModo() {
+    if (!confOn('verificar_sozinho', true))
+        return 'manual';
+    const raw = String(confValue('verificar_modo', '') ?? '').trim().toLowerCase();
+    if (!raw)
+        return 'digitando';
+    if (raw === 'digitando' || raw === 'frase' || raw === 'manual')
+        return raw;
+    return 'digitando';
+}
+
+function corretorModoAuto() {
+    const m = corretorVerificarModo();
+    return m === 'digitando' || m === 'frase';
+}
+
+function corretorChunkFrasePronta(ch, line, isCurrent) {
+    if (!isCurrent)
+        return true;
+    const t = ch.text.replace(/\s+$/, '');
+    if (/[.!?…]$/.test(t))
+        return true;
+    if (ch.e >= line.e)
+        return true;
+    return false;
+}
+
+function corretorAppsIgnorados() {
+    const raw = String(confValue('apps_ignorados', '') ?? '');
+    return raw.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+}
+
+function corretorAppIgnorado(focusDesktop, focusWmClass) {
+    const list = corretorAppsIgnorados();
+    if (!list.length)
+        return false;
+    const id = String(focusDesktop ?? '').trim().toLowerCase();
+    const wm = String(focusWmClass ?? '').trim().toLowerCase();
+    return list.some(a => a === id || a === wm);
+}
+
+function corretorResultSignature() {
+    return _CORRETOR_RESULT_KEYS.map(k => String(confValue(k, ''))).join('\u0001');
+}
+
+function corretorSeloTamanho() {
+    const raw = String(confValue('selo_tamanho', '') ?? '').trim().toLowerCase();
+    if (raw === 'compacto' || raw === 'grande')
+        return raw;
+    return 'normal';
+}
+
+function corretorSeloPosicao() {
+    const raw = String(confValue('selo_posicao', '') ?? '').trim().toLowerCase();
+    return raw === 'acima' ? 'acima' : 'abaixo';
+}
+
+function corretorSeloSomeOkMs() {
+    return corretorClampInt(confValue('selo_some_ok', 0), 0, 60, 0) * 1000;
+}
+
+function corretorBadgeScale() {
+    const t = corretorSeloTamanho();
+    return t === 'grande' ? 1.25 : 1;
+}
+
+function corretorBadgeLabelText(state, fullText) {
+    if (corretorSeloTamanho() === 'compacto') {
+        const icon = {idle: '✎', checking: '…', ok: '✓', issues: '!', error: '⚠'}[state] ?? '✎';
+        return icon;
+    }
+    return fullText;
+}
+// @corretorconf:end
+
 const WATCH_INTERVAL_MS = 300;  // checa se o campo perdeu o foco
 const CORRECT_TIMEOUT_S = 25;
 const MIN_CHARS = 8;
@@ -715,6 +811,7 @@ function kindOf(sug) {
 // que já ficaram para trás são verificados sem esperar a pausa.
 
 function chunksOf(text) {
+    const chunkWords = corretorChunkWords();
     const cps = [...text];
     return linesWithPos(cps).map(line => {
         const words = wordsWithPos(cps, line.s, line.e);
@@ -727,13 +824,14 @@ function chunksOf(text) {
                 // Contexto: últimas palavras do trecho anterior da mesma linha.
                 const prev = chunks.at(-1);
                 const ctx = prev ? prev.words.slice(-CONTEXT_WORDS).join(' ') : '';
-                chunks.push({s, e, text, ctx, key: ctx ? `${ctx}\u0001${text}` : text, words: group.map(w => w.t)});
+                const body = ctx ? `${ctx}\u0001${text}` : text;
+                chunks.push({s, e, text, ctx, key: `${chunkWords}\u0002${body}`, words: group.map(w => w.t), lineS: line.s, lineE: line.e});
             }
             group = [];
         };
         for (const w of words) {
             group.push(w);
-            if (group.length >= CHUNK_WORDS || (group.length >= 4 && /[.!?…]$/.test(w.t)))
+            if (group.length >= chunkWords || (group.length >= 4 && /[.!?…]$/.test(w.t)))
                 close();
         }
         close();
@@ -6762,6 +6860,8 @@ export class Corretor {
         this._checkId = 0;
         this._watchId = 0;
         this._hideId = 0;
+        this._okHideId = 0;
+        this._resultSig = '';
         this._reqId = 0;
         this._state = 'idle';
         this._result = null;          // {text, corrected, sugs}
@@ -6876,12 +6976,48 @@ export class Corretor {
     }
 
     _clearTimers() {
-        for (const id of ['_checkId', '_watchId', '_hideId']) {
+        for (const id of ['_checkId', '_watchId', '_hideId', '_okHideId']) {
             if (this[id]) {
                 GLib.source_remove(this[id]);
                 this[id] = 0;
             }
         }
+    }
+
+    _appIgnorado() {
+        try {
+            const app = Shell.WindowTracker.get_default().focus_app;
+            const desktop = (app?.get_id() ?? '').replace(/\.desktop$/i, '');
+            const wm = global.display.focus_window?.get_wm_class() ?? '';
+            return corretorAppIgnorado(desktop, wm);
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    _syncResultSignature() {
+        const sig = corretorResultSignature();
+        if (sig === this._resultSig)
+            return;
+        this._resultSig = sig;
+        this._cache.clear();
+        this._chunkCache.clear();
+    }
+
+    _scheduleOkHide() {
+        if (this._okHideId) {
+            GLib.source_remove(this._okHideId);
+            this._okHideId = 0;
+        }
+        const ms = corretorSeloSomeOkMs();
+        if (this._state !== 'ok' || !ms)
+            return;
+        this._okHideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+            this._okHideId = 0;
+            if (this._state === 'ok' && !this._panel)
+                this._badge?.hide();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     // Com o lançador aberto, o selo e os atalhos do campo de trás saem do
@@ -6968,6 +7104,8 @@ export class Corretor {
     _usable(field) {
         if (!confOn('ativo'))
             return false; // desligado no painel do Clippit
+        if (this._appIgnorado())
+            return false;
         const t = field.text?.trim() ?? '';
         const r = field.rect;
         return this._im.currentFocus && !this._isSensitive() &&
@@ -6995,7 +7133,8 @@ export class Corretor {
         // Entrou num campo de texto: já começa a carregar o modelo, para a
         // primeira correção não esperar (ele desliga sozinho se não usar).
         const focus = this._im.currentFocus;
-        if (focus && focus !== this._warmFocus && confOn('ativo') && !this._isSensitive()) {
+        this._syncResultSignature();
+        if (focus && focus !== this._warmFocus && confOn('ativo') && !this._isSensitive() && !this._appIgnorado()) {
             this._warmFocus = focus;
             const now = GLib.get_monotonic_time();
             if (now - (this._lastWarm ?? 0) > 20_000_000) {
@@ -7019,24 +7158,32 @@ export class Corretor {
 
         this._refreshFromChunks(field);
         this._placeBadge(field.rect);
-        if (!confOn('verificar_sozinho'))
+        if (!corretorModoAuto())
             return;
 
+        const modo = corretorVerificarModo();
         // Trechos completos (longe do cursor) entram na fila na hora;
-        // o trecho onde está o cursor espera uma pausa curta.
+        // o trecho onde está o cursor espera uma pausa curta (modo digitando) ou pontuação final (frase).
         const {lines, current} = this._split(field);
         for (const line of lines) {
             for (const ch of line.chunks) {
-                if (ch !== current)
-                    this._enqueue(ch);
+                if (ch === current)
+                    continue;
+                if (modo === 'frase' && !corretorChunkFrasePronta(ch, {s: ch.lineS, e: ch.lineE}, false))
+                    continue;
+                this._enqueue(ch);
             }
         }
         if (this._checkId)
             GLib.source_remove(this._checkId);
-        this._checkId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, CHECK_DELAY_MS, () => {
+        const delay = corretorPausaMs();
+        this._checkId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
             this._checkId = 0;
-            if (current)
-                this._enqueue(current);
+            if (current) {
+                const line = {s: current.lineS, e: current.lineE};
+                if (modo !== 'frase' || corretorChunkFrasePronta(current, line, true))
+                    this._enqueue(current);
+            }
             return GLib.SOURCE_REMOVE;
         });
     }
@@ -7177,25 +7324,44 @@ export class Corretor {
     _setState(state) {
         this._state = state;
         const n = this._pending().length;
-        this._badgeLabel.text = {
+        const full = {
             idle: '✎  Verificar',
             checking: 'Verificando',
             ok: '✓  Sem erros',
             issues: `${n} ${n === 1 ? 'sugestão' : 'sugestões'}`,
             error: this._rotuloErroCorretor(),
         }[state];
-        if (state === 'error' && this._badgeLabel.text !== '⚠  Corretor indisponível')
-            this._badgeLabel.tooltip_text = this._textoAvisoCorretor(600);
+        const compact = corretorSeloTamanho() === 'compacto';
+        this._badgeLabel.text = corretorBadgeLabelText(state, full);
+        if (state === 'error' && full !== '⚠  Corretor indisponível')
+            this._badgeLabel.tooltip_text = compact ? full : this._textoAvisoCorretor(600);
+        else if (compact)
+            this._badgeLabel.tooltip_text = full;
         else
             this._badgeLabel.tooltip_text = '';
         this._paintBadge();
+        if (state === 'ok')
+            this._scheduleOkHide();
+        else if (this._okHideId) {
+            GLib.source_remove(this._okHideId);
+            this._okHideId = 0;
+        }
     }
 
     _paintBadge() {
         if (!this._badge)
             return;
-        const base = STYLE.badge[this._state] ?? STYLE.badge.idle;
-        this._badgeBtn.style = this._badgeBtn.hover ? `${base} ${STYLE.badgeHover}` : base;
+        const scale = corretorBadgeScale();
+        const h = Math.round(BADGE_H * scale);
+        const extra = corretorSeloTamanho() === 'grande' ? ' padding: 0 11px;' : corretorSeloTamanho() === 'compacto' ? ' padding: 0 7px; min-width: 18px;' : '';
+        const base = `${STYLE.badge[this._state] ?? STYLE.badge.idle}${extra}`;
+        if (scale !== 1) {
+            const pt = Math.round(10 * scale);
+            this._badgeBtn.style = (this._badgeBtn.hover ? `${base} ${STYLE.badgeHover}` : base).replace(/font-size: [^;]+;/, `font-size: ${pt}pt;`);
+        } else
+            this._badgeBtn.style = this._badgeBtn.hover ? `${base} ${STYLE.badgeHover}` : base;
+        this._badgeBtn.set_height(h);
+        this._ringBox.set_size(h, h);
         // Aplicar tudo direto, sem abrir o painel.
         this._fixBtn.visible = this._state === 'issues' && !this._writing;
         this._setBusy(this._working);
@@ -7232,10 +7398,13 @@ export class Corretor {
         const [, w] = this._badge.get_preferred_width(-1);
         const [, h] = this._badge.get_preferred_height(-1);
         let x = rect.x + rect.width + 8;
-        let y = rect.y + rect.height + 6;
+        const abaixo = corretorSeloPosicao() === 'abaixo';
+        let y = abaixo ? rect.y + rect.height + 6 : rect.y - h - 6;
         x = Math.min(Math.max(x, monitor.x + 4), monitor.x + monitor.width - w - 8);
-        if (y + h > monitor.y + monitor.height - 4)
+        if (abaixo && y + h > monitor.y + monitor.height - 4)
             y = rect.y - h - 6;
+        else if (!abaixo && y < monitor.y + 4)
+            y = rect.y + rect.height + 6;
         this._badge.set_position(Math.round(x), Math.round(y));
         if (!this._panel)
             this._badge.show();

@@ -3,14 +3,18 @@ import Quickshell
 import "../services"
 import "../lib/texto.js" as Texto
 import "../lib/compat.js" as Compat
+import "../lib/corretorConf.js" as CorConf
 
+// selo_posicao e selo_tamanho=grande: posição/tamanho do selo vêm do clippit-wl (Ime.badge); aqui só compacto via rótulo.
 // Spell checker of the focused field (same flow as the GNOME extension):
 // you type → pause → the chunks are checked by clippit-correct → the badge
 // next to the cursor shows how many suggestions → the panel applies them.
 Scope {
     id: c
 
-    readonly property int checkDelayMs: 500
+    readonly property int checkDelayMs: CorConf.pausaMs(Conf)
+    readonly property int chunkWords: CorConf.chunkWords(Conf)
+    property string resultSig: ""
     readonly property int minChars: 8
     readonly property int cacheSize: 30
     readonly property int chunkCacheSize: 500
@@ -48,7 +52,18 @@ Scope {
 
     function usable(f) {
         const t = (f.text || "").trim();
+        if (CorConf.appIgnorado(Conf, app))
+            return false;
         return Conf.on("ativo") && Ime.active && !Ime.sensitive && t.length >= minChars && /\s/.test(t);
+    }
+
+    function syncResultSignature() {
+        const sig = CorConf.resultSignature(Conf);
+        if (sig === resultSig)
+            return;
+        resultSig = sig;
+        cache = new Map();
+        chunkCache = new Map();
     }
 
     function pending() {
@@ -65,6 +80,7 @@ Scope {
         if (writing)
             return;
         checkTimer.stop();
+        okHideTimer.stop();
         closePanel();
         showBadge(false);
         result = null;
@@ -142,7 +158,8 @@ Scope {
             closePanel();
         }
         // Entered a text field: start loading the model now (it unloads by itself).
-        if (Ime.active && Ime.focusId !== warmFocus && Conf.on("ativo") && !Ime.sensitive) {
+        syncResultSignature();
+        if (Ime.active && Ime.focusId !== warmFocus && Conf.on("ativo") && !Ime.sensitive && !CorConf.appIgnorado(Conf, app)) {
             warmFocus = Ime.focusId;
             if (Date.now() - lastWarm > 20000) {
                 lastWarm = Date.now();
@@ -162,19 +179,24 @@ Scope {
         refreshFromChunks(f);
         showBadge(true);
         if (Quickshell.env("CLIPPIT_DEBUG"))
-            console.log("clippit: verificar_sozinho=" + Conf.on("verificar_sozinho"));
-        if (!Conf.on("verificar_sozinho"))
+            console.log("clippit: verificar_modo=" + CorConf.verificarModo(Conf));
+        if (!CorConf.modoAuto(Conf))
             return;
+        const modo = CorConf.verificarModo(Conf);
         if (Quickshell.env("CLIPPIT_DEBUG"))
             console.log("clippit: dividindo");
         const sp = split(f);
         for (const line of sp.lines) {
             for (const ch of line.chunks) {
-                if (ch !== sp.current)
-                    enqueue(ch);
+                if (ch === sp.current)
+                    continue;
+                if (modo === "frase" && !CorConf.chunkFrasePronta(ch, {s: ch.lineS, e: ch.lineE}, false))
+                    continue;
+                enqueue(ch);
             }
         }
         pendingCurrent = sp.current;
+        checkTimer.interval = checkDelayMs;
         checkTimer.restart();
         if (Quickshell.env("CLIPPIT_DEBUG"))
             console.log("clippit: timer " + checkTimer.running + " " + checkTimer.interval + " atual " + !!sp.current + " linhas " + sp.lines.length);
@@ -187,13 +209,26 @@ Scope {
         onTriggered: {
             if (Quickshell.env("CLIPPIT_DEBUG"))
                 console.log("clippit: pausa, trecho atual " + !!c.pendingCurrent);
-            if (c.pendingCurrent)
-                c.enqueue(c.pendingCurrent);
+            const cur = c.pendingCurrent;
+            if (!cur)
+                return;
+            const modo = CorConf.verificarModo(Conf);
+            const line = {s: cur.lineS, e: cur.lineE};
+            if (modo !== "frase" || CorConf.chunkFrasePronta(cur, line, true))
+                c.enqueue(cur);
+        }
+    }
+
+    Timer {
+        id: okHideTimer
+        onTriggered: {
+            if (c.state_ === "ok" && !c.panelOpen)
+                c.showBadge(false);
         }
     }
 
     function split(f) {
-        const lines = Texto.chunksOf(f.text);
+        const lines = Texto.chunksOf(f.text, chunkWords);
         const cursor = f.cursor || 0;
         let current = null;
         for (const line of lines) {
@@ -275,7 +310,7 @@ Scope {
         if (!usable(f))
             return;
         openWhenDone = openAfter;
-        for (const line of Texto.chunksOf(f.text)) {
+        for (const line of Texto.chunksOf(f.text, chunkWords)) {
             for (const ch of line.chunks)
                 enqueue(ch);
         }
@@ -299,6 +334,7 @@ Scope {
 
     function setState(s) {
         state_ = s;
+        okHideTimer.stop();
         if (s === "error") {
             Sys.read(Sys.runtimeDir + "/clippit-correct/corretor-aviso").then(raw => {
                 try {
@@ -315,19 +351,29 @@ Scope {
             }).catch(() => { c.avisoCorretor = ""; paintBadge(); });
         } else
             c.avisoCorretor = "";
+        if (s === "ok") {
+            const ms = CorConf.seloSomeOkMs(Conf);
+            if (ms > 0) {
+                okHideTimer.interval = ms;
+                okHideTimer.restart();
+            }
+        }
         paintBadge();
     }
 
     function label() {
         const n = pending().length;
+        let full;
         if (state_ === "error" && avisoCorretor) {
             const curto = avisoCorretor.split(/(?<=[.!?])\s+/)[0] || avisoCorretor;
-            return curto.length > 72 ? curto.slice(0, 69) + "…" : curto;
+            full = curto.length > 72 ? curto.slice(0, 69) + "…" : curto;
+        } else {
+            full = {
+                idle: "✎  Verificar", checking: "Verificando", ok: "✓  Sem erros",
+                issues: n + " " + (n === 1 ? "sugestão" : "sugestões"), error: "⚠  Corretor indisponível",
+            }[state_];
         }
-        return {
-            idle: "✎  Verificar", checking: "Verificando", ok: "✓  Sem erros",
-            issues: n + " " + (n === 1 ? "sugestão" : "sugestões"), error: "⚠  Corretor indisponível",
-        }[state_];
+        return CorConf.badgeLabel(Conf, state_, full);
     }
 
     function showBadge(on) {
