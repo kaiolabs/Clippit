@@ -10,11 +10,22 @@ pub enum VerificarModo {
 }
 
 pub fn parse_verificar_modo(s: &str) -> VerificarModo {
-    match s.trim() {
+    match s.trim().to_lowercase().as_str() {
         "frase" => VerificarModo::Frase,
         "manual" => VerificarModo::Manual,
+        "digitando" => VerificarModo::Digitando,
         _ => VerificarModo::Digitando,
     }
+}
+
+fn verificar_sozinho_desligado(verificar_sozinho: Option<&str>) -> bool {
+    matches!(
+        verificar_sozinho.map(str::trim).map(str::to_lowercase),
+        Some(v) if matches!(
+            v.as_str(),
+            "false" | "0" | "nao" | "não" | "off" | "desligado"
+        )
+    )
 }
 
 pub fn verificar_modo_conf(m: VerificarModo) -> &'static str {
@@ -34,17 +45,12 @@ pub fn verificar_modo_de(
     verificar_modo: Option<&str>,
     verificar_sozinho: Option<&str>,
 ) -> VerificarModo {
-    if let Some(v) = verificar_modo.filter(|s| !s.trim().is_empty()) {
-        return parse_verificar_modo(v);
+    if verificar_sozinho_desligado(verificar_sozinho) {
+        return VerificarModo::Manual;
     }
-    let manual = matches!(
-        verificar_sozinho.map(str::trim),
-        Some("false") | Some("0") | Some("nao") | Some("não")
-    );
-    if manual {
-        VerificarModo::Manual
-    } else {
-        VerificarModo::Digitando
+    match verificar_modo.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(v) => parse_verificar_modo(v),
+        None => VerificarModo::Digitando,
     }
 }
 
@@ -419,8 +425,9 @@ pub fn parse_ultima_prova(linha: &str) -> Option<ResumoProva> {
 pub fn ler_ultima_prova(historico: &str) -> Option<ResumoProva> {
     historico
         .lines()
-        .rfind(|l| !l.trim().is_empty())
-        .and_then(parse_ultima_prova)
+        .rev()
+        .filter(|l| !l.trim().is_empty())
+        .find_map(parse_ultima_prova)
 }
 
 pub fn legenda_prova(r: &ResumoProva) -> String {
@@ -452,11 +459,40 @@ mod tests {
     }
 
     #[test]
-    fn modo_novo_precede_legado() {
+    fn modo_legado_false_vence_verificar_modo() {
         assert_eq!(
             verificar_modo_de(Some("frase"), Some("false")),
+            VerificarModo::Manual
+        );
+        assert_eq!(
+            verificar_modo_de(Some("digitando"), Some("0")),
+            VerificarModo::Manual
+        );
+    }
+
+    #[test]
+    fn modo_novo_normaliza_maiusculas() {
+        assert_eq!(
+            verificar_modo_de(Some("MANUAL"), Some("true")),
+            VerificarModo::Manual
+        );
+        assert_eq!(
+            verificar_modo_de(Some("FRASE"), Some("sim")),
             VerificarModo::Frase
         );
+        assert_eq!(
+            verificar_modo_de(Some("lixo"), Some("true")),
+            VerificarModo::Digitando
+        );
+    }
+
+    #[test]
+    fn prova_jsonl_ignora_linha_truncada() {
+        let hist = r#"{"nota":10,"acertos":1,"esperadas":1,"erradas":0,"quando":"a","onde":"b"}
+{"nota":99,"acertos":"
+"#;
+        let r = ler_ultima_prova(hist).unwrap();
+        assert_eq!(r.nota, "10");
     }
 
     #[test]
