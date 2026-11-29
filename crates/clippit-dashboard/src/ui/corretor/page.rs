@@ -1,9 +1,9 @@
+use super::apps;
 use super::{key_row, switch_row};
 use crate::ui::conf;
 use crate::ui::corretor_conf::{
-    adicionar_app, formatar_apps_ignorados, idle_seconds_de, legenda_prova, ler_ultima_prova,
-    montar_combo_idiomas, montar_combo_str, montar_combo_threads, montar_combo_u32, nucleos_disp,
-    parse_apps_ignorados, pausa_ms_de, remover_app, rotulo_chave_personalizado,
+    idle_seconds_de, legenda_prova, ler_ultima_prova, montar_combo_idiomas, montar_combo_str,
+    montar_combo_threads, montar_combo_u32, nucleos_disp, pausa_ms_de, rotulo_chave_personalizado,
     rotulo_idle_segundos, rotulo_palavras, rotulo_pausa_ms, rotulo_selo_some_seg,
     selo_posicao_bruto, selo_some_de, selo_tamanho_bruto, threads_de, trecho_palavras_de,
     verificar_modo_conf, verificar_modo_de, verificar_sozinho_para, ListaCombo, VerificarModo,
@@ -100,42 +100,6 @@ fn gravar_verificar_modo(m: VerificarModo) {
             },
         ),
     ]);
-}
-
-fn fill_apps(lista_grupo: &adw::PreferencesGroup, linhas: &Rc<RefCell<Vec<adw::ActionRow>>>) {
-    for r in linhas.borrow_mut().drain(..) {
-        lista_grupo.remove(&r);
-    }
-    let apps = parse_apps_ignorados(&conf::get("apps_ignorados").unwrap_or_default());
-    if apps.is_empty() {
-        let row = adw::ActionRow::new();
-        row.set_title("Nenhum app na lista");
-        row.set_subtitle("O corretor aparece em todos os apps");
-        lista_grupo.add(&row);
-        linhas.borrow_mut().push(row);
-        return;
-    }
-    for id in apps {
-        let row = adw::ActionRow::new();
-        row.set_title(&id);
-        let rm = gtk::Button::from_icon_name("user-trash-symbolic");
-        rm.add_css_class("clip-icon");
-        rm.set_valign(gtk::Align::Center);
-        rm.set_tooltip_text(Some("Remover"));
-        let grupo_rm = lista_grupo.clone();
-        let linhas_rm = linhas.clone();
-        let id_rm = id.clone();
-        rm.connect_clicked(move |_| {
-            let atual = parse_apps_ignorados(&conf::get("apps_ignorados").unwrap_or_default());
-            let nova = remover_app(&atual, &id_rm);
-            conf::set("apps_ignorados", &formatar_apps_ignorados(&nova));
-            fill_apps(&grupo_rm, &linhas_rm);
-        });
-        row.add_suffix(&rm);
-        row.set_activatable_widget(Some(&rm));
-        lista_grupo.add(&row);
-        linhas.borrow_mut().push(row);
-    }
 }
 
 pub fn create_page() -> gtk::Widget {
@@ -256,9 +220,7 @@ pub fn create_page() -> gtk::Widget {
     // ---- Onde vale
     let onde = adw::PreferencesGroup::new();
     onde.set_title("Onde vale");
-    onde.set_description(Some(
-        "Idiomas considerados corretos e apps em que o selo fica oculto.",
-    ));
+    onde.set_description(Some("Quais idiomas o corretor considera certos."));
     let idioma_v = conf::get("idiomas_corretor").unwrap_or_else(|| "pt,en".into());
     onde.add(&combo_conf(
         &montando,
@@ -268,35 +230,60 @@ pub fn create_page() -> gtk::Widget {
         "idiomas_corretor",
     ));
 
-    let apps_cabeca = adw::ActionRow::new();
-    apps_cabeca.set_title("Apps ignorados");
-    apps_cabeca.set_subtitle(
-        "Identificador do app (nome do .desktop sem a extensão, ou a classe da janela). Ex.: org.gnome.Terminal",
-    );
-    onde.add(&apps_cabeca);
-
-    let lista_apps = adw::PreferencesGroup::new();
-    let linhas_apps: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::default();
-    fill_apps(&lista_apps, &linhas_apps);
-    onde.add(&lista_apps);
-
-    let add_app = adw::EntryRow::new();
-    add_app.set_title("Adicionar app");
-    add_app.set_show_apply_button(true);
-    {
-        let lista_apps = lista_apps.clone();
-        let linhas_apps = linhas_apps.clone();
-        add_app.connect_apply(move |row| {
-            let texto = row.text().to_string();
-            row.set_text("");
-            let atual = parse_apps_ignorados(&conf::get("apps_ignorados").unwrap_or_default());
-            let nova = adicionar_app(&atual, &texto);
-            conf::set("apps_ignorados", &formatar_apps_ignorados(&nova));
-            fill_apps(&lista_apps, &linhas_apps);
-        });
-    }
-    onde.add(&add_app);
     page.add(&onde);
+
+    // ---- Apps ignorados
+    let lista_apps = adw::PreferencesGroup::new();
+    lista_apps.set_title("Apps ignorados");
+    lista_apps.set_description(Some("Nos apps desta lista o selo do corretor não aparece."));
+    let linhas_apps: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::default();
+
+    let refazer_apps: Rc<dyn Fn()> = {
+        let (lista_apps, linhas_apps) = (lista_apps.clone(), linhas_apps.clone());
+        Rc::new(move || apps::preencher(&lista_apps, &linhas_apps))
+    };
+
+    let escolher = adw::ActionRow::new();
+    escolher.set_title("Escolher entre os apps instalados");
+    escolher.set_subtitle("Abre a lista de apps do computador, com busca");
+    escolher.add_prefix(&gtk::Image::from_icon_name("view-list-symbolic"));
+    escolher.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    escolher.set_activatable(true);
+    escolher.connect_activated({
+        let refazer_apps = refazer_apps.clone();
+        move |row| apps::escolher_app(row, refazer_apps.clone())
+    });
+    lista_apps.add(&escolher);
+
+    // Para um app que não está na lista (por exemplo, a classe da janela): digite o id e aperte Enter.
+    let digitar = adw::EntryRow::new();
+    digitar.set_title("Digitar o id de um app");
+    let botao_add = gtk::Button::from_icon_name("list-add-symbolic");
+    botao_add.add_css_class("flat");
+    botao_add.set_valign(gtk::Align::Center);
+    botao_add.set_tooltip_text(Some("Adicionar"));
+    digitar.add_suffix(&botao_add);
+    let adicionar_do_campo = {
+        let (digitar, refazer_apps) = (digitar.clone(), refazer_apps.clone());
+        Rc::new(move || {
+            let texto = digitar.text().to_string();
+            if texto.trim().is_empty() {
+                return;
+            }
+            digitar.set_text("");
+            apps::adicionar_digitado(&texto);
+            refazer_apps();
+        })
+    };
+    digitar.connect_entry_activated({
+        let f = adicionar_do_campo.clone();
+        move |_| f()
+    });
+    botao_add.connect_clicked(move |_| adicionar_do_campo());
+    lista_apps.add(&digitar);
+    // A lista entra por último: as linhas ficam abaixo dos dois campos acima.
+    apps::preencher(&lista_apps, &linhas_apps);
+    page.add(&lista_apps);
 
     // ---- Selo
     let selo = adw::PreferencesGroup::new();
