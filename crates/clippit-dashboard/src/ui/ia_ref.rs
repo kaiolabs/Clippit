@@ -21,6 +21,7 @@ pub fn chave_e_tarefa_modelo(key: &str) -> Option<(&str, &str)> {
 }
 
 fn id_provedor_valido(prov: &str) -> bool {
+    let prov = prov.trim();
     let mut it = prov.chars();
     let Some(c) = it.next() else {
         return false;
@@ -39,7 +40,10 @@ pub fn is_referencia_nuvem(s: &str) -> bool {
     let Some((prov, rest)) = s.split_once(':') else {
         return false;
     };
-    id_provedor_valido(prov) && !rest.is_empty()
+    if rest.is_empty() || rest.to_lowercase().ends_with(".gguf") {
+        return false;
+    }
+    id_provedor_valido(&prov.to_lowercase())
 }
 
 pub fn parse_referencia_nuvem(s: &str) -> Option<(&str, &str)> {
@@ -47,7 +51,7 @@ pub fn parse_referencia_nuvem(s: &str) -> Option<(&str, &str)> {
         return None;
     }
     let (prov, modelo) = s.split_once(':')?;
-    Some((prov, modelo))
+    Some((prov.trim(), modelo))
 }
 
 pub fn referencia_nuvem(provedor: &str, modelo: &str) -> String {
@@ -104,7 +108,19 @@ pub fn argv_provedor_modelos(
 }
 
 pub fn parse_json_resposta(out: &str) -> Value {
-    serde_json::from_str(out.trim()).unwrap_or(Value::Null)
+    let trim = out.trim();
+    if let Ok(v) = serde_json::from_str(trim) {
+        return v;
+    }
+    if let Some(linha) = trim.lines().rev().find_map(|l| {
+        let t = l.trim();
+        (t.starts_with('{') || t.starts_with('[')).then_some(t)
+    }) {
+        if let Ok(v) = serde_json::from_str(linha) {
+            return v;
+        }
+    }
+    Value::Null
 }
 
 /// Nome curto do provedor para itens "Igual ao Chat: …" (sem carregar o catálogo inteiro).
@@ -137,7 +153,11 @@ pub fn rotulo_curto_nuvem(s: &str, esforco: Option<&str>) -> String {
     let Some((prov, modelo)) = parse_referencia_nuvem(s) else {
         return s.to_string();
     };
-    let base = format!("{} · {}", nome_provedor_curto(prov), nome_do_modelo(modelo));
+    let base = format!(
+        "{} · {}",
+        nome_provedor_curto(&prov.to_lowercase()),
+        nome_do_modelo(modelo)
+    );
     match esforco.map(str::trim).filter(|e| !e.is_empty()) {
         Some(nivel) => format!("{base} · esforço {}", super::esforco::rotulo(nivel)),
         None => base,
@@ -157,7 +177,7 @@ pub fn corretor_rejeita_referencia(
     let Some((prov, _)) = parse_referencia_nuvem(referencia) else {
         return false;
     };
-    !provedor_rapido(prov, rapido_por_id)
+    !provedor_rapido(&prov.to_lowercase(), rapido_por_id)
 }
 
 pub fn mapa_rapido_de_provedores(dados: &Value) -> std::collections::HashMap<String, bool> {
@@ -208,7 +228,7 @@ pub fn iguais_outras_tarefas(
 /// Nome do programa para avisos (`cli-codex` → Codex).
 pub fn nome_programa_corretor(referencia: &str) -> String {
     parse_referencia_nuvem(referencia)
-        .map(|(p, _)| nome_provedor_curto(p))
+        .map(|(p, _)| nome_provedor_curto(&p.to_lowercase()))
         .unwrap_or_else(|| "modelo escolhido".to_string())
 }
 
@@ -246,9 +266,22 @@ mod tests {
         assert!(is_referencia_nuvem(
             "openrouter:meta-llama/llama-3.3-70b-instruct:free"
         ));
+        assert!(is_referencia_nuvem("Groq:llama3"));
+        assert!(is_referencia_nuvem("OPENAI:gpt-4o"));
         assert!(!is_referencia_nuvem("/home/u/m.gguf"));
         assert!(!is_referencia_nuvem("~/m.gguf"));
         assert!(!is_referencia_nuvem(""));
+        assert!(!is_referencia_nuvem("Qwen3:4B.gguf"));
+    }
+
+    #[test]
+    fn parse_json_tolerante_a_lixo_antes() {
+        let json = r#"INFO carregando
+lixo na linha
+{"ok":true}
+"#;
+        assert_eq!(parse_json_resposta(json)["ok"], true);
+        assert!(parse_json_resposta("só lixo\n").is_null());
     }
 
     #[test]
