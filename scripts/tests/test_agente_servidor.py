@@ -7,7 +7,6 @@ import os
 import re
 import shlex
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -18,10 +17,17 @@ import urllib.request
 
 from tests.test_agente_util import FAKE_CLAUDE, FAKE_CODEX
 from tests.test_clippit_correct import FRASE, ORIGINAL, SCRIPTS, portas_livres
+from tests.test_correct_status import carregar_correct
 
 FAKE_EXEC = os.path.join(os.path.dirname(__file__), "fakes", "fake_codex_exec.py")
 TAREFAS = ("corretor", "chat", "assistente", "acoes", "doutor")
 # O que o catálogo manda tirar do ambiente de cada programa (`remover_env`): usá-las trocaria a assinatura pela API.
+def dicionario_real_disponivel():
+    mod = carregar_correct()
+    sp = mod.Speller()
+    return sp.h is not None and sp.ok("você")
+
+
 VARIAVEIS_QUE_DESVIAM_DA_ASSINATURA = {
     "cli-codex": {"OPENAI_API_KEY"},
     "cli-claude": {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK"},
@@ -415,6 +421,7 @@ class CorretorEmAssinaturaTest(AgenteServidorBase):
         with open(caminho, encoding="utf-8") as f:
             return json.load(f)
 
+    @unittest.skipUnless(dicionario_real_disponivel(), "hunspell/dicionários pt_BR não instalados")
     def test_servidor_de_pe_e_corretor_cai_para_o_dicionario_com_o_motivo(self):
         # O servidor não pode cair só porque o modelo local que serviria de reserva não abre.
         antes = self.uso_registrado()

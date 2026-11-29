@@ -5,9 +5,27 @@ import tempfile
 import unittest
 from unittest import mock
 
+from unittest.mock import MagicMock, patch
+
 from tests.test_correct_status import carregar_correct
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+class _SpellPt:
+    h = object()
+
+    def ok(self, palavra):
+        return palavra.lower() in {
+            "você", "voce", "oi", "esta", "está", "ai", "entao", "então", "blz", "gnete", "gente", "amanha",
+        }
+
+
+class _SpellEn:
+    h = object()
+
+    def ok(self, palavra):
+        return palavra.lower() in {"deploy", "the", "firefox", "ok"}
 
 
 class CorretorTiposTest(unittest.TestCase):
@@ -51,6 +69,8 @@ class CorretorTiposTest(unittest.TestCase):
         self.assertFalse(tipos["girias"])
 
     def test_idiomas_pt_so(self):
+        self.m.SPELL = _SpellPt()
+        self.m.ENGLISH = _SpellEn()
         self._salvar(idiomas_corretor="pt")
         self.assertEqual(self.m.idiomas_corretor(), "pt")
         self.assertFalse(self.m.ingles_no_dicionario())
@@ -141,6 +161,32 @@ class CorretorTiposTest(unittest.TestCase):
         b = self.m.mensagens_shots({"idiomas_corretor": "pt,en"})
         self.assertIsNot(a, b)
         self.assertIs(self.m.mensagens_shots({"idiomas_corretor": "pt"}), a)
+
+    def test_finish_reason_length_mantem_original(self):
+        texto = "a gnete falou"
+        self.m._CHUNK_CACHE.clear()
+        with patch.object(self.m, "ai_on", return_value=True), patch.object(self.m.IA, "preparar"), \
+                patch.object(self.m, "ask_model", return_value=None):
+            saida = self.m.correct_chunk(texto)
+        self.assertEqual(saida, texto)
+
+    def test_cache_chunk_lru(self):
+        self.m._CHUNK_CACHE.clear()
+        with patch.object(self.m, "_CHUNK_CACHE_MAX", 3):
+            self.m._chunk_cache_put(("a",), "um")
+            self.m._chunk_cache_put(("b",), "dois")
+            self.m._chunk_cache_put(("c",), "tres")
+            self.m._chunk_cache_get(("a",))
+            self.m._chunk_cache_put(("d",), "quatro")
+            self.assertNotIn(("b",), self.m._CHUNK_CACHE)
+            self.assertIn(("a",), self.m._CHUNK_CACHE)
+
+    def test_dados_status_dicionario_sem_servidor(self):
+        falso = MagicMock(h=None)
+        with patch.object(self.m, "SPELL", falso):
+            with patch.object(self.m, "healthy", return_value=False):
+                info = self.m.dados_status(self.cfg)
+        self.assertFalse(info["dicionario"])
 
 
 if __name__ == "__main__":
