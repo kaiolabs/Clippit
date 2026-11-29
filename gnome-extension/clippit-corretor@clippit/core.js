@@ -4742,8 +4742,9 @@ class Lancador {
             const sg = JSON.parse(new TextDecoder().decode(GLib.file_get_contents(path)[1]));
             GLib.unlink(path);
             this._chat.push({role: 'user', text: 'Diagnóstico do Clippit'});
+            // answeredAt: a trava do Enter no cartão "Rodar" conta a partir daqui (sem ele o Enter nunca confirmaria).
             this._chat.push({role: 'assistant', text: sg.texto ?? 'Achei um problema.', confirm: sg.comando || null,
-                steps: [], sources: []});
+                steps: [], sources: [], answeredAt: Date.now()});
             this._saveChat();
         } catch (e) {
             console.log(`${TAG} doutor: sugestão ilegível (${e.message})`);
@@ -6980,6 +6981,7 @@ export class Corretor {
         this._closePanel();
         this._ungrabKeys();
         this._clearTimers();
+        this._clearSelftestTimers();
         this._im?.disconnectObject(this);
         global.display.disconnectObject(this);
         if (this._badge) {
@@ -6992,7 +6994,18 @@ export class Corretor {
     }
 
     _clearTimers() {
-        for (const id of ['_checkId', '_watchId', '_hideId', '_okHideId', '_selftestFotoOuterId', '_selftestFotoInnerId']) {
+        for (const id of ['_checkId', '_watchId', '_hideId', '_okHideId']) {
+            if (this[id]) {
+                GLib.source_remove(this[id]);
+                this[id] = 0;
+            }
+        }
+    }
+
+    // Os timers da foto de autoteste só caem no disable(): o _reset() roda a cada troca de foco e não pode
+    // cancelar a foto no meio.
+    _clearSelftestTimers() {
+        for (const id of ['_selftestFotoOuterId', '_selftestFotoInnerId']) {
             if (this[id]) {
                 GLib.source_remove(this[id]);
                 this[id] = 0;
