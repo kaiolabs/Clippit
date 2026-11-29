@@ -20,21 +20,66 @@ pub fn contexts_dir() -> PathBuf {
         .join("contextos")
 }
 
+fn chave_valor_linha(line: &str) -> Option<(&str, &str)> {
+    let bare = line.split('#').next()?.trim();
+    if bare.is_empty() {
+        return None;
+    }
+    let (k, v) = bare.split_once('=')?;
+    Some((k.trim(), v.trim()))
+}
+
 pub fn get(key: &str) -> Option<String> {
     let text = std::fs::read_to_string(path()).ok()?;
-    text.lines().find_map(|line| {
-        let line = line.split('#').next()?.trim();
-        let (k, v) = line.split_once('=')?;
-        (k.trim() == key).then(|| v.trim().to_string())
-    })
+    let mut ultimo = None;
+    for line in text.lines() {
+        if let Some((k, v)) = chave_valor_linha(line) {
+            if k == key {
+                ultimo = Some(v.to_string());
+            }
+        }
+    }
+    ultimo
+}
+
+pub(crate) fn valor_bool(texto: &str) -> Option<bool> {
+    match texto.trim().to_lowercase().as_str() {
+        "true" | "1" | "sim" | "on" | "ligado" | "yes" => Some(true),
+        "false" | "0" | "nao" | "não" | "off" | "desligado" => Some(false),
+        _ => None,
+    }
 }
 
 pub fn get_bool(key: &str, default: bool) -> bool {
-    match get(key).as_deref() {
-        Some("true") | Some("sim") | Some("1") => true,
-        Some("false") | Some("nao") | Some("não") | Some("0") => false,
-        _ => default,
+    get(key).as_deref().and_then(valor_bool).unwrap_or(default)
+}
+
+fn sanitizar_chave(key: &str) -> Option<String> {
+    let k = key.trim();
+    if k.is_empty() {
+        eprintln!("⚠️  Chave vazia ignorada na gravação do corretor.conf");
+        return None;
     }
+    if k.contains(['=', ' ', '\n', '\r', '\0']) {
+        eprintln!(
+            "⚠️  Chave inválida ignorada na gravação do corretor.conf: {:?}",
+            key
+        );
+        return None;
+    }
+    Some(k.to_string())
+}
+
+fn sanitizar_valor(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| match c {
+            '\n' | '\r' | '\0' => ' ',
+            c => c,
+        })
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 fn config_path_resolvido() -> PathBuf {
@@ -73,18 +118,24 @@ pub fn set_many(updates: &[(&str, &str)]) -> ConfResult {
     let mut lines: Vec<String> = text.lines().map(String::from).collect();
 
     for (key, value) in updates {
-        let mut found = false;
-        for line in lines.iter_mut() {
-            let bare = line.split('#').next().unwrap_or("").trim();
-            if let Some((k, _)) = bare.split_once('=') {
-                if k.trim() == *key {
-                    *line = format!("{key} = {value}");
-                    found = true;
-                    break;
+        let Some(key) = sanitizar_chave(key) else {
+            continue;
+        };
+        let value = sanitizar_valor(value);
+        let mut indices = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            if let Some((k, _)) = chave_valor_linha(line) {
+                if k == key {
+                    indices.push(i);
                 }
             }
         }
-        if !found {
+        if let Some(&last) = indices.last() {
+            lines[last] = format!("{key} = {value}");
+            for &i in indices[..indices.len() - 1].iter().rev() {
+                lines.remove(i);
+            }
+        } else {
             lines.push(format!("{key} = {value}"));
         }
     }
@@ -142,7 +193,7 @@ mod tests {
             N.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(dir.join("clippit")).unwrap();
         std::env::set_var("XDG_CONFIG_HOME", &dir);
         dir
     }
@@ -216,6 +267,73 @@ mod tests {
             p.set_mode(0o755);
             std::fs::set_permissions(&clippit, p).unwrap();
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn get_bool_vocabulario_completo() {
+        assert_eq!(valor_bool("OFF"), Some(false));
+        assert_eq!(valor_bool("Desligado"), Some(false));
+        assert_eq!(valor_bool("ON"), Some(true));
+        assert_eq!(valor_bool("Ligado"), Some(true));
+        assert_eq!(valor_bool("yes"), Some(true));
+        assert_eq!(valor_bool("lixo"), None);
+    }
+
+    #[test]
+    fn valor_com_quebra_nao_cria_linha_extra() {
+        let _guard = config_lock().lock().unwrap();
+        let dir = temp_config("newline-val");
+        set_many(&[("x", "a\nb")]).unwrap();
+        let text = std::fs::read_to_string(path()).unwrap();
+        assert_eq!(text.lines().count(), 1);
+        assert_eq!(get("x").as_deref(), Some("a b"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn get_devolve_ultima_chave_duplicada() {
+        let _guard = config_lock().lock().unwrap();
+        let dir = temp_config("dup-get");
+        let p = path();
+        std::fs::write(
+            &p,
+            "# comentário\na = 1\nmodelo_chat = velho\nmodelo_chat = novo\n",
+        )
+        .unwrap();
+        assert_eq!(get("modelo_chat").as_deref(), Some("novo"));
+        assert_eq!(get("a").as_deref(), Some("1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_many_atualiza_ultima_e_remove_duplicatas() {
+        let _guard = config_lock().lock().unwrap();
+        let dir = temp_config("dup-set");
+        let p = path();
+        std::fs::write(
+            &p,
+            "# topo\nmodelo_chat = um\n# meio\nmodelo_chat = dois\noutra = x\n",
+        )
+        .unwrap();
+        set_many(&[("modelo_chat", "tres")]).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.starts_with("# topo\n"));
+        assert!(text.contains("outra = x"));
+        assert_eq!(text.matches("modelo_chat").count(), 1);
+        assert!(text.contains("modelo_chat = tres"));
+        assert_eq!(get("modelo_chat").as_deref(), Some("tres"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chave_prefixo_nao_colide() {
+        let _guard = config_lock().lock().unwrap();
+        let dir = temp_config("prefix");
+        std::fs::write(path(), "modelo_chat = a\nmodelo_chat_x = b\n").unwrap();
+        set_many(&[("modelo_chat", "c")]).unwrap();
+        assert_eq!(get("modelo_chat").as_deref(), Some("c"));
+        assert_eq!(get("modelo_chat_x").as_deref(), Some("b"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
