@@ -3,6 +3,7 @@ mod atalhos;
 mod backend;
 mod conf;
 mod corretor;
+mod corretor_conf;
 mod esforco;
 mod funcionalidades;
 mod general;

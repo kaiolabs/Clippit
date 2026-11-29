@@ -46,9 +46,9 @@ Same switches in the settings app: **Geral → Inteligência artificial**.
 | `model_visao` | the `mmproj-…-F16.gguf` matching `model_gpu` | Vision projector so the GPU model can read screenshots. |
 | `visao` | `true` | Allow vision (only on the GPU, only with enough free VRAM). |
 | `llama_dir` | newest `~/.local/share/clippit/llama.cpp/llama-*`, then `llama-server` in `PATH` | Folder with `llama-server`. |
-| `threads` | half of the CPU cores (2–8) | CPU threads for the model. |
+| `threads` | empty (half of the CPU cores, 2–8) | CPU threads for the model. Empty or missing = automatic; or an integer from 1 up to your core count (capped at 8). |
 | `cpu_mask` | — | Pin the model to some cores, e.g. `555` = performance cores of a hybrid Intel CPU. |
-| `idle_seconds` | `60` | The model unloads after this many seconds without use. |
+| `idle_seconds` | `60` | The model unloads after this many seconds without use (e.g. 30, 60, 120, 300, 900, 3600). |
 | `especulativo` | `false` | Speculative decoding with the small model (no gain measured on Qwen 3.5). |
 
 Change models from the settings app (**Corretor → Modelos**), or from the terminal:
@@ -246,7 +246,20 @@ name is the `id`). Point `auth.arquivo` at a secret path — the key itself stay
 | Key | Default | Meaning |
 |---|---|---|
 | `ativo` | `true` | Show the spell-check badge next to text fields. |
-| `verificar_sozinho` | `true` | Check while typing; `false` = only when you click the badge. |
+| `verificar_modo` | `digitando` | When to run checks: `digitando` (after a pause while typing), `frase` (finished sentences or text the cursor left), `manual` (only when you click the badge or use the suggestions shortcut). |
+| `verificar_sozinho` | `true` | Legacy companion to `verificar_modo`: `true` for `digitando` and `frase`, `false` for `manual`. The settings app writes both. |
+| `pausa_ms` | `500` | Milliseconds to wait after you stop typing before a check (`150`–`3000`; used in `digitando` mode). |
+| `trecho_palavras` | `16` | How many words around the cursor to send per check (`6`–`40`; smaller = faster, larger = more context). |
+| `corrigir_ortografia` | `true` | Suggest spelling fixes. |
+| `corrigir_acentos` | `true` | Suggest accent fixes. |
+| `corrigir_pontuacao` | `true` | Suggest punctuation fixes. |
+| `corrigir_maiusculas` | `true` | Suggest capitalization fixes. |
+| `corrigir_girias` | `true` | Expand casual abbreviations (e.g. “vc” → “você”). |
+| `idiomas_corretor` | `pt,en` | Hunspell languages treated as correct: `pt`, or `pt,en` (recommended). |
+| `apps_ignorados` | — | Comma-separated app IDs where the badge is hidden (`.desktop` id without the suffix, lowercase, no spaces). |
+| `selo_tamanho` | `normal` | Badge size: `compacto` (icon only), `normal`, `grande`. |
+| `selo_posicao` | `abaixo` | Badge placement: `abaixo` (default, below/to the right of the cursor) or `acima`. |
+| `selo_some_ok` | `0` | Seconds after showing “no errors” before hiding the badge (`0` = never hide; up to `60`). |
 | `aprender` | `true` | Learn from accepted fixes and sent replies (stored locally). |
 | `nomes` | — | How you appear in chats, comma-separated (`Maria Silva, Maria`), so the assistant knows which messages are yours. |
 | `pastas_projetos` | — | Extra folders (comma-separated) where the AI looks for your git projects; your home folder is always searched. |
