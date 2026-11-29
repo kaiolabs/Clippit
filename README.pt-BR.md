@@ -172,10 +172,14 @@ existir). A nuvem vem **desligada** até você consentir.
 
 - Histórico, corretor, ditado e leitura de imagens rodam no seu computador; a IA de chat usa modelos
   locais por padrão.
+- Com a nuvem desligada, nenhum conteúdo seu vai a provedores na nuvem (inclusive no modo terminal do chat);
+  os limites de uso só são atualizados ao vivo com a nuvem ligada. Veja [Configuração](docs/configuration.md).
 - A nuvem só entra se você ligar em Provedores de IA e escolher um provedor para uma tarefa.
 - A internet também é usada quando você pede (pesquisa, notícias, cotação, clima) e para baixar modelos.
-- A IA nunca lê arquivos que pareçam chaves ou senhas, e tudo que muda o seu sistema (mover arquivos,
-  fechar um programa, rodar um comando) espera você apertar **Rodar**.
+- A IA nunca lê arquivos que pareçam chaves ou senhas. No lançador, o que muda o sistema pelas ferramentas do
+  Clippit (mover arquivos, fechar programa, rodar comando) espera **Rodar**. No chat com Codex ou Claude Code,
+  o agente pede aprovação (**Permitir** / **Negar**) antes de mudar algo no nível "Pedir aprovação"; o Enter só
+  confirma depois de uma pausa de 0,6 s.
 
 ## Documentação
 

@@ -176,11 +176,15 @@ opt in.
 
 - History, spell checking, voice dictation and OCR run on your computer; chat AI uses local models by
   default.
+- While cloud AI is off, none of your content is sent to cloud providers (including terminal chat mode);
+  provider usage limits are only refreshed live with cloud on. See [Configuration](docs/configuration.md).
 - Cloud providers are only used if you enable them under AI Providers and assign them to a task.
 - The internet is also used when you ask (web search, news, exchange rates, weather) and to download
   models.
-- The AI never reads files that look like keys or passwords, and anything that changes your system
-  (moving files, killing a program, running a command) waits for you to press **Rodar**.
+- The AI never reads files that look like keys or passwords. On the launcher, anything that changes your
+  system through Clippit's tools (moving files, killing a program, running a command) waits for **Run**.
+  With Codex or Claude Code in the chat, the agent asks for approval (**Permit** / **Deny**) before changes
+  at the "ask approval" access level; **Enter** only approves after a 0.6 s pause.
 
 ## Documentation
 

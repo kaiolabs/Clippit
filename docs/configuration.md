@@ -79,8 +79,8 @@ API keys. The cloud switch and its limits are keys of `corretor.conf` (table bel
 
 | Key | Default | Meaning |
 |---|---|---|
-| `nuvem` | `false` | Global consent for cloud AI. While `false`, **nothing** is sent to the internet for providers (except what you already asked for separately, such as a web search). |
-| `nuvem_limite_dia` | `500` | Maximum cloud **requests** per calendar day (local midnight). `0` = no limit. A request counts when it is sent (retries and fallback models count once); one that fails for lack of connection is given back. |
+| `nuvem` | `false` | Global consent for cloud AI. While `false`, **none of your content** (typed text, files, screenshots, chat history) is sent to cloud providers in any mode — including **terminal** chat mode, which now respects this switch. With cloud off, Clippit also makes **no automatic calls** to providers: subscription usage limits (Claude Code, Codex) are only fetched live when cloud is on; when off, the UI shows the last stored values (`limites_ao_vivo: false` in the settings JSON). Actions **you** start in the app (Test key, Refresh model list, Sign in with OpenRouter, Install a program) talk only to that provider or site and do not send your conversation content. Web search, news, rates and weather when **you** ask are separate (see Privacy in the README). |
+| `nuvem_limite_dia` | `500` | Maximum cloud **requests** per calendar day (local midnight). `0` = no limit. Negative or invalid values fall back to `500`. A request counts when it is sent (retries and fallback models count once); one that fails for lack of connection is given back. |
 | `nuvem_fallback_local` | `true` | If a cloud call fails and a local model could handle the task, try the local model. |
 | `openrouter_negar_coleta` | `false` | When `true`, OpenRouter requests include `provider.data_collection = deny`. |
 
@@ -187,14 +187,20 @@ shows the short list from the catalog and says so.
 **Chat with Claude Code and Codex:** in the launcher chat, these programs work like in the terminal with
 **their own** shell and sandbox, **plus** Clippit's tools over a local MCP server (`clippit-correct --mcp`)
 that forwards calls to the running Clippit server (`POST /tool`, token in a `0600` file — never on the command
-line). Tools are grouped as read-only (`leitura`), light UI changes (`interface`), or tasks that show **Run** on
-the launcher (`confirma`). At `acesso_chat = leitura`, only read-only Clippit tools are listed; mixed tools
-(janelas, controles…) allow list/state actions only. `executar_comando` and `traduzir` are not exposed on MCP
-(the agent uses its own shell and translation). The empty chat screen describes what the chosen access level
-allows (`acesso_chat`); approvals in the chat are **Permit / Permit for this conversation / Deny**, last 10
-minutes, and a new question clears a pending approval. When a confirm-type tool returns a pending command,
-the launcher shows **Run**; resending with `confirmado` runs the command and feeds the output back into the
-same agent thread. When the launcher sends a `conversa` id,
+line). Clippit's own tools (windows, volume, notes, tasks, open app/site, type into the field, screenshot,
+clipboard history…) run **without** an approval card at every access level except **read-only** (`leitura`):
+that is what Clippit is for. Tools that change files or quit programs still need **Run** on the Clippit side.
+At `acesso_chat = leitura`, only read-only tools are available; mixed tools are restricted to list/read actions.
+`executar_comando` and `traduzir` are not on MCP (the agent uses its own shell and translation).
+**Web read tools** (`pesquisar_web`, `abrir_pagina`, news, weather, exchange rates) run on the Clippit server,
+outside the Codex/Claude Code sandbox, with whatever query text the agent chooses — treat them as network
+output. `abrir_pagina` only opens **public** URLs: local network and loopback addresses are refused. The agent
+may read the clipboard and copied history when it calls the matching tools. The empty chat screen describes what
+the chosen access level allows (`acesso_chat`); approvals in the chat are **Permit / Permit for this conversation
+/ Deny**, last 10 minutes, and a new question clears a pending approval. **Enter** only confirms an approval or
+**Run** after a **0.6 s** guard so a key pressed by habit does not approve by mistake. When a confirm-type tool
+returns a pending command, the launcher shows **Run**; resending with `confirmado` runs the command and feeds the
+output back into the same agent thread. When the launcher sends a `conversa` id,
 Clippit keeps the program process warm for about 10 minutes and only sends the new question (not the whole chat
 log again). After that, or when you change model, effort or access level, it resumes the same thread by id
 (stored in `~/.local/state/clippit/agente-sessoes.json`); persistent Codex threads appear in the Codex session list
@@ -215,6 +221,10 @@ The footer shows who answers (`Codex · gpt-6-luna · esforço Baixo`). `clippit
 **Account and limits:** `clippit-correct --provedor-conta <id>` prints JSON (always exit 0): login state, masked
 e-mail, plan, usage windows and credits when available. Limits are cached in
 `~/.local/state/clippit/limites-<provedor>.json` after each agent turn when the program reports them.
+
+**Local Clippit server (`127.0.0.1:18088`):** refuses requests that carry a browser `Origin` header, `Host` values
+other than `127.0.0.1:18088` / `localhost:18088`, and bodies larger than **32 MiB**. The agent `/tool` bridge still
+requires the token file.
 
 **CLI bridges (experimental):** `cli-claude` and `cli-codex` run the official `claude` and `codex`
 programs you signed into with your subscription; Clippit does not read their tokens. Different tasks can use
@@ -247,7 +257,7 @@ name is the `id`). Point `auth.arquivo` at a secret path — the key itself stay
 |---|---|---|
 | `ativo` | `true` | Show the spell-check badge next to text fields. |
 | `verificar_modo` | `digitando` | When to run checks: `digitando` (after a pause while typing), `frase` (finished sentences or text the cursor left), `manual` (only when you click the badge or use the suggestions shortcut). |
-| `verificar_sozinho` | `true` | Legacy companion to `verificar_modo`: `true` for `digitando` and `frase`, `false` for `manual`. The settings app writes both. |
+| `verificar_sozinho` | `true` | Legacy switch written together with `verificar_modo`. When `false` (and synonyms like `off`, `desligado`), checks are **always manual** — even if `verificar_modo` says `digitando` or `frase`. When `true`, `verificar_modo` applies (`digitando`, `frase`, `manual`; empty or invalid → `digitando`). |
 | `pausa_ms` | `500` | Milliseconds to wait after you stop typing before a check (`150`–`3000`; used in `digitando` mode). |
 | `trecho_palavras` | `16` | How many words around the cursor to send per check (`6`–`40`; smaller = faster, larger = more context). |
 | `corrigir_ortografia` | `true` | Suggest spelling fixes. |
@@ -256,7 +266,7 @@ name is the `id`). Point `auth.arquivo` at a secret path — the key itself stay
 | `corrigir_maiusculas` | `true` | Suggest capitalization fixes. |
 | `corrigir_girias` | `true` | Expand casual abbreviations (e.g. “vc” → “você”). |
 | `idiomas_corretor` | `pt,en` | Hunspell languages treated as correct: `pt`, or `pt,en` (recommended). |
-| `apps_ignorados` | — | Comma-separated app IDs where the badge is hidden (lowercase, no spaces). On **GNOME**, each entry matches the `.desktop` id without the suffix **or** the window class. On **Hyprland/Sway with Quickshell**, only the app id is compared (not the window class). |
+| `apps_ignorados` | — | Comma-separated names where the badge is hidden (lowercase, trimmed). On **GNOME**, each entry matches the `.desktop` id without the suffix **or** the window class. On **Hyprland/Sway with Quickshell**, an entry matches the focused window's app id, its class **or** its title. |
 | `selo_tamanho` | `normal` | Badge size: `compacto` (icon only), `normal`, `grande`. `grande` and the settings below apply only on **GNOME**; on Hyprland/Sway the badge comes from `clippit-wl` and ignores size and placement. |
 | `selo_posicao` | `abaixo` | Badge placement on GNOME: `abaixo` (default, below/to the right of the cursor) or `acima`. Ignored on Hyprland/Sway (see `selo_tamanho`). |
 | `selo_some_ok` | `0` | Seconds after showing “no errors” before hiding the badge (`0` = never hide; up to `60`). |

@@ -55,6 +55,14 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   web, mail and home-folder links on its own; the doctor only touches the interface if it is in use.
 
 ### Changed
+- **`idle_seconds`:** `0` now means the model **never** unloads for idleness (it stays until you unload or change
+  the setting). Before, `0` unloaded the model right after use.
+- **`nuvem` off:** no user content goes to cloud providers in any chat mode (including terminal); automatic
+  provider calls for usage limits stop; the UI shows the last cached limits (`limites_ao_vivo: false`).
+- **Local server (`127.0.0.1:18088`):** rejects browser `Origin` requests, non-local `Host` headers, and bodies
+  over 32 MiB; `/tool` still requires the token.
+- **Docs:** cloud consent, Clippit chat tools vs agent sandbox, `verificar_sozinho`/`verificar_modo`,
+  `apps_ignorados` on Quickshell (app id, class and title), and `nuvem_limite_dia` invalid → `500`.
 - GPUs are detected by name; threads, CPU mask, llama.cpp folder and the vision model are configurable.
 - The launcher says who actually answers the AI ("Codex · gpt-6-luna · esforço Baixo") in the chat footer, the
   search header and the text actions, instead of a fixed "IA local" (GNOME extension and Quickshell). The empty
@@ -67,6 +75,8 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   pergunta). As outras funções continuam só com texto; avisos do catálogo e da tela vazia foram corrigidos.
 
 ### Fixed
+- GNOME chat: Enter on a **Run** command card now respects the same 0.6 s guard as agent approvals (no accidental run).
+- Extension and Quickshell: `off`, `desligado` and `no` in `corretor.conf` now turn boolean keys off like Python/Rust.
 - Clipboard history stopped recording after the GNOME session crashed (daemon now reconnects).
 - A question to a cloud model (Codex, Claude Code…) could be cut off a couple of seconds after it started. A
   `llama-server` left behind by a crash kept Clippit's own from starting, and Clippit shut itself down in the
