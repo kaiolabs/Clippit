@@ -12,8 +12,9 @@ const block = source.split('// @corretorconf:begin')[1].split('\n').slice(1).joi
 
 let conf = {};
 const confValue = (key, fallback) => conf[key] ?? fallback;
+const _CONF_OFF = new Set(['false', '0', 'nao', 'não', 'off', 'desligado', 'no']);
 const confOn = (key, fallback = true) =>
-    !['false', 'nao', 'não', '0'].includes(String(confValue(key, fallback)).toLowerCase());
+    !_CONF_OFF.has(String(confValue(key, fallback)).trim().toLowerCase());
 
 const api = new Function(
     'confValue', 'confOn',
@@ -65,6 +66,10 @@ conf = { verificar_modo: 'MANUAL' };
 assert.equal(corretorVerificarModo(), 'manual');
 conf = { verificar_modo: 'lixo' };
 assert.equal(corretorVerificarModo(), 'digitando');
+for (const off of ['off', 'desligado', 'no', ' OFF ', 'Desligado']) {
+    conf = { verificar_sozinho: off, verificar_modo: 'digitando' };
+    assert.equal(corretorVerificarModo(), 'manual', off);
+}
 
 // frase terminada
 const line = { s: 0, e: 20 };
