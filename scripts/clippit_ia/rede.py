@@ -58,7 +58,7 @@ def host_local(url):
         ip = ipaddress.ip_address(host)
     except ValueError:
         return False
-    return ip.is_loopback or ip.is_private or ip.is_link_local
+    return ip.is_loopback or (ip.is_private and not ip.is_link_local)
 
 
 def validar_url(url, provedor=None):
@@ -66,6 +66,11 @@ def validar_url(url, provedor=None):
     partes = urllib.parse.urlsplit(url or "")
     if partes.scheme not in ("http", "https") or not partes.hostname:
         raise erros.ErroConfiguracao(f"Endereço inválido para {_nome(provedor)}: {url!r}.", provedor=_id(provedor))
+    if partes.username or partes.password:
+        raise erros.ErroConfiguracao(
+            f"Endereço inválido para {_nome(provedor)}: não use usuário e senha na URL.",
+            provedor=_id(provedor),
+        )
     if partes.scheme == "http" and not host_local(url):
         raise erros.ErroConfiguracao(
             f"{_nome(provedor)} precisa de https (http só vale para este computador ou a rede local).",

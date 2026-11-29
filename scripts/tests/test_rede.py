@@ -19,9 +19,18 @@ class UrlSeguraTest(unittest.TestCase):
         for url in ("http://localhost:11434/v1", "http://127.0.0.1:1234", "http://192.168.0.5:8080/v1",
                     "http://10.1.2.3/v1", "http://llama.localhost:9/v1"):
             rede.validar_url(url)
-        for url in ("http://openrouter.ai/api/v1", "http://8.8.8.8/v1", "http://exemplo.com"):
+        for url in ("http://openrouter.ai/api/v1", "http://8.8.8.8/v1", "http://exemplo.com",
+                    "http://169.254.169.254/latest", "http://[fe80::1]/v1"):
             with self.assertRaises(erros.ErroConfiguracao):
                 rede.validar_url(url)
+
+    def test_link_local_nao_conta_como_rede_local(self):
+        self.assertFalse(rede.host_local("http://169.254.1.2/"))
+        self.assertFalse(rede.host_local("http://[fe80::1]/"))
+
+    def test_url_com_usuario_senha_e_invalida(self):
+        with self.assertRaises(erros.ErroConfiguracao):
+            rede.validar_url("https://user:pass@api.exemplo.com/v1")
 
     def test_outros_esquemas_e_lixo(self):
         for url in ("file:///etc/passwd", "ftp://x/y", "", "openrouter.ai"):

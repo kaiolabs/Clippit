@@ -15,6 +15,11 @@ from . import base, erros, rede
 _ID_VALIDO = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _REF_PROVEDOR = re.compile(r"^([a-z0-9][a-z0-9_-]*):(.*)$", re.DOTALL)
 
+_LIMITE_JSON_PROVEDOR = 1 << 20  # 1 MiB: catálogo e provedores.d
+_LIMITE_JSON_MODELOS = 8 << 20  # 8 MiB: cache de modelos no painel
+_CABECALHOS_RESERVADOS = frozenset({"host", "content-length", "transfer-encoding"})
+_CARACTERE_CABECALHO = re.compile(r"[\r\n\0]")
+
 _CAMPOS_PROVEDOR = frozenset({
     "id", "nome", "protocolo", "base_url", "nuvem", "descricao", "auth", "cabecalhos",
     "modelos", "capacidades", "extras", "compat", "cli", "chave_url", "oauth", "aviso",
@@ -28,6 +33,23 @@ def _slug(nome: str) -> str:
     if not s or not _ID_VALIDO.match(s):
         s = "provedor"
     return s[:32]
+
+
+def _sanitizar_cabecalhos(cabecalhos: dict, avisos: list, origem: str) -> dict:
+    if not cabecalhos:
+        return {}
+    saida = {}
+    for nome, valor in cabecalhos.items():
+        n = str(nome).strip()
+        v = str(valor)
+        if not n or _CARACTERE_CABECALHO.search(n) or _CARACTERE_CABECALHO.search(v):
+            avisos.append(f"{origem}: cabeçalho HTTP ignorado (caracteres inválidos).")
+            continue
+        if n.lower() in _CABECALHOS_RESERVADOS:
+            avisos.append(f"{origem}: cabeçalho reservado '{n}' ignorado.")
+            continue
+        saida[n] = v
+    return saida
 
 
 def _inferir_nuvem(dados: dict) -> bool:
@@ -78,6 +100,8 @@ def _validar_entrada(dados: dict, avisos: list, origem: str) -> Optional[dict]:
             avisos.append(f"{origem}: provedor CLI '{pid}' precisa de cli.comando.")
             return None
     saida = {k: dados[k] for k in _CAMPOS_PROVEDOR if k in dados}
+    if "cabecalhos" in saida and isinstance(saida["cabecalhos"], dict):
+        saida["cabecalhos"] = _sanitizar_cabecalhos(saida["cabecalhos"], avisos, origem)
     saida.setdefault("auth", {"tipo": "bearer"})
     if "capacidades" in saida:
         saida["capacidades"] = base.mesclar(base.CAPACIDADES_PADRAO, saida["capacidades"])
@@ -169,11 +193,15 @@ class Registro:
         return saida
 
 
-def _ler_json_arquivo(caminho: str, avisos: list) -> Optional[object]:
+def _ler_json_arquivo(caminho: str, avisos: list, limite: int = _LIMITE_JSON_PROVEDOR) -> Optional[object]:
     try:
-        with open(caminho, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, json.JSONDecodeError) as e:
+        with open(caminho, "rb") as f:
+            bruto = f.read(limite + 1)
+        if len(bruto) > limite:
+            avisos.append(f"{caminho}: arquivo grande demais (acima de {limite // (1 << 20)} MiB); ignorado.")
+            return None
+        return json.loads(bruto.decode("utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
         avisos.append(f"{caminho}: não foi possível ler o JSON ({e}).")
         return None
 
@@ -274,6 +302,17 @@ def parse_ref(valor: str, registro: Registro) -> base.Alvo:
             raise erros.ErroConfiguracao(
                 f"Referência de modelo vazia para o provedor '{prefixo}'.")
         return base.Alvo(provedor, partes[0], partes[1:])
+    if ":" in valor:
+        prefixo, resto = valor.split(":", 1)
+        pid = prefixo.strip().lower()
+        if _ID_VALIDO.match(pid):
+            provedor = registro.obter(pid)
+            if provedor is not None:
+                partes = [p.strip() for p in resto.split("|") if p.strip()]
+                if not partes:
+                    raise erros.ErroConfiguracao(
+                        f"Referência de modelo vazia para o provedor '{pid}'.")
+                return base.Alvo(provedor, partes[0], partes[1:])
     # Retrocompat: valor antigo sem ':' = caminho de modelo local
     return base.Alvo(registro.local(), os.path.expanduser(valor))
 

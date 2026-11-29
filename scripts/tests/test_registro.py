@@ -81,6 +81,34 @@ class RegistroTest(unittest.TestCase):
         r = registro.carregar(self.config_dir, self.url)
         self.assertTrue(any("reservado" in a for a in r.avisos))
 
+    def test_cabecalho_reservado_gera_aviso(self):
+        prov_dir = os.path.join(self.config_dir, "provedores.d")
+        os.makedirs(prov_dir)
+        dados = {
+            "id": "cabeca",
+            "nome": "Cabeca",
+            "protocolo": "openai",
+            "base_url": "http://127.0.0.1:9/v1",
+            "auth": {"tipo": "nenhuma"},
+            "cabecalhos": {"Host": "evil", "X-Ok": "sim", "Quebra": "a\nb"},
+        }
+        with open(os.path.join(prov_dir, "cabeca.json"), "w", encoding="utf-8") as f:
+            json.dump(dados, f)
+        r = registro.carregar(self.config_dir, self.url)
+        p = r.obter("cabeca")
+        self.assertEqual(p.cabecalhos, {"X-Ok": "sim"})
+        self.assertTrue(any("cabeçalho" in a.lower() for a in r.avisos))
+
+    def test_json_grande_demais_e_ignorado(self):
+        prov_dir = os.path.join(self.config_dir, "provedores.d")
+        os.makedirs(prov_dir)
+        caminho = os.path.join(prov_dir, "gigante.json")
+        with open(caminho, "wb") as f:
+            f.write(b" " * (1 << 20) + b'{"id":"gig","nome":"G","protocolo":"openai","base_url":"http://127.0.0.1:1/v1"}')
+        r = registro.carregar(self.config_dir, self.url)
+        self.assertIsNone(r.obter("gig"))
+        self.assertTrue(any("grande demais" in a for a in r.avisos))
+
     def test_json_quebrado_gera_aviso(self):
         prov_dir = os.path.join(self.config_dir, "provedores.d")
         os.makedirs(prov_dir)
@@ -115,6 +143,15 @@ class RegistroTest(unittest.TestCase):
 
         with self.assertRaises(erros.ErroConfiguracao):
             registro.parse_ref("openrouter:", r)
+
+        alvo = registro.parse_ref("OPENAI:gpt-4o", r)
+        self.assertEqual(alvo.provedor.id, "openai")
+        self.assertEqual(alvo.modelo, "gpt-4o")
+
+        alvo = registro.parse_ref("Qwen3:4B.gguf", r)
+        self.assertTrue(alvo.local)
+        alvo = registro.parse_ref("openrouter:foo:free", r)
+        self.assertEqual((alvo.provedor.id, alvo.modelo), ("openrouter", "foo:free"))
 
     def test_formatar_ref(self):
         self.assertEqual(registro.formatar_ref("local", "/x"), "/x")
