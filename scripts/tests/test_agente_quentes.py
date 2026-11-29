@@ -255,12 +255,31 @@ class MemoriaTest(unittest.TestCase):
 
     def test_falha_ao_gravar_avisa_em_stderr(self):
         q = SessoesQuentes(arquivo=self.arquivo, relogio=time.time)
-        modulo._ultimo_aviso_gravacao = 0.0
+        anterior = modulo._ultimo_aviso_gravacao
+        self.addCleanup(setattr, modulo, "_ultimo_aviso_gravacao", anterior)
+        modulo._ultimo_aviso_gravacao = None
         saida = io.StringIO()
         with mock.patch.object(modulo.os, "makedirs", side_effect=OSError(13, "sem permissão")):
             with mock.patch.object(sys, "stderr", saida):
                 q.lembrar("c1", "cli-codex", "thread-abc")
         self.assertIn("[Clippit] Não consegui guardar as sessões do agente", saida.getvalue())
+
+    def test_o_primeiro_aviso_sai_mesmo_com_a_maquina_recem_ligada(self):
+        """time.monotonic() é o uptime: com menos de 10 min ele fica abaixo do intervalo do aviso, e o aviso
+        inicial não pode depender disso (foi o que quebrou numa VM nova do CI)."""
+        q = SessoesQuentes(arquivo=self.arquivo, relogio=time.time)
+        anterior = modulo._ultimo_aviso_gravacao
+        self.addCleanup(setattr, modulo, "_ultimo_aviso_gravacao", anterior)
+        modulo._ultimo_aviso_gravacao = None
+        saida = io.StringIO()
+        with mock.patch.object(modulo, "time", mock.Mock(monotonic=lambda: 5.0)):
+            with mock.patch.object(modulo.os, "makedirs", side_effect=OSError(13, "sem permissão")):
+                with mock.patch.object(sys, "stderr", saida):
+                    q.lembrar("c1", "cli-codex", "thread-abc")
+                    q.lembrar("c2", "cli-codex", "thread-def")
+        texto = saida.getvalue()
+        self.assertEqual(texto.count("Não consegui guardar as sessões do agente"), 1,
+                         "avisa na primeira falha e só uma vez dentro do intervalo")
 
 
 if __name__ == "__main__":

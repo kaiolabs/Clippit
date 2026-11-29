@@ -33,7 +33,9 @@ _RE_SESSAO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 DIAS_DE_MEMORIA = 30
 LIMITE_DE_MEMORIA = 200
 _AVISO_GRAVACAO_INTERVALO = 600.0
-_ultimo_aviso_gravacao = 0.0
+# None = nunca avisou. Não serve 0.0: time.monotonic() é o uptime da máquina, e numa máquina ligada há menos de
+# 10 minutos (VM nova do CI, logo depois de ligar) o primeiro aviso seria engolido.
+_ultimo_aviso_gravacao = None
 
 
 def id_conversa_valido(valor) -> str:
@@ -209,7 +211,7 @@ class SessoesQuentes:
         except OSError as e:
             global _ultimo_aviso_gravacao
             agora = time.monotonic()
-            if agora - _ultimo_aviso_gravacao >= _AVISO_GRAVACAO_INTERVALO:
+            if _ultimo_aviso_gravacao is None or agora - _ultimo_aviso_gravacao >= _AVISO_GRAVACAO_INTERVALO:
                 _ultimo_aviso_gravacao = agora
                 print(f"[Clippit] Não consegui guardar as sessões do agente: {e}", file=sys.stderr)
 
