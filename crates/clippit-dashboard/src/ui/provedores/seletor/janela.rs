@@ -15,7 +15,7 @@ use super::esforco::Esforco;
 use super::lista::Lista;
 use super::modelo::{aviso_da_lista, lista_do_json, resumo, Colunas, Filtros, Modelo, Ordem};
 use super::montagem::{barra, definir_ordens, estados, Barra, Estados};
-use super::provedor::{indice_inicial, itens, ItemProvedor};
+use super::provedor::{indice_inicial, itens, so_rapidos, ItemProvedor};
 use super::tarefas::{self, LinhaTarefa, Tarefa};
 use super::usar_em::rodape_multi;
 use crate::ui::backend::{restart_ai, run_async};
@@ -195,7 +195,14 @@ impl Janela {
         let rodape = rodape_multi();
 
         let raiz = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        raiz.append(&adw::HeaderBar::new());
+        let cabecalho = adw::HeaderBar::new();
+        if entrada.tarefa.as_deref() == Some("corretor") {
+            cabecalho.set_title_widget(Some(&adw::WindowTitle::new(
+                "Escolher modelo para o Corretor",
+                "Só provedores que respondem em menos de 1 segundo",
+            )));
+        }
+        raiz.append(&cabecalho);
         raiz.append(&barra.raiz);
         raiz.append(&aviso);
         raiz.append(&centro);
@@ -341,6 +348,11 @@ impl Janela {
         })
     }
 
+    /// Aberto a partir da linha do Corretor na página Modelos.
+    fn para_o_corretor(&self) -> bool {
+        self.entrada.tarefa.as_deref() == Some("corretor")
+    }
+
     fn chat_marcado(&self) -> bool {
         self.rodape.usar_em.marcadas().iter().any(|id| id == "chat")
     }
@@ -384,7 +396,11 @@ impl Janela {
     }
 
     fn receber_provedores(self: &Rc<Self>, resposta: Value) {
-        let todos = itens(&resposta);
+        let mut todos = itens(&resposta);
+        // Escolhendo para o Corretor, os provedores lentos nem entram no menu.
+        if self.para_o_corretor() {
+            todos = so_rapidos(todos);
+        }
         if todos.is_empty() {
             let texto = if resposta.is_null() {
                 SEM_RESPOSTA

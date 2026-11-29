@@ -133,7 +133,8 @@ impl ModelChoice {
         *self.options.borrow_mut() = opts;
         self.filling.set(false);
         if self.key == "modelo_chat" {
-            self.row.set_subtitle(&subtitulo_chat_agente());
+            self.row
+                .set_subtitle(&subtitulo_chat(&subtitulo_chat_agente()));
         }
         self.atualizar_chip();
     }
@@ -177,6 +178,22 @@ impl ModelChoice {
     fn fill_de(&self, data: &Value, fallback: &str, rapido: &HashMap<String, bool>) {
         let lista = |chave: &str| data[chave].as_array().cloned().unwrap_or_default();
         self.fill(&lista("locais"), &lista("catalogo"), fallback, rapido);
+    }
+}
+
+/// Onde cada tarefa de IA é usada, para quem escolhe o modelo saber o que está trocando.
+const DESCRICAO_CORRETOR: &str = "Corrige o que você digita em qualquer campo (Alt+O e Alt+S)";
+const DESCRICAO_CHAT: &str = "Conversa do Alt+I e o \"?\" no lançador";
+const DESCRICAO_ASSISTENTE: &str = "Alt+K: lê a conversa em foco e sugere a sua resposta";
+const DESCRICAO_ACOES: &str = "Alt+A: resume, traduz, explica ou reescreve o texto selecionado";
+const DESCRICAO_DOUTOR: &str = "Analisa os erros novos do Clippit em segundo plano";
+
+/// A descrição do Chat, com o que ele faz quando o modelo é um programa que trabalha sozinho.
+fn subtitulo_chat(agente: &str) -> String {
+    if agente.is_empty() {
+        DESCRICAO_CHAT.to_string()
+    } else {
+        format!("{DESCRICAO_CHAT} · {agente}")
     }
 }
 
@@ -374,13 +391,25 @@ pub fn create_page() -> gtk::Widget {
     let data = Rc::new(RefCell::new(info()));
     let rapido: Rc<RefCell<HashMap<String, bool>>> = Rc::new(RefCell::new(HashMap::new()));
     let choices: Choices = Rc::new(RefCell::new(Vec::new()));
+    // Refaz o aviso do Corretor (ligado mais abaixo, quando a linha dele existe): roda sempre que as escolhas
+    // são refeitas, para o aviso não ficar de pé depois que o modelo foi trocado.
+    let ao_refazer: Refazer = Rc::new(RefCell::new(None));
 
     // Põe em todas as escolhas o que está no corretor.conf, com os modelos que já conhecemos.
     let preencher: Rc<dyn Fn()> = {
-        let (data, choices, rapido) = (data.clone(), choices.clone(), rapido.clone());
+        let (data, choices, rapido, ao_refazer) = (
+            data.clone(),
+            choices.clone(),
+            rapido.clone(),
+            ao_refazer.clone(),
+        );
         Rc::new(move || {
             for (c, fallback) in choices.borrow().iter() {
                 c.fill_de(&data.borrow(), fallback, &rapido.borrow());
+            }
+            let f = ao_refazer.borrow().clone();
+            if let Some(f) = f {
+                f();
             }
         })
     };
@@ -442,6 +471,7 @@ pub fn create_page() -> gtk::Widget {
         c.fill_de(&data.borrow(), &fallback, &rapido.borrow());
         let (c2, refresh2) = (c.clone(), refresh.clone());
         let (data2, fallback2, rapido2) = (data.clone(), fallback.clone(), rapido.clone());
+        let ao_refazer2 = ao_refazer.clone();
         row.connect_selected_notify(move |r| {
             if c2.filling.get() {
                 return;
@@ -534,8 +564,13 @@ pub fn create_page() -> gtk::Widget {
                     fallback2.clone(),
                     rapido2.clone(),
                 );
+                let ao_refazer3 = ao_refazer2.clone();
                 gtk::glib::idle_add_local_once(move || {
-                    c3.fill_de(&data3.borrow(), &fallback3, &rapido4.borrow())
+                    c3.fill_de(&data3.borrow(), &fallback3, &rapido4.borrow());
+                    let f = ao_refazer3.borrow().clone();
+                    if let Some(f) = f {
+                        f();
+                    }
                 });
             }
         });
@@ -649,6 +684,7 @@ pub fn create_page() -> gtk::Widget {
             }
         })
     };
+    *ao_refazer.borrow_mut() = Some(atualizar_banner.clone());
     banner_btn.connect_clicked({
         let page = page.clone();
         move |_| {
@@ -656,17 +692,21 @@ pub fn create_page() -> gtk::Widget {
             provedores::escolher_modelo_nuvem(win, Some("corretor"), Rc::new(|_| {}));
         }
     });
-    for (key, title) in [
-        ("modelo_corretor", "Corretor"),
-        ("modelo_chat", "Chat com a IA"),
-        ("modelo_assistente", "Assistente de resposta"),
-        ("modelo_acoes", "Ações no texto"),
-        ("modelo_doutor", "Doutor"),
+    for (key, title, descricao) in [
+        ("modelo_corretor", "Corretor", DESCRICAO_CORRETOR),
+        ("modelo_chat", "Chat com a IA", DESCRICAO_CHAT),
+        (
+            "modelo_assistente",
+            "Assistente de resposta",
+            DESCRICAO_ASSISTENTE,
+        ),
+        ("modelo_acoes", "Ações no texto", DESCRICAO_ACOES),
+        ("modelo_doutor", "Doutor", DESCRICAO_DOUTOR),
     ] {
         add_choice(
             &tasks,
             title,
-            "",
+            descricao,
             key,
             "texto",
             Some("Padrão"),

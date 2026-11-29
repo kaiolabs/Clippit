@@ -94,6 +94,16 @@ pub fn itens(dados: &Value) -> Vec<ItemProvedor> {
     itens
 }
 
+/// Para o Corretor só servem os provedores que respondem em menos de 1 segundo: os de assinatura (Codex,
+/// Claude Code) ficam de fora do menu, em vez de aparecerem e não poderem ser usados. Se nenhum for rápido,
+/// a lista fica como está.
+pub fn so_rapidos(itens: Vec<ItemProvedor>) -> Vec<ItemProvedor> {
+    if !itens.iter().any(|i| i.rapido) {
+        return itens;
+    }
+    itens.into_iter().filter(|i| i.rapido).collect()
+}
+
 /// O provedor que abre selecionado: o que a pessoa pediu (ou o do modelo que a tarefa usa hoje), se
 /// estiver no menu. Sem preferência, o primeiro de nuvem que já funciona: abre direto numa lista que
 /// existe, e não num servidor local que talvez nem esteja ligado. Depois, qualquer um que funcione.
@@ -190,6 +200,22 @@ mod tests {
             codex.starts_with("Codex: Não instalado. Instale o programa"),
             "{codex}"
         );
+    }
+
+    #[test]
+    fn para_o_corretor_so_os_rapidos() {
+        let ids: Vec<String> = so_rapidos(itens(&dados()))
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+        assert!(!ids.contains(&"cli-claude".to_string()));
+        assert!(!ids.contains(&"cli-codex".to_string()));
+        assert!(ids.contains(&"ollama".to_string()));
+        // Sem nenhum rápido, a lista não fica vazia.
+        let lentos = serde_json::json!({"provedores": [
+            {"id": "cli-codex", "nome": "Codex", "capacidades": {"rapido": false}},
+        ]});
+        assert_eq!(so_rapidos(itens(&lentos)).len(), 1);
     }
 
     #[test]
