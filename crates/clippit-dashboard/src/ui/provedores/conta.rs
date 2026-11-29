@@ -140,7 +140,14 @@ pub fn conta_de_saida(saida: &str) -> ContaResposta {
             ..Default::default()
         };
     }
-    parse_conta(&parse_json_resposta(saida))
+    let json = parse_json_resposta(saida);
+    if json.is_null() {
+        return ContaResposta {
+            erro: "Não consegui ler a resposta do Clippit.".into(),
+            ..Default::default()
+        };
+    }
+    parse_conta(&json)
 }
 
 fn agora_epoch() -> i64 {
@@ -186,6 +193,7 @@ impl LinhaDaConta {
         btn.set_valign(gtk::Align::Center);
         btn.add_css_class("flat");
         btn.set_tooltip_text(Some("Atualizar o uso"));
+        btn.update_property(&[gtk::accessible::Property::Label("Atualizar o uso")]);
         row.add_suffix(&btn);
         let linha = Self { row, barras };
         btn.connect_clicked({
@@ -220,7 +228,7 @@ fn barra_de_limite(lim: &LimiteUso, agora: i64) -> gtk::Box {
     bar.add_css_class(classe_barra(lim.usado_pct));
     caixa.append(&bar);
     let pct = gtk::Label::new(Some(&match lim.usado_pct {
-        Some(p) => format!("{p:.0}%"),
+        Some(p) => format!("{:.0}%", p.clamp(0.0, 100.0)),
         None => "—".into(),
     }));
     pct.add_css_class("caption-heading");
@@ -439,7 +447,9 @@ mod tests {
         assert_eq!(conta_de_saida("").erro, texto_sem_comando());
         assert_eq!(conta_de_saida("  \n").erro, texto_sem_comando());
         let ruim = conta_de_saida("isto não é json");
-        assert!(ruim.limites.is_empty() && ruim.conta.is_empty());
+        assert_eq!(ruim.erro, "Não consegui ler a resposta do Clippit.");
+        let log = conta_de_saida("stderr\n{\"conta\":\"a\"}");
+        assert_eq!(log.conta, "a");
     }
 
     #[test]
