@@ -837,6 +837,12 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
         self._em_turno = False
 
     def fechar(self) -> None:
+        if self._proc and self._pedido_srv:
+            try:
+                self._proc.responder_pedido(self._pedido_srv["id"], {"decision": "abort"})
+            except Exception:  # noqa: BLE001
+                pass
+            self._pedido_srv = None
         if self._thread_id:
             self._thread_id_mem = self._thread_id
         self._thread_id = None

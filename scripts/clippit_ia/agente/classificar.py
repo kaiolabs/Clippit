@@ -52,11 +52,17 @@ def classificar_saida(
     return None
 
 
-def erro_servidor(texto: str, *, provedor: str, nome: str) -> erros.ErroServidor:
+def erro_servidor(texto: str, *, provedor: str, nome: str, codigo_saida=None) -> erros.ErroServidor:
     fim = rede.redigir((texto or "").strip())
     if len(fim) > 400:
         fim = "…" + fim[-400:]
-    msg = f"O {nome} respondeu com erro."
     if fim:
-        msg += f" {fim}"
+        msg = f"O {nome} respondeu com erro. {fim}"
+    elif codigo_saida is not None:
+        if codigo_saida < 0:
+            msg = f"O {nome} fechou sozinho (sinal {-codigo_saida})."
+        else:
+            msg = f"O {nome} fechou sozinho (código {codigo_saida})."
+    else:
+        msg = f"O {nome} respondeu com erro."
     return erros.ErroServidor(msg, provedor=provedor, detalhe=fim)

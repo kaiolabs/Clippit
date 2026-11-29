@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import tempfile
 import threading
 import time
@@ -31,6 +32,8 @@ _RE_SESSAO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 
 DIAS_DE_MEMORIA = 30
 LIMITE_DE_MEMORIA = 200
+_AVISO_GRAVACAO_INTERVALO = 600.0
+_ultimo_aviso_gravacao = 0.0
 
 
 def id_conversa_valido(valor) -> str:
@@ -203,8 +206,12 @@ class SessoesQuentes:
                 except OSError:
                     pass
                 raise
-        except OSError:
-            pass  # sem memória em disco a conversa continua com a sessão quente e, depois, com o histórico
+        except OSError as e:
+            global _ultimo_aviso_gravacao
+            agora = time.monotonic()
+            if agora - _ultimo_aviso_gravacao >= _AVISO_GRAVACAO_INTERVALO:
+                _ultimo_aviso_gravacao = agora
+                print(f"[Clippit] Não consegui guardar as sessões do agente: {e}", file=sys.stderr)
 
     def lembrar(self, conversa: str, provedor: str, sessao_id: str) -> None:
         """Anota que esta conversa é a sessão `sessao_id` do programa `provedor`."""

@@ -234,8 +234,13 @@ def rodar_turno(est: Estado, prm):
         emit({"id": 55, "method": "item/fileChange/requestApproval", "params": {"itemId": fid, "reason": "criar", "grantRoot": "/tmp"}})
         return
 
+    if CENARIO == "stderr_gigante":
+        sys.stderr.write("w" * 350000)
+        sys.stderr.flush()
+
     item_cmd = "item-cmd-1"
-    if CENARIO in ("simple", "streaming", "aprovacao_comando", "duas_aprovacoes", "leitura_sem_aprov", "continuidade"):
+    if CENARIO in ("simple", "streaming", "aprovacao_comando", "duas_aprovacoes", "leitura_sem_aprov", "continuidade",
+                   "stderr_gigante"):
         emit({"method": "item/started", "params": {"threadId": est.thread_id, "item": {"id": item_cmd, "type": "commandExecution", "command": "echo ola"}}})
         emit({"method": "item/completed", "params": {"threadId": est.thread_id, "item": {"id": item_cmd, "type": "commandExecution", "status": "completed", "exitCode": 0, "aggregatedOutput": "ola\n"}}})
 
@@ -260,6 +265,14 @@ def rodar_turno(est: Estado, prm):
         return
     if CENARIO == "leitura_sem_aprov":
         emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
+        return
+
+    if CENARIO == "aprovacao_apos_completo":
+        emitir_uso(est)
+        emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
+        est.aguardando_aprovacao = True
+        emit({"id": 101, "method": "item/commandExecution/requestApproval",
+              "params": {"command": "rm a.txt", "cwd": "/tmp", "reason": "depois do fim"}})
         return
 
     emitir_uso(est)

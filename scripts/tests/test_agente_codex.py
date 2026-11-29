@@ -1,6 +1,5 @@
 import json
 import os
-import signal
 import sys
 import tempfile
 import threading
@@ -40,6 +39,12 @@ class CodexAgenteTest(unittest.TestCase):
             s = criar_sessao(params_codex("simple", acesso=nivel))
             r = s.enviar("x", self._sem_mudar)
             self.assertEqual(r.fim, "completo", nivel)
+
+    def test_aprovacao_depois_de_turn_completed(self):
+        s = criar_sessao(params_codex("aprovacao_apos_completo"))
+        r = s.enviar("faça", self._sem_mudar)
+        self.assertEqual(r.fim, "aprovacao")
+        self.assertIsNotNone(r.aprovacao)
 
     def test_aprovacao_suspensa(self):
         s = criar_sessao(params_codex("aprovacao_comando"))
@@ -169,7 +174,7 @@ class CodexAgenteTest(unittest.TestCase):
 
     def test_programa_sem_subcomando(self):
         p = params_codex("simple", programa=[sys.executable, FAKE_CODEX])
-        s = criar_sessao(p)
+        criar_sessao(p)
         # argv errado: sem app-server no fake quando CENARIO=sem_app
         p2 = params_codex("simple")
         p2 = ParametrosSessao(**{**p2.__dict__, "programa": [sys.executable, "-c", "import sys; sys.stderr.write('nope'); sys.exit(0)"]})
@@ -210,7 +215,7 @@ class CodexAgenteTest(unittest.TestCase):
 
     def test_fechar_nao_deixa_zumbi(self):
         s = criar_sessao(params_codex("aprovacao_comando"))
-        r = s.enviar("x", self._sem_mudar)
+        s.enviar("x", self._sem_mudar)
         self.assertTrue(s.aberta)
         pid = s._proc.pid  # type: ignore
         s.fechar()

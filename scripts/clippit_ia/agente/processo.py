@@ -16,6 +16,8 @@ from .evento import TIMEOUT_FILA, EfeitoEvento, FimTurno
 
 _LIMITE_LINHA = 4 * 1024 * 1024
 _LIMITE_STDERR = 64 * 1024
+_STDERR_CABECA = _LIMITE_STDERR // 2
+_STDERR_CAUDA = _LIMITE_STDERR - _STDERR_CABECA
 _POLL = 0.25
 _POLL_TURNO = 0.05
 _ESPERA_RPC = 0.1
@@ -52,16 +54,22 @@ def _ler_stdout(proc, dono: "ProcessoLinhas", parar: threading.Event):
         dono._fila.put(None)
 
 
-def _ler_stderr(proc, partes: list, parar: threading.Event):
+def _acrescentar_stderr(buf: dict, chunk: str) -> None:
+    texto = buf.get("texto", "") + chunk
+    if len(texto) <= _LIMITE_STDERR:
+        buf["texto"] = texto
+        return
+    buf["texto"] = texto[:_STDERR_CABECA] + texto[-_STDERR_CAUDA:]
+
+
+def _ler_stderr(proc, buf: dict, parar: threading.Event):
     try:
         assert proc.stderr is not None
         while not parar.is_set():
-            chunk = proc.stderr.read(512)
+            chunk = proc.stderr.read(4096)
             if not chunk:
                 break
-            partes.append(chunk)
-            if sum(len(p) for p in partes) > _LIMITE_STDERR:
-                break
+            _acrescentar_stderr(buf, chunk)
     except (OSError, ValueError):
         pass
 
@@ -75,7 +83,7 @@ class ProcessoLinhas:
         self._interceptar = interceptar
         self._proc: Optional[subprocess.Popen] = None
         self._fila: queue.Queue = queue.Queue()
-        self._stderr: list = []
+        self._stderr_buf: dict = {"texto": ""}
         self._parar_leitores = threading.Event()
         self._thr_out: Optional[threading.Thread] = None
         self._thr_err: Optional[threading.Thread] = None
@@ -98,7 +106,7 @@ class ProcessoLinhas:
         return self._proc.pid if self._proc else None
 
     def stderr_texto(self) -> str:
-        return rede.redigir("".join(self._stderr))
+        return rede.redigir(self._stderr_buf.get("texto") or "")
 
     def marcar_evento(self) -> None:
         self._ultimo_evento = time.monotonic()
@@ -138,7 +146,7 @@ class ProcessoLinhas:
             ) from None
         self._parar_leitores.clear()
         self._thr_out = threading.Thread(target=_ler_stdout, args=(self._proc, self, self._parar_leitores), daemon=True)
-        self._thr_err = threading.Thread(target=_ler_stderr, args=(self._proc, self._stderr, self._parar_leitores), daemon=True)
+        self._thr_err = threading.Thread(target=_ler_stderr, args=(self._proc, self._stderr_buf, self._parar_leitores), daemon=True)
         self._thr_out.start()
         self._thr_err.start()
         self.marcar_evento()
@@ -165,13 +173,16 @@ class ProcessoLinhas:
                 f"Esta versão do {self.params.nome} não tem o modo de chat com ferramentas. Atualize o programa.",
                 provedor=self.params.provedor,
             )
+        codigo = self._proc.returncode if self._proc else None
         espec = classificar.classificar_saida(
             texto, provedor=self.params.provedor, dica_login=self.params.dica_login
         )
         self.fechar()
         if espec:
             raise espec
-        raise classificar.erro_servidor(texto, provedor=self.params.provedor, nome=self.params.nome)
+        raise classificar.erro_servidor(
+            texto, provedor=self.params.provedor, nome=self.params.nome, codigo_saida=codigo,
+        )
 
     def esperar_evento(self, evento: threading.Event, timeout: float) -> None:
         fim = time.monotonic() + timeout

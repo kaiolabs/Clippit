@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from .. import erros
-from . import acesso
 
 OPCOES_APROVACAO = [
     {"id": "permitir", "rotulo": "Permitir"},

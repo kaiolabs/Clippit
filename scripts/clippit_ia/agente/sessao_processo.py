@@ -42,16 +42,19 @@ class SessaoProcesso(SessaoAgente):
         self._texto_vivo = self._texto_ref[0]
         ao_mudar(self._passos.passos, self._pensando.ativo, self._texto_vivo)
 
-    def _drenar_restantes(self, processar) -> None:
+    def _drenar_restantes(self, processar):
         if not self._proc:
-            return
+            return None
         for _ in range(80):
             msg = self._proc.consumir(timeout=0.02)
             if msg is None or msg is TIMEOUT_FILA:
                 break
             if isinstance(msg, dict) and msg.get("_erro"):
                 continue
-            processar(msg)
+            efeito = processar(msg)
+            if efeito.fim == FimTurno.APROVACAO:
+                return self._resultado_aprovacao()
+        return None
 
     def _extras_resultado(self) -> dict:
         """Campos extras no `Resultado` (ex.: `sessao_id`, `limites` no Codex)."""
@@ -105,7 +108,9 @@ class SessaoProcesso(SessaoAgente):
                 return self._resultado_aprovacao()
             if fim in (FimTurno.COMPLETO, FimTurno.INTERROMPIDO) or not self._em_turno:
                 break
-        self._drenar_restantes(self._processar_evento)
+        pendente = self._drenar_restantes(self._processar_evento)
+        if pendente is not None:
+            return pendente
         return self._resultado_completo()
 
     def enviar(self, texto: str, ao_mudar: Callable, reserva: Optional[str] = None) -> Resultado:

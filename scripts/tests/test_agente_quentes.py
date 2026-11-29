@@ -1,12 +1,15 @@
 """Sessões quentes do agente (continuam de onde pararam) e a memória de qual sessão do programa é de qual conversa."""
 
+import io
 import json
 import os
 import stat
+import sys
 import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 from clippit_ia.agente import SessaoAgente, SessoesQuentes, id_conversa_valido, id_sessao_valido
 from clippit_ia.agente import quentes as modulo
@@ -249,6 +252,15 @@ class MemoriaTest(unittest.TestCase):
         q = SessoesQuentes()
         q.lembrar("c1", "cli-codex", "thread-abc")
         self.assertEqual(q.lembrada("c1", "cli-codex"), "thread-abc")
+
+    def test_falha_ao_gravar_avisa_em_stderr(self):
+        q = SessoesQuentes(arquivo=self.arquivo, relogio=time.time)
+        modulo._ultimo_aviso_gravacao = 0.0
+        saida = io.StringIO()
+        with mock.patch.object(modulo.os, "makedirs", side_effect=OSError(13, "sem permissão")):
+            with mock.patch.object(sys, "stderr", saida):
+                q.lembrar("c1", "cli-codex", "thread-abc")
+        self.assertIn("[Clippit] Não consegui guardar as sessões do agente", saida.getvalue())
 
 
 if __name__ == "__main__":
