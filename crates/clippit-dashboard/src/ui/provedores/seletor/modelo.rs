@@ -7,6 +7,23 @@
 use serde_json::Value;
 use std::cmp::Ordering;
 
+/// Minúsculas sem acentos, para comparar buscas com nomes em português.
+pub fn dobrar(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            'ñ' => 'n',
+            _ => c,
+        })
+        .collect()
+}
+
 /// Um modelo da lista. Os campos que o provedor não informa ficam `None` (a maioria só lista os ids).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Modelo {
@@ -60,8 +77,8 @@ impl Modelo {
                 .filter(|n| !n.is_empty())
                 .map(str::to_string),
             posicao,
-            busca: format!("{id} {nome}").to_lowercase(),
-            nome_minusculo: nome.to_lowercase(),
+            busca: dobrar(&format!("{id} {nome}")),
+            nome_minusculo: dobrar(nome),
         })
     }
 
@@ -138,7 +155,7 @@ pub struct Filtros {
 impl Filtros {
     pub fn novo(busca: &str, gratis: bool, tools: bool, visao: bool) -> Self {
         Filtros {
-            palavras: busca.split_whitespace().map(str::to_lowercase).collect(),
+            palavras: busca.split_whitespace().map(dobrar).collect(),
             gratis,
             tools,
             visao,
@@ -533,6 +550,15 @@ mod tests {
             "Não consegui perguntar ao Claude Code quais modelos a sua conta tem. Abaixo, só os modelos sugeridos."
         );
         assert_eq!(aviso_da_lista(None, &Value::Null), "");
+    }
+
+    #[test]
+    fn busca_sem_acento_no_nome() {
+        let m = modelo(json!({"id": "x", "nome": "Ação rápida"}));
+        assert!(Filtros::novo("acao", false, false, false).aceita(&m));
+        let meta = modelo(json!({"id": "y", "nome": "Méta avançada"}));
+        assert!(Filtros::novo("meta", false, false, false).aceita(&meta));
+        assert_eq!(dobrar("Méta Ção"), "meta cao");
     }
 
     #[test]
