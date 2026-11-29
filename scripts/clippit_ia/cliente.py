@@ -121,12 +121,12 @@ class Cliente:
         return adaptador
 
     def _resolver_esforco(self, tarefa, alvo: base.Alvo, cfg: dict) -> str:
-        """Esforço da tarefa: o escolhido pela pessoa; senão, nos CLIs de assinatura, o padrão do Clippit."""
+        """Esforço da tarefa: só vale para programas CLI (Codex, Claude Code); APIs HTTP ignoram."""
+        if alvo.local or alvo.provedor.protocolo != "cli":
+            return ""
         escolhido = base.esforco_valido(cfg.get(f"esforco_{tarefa}", ""))
         if escolhido:
             return escolhido
-        if alvo.local or alvo.provedor.protocolo != "cli":
-            return ""
         padrao = base.esforco_padrao_cli(tarefa)
         if not padrao:
             return ""
@@ -248,6 +248,7 @@ class Cliente:
             oferecidos = agente_acesso.ids_oferecidos(cli)
             if pedido in oferecidos:
                 acesso = pedido
+        self.guarda.exigir_nuvem(provedor)
         dia = self.guarda.verificar(provedor, tarefa) if contar else None
         return AgenteAlvo(
             tarefa=tarefa, provedor=provedor, nome=cli_adaptador.rotulo_app(provedor),

@@ -82,7 +82,7 @@ class AlvoTest(ClienteTestBase):
         self.config.update({"modelo_chat": "nuvem:modelo-a", "modelo_acoes": "nuvem:modelo-a",
                             "esforco_chat": " High "})
         c = self.cliente()
-        self.assertEqual(c.alvo("chat").esforco, "high")
+        self.assertEqual(c.alvo("chat").esforco, "")
         self.assertEqual(c.alvo("acoes").esforco, "")  # cada tarefa tem o seu: sem a chave, o padrão do programa
         self.config["esforco_chat"] = ""
         self.assertEqual(c.alvo("chat").esforco, "")
@@ -159,9 +159,9 @@ class RotuloTest(ClienteTestBase):
         self.config["esforco_chat"] = "xhigh"
         rotulo = c.rotulo("chat")
         self.assertEqual(rotulo["curto"], "Nuvem Falsa · modelo-a")
-        self.assertEqual(rotulo["completo"], "Nuvem Falsa · modelo-a · esforço Extra alto")
+        self.assertEqual(rotulo["completo"], "Nuvem Falsa · modelo-a")
         self.assertEqual((rotulo["provedor"], rotulo["modelo"], rotulo["esforco"]),
-                         ("Nuvem Falsa", "modelo-a", "Extra alto"))
+                         ("Nuvem Falsa", "modelo-a", ""))
         self.assertTrue(rotulo["nuvem"] and rotulo["valido"] and rotulo["ferramentas"])
         self.assertFalse(rotulo["local"])
 
@@ -191,7 +191,7 @@ class RotuloTest(ClienteTestBase):
     def test_cada_tarefa_tem_o_seu(self):
         c = self.usar_nuvem("nuvem:modelo-a", tarefa="chat")
         self.config["esforco_chat"] = "low"
-        self.assertEqual(c.rotulo("chat")["completo"], "Nuvem Falsa · modelo-a · esforço Baixo")
+        self.assertEqual(c.rotulo("chat")["completo"], "Nuvem Falsa · modelo-a")
         self.assertEqual(c.rotulo("corretor")["curto"], "IA local")  # o corretor segue no modelo local
 
 
@@ -239,7 +239,7 @@ class RemotoTest(ClienteTestBase):
             c.completar("chat", CORPO, stream=False)
             self.config["esforco_chat"] = "xhigh"
             c.completar("chat", CORPO, stream=False)
-        self.assertEqual(vistos, [("modelo-a", ""), ("modelo-a", "xhigh")])
+        self.assertEqual(vistos, [("modelo-a", ""), ("modelo-a", "")])
 
     def test_stream_remoto_entrega_o_texto(self):
         self.nuvem.rota("POST", "/v1/chat/completions", sse_resp(
@@ -544,11 +544,12 @@ class AgenteTest(ClienteTestBase):
         c.devolver_agente(a)
         self.assertEqual(self.pedidos_hoje(c), 0)
 
-    def test_sem_contar_o_modo_terminal_nao_passa_pela_guarda(self):
+    def test_sem_contar_ainda_exige_nuvem_ligada(self):
         self.instalar()
         self.config["nuvem"] = "false"
         c = self.agente_cliente()
-        self.assertEqual(c.agente("chat", contar=False).nome, "Codex")
+        with self.assertRaises(erros.ErroNuvemDesligada):
+            c.agente("chat", contar=False)
         self.assertEqual(self.pedidos_hoje(c), 0)
 
     def test_nuvem_desligada_e_limite_do_dia_valem_para_o_agente(self):
