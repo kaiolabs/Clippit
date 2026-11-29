@@ -1,0 +1,356 @@
+{
+  "nuvem": true,
+  "limite_dia": 500,
+  "fallback_local": true,
+  "negar_coleta": false,
+  "keyring": true,
+  "uso_hoje": {
+    "dia": "2026-01-15",
+    "pedidos": 1,
+    "tokens_entrada": 1200,
+    "tokens_saida": 300,
+    "por_provedor": {
+      "groq": {
+        "pedidos": 1,
+        "tokens_entrada": 1200,
+        "tokens_saida": 300
+      }
+    },
+    "por_tarefa": {
+      "chat": 1
+    }
+  },
+  "tarefas": [
+    {
+      "id": "corretor",
+      "nome": "Corretor",
+      "rapida": true
+    },
+    {
+      "id": "chat",
+      "nome": "Chat com a IA",
+      "rapida": false
+    },
+    {
+      "id": "assistente",
+      "nome": "Assistente de resposta",
+      "rapida": false
+    },
+    {
+      "id": "acoes",
+      "nome": "Ações no texto",
+      "rapida": false
+    },
+    {
+      "id": "doutor",
+      "nome": "Doutor",
+      "rapida": false
+    }
+  ],
+  "escolhas": {
+    "corretor": "",
+    "chat": "openrouter:meta-llama/llama-3.3-70b-instruct:free",
+    "assistente": "",
+    "acoes": "",
+    "doutor": ""
+  },
+  "provedores": [
+    {
+      "id": "openrouter",
+      "nome": "OpenRouter",
+      "descricao": "Centenas de modelos, inclusive gratuitos (os que terminam em :free).",
+      "protocolo": "openai",
+      "nuvem": true,
+      "precisa_chave": true,
+      "tem_chave": false,
+      "fonte_chave": "nenhuma",
+      "chave_mascara": "",
+      "chave_url": "https://openrouter.ai/keys",
+      "oauth": true,
+      "capacidades": {
+        "stream": true,
+        "tools": true,
+        "visao": true,
+        "rapido": true
+      },
+      "aviso": "Modelos gratuitos têm limite de pedidos (cerca de 20 por minuto e 50 por dia sem créditos) e alguns provedores guardam o que você envia.",
+      "experimental": false,
+      "personalizado": false,
+      "cli": null,
+      "agente": null,
+      "esforco_padrao": {},
+      "sugeridos": [
+        "openrouter/auto"
+      ]
+    },
+    {
+      "id": "openai",
+      "nome": "OpenAI",
+      "descricao": "GPT e outros modelos da OpenAI, com a sua chave de API.",
+      "protocolo": "openai",
+      "nuvem": true,
+      "precisa_chave": true,
+      "tem_chave": true,
+      "fonte_chave": "keyring",
+      "chave_mascara": "sk-pro********a1b2",
+      "chave_url": "https://platform.openai.com/api-keys",
+      "oauth": false,
+      "capacidades": {
+        "stream": true,
+        "tools": true,
+        "visao": true,
+        "rapido": true
+      },
+      "aviso": "",
+      "experimental": false,
+      "personalizado": false,
+      "cli": null,
+      "agente": null,
+      "esforco_padrao": {},
+      "sugeridos": [
+        "gpt-4o-mini"
+      ]
+    },
+    {
+      "id": "groq",
+      "nome": "Groq",
+      "descricao": "Inferência muito rápida (tem plano gratuito).",
+      "protocolo": "openai",
+      "nuvem": true,
+      "precisa_chave": true,
+      "tem_chave": true,
+      "fonte_chave": "env",
+      "chave_mascara": "gsk_Ab********9f2c",
+      "chave_url": "https://console.groq.com/keys",
+      "oauth": false,
+      "capacidades": {
+        "stream": true,
+        "tools": true,
+        "visao": false,
+        "rapido": true
+      },
+      "aviso": "",
+      "experimental": false,
+      "personalizado": false,
+      "cli": null,
+      "agente": null,
+      "esforco_padrao": {},
+      "sugeridos": [
+        "llama-3.3-70b-versatile",
+        "llama-3.1-8b-instant"
+      ]
+    },
+    {
+      "id": "ollama",
+      "nome": "Ollama",
+      "descricao": "Modelos que rodam no Ollama, neste computador ou na rede.",
+      "protocolo": "openai",
+      "nuvem": false,
+      "precisa_chave": false,
+      "tem_chave": false,
+      "fonte_chave": "nenhuma",
+      "chave_mascara": "",
+      "chave_url": "",
+      "oauth": false,
+      "capacidades": {
+        "stream": true,
+        "tools": true,
+        "visao": false,
+        "rapido": true
+      },
+      "aviso": "",
+      "experimental": false,
+      "personalizado": false,
+      "cli": null,
+      "agente": null,
+      "esforco_padrao": {},
+      "sugeridos": []
+    },
+    {
+      "id": "cli-claude",
+      "nome": "Claude Code (sua assinatura)",
+      "descricao": "Sua assinatura Claude (Pro ou Max), pelo Claude Code.",
+      "protocolo": "cli",
+      "nuvem": true,
+      "precisa_chave": false,
+      "tem_chave": false,
+      "fonte_chave": "nenhuma",
+      "chave_mascara": "",
+      "chave_url": "",
+      "oauth": false,
+      "capacidades": {
+        "stream": true,
+        "tools": false,
+        "visao": false,
+        "rapido": false
+      },
+      "aviso": "O Clippit só executa o programa oficial e nunca lê o seu login: quem entra na conta é o próprio Claude Code. Confira os termos da Anthropic sobre uso automatizado da assinatura. No chat do lançador ele trabalha como no terminal, com as ferramentas dele (lê arquivos, roda comandos, pesquisa) e pede a sua aprovação antes de mudar algo; no corretor, assistente, ações e doutor só responde com texto.",
+      "experimental": true,
+      "personalizado": false,
+      "cli": {
+        "instalado": true,
+        "logado": true,
+        "comando": "claude",
+        "caminho": "/home/ana/.local/bin/claude",
+        "origem": "~/.local/bin",
+        "versao": "2.1.330",
+        "conta": "claude.ai",
+        "dica_login": "claude auth login",
+        "instalavel": true,
+        "instalar_comando": "curl -fsSL https://claude.ai/install.sh | bash",
+        "docs_url": "https://docs.anthropic.com/en/docs/claude-code/setup"
+      },
+      "agente": {
+        "formato": "claude-controle",
+        "padrao": "perguntar",
+        "terminal": true,
+        "acessos": [
+          {
+            "id": "perguntar",
+            "nome": "Pedir aprovação",
+            "descricao": "Consulta o computador à vontade (lê arquivos, vê processos). Antes de mudar algo, pergunta a você no chat.",
+            "risco": false
+          },
+          {
+            "id": "leitura",
+            "nome": "Só ler",
+            "descricao": "Consulta o computador, mas nunca muda nada e não pergunta: o que exigir uma mudança é recusado.",
+            "risco": false
+          },
+          {
+            "id": "edicoes",
+            "nome": "Aceitar edições",
+            "descricao": "Edita arquivos da sua pasta pessoal sem perguntar. O resto (comandos, outros lugares) ainda pede a sua aprovação.",
+            "risco": false
+          },
+          {
+            "id": "automatico",
+            "nome": "Automático",
+            "descricao": "O programa decide quando pedir aprovação e pode mudar arquivos do projeto sem perguntar em cada passo.",
+            "risco": false
+          },
+          {
+            "id": "total",
+            "nome": "Acesso total",
+            "descricao": "Faz tudo o que quiser, sem perguntar: instala, apaga e mexe em qualquer arquivo seu. Só use se confia no que está pedindo.",
+            "risco": true
+          }
+        ]
+      },
+      "esforco_padrao": {
+        "chat": "low",
+        "assistente": "low",
+        "acoes": "low",
+        "doutor": "medium"
+      },
+      "sugeridos": [
+        "padrao",
+        "sonnet",
+        "opus",
+        "haiku"
+      ]
+    },
+    {
+      "id": "cli-codex",
+      "nome": "Codex (sua assinatura ChatGPT)",
+      "descricao": "Sua assinatura ChatGPT, pelo Codex.",
+      "protocolo": "cli",
+      "nuvem": true,
+      "precisa_chave": false,
+      "tem_chave": false,
+      "fonte_chave": "nenhuma",
+      "chave_mascara": "",
+      "chave_url": "",
+      "oauth": false,
+      "capacidades": {
+        "stream": true,
+        "tools": false,
+        "visao": false,
+        "rapido": false
+      },
+      "aviso": "O Clippit só executa o programa oficial e nunca lê o seu login: quem entra na conta é o próprio Codex. Confira os termos da OpenAI sobre uso automatizado da assinatura. No chat do lançador ele trabalha como no terminal, com as ferramentas dele (lê arquivos, roda comandos, pesquisa) e pede a sua aprovação antes de mudar algo; no corretor, assistente, ações e doutor só responde com texto.",
+      "experimental": true,
+      "personalizado": false,
+      "cli": {
+        "instalado": false,
+        "logado": false,
+        "comando": "codex",
+        "caminho": "",
+        "origem": "",
+        "versao": "",
+        "conta": "",
+        "dica_login": "codex login",
+        "instalavel": true,
+        "instalar_comando": "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        "docs_url": "https://developers.openai.com/codex/cli"
+      },
+      "agente": {
+        "formato": "codex-app-server",
+        "padrao": "perguntar",
+        "terminal": true,
+        "acessos": [
+          {
+            "id": "perguntar",
+            "nome": "Pedir aprovação",
+            "descricao": "Consulta o computador à vontade (lê arquivos, vê processos). Antes de mudar algo, pergunta a você no chat.",
+            "risco": false
+          },
+          {
+            "id": "leitura",
+            "nome": "Só ler",
+            "descricao": "Consulta o computador, mas nunca muda nada e não pergunta: o que exigir uma mudança é recusado.",
+            "risco": false
+          },
+          {
+            "id": "automatico",
+            "nome": "Automático",
+            "descricao": "O programa decide quando pedir aprovação e pode mudar arquivos do projeto sem perguntar em cada passo.",
+            "risco": false
+          },
+          {
+            "id": "total",
+            "nome": "Acesso total",
+            "descricao": "Faz tudo o que quiser, sem perguntar: instala, apaga e mexe em qualquer arquivo seu. Só use se confia no que está pedindo.",
+            "risco": true
+          }
+        ]
+      },
+      "esforco_padrao": {
+        "chat": "low",
+        "assistente": "low",
+        "acoes": "low",
+        "doutor": "medium"
+      },
+      "sugeridos": [
+        "padrao"
+      ]
+    },
+    {
+      "id": "casa",
+      "nome": "Servidor da casa",
+      "descricao": "",
+      "protocolo": "openai",
+      "nuvem": false,
+      "precisa_chave": false,
+      "tem_chave": false,
+      "fonte_chave": "nenhuma",
+      "chave_mascara": "",
+      "chave_url": "",
+      "oauth": false,
+      "capacidades": {
+        "stream": true,
+        "tools": true,
+        "visao": false,
+        "rapido": true
+      },
+      "aviso": "",
+      "experimental": false,
+      "personalizado": true,
+      "cli": null,
+      "agente": null,
+      "esforco_padrao": {},
+      "sugeridos": []
+    }
+  ],
+  "avisos": []
+}

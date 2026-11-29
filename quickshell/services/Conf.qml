@@ -26,8 +26,8 @@ Singleton {
     }
 
     function on(key, fallback) {
-        const v = String(value(key, fallback === undefined ? true : fallback)).toLowerCase();
-        return ["false", "nao", "não", "0"].indexOf(v) < 0;
+        const v = String(value(key, fallback === undefined ? true : fallback)).trim().toLowerCase();
+        return ["false", "0", "nao", "não", "off", "desligado", "no"].indexOf(v) < 0;
     }
 
     function aiOn(task) {

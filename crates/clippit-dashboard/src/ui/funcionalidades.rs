@@ -1,6 +1,7 @@
 //! Funcionalidades: tudo o que o Clippit faz, como funciona e como usar.
 //! Cada item abre para mostrar os passos e as teclas. Tem busca no topo.
 
+use super::style;
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
@@ -101,7 +102,7 @@ const GRUPOS: &[(&str, &[Feature])] = &[
     ("IA local", &[
         Feature {
             titulo: "Chat com a IA",
-            resumo: "Roda no seu computador; nada vai para a nuvem",
+            resumo: "Por padrão roda no seu computador; a nuvem só com seu consentimento",
             teclas: &["{ia}"],
             passos: &[
                 "{ia} abre o chat (ou digite ? no lançador).",
@@ -204,11 +205,12 @@ const GRUPOS: &[(&str, &[Feature])] = &[
         },
         Feature {
             titulo: "Privacidade",
-            resumo: "Tudo fica no seu computador",
+            resumo: "Local por padrão; nuvem só se você quiser",
             teclas: &[],
             passos: &[
-                "Histórico, IA, corretor, voz e leitura de imagens rodam localmente.",
-                "A internet só é usada quando você pede (pesquisa, notícias, cotação, clima).",
+                "Histórico, corretor, voz e leitura de imagens rodam no seu computador.",
+                "A IA de chat e tarefas usa modelos locais por padrão; provedores na nuvem ficam em Provedores de IA (desligados até você ligar).",
+                "A internet só é usada quando você pede (pesquisa, notícias, cotação, clima) ou quando escolhe um provedor na nuvem.",
                 "Arquivos com senhas e chaves não são lidos pela IA.",
                 "Dá para desligar a IA toda, ou só algumas funções, em Geral → Inteligência artificial.",
             ],
@@ -282,18 +284,8 @@ pub fn create_page() -> gtk::Widget {
             row.set_subtitle(f.resumo);
             // add_suffix só existe na libadwaita 1.4+; add_action põe à direita.
             let right = keycaps(f.teclas, &live);
-            // Seta nossa: a da libadwaita usa um ícone que nem todo tema tem.
-            let arrow = gtk::Image::from_icon_name("pan-down-symbolic");
-            arrow.add_css_class("clip-arrow");
-            right.append(&arrow);
+            right.append(&style::seta_expansor(&row));
             row.add_action(&right);
-            row.connect_expanded_notify(move |r| {
-                arrow.set_icon_name(Some(if r.is_expanded() {
-                    "pan-up-symbolic"
-                } else {
-                    "pan-down-symbolic"
-                }));
-            });
             let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
             body.set_margin_start(14);
             body.set_margin_end(14);

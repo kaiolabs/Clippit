@@ -154,7 +154,8 @@ PanelWindow {
         Footer {
             Layout.fillWidth: true
             Layout.topMargin: 4
-            where: "Corretor"
+            where: IaRotulos.rodape("corretor", "Corretor")
+            usage: IaRotulos.barras("corretor")
             icon: "spell-check"
             actions: [{label: "Corrigir tudo", key: Conf.label("aplicar")}, {label: "Fechar", key: "Esc"}]
         }

@@ -18,6 +18,19 @@ Uso:
     clippit-correct --hf-arquivos org/repo      → arquivos .gguf de um repositório do Hugging Face
     clippit-correct --baixar-url <link.gguf>    → baixa qualquer .gguf por link
     clippit-correct --instalar-llama [vulkan|cpu] → baixa o llama.cpp pronto
+    clippit-correct --provedores                → provedores de IA, tarefas e uso da nuvem (JSON)
+    clippit-correct --provedor-modelos <id>     → modelos de um provedor (JSON); filtros: --gratis --tools
+                                                  --visao --busca <texto>, e --atualizar ignora o cache
+    clippit-correct --provedor-testar <id>      → confere a chave e a conexão do provedor (JSON)
+    echo <chave> | clippit-correct --chave-salvar <id> [--arquivo]  → guarda a chave (chaveiro do sistema;
+                                                  --arquivo permite um arquivo 0600 se não houver chaveiro)
+    clippit-correct --chave-apagar <id>         → apaga a chave guardada
+    echo '{json}' | clippit-correct --provedor-adicionar → cadastra uma API compatível com a da OpenAI
+    clippit-correct --provedor-remover <id>     → tira um provedor cadastrado por você
+    clippit-correct --provedor-entrar <id> [--codigo C] → "Entrar com…" (progresso em linhas JSON); nos
+                                                  programas (Claude Code, Codex) roda o login deles
+    clippit-correct --provedor-instalar <id>    → instala o Claude Code ou o Codex pelo instalador oficial
+                                                  (só depois do OK da pessoa; progresso em linhas JSON)
 
 Como corrige:
  1. O dicionário pt_BR (hunspell) marca as palavras que não existem.
@@ -33,7 +46,7 @@ Configuração opcional em ~/.config/clippit/corretor.conf (chave=valor):
     device = auto | cpu | nvidia | intel   (padrão: auto)
       auto = usa a NVIDIA só se ela estiver livre (pouco uso e VRAM sobrando)
              e sai dela sozinho se outro programa começar a usar; senão, CPU.
-    idle_seconds = 60
+    idle_seconds = 60   (0 = nunca desliga o modelo por ociosidade; valor inválido → 60)
     threads = 6
     model_gpu = /caminho/para/modelo.gguf   (padrão: Qwen 3.5 4B)
     model_cpu = /caminho/para/modelo.gguf   (padrão: Qwen 3.5 0.8B)
@@ -48,26 +61,68 @@ Configuração opcional em ~/.config/clippit/corretor.conf (chave=valor):
     atalho_lancador = <Alt>space            (atalhos da extensão; veja o painel → Atalhos)
     nomes = Maria Silva, Maria              (como você aparece nas conversas; o assistente
                                              usa para saber quais mensagens são suas)
+    modelo_<tarefa> = caminho.gguf | provedor:modelo | provedor:a|b|c
+                                            (tarefas: corretor, chat, assistente, acoes, doutor; sem ":" é
+                                             modelo local; "a|b|c" são modelos reserva; docs/configuration.md)
+    esforco_<tarefa> = low | medium | high | xhigh | max
+                                            (quanto o Claude Code ou o Codex raciocina nessa tarefa; os níveis
+                                             variam por modelo; vazio = o padrão do programa)
+    nuvem = true|false                      (liga os provedores na nuvem; padrão: false, nada sai do computador)
+    nuvem_limite_dia = 500                  (pedidos por dia na nuvem; 0 = sem limite)
+    nuvem_fallback_local = true|false       (nuvem falhou: o modelo local assume, se puder; padrão: true)
+    openrouter_negar_coleta = true|false    (OpenRouter só usa provedores que não guardam seus dados)
+    corrigir_ortografia = true|false        (padrão: true)
+    corrigir_acentos = true|false           (padrão: true)
+    corrigir_pontuacao = true|false         (padrão: true)
+    corrigir_maiusculas = true|false        (padrão: true)
+    corrigir_girias = true|false            (padrão: true)
+    idiomas_corretor = pt | pt,en             (padrão: pt,en — palavras em inglês aceitas no dicionário)
+    threads =                                 (vazio = automático, 2 a 8 núcleos)
 """
 
 import ctypes
 import difflib
+import getpass
+import hmac
+import ipaddress
 import http.client
 import json
 import os
 import re
+import secrets
 import signal
+import socket
 import subprocess
 import sys
 import threading
 import time
+import traceback
 import unicodedata
+from collections import OrderedDict
+import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+# `python3 -I` ignora o PYTHONPATH e a pasta do script: o pacote clippit_ia (provedores de IA) é achado pelo
+# caminho real do script (a instalação é por link) ou por CLIPPIT_IA_DIR (o pacote do Nix copia cada script).
+sys.path.insert(0, os.environ.get("CLIPPIT_IA_DIR") or os.path.dirname(os.path.realpath(__file__)))
+from clippit_ia import cliente as ia_cliente, comandos as ia_comandos, erros as ia_erros  # noqa: E402
+from clippit_ia import ferramentas_clippit  # noqa: E402
+from clippit_ia import instalador as ia_instalador, oauth as ia_oauth  # noqa: E402
+from clippit_ia.agente import (  # noqa: E402
+    GerenteSessoes, NivelIndisponivel, ProtocoloIndisponivel, SessoesQuentes, criar_sessao, id_conversa_valido,
+)
+from clippit_ia.agente import conversa as agente_conversa  # noqa: E402
+from clippit_ia.agente import acesso as agente_acesso, limites as agente_limites  # noqa: E402
+from clippit_ia.agente import utilitario as agente_utilitario  # noqa: E402
+from clippit_ia import projetos as ia_projetos  # noqa: E402
+
 HOME = os.path.expanduser("~")
 DATA = os.path.join(HOME, ".local/share/clippit")
+CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "clippit")
+STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local/state"), "clippit")
+CACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"), "clippit")
 LLAMA_RELEASE = "b12722"  # versão do llama.cpp que o --instalar-llama baixa
 MODELS_DIR = os.path.join(DATA, "models")
 RUN_DIR = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "clippit-correct")
@@ -80,6 +135,7 @@ EMBED_PORT = 18087
 EMBED_URL = f"http://127.0.0.1:{EMBED_PORT}"
 LLAMA_URL = f"http://127.0.0.1:{LLAMA_PORT}"
 PIPE_URL = f"http://127.0.0.1:{PIPE_PORT}"
+MAX_CORPO_POST = 32 * 1024 * 1024
 # CLIPPIT_HUNSPELL_DIR: onde ficam os dicionários quando não é /usr/share/hunspell (o pacote do Nix aponta).
 DICT_DIR = os.environ.get("CLIPPIT_HUNSPELL_DIR", "/usr/share/hunspell")
 DICT = (os.path.join(DICT_DIR, "pt_BR.aff"), os.path.join(DICT_DIR, "pt_BR.dic"))
@@ -173,8 +229,8 @@ def mmproj_for(model):
     return os.path.join(MODELS_DIR, f"mmproj-{stem}-F16.gguf")
 
 
-# Funções que usam a IA. Cada uma pode ser desligada (ia_<nome> = false) e ter o
-# seu modelo (modelo_<nome> = caminho.gguf); "ia = false" desliga a IA inteira.
+# Funções que usam a IA. Cada uma pode ser desligada (ia_<nome> = false) e ter o seu
+# modelo (modelo_<nome> = caminho.gguf, ou provedor:modelo na nuvem); "ia = false" desliga a IA inteira.
 AI_TASKS = {
     "corretor": "Corretor (sem IA, usa só o dicionário)",
     "chat": "Chat com a IA (Alt+I)",
@@ -227,7 +283,7 @@ SHOTS = [
 
 def load_config():
     cfg = dict(DEFAULTS)
-    path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "clippit/corretor.conf")
+    path = os.path.join(CONFIG_DIR, "corretor.conf")
     try:
         with open(path, encoding="utf-8") as f:
             for line in f:
@@ -241,6 +297,69 @@ def load_config():
     if os.environ.get("CLIPPIT_MODELO"):
         cfg["model"] = os.environ["CLIPPIT_MODELO"]
     return cfg
+
+
+def config_on(cfg, key, default=True):
+    """true/false e sinônimos como no resto do conf; ausente ou inválido → default."""
+    if key not in cfg:
+        return default
+    v = str(cfg.get(key, "")).strip().lower()
+    if v in _OFF:
+        return False
+    if v in ("true", "1", "sim", "yes", "ligado", "on"):
+        return True
+    return default
+
+
+def corretor_tipos(cfg=None):
+    cfg = cfg or load_config()
+    return {
+        "ortografia": config_on(cfg, "corrigir_ortografia"),
+        "acentos": config_on(cfg, "corrigir_acentos"),
+        "pontuacao": config_on(cfg, "corrigir_pontuacao"),
+        "maiusculas": config_on(cfg, "corrigir_maiusculas"),
+        "girias": config_on(cfg, "corrigir_girias"),
+    }
+
+
+def idiomas_corretor(cfg=None):
+    cfg = cfg or load_config()
+    v = str(cfg.get("idiomas_corretor", "pt,en")).strip().lower().replace(" ", "")
+    return "pt" if v == "pt" else "pt,en"
+
+
+def ingles_no_dicionario(cfg=None):
+    return idiomas_corretor(cfg) != "pt"
+
+
+def idle_seconds_cfg(cfg):
+    try:
+        raw = str(cfg.get("idle_seconds", DEFAULTS["idle_seconds"])).strip()
+        v = float(raw if raw else DEFAULTS["idle_seconds"])
+    except (TypeError, ValueError):
+        v = float(DEFAULTS["idle_seconds"])
+    if v <= 0:
+        # 0 = nunca desligar só por ociosidade (não para o servidor na hora nem quebra o laço).
+        return float("inf")
+    return v
+
+
+_corretor_ctx = threading.local()
+_CHUNK_CACHE = OrderedDict()
+_CHUNK_CACHE_LOCK = threading.Lock()
+_CHUNK_CACHE_MAX = 48
+
+
+def _cfg_corretor():
+    return getattr(_corretor_ctx, "cfg", None) or load_config()
+
+
+def _conf_stamp():
+    path = os.path.join(CONFIG_DIR, "corretor.conf")
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0
 
 
 def my_names(cfg):
@@ -277,6 +396,90 @@ def healthy():
     return _get_ok(f"{PIPE_URL}/health")
 
 
+def _pedido_local_permitido(headers):
+    """Bloqueia POST/GET de páginas web (Origin) e hosts estranhos (DNS rebinding)."""
+    if headers.get("Origin"):
+        return False, "Origem não permitida.", 403
+    host = (headers.get("Host") or "").strip().lower()
+    if host:
+        ok_hosts = {f"127.0.0.1:{PIPE_PORT}".lower(), f"localhost:{PIPE_PORT}".lower()}
+        if host not in ok_hosts:
+            return False, "Host não permitido.", 403
+    return True, "", 0
+
+
+def _teto_corpo_post():
+    try:
+        return int(os.environ.get("CLIPPIT_MAX_CORPO_POST", MAX_CORPO_POST))
+    except (TypeError, ValueError):
+        return MAX_CORPO_POST
+
+
+def _tamanho_corpo_post(headers):
+    """Devolve (bytes ou None, mensagem ou None, código HTTP)."""
+    bruto = headers.get("Content-Length")
+    if bruto is None or str(bruto).strip() == "":
+        return 0, None, 0
+    try:
+        n = int(str(bruto).strip())
+    except ValueError:
+        return None, "Pedido inválido.", 400
+    if n < 0:
+        return None, "Pedido inválido.", 400
+    teto = _teto_corpo_post()
+    if n > teto:
+        return None, "Corpo grande demais.", 413
+    return n, None, 0
+
+
+def _mensagem_erro_interno(exc):
+    return f"Erro interno do servidor ({type(exc).__name__}). Veja o registro do Clippit."
+
+
+_RE_CHAVE_IA = re.compile(
+    r"sk(?:-[a-zA-Z]+)?-[A-Za-z0-9_-]{8,}|"
+    r"AIza[A-Za-z0-9_-]{20,}|"
+    r"gsk_[A-Za-z0-9_-]{10,}|"
+    r"Bearer\s+\S+|"
+    r"Authorization:\s*\S+|"
+    r"api_key\s*=\s*\S+|"
+    r"(?<=[=:])\s*(?:" + r"[A-Za-z0-9+/]{32,}|" + r"[0-9a-f]{32,})",
+    re.I,
+)
+
+
+def redigir_para_ia(texto):
+    """Tira caminhos pessoais e segredos de trechos de log antes de mandar à IA."""
+    if not texto:
+        return texto
+    usuario = getpass.getuser()
+    out = texto.replace(HOME + os.sep, "~/")
+    out = re.sub(r"/home/[^/\s]+/", "~/", out)
+    if usuario:
+        out = out.replace(usuario, "<usuario>")
+    env_user = os.environ.get("USER", "")
+    if env_user and env_user != usuario:
+        out = out.replace(env_user, "<usuario>")
+    out = _RE_CHAVE_IA.sub("[redigido]", out)
+    return out
+
+
+def _chunk_cache_get(key):
+    with _CHUNK_CACHE_LOCK:
+        if key not in _CHUNK_CACHE:
+            return None
+        _CHUNK_CACHE.move_to_end(key)
+        return _CHUNK_CACHE[key]
+
+
+def _chunk_cache_put(key, value):
+    with _CHUNK_CACHE_LOCK:
+        _CHUNK_CACHE[key] = value
+        _CHUNK_CACHE.move_to_end(key)
+        while len(_CHUNK_CACHE) > _CHUNK_CACHE_MAX:
+            _CHUNK_CACHE.popitem(last=False)
+
+
 def server_pid():
     try:
         pid = int(open(PID_FILE).read())
@@ -284,6 +487,46 @@ def server_pid():
         return pid
     except Exception:
         return None
+
+
+# ---- Provedores de IA: o modelo local daqui ou um da nuvem -------------------
+# O pacote clippit_ia leva cada tarefa para onde `modelo_<tarefa>` manda. Estes ganchos ligam ele ao llama-server.
+
+
+def _preparar_modelo_local(tarefa):
+    if RT:
+        RT.use(tarefa)
+
+
+def _local_pode_assumir(tarefa):
+    """A nuvem falhou e a pessoa deixou o modelo local assumir: ele pode atender agora? O corretor só aceita um
+    modelo que já está carregado (esperar subir demora mais que o dicionário); as outras tarefas esperam."""
+    if tarefa == "corretor":
+        return llama_healthy()
+    return RT is not None and os.path.exists(model_for(tarefa) or RT.default[0])
+
+
+def _visao_local():
+    return bool(RT and RT.ensure_vision())
+
+
+IA = ia_cliente.Cliente(
+    CONFIG_DIR, STATE_DIR, CACHE_DIR, LLAMA_URL, load_config,
+    {tarefa: {"nome": nome, "rapida": tarefa == "corretor", "agente": tarefa == "chat"}
+     for tarefa, nome in AI_TASKS.items()},
+    preparar_local=_preparar_modelo_local, local_pode_assumir=_local_pode_assumir, visao_local=_visao_local,
+    usar_motor_utilitario=True)
+
+GERENTE = GerenteSessoes(validade=600.0, maximo=3)
+QUENTES = SessoesQuentes(validade=600.0, maximo=3, arquivo=os.path.join(STATE_DIR, "agente-sessoes.json"))
+AGENTE_LOCK = threading.Lock()
+# Provedores cujo programa não aceitou o modo automático (até o servidor reiniciar): o chat já abre no nível
+# "Perguntar antes" em vez de subir um processo, falhar e subir outro a cada pergunta.
+_SEM_AUTOMATICO = set()
+TOOL_LOCK = threading.Lock()
+MCP_TOKEN_FILE = os.path.join(RUN_DIR, "mcp-token")
+_MCP_TOKEN = None  # só em memória no processo do servidor; também gravado em MCP_TOKEN_FILE
+CORRETOR_AVISO = os.path.join(RUN_DIR, "corretor-aviso")
 
 
 # ---- Dicionário (hunspell via ctypes; carregado uma vez no servidor) --------
@@ -361,9 +604,31 @@ def osa(a, b):
     return d[len(a)][len(b)]
 
 
-def checkable(word, index):
+def palavra_intocavel(word):
+    """URLs, e-mails, menções, números, código: o corretor não deve alterar."""
+    c = core(word)
+    if not c:
+        return False
+    if "://" in word:
+        return True
+    if word.startswith(("@", "#")):
+        return True
+    if "@" in word and re.search(r"@\w", word):
+        return True
+    if re.fullmatch(r"[\d][\d.,:/%-]*", c):
+        return True
+    if "`" in word:
+        return True
+    if re.fullmatch(r"[a-z][a-z0-9_]*(?:_[a-z0-9_]+)+", c):
+        return True
+    return False
+
+
+def checkable(word, index, cfg=None):
     c = core(word)
     if len(c) < 2 or not re.fullmatch(r"[A-Za-zÀ-ÿ]+(?:-[A-Za-zÀ-ÿ]+)*", c):
+        return False
+    if palavra_intocavel(word):
         return False
     if c.lower() in SLANG or c.lower() in personal_words():
         return False  # gíria ou palavra do seu dicionário pessoal
@@ -371,18 +636,21 @@ def checkable(word, index):
         return False  # provável nome próprio
     if c.isupper() and len(c) <= 5:
         return False  # sigla
-    if ENGLISH and ENGLISH.h and ENGLISH.ok(c):
+    cfg = cfg or _cfg_corretor()
+    if ingles_no_dicionario(cfg) and ENGLISH and ENGLISH.h and ENGLISH.ok(c):
         return False  # palavra em inglês (dark, card, deploy…)
     return True
 
 
-def misspelled(words):
-    return [core(w) for i, w in enumerate(words) if checkable(w, i) and not SPELL.ok(core(w))]
+def misspelled(words, cfg=None):
+    cfg = cfg or _cfg_corretor()
+    return [core(w) for i, w in enumerate(words) if checkable(w, i, cfg) and not SPELL.ok(core(w))]
 
 
-def valid(word):
-    """Existe em português ou em inglês."""
-    return SPELL.ok(word) or bool(ENGLISH and ENGLISH.h and ENGLISH.ok(word))
+def valid(word, cfg=None):
+    """Existe em português ou em inglês (conforme idiomas_corretor)."""
+    cfg = cfg or _cfg_corretor()
+    return SPELL.ok(word) or bool(ingles_no_dicionario(cfg) and ENGLISH and ENGLISH.h and ENGLISH.ok(word))
 
 
 # ---- Frequência das palavras (lista FrequencyWords pt_br, 50 mil palavras) ----
@@ -462,6 +730,71 @@ def dress(word, like):
     return f"{lead}{word}{trail}"
 
 
+def _vestir(core_txt, src, out, tipos):
+    if not tipos["pontuacao"]:
+        return dress(core_txt, src)
+    if not tipos["maiusculas"]:
+        return dress(core_txt, _case_como(src, out, core_txt))
+    return dress(core_txt, out)
+
+
+def _case_como(modelo, out, core_txt):
+    """Pontuação de `out`, mas a capitalização do núcleo fica como em `modelo`."""
+    c = core(modelo)
+    if not c or not core_txt:
+        return out
+    base = core_txt.lower()
+    if len(c) > 1 and c.isupper():
+        base = base.upper()
+    elif c[:1].isupper():
+        base = base[:1].upper() + base[1:]
+    return dress(base, out)
+
+
+def _ajusta_par_tipo(src, out, tipos):
+    if src == out:
+        return out
+    oc, cc = core(src), core(out)
+    if oc == cc:
+        w = cc
+        if not tipos["acentos"]:
+            w = oc
+        return _vestir(w, src, out, tipos)
+    w = cc
+    giria = oc.lower() in SLANG and oc.lower() != cc.lower()
+    if giria and not tipos["girias"]:
+        w = oc
+    elif norm(oc) != norm(cc) and not tipos["ortografia"]:
+        w = oc
+    elif norm(oc) == norm(cc) and not tipos["acentos"]:
+        w = oc
+    return _vestir(w, src, out, tipos)
+
+
+def filter_por_tipos(src_words, out_words, tipos=None):
+    """Desfaz mudanças de tipos desligados (após o guard), palavra a palavra."""
+    tipos = tipos or corretor_tipos()
+    if all(tipos.values()):
+        return out_words
+    a = [norm(w) for w in src_words]
+    b = [norm(w) for w in out_words]
+    result = []
+    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            for k in range(i2 - i1):
+                result.append(_ajusta_par_tipo(src_words[i1 + k], out_words[j1 + k], tipos))
+        elif tag == "replace" and i2 - i1 == j2 - j1:
+            for k in range(i2 - i1):
+                result.append(_ajusta_par_tipo(src_words[i1 + k], out_words[j1 + k], tipos))
+        elif tag == "delete":
+            for k in range(i1, i2):
+                result.append(src_words[k])
+        else:
+            result.extend(out_words[j1:j2])
+    return result
+
+
 def guard(src_words, out_words):
     """Confere a saída do modelo palavra a palavra com o dicionário."""
     a = [norm(w) for w in src_words]
@@ -472,6 +805,9 @@ def guard(src_words, out_words):
         if tag == "equal":
             for k in range(i2 - i1):
                 o, c = src_words[i1 + k], out_words[j1 + k]
+                if palavra_intocavel(o):
+                    result.append(o)
+                    continue
                 oc = core(o)
                 # O modelo deixou passar um erro simples: o dicionário resolve.
                 # Só letras trocadas de lugar (emio → meio): é o caso seguro.
@@ -497,12 +833,16 @@ def guard(src_words, out_words):
         elif tag == "replace" and i2 - i1 == j2 - j1:
             for k in range(i2 - i1):
                 o, c = src_words[i1 + k], out_words[j1 + k]
+                if palavra_intocavel(o):
+                    result.append(o)
+                    continue
                 oc, cc = core(o), core(c)
                 if oc.lower() in personal_words() and norm(oc) != norm(cc):
                     result.append(dress(oc, c))  # palavra do seu dicionário: não mexe
                     continue
                 o_ok = not checkable(o, i1 + k) or SPELL.ok(oc)
-                english = oc and not SPELL.ok(oc) and ENGLISH and ENGLISH.h and ENGLISH.ok(oc)
+                english = (ingles_no_dicionario(_cfg_corretor()) and oc and not SPELL.ok(oc)
+                           and ENGLISH and ENGLISH.h and ENGLISH.ok(oc))
                 if english:
                     result.append(dress(oc, c))  # palavra em inglês: não "traduz" (dark → dar)
                 elif o_ok and len(oc) > 2 and osa(norm(oc), norm(cc)) > 1:
@@ -853,7 +1193,13 @@ def extract_facts(payload):
 
 def _extract_facts(payload):
     name = main_person(payload.get("conversation", ""))
-    if not name or not llama_healthy():
+    if not name:
+        return
+    try:
+        # Em segundo plano: não acorda o modelo local só para isso.
+        if IA.eh_local("assistente") and not llama_healthy():
+            return
+    except ia_erros.ErroProvedor:
         return
     known = person_notes(name)
     prompt = (
@@ -864,11 +1210,10 @@ def _extract_facts(payload):
         "nem adivinhar sentimentos. Frases curtas (até 10 palavras), sem repetir o nome. Uma linha por fato, "
         "começando com '- '. Se não houver nada novo e útil, responda só NADA."
     )
-    body = json.dumps({"messages": [{"role": "user", "content": prompt}], "temperature": 0.2, "max_tokens": 120,
-                       "chat_template_kwargs": {"enable_thinking": False}, "id_slot": 1}).encode()
     try:
-        req = urllib.request.Request(f"{LLAMA_URL}/v1/chat/completions", body, {"Content-Type": "application/json"})
-        out = json.load(urllib.request.urlopen(req, timeout=60))["choices"][0]["message"]["content"]
+        out = IA.completar("assistente", {
+            "messages": [{"role": "user", "content": prompt}], "temperature": 0.2, "max_tokens": 120,
+            "chat_template_kwargs": {"enable_thinking": False}, "id_slot": 1}, stream=False, timeout=60)["content"]
     except Exception:
         return
     facts = [ln[2:].strip() for ln in out.splitlines() if ln.strip().startswith("- ")]
@@ -933,16 +1278,85 @@ def gpu_blocked():
     return game_mode() or bool(game_running())
 
 
+def _processo_vivo(pid):
+    """O processo existe e não é só um zumbi esperando o pai recolher."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return False
+
+
+def modelos_orfaos(portas, dono=None):
+    """PIDs de llama-server do Clippit que nenhum servidor gerencia: sobras de um servidor que morreu sem desligar
+    o modelo (kill -9, queda do processo). Cada sobra segura a porta e a memória da placa, e o modelo novo não
+    sobe. Só conta o que é do mesmo usuário, se chama llama-server e usa uma das `portas` do Clippit: um
+    llama-server do próprio usuário, em outra porta, nunca é tocado. Os filhos do `dono` (o servidor em pé) não
+    são sobras."""
+    alvos = {str(p) for p in portas}
+    achados = []
+    try:
+        pids = [int(n) for n in os.listdir("/proc") if n.isdigit()]
+    except OSError:
+        return achados
+    for pid in pids:
+        try:
+            if os.stat(f"/proc/{pid}").st_uid != os.getuid():
+                continue
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                args = [a.decode("utf-8", "replace") for a in f.read().split(b"\0")]
+            with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+                estado, pai = f.read().rsplit(")", 1)[1].split()[:2]
+        except (OSError, IndexError, ValueError):
+            continue
+        if estado == "Z" or int(pai) == dono:
+            continue
+        # args[0] é o programa; num script interpretado (o llama-server falso dos testes) o script vem em args[1].
+        if not any(os.path.basename(a) == "llama-server" for a in args[:2]):
+            continue
+        if "--port" in args[:-1] and args[args.index("--port") + 1] in alvos:
+            achados.append(pid)
+    return achados
+
+
+def encerrar_processos(pids, espera=8.0):
+    """Pede para sair (SIGTERM) e, se não sair a tempo, força (SIGKILL). Só volta quando saíram: a porta e a
+    memória da placa dependem disso."""
+    for sinal, prazo in ((signal.SIGTERM, espera), (signal.SIGKILL, 2.0)):
+        vivos = [p for p in pids if _processo_vivo(p)]
+        if not vivos:
+            return
+        for pid in vivos:
+            try:
+                os.kill(pid, sinal)
+            except OSError:
+                pass
+        fim = time.time() + prazo
+        while time.time() < fim and any(_processo_vivo(p) for p in vivos):
+            time.sleep(0.1)
+
+
+def liberar_modelos_orfaos(portas=None, dono=None):
+    """Tira do caminho os llama-server que sobraram (ver `modelos_orfaos`). Devolve quantos eram."""
+    sobras = modelos_orfaos(portas or (LLAMA_PORT, EMBED_PORT), dono)
+    if sobras:
+        encerrar_processos(sobras)
+    return len(sobras)
+
+
 def stop_server(wait=8):
-    """Desliga o modelo e espera ele sair de verdade (para a VRAM ser liberada)."""
+    """Desliga o modelo e espera ele sair de verdade (para a VRAM ser liberada). O servidor termina a resposta
+    que estiver dando antes de sair; passado `wait`, o comando volta e ele sai sozinho quando acabar."""
     pid = server_pid()
-    if not pid:
-        return
-    os.kill(pid, signal.SIGTERM)
-    end = time.time() + wait
-    while time.time() < end and (server_pid() or llama_healthy()):
-        time.sleep(0.2)
-    time.sleep(0.5)
+    if pid:
+        os.kill(pid, signal.SIGTERM)
+        end = time.time() + wait
+        while time.time() < end and server_pid():
+            time.sleep(0.2)
+    # O modelo que sobrou de um servidor que morreu sem desligá-lo também segura a placa e a porta.
+    sobras = liberar_modelos_orfaos(dono=server_pid())
+    if pid or sobras:
+        time.sleep(0.5)
 
 
 def set_game_mode(on):
@@ -981,12 +1395,72 @@ def pick_device(cfg):
     return None
 
 
-def hints(bad):
+_SHOTS_PREFIX = {}
+
+
+def system_corretor(cfg=None):
+    cfg = cfg or load_config()
+    tipos = corretor_tipos(cfg)
+    idiomas = idiomas_corretor(cfg)
+    if all(tipos.values()) and idiomas == "pt,en":
+        return SYSTEM
+    partes = [
+        "Você é um corretor de texto em português do Brasil.",
+        "Você recebe o texto e a lista de palavras que o dicionário não reconheceu: descubra pelo "
+        "contexto qual palavra a pessoa quis digitar. Palavras que não estão na lista provavelmente "
+        "estão certas: não troque por outra palavra.",
+    ]
+    ajustes = []
+    if tipos["ortografia"]:
+        ajustes.append("ortografia e palavras grudadas ou trocadas por erro de digitação")
+    if tipos["acentos"]:
+        ajustes.append("acentuação")
+    if tipos["pontuacao"]:
+        ajustes.append("pontuação")
+    if tipos["maiusculas"]:
+        ajustes.append("maiúsculas")
+    if ajustes:
+        partes.append("Corrija " + ", ".join(ajustes) + ".")
+    if not tipos["girias"]:
+        partes.append("Mantenha abreviações e gírias como estão (vc, blz, pq, tb…).")
+    if idiomas == "pt":
+        partes.append("O texto é em português: não mantenha palavras em inglês; adapte ou corrija pelo contexto.")
+    else:
+        partes.append(
+            "É normal o texto misturar português com palavras em inglês (deploy, feature, layout, meeting): "
+            "mantenha essas palavras em inglês, sem traduzir e sem acentuar, e só corrija a grafia delas em inglês "
+            "(deploi → deploy)."
+        )
+    partes.append(
+        "Mantenha as mesmas palavras, os mesmos tempos verbais, o tom informal e o sentido. "
+        "Não reescreva, não resuma, não traduza e não responda ao conteúdo. Devolva somente o texto corrigido."
+    )
+    return " ".join(partes)
+
+
+def mensagens_shots(cfg=None):
+    cfg = cfg or load_config()
+    idiomas = idiomas_corretor(cfg)
+    if idiomas not in _SHOTS_PREFIX:
+        extra = dict(cfg, idiomas_corretor=idiomas)
+        blocos = []
+        for a, b in SHOTS:
+            blocos += [{"role": "user", "content": prompt_for(a, misspelled(a.split(), extra), extra)},
+                       {"role": "assistant", "content": b}]
+        _SHOTS_PREFIX[idiomas] = blocos
+    return _SHOTS_PREFIX[idiomas]
+
+
+def hints(bad, cfg=None):
     """Palavra errada + palpites dos dicionários: "deploi (talvez: deploy)"."""
+    cfg = cfg or load_config()
     out = []
     for w in bad:
         guesses = []
-        for sp in (SPELL, ENGLISH):
+        spellers = [SPELL]
+        if ingles_no_dicionario(cfg) and ENGLISH and ENGLISH.h:
+            spellers.append(ENGLISH)
+        for sp in spellers:
             if sp and sp.h:
                 g = best_suggestion(w, 1, sp)
                 if g and g not in guesses:
@@ -1001,60 +1475,135 @@ def hints(bad):
     return out
 
 
-def prompt_for(text, bad):
-    return f"Texto: {text}\nPalavras que o dicionário não reconheceu: {', '.join(hints(bad)) if bad else 'nenhuma'}"
+def prompt_for(text, bad, cfg=None):
+    cfg = cfg or load_config()
+    return (f"Texto: {text}\nPalavras que o dicionário não reconheceu: "
+            f"{', '.join(hints(bad, cfg)) if bad else 'nenhuma'}")
 
 
-def ask_model(text, bad):
-    messages = [{"role": "system", "content": SYSTEM}]
-    for a, b in SHOTS:
-        words = a.split()
-        messages += [{"role": "user", "content": prompt_for(a, misspelled(words))},
-                     {"role": "assistant", "content": b}]
-    messages.append({"role": "user", "content": prompt_for(text, bad)})
-    body = json.dumps({
+def ask_model(text, bad, cfg=None):
+    cfg = cfg or load_config()
+    messages = ([{"role": "system", "content": system_corretor(cfg)}]
+                + mensagens_shots(cfg)
+                + [{"role": "user", "content": prompt_for(text, bad, cfg)}])
+    res = IA.completar("corretor", {
         "messages": messages, "temperature": 0,
         "max_tokens": max(64, len(text)),
         "chat_template_kwargs": {"enable_thinking": False},
-        "id_slot": 0, "cache_prompt": True,  # espaço do corretor
-    }).encode()
-    req = urllib.request.Request(f"{LLAMA_URL}/v1/chat/completions", body,
-                                 {"Content-Type": "application/json"})
-    out = json.load(urllib.request.urlopen(req, timeout=60))["choices"][0]["message"]["content"]
-    out = out.strip().strip('"').strip()
+        "id_slot": 0, "cache_prompt": True,  # espaço do corretor (só o modelo local usa estes dois)
+    }, stream=False, timeout=60)
+    if (res.get("finish_reason") or "") == "length":
+        return None
+    out = (res.get("content") or "").strip().strip('"').strip()
     out = re.sub(r"^Texto:\s*", "", out).split("\nPalavras que")[0].strip()
     return out
 
 
-def looks_fine(text, words, bad):
+def looks_fine(text, words, bad, cfg=None):
     """Trecho que não precisa do modelo: sem palavra errada, sem gíria a expandir,
-    começando com maiúscula e terminando com pontuação."""
+    começando com maiúscula e terminando com pontuação (conforme tipos ligados)."""
+    cfg = cfg or _cfg_corretor()
+    tipos = corretor_tipos(cfg)
     if bad or not words:
         return False
-    if any(core(w).lower() in SLANG for w in words):
+    if tipos["girias"] and any(core(w).lower() in SLANG for w in words):
         return False
-    if not text[:1].isupper() or text.rstrip()[-1:] not in ".!?…:)":
+    if tipos["maiusculas"] and not text[:1].isupper():
         return False
-    # Palavras que quase sempre levam acento e o dicionário aceita sem (esta, voce…).
-    risky = {"esta", "voce", "ja", "nao", "so", "ate", "tambem", "entao", "ta", "ne", "la", "ai", "pra"}
-    return not any(core(w).lower() in risky for w in words)
+    if tipos["pontuacao"] and text.rstrip()[-1:] not in ".!?…:)":
+        return False
+    if tipos["acentos"]:
+        risky = {"esta", "voce", "ja", "nao", "so", "ate", "tambem", "entao", "ta", "ne", "la", "ai", "pra"}
+        if any(core(w).lower() in risky for w in words):
+            return False
+    return True
+
+
+def _finaliza_corretor(words, out_text, tipos):
+    guarded = guard(words, out_text.split())
+    return filter_por_tipos(words, guarded, tipos)
+
+
+def _escrever_corretor_aviso(codigo, texto):
+    os.makedirs(RUN_DIR, exist_ok=True)
+    tmp = f"{CORRETOR_AVISO}.{os.getpid()}.tmp"
+    corpo = json.dumps({"quando": int(time.time()), "codigo": codigo, "texto": texto}, ensure_ascii=False)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(corpo)
+        os.replace(tmp, CORRETOR_AVISO)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _apagar_corretor_aviso():
+    try:
+        os.unlink(CORRETOR_AVISO)
+    except OSError:
+        pass
+
+
+def _cai_para_o_dicionario(erro):
+    """A nuvem não respondeu enquanto a pessoa digita: o corretor fica só com o dicionário em vez de dar erro.
+    O que pede uma ação dela (chave recusada, créditos, configuração) e a falha do modelo local seguem como
+    erro, para ela ver que algo está errado."""
+    if isinstance(erro, ia_erros.ProvedorLento):
+        return True
+    if erro.provedor in (None, "local") or isinstance(erro, ia_erros.ErroConfiguracao):
+        return False
+    return erro.recuperavel or isinstance(erro, (ia_erros.ErroNuvemDesligada, ia_erros.ErroLimiteDia))
 
 
 def correct_chunk(text):
-    words = text.split()
-    bad = misspelled(words)
-    if looks_fine(text, words, bad):
-        return text  # já está certo: nem chama o modelo
-    if not ai_on("corretor"):
-        # IA desligada: só o dicionário (o guard abaixo corrige o que ele sabe).
-        return " ".join(guard(words, words))
-    if RT:
-        RT.use("corretor")
-    out = ask_model(text, bad)
-    # Proteção: se o modelo "respondeu" em vez de corrigir, mantém o original.
-    if not out or len(out) > 2 * len(text) + 20 or len(out) < 0.5 * len(text):
-        out = text
-    return " ".join(guard(words, out.split()))
+    cfg = load_config()
+    tipos = corretor_tipos(cfg)
+    idiomas = idiomas_corretor(cfg)
+    cache_key = (text, tuple(sorted(tipos.items())), idiomas, _conf_stamp())
+    em_cache = _chunk_cache_get(cache_key)
+    if em_cache is not None:
+        return em_cache
+    _corretor_ctx.cfg = cfg
+    try:
+        words = text.split()
+        bad = misspelled(words, cfg)
+        if looks_fine(text, words, bad, cfg):
+            return text  # já está certo: nem chama o modelo
+        if not ai_on("corretor"):
+            result = " ".join(_finaliza_corretor(words, " ".join(words), tipos))
+            return result
+        try:
+            IA.preparar("corretor")
+            out = ask_model(text, bad, cfg)
+            if out is None:
+                _escrever_corretor_aviso(
+                    "resposta_cortada",
+                    "A IA cortou a resposta por limite de tamanho; o trecho original foi mantido.",
+                )
+                return text
+            _apagar_corretor_aviso()
+        except ia_erros.ErroProvedor as erro:
+            if not _cai_para_o_dicionario(erro):
+                raise
+            if isinstance(erro, ia_erros.ProvedorLento):
+                _escrever_corretor_aviso("provedor_lento", erro.mensagem)
+            elif erro.provedor:
+                _escrever_corretor_aviso(
+                    "provedor_erro",
+                    f"Não consegui usar o modelo escolhido para o corretor. {erro.mensagem} "
+                    "Escolha outro modelo em Provedores de IA.",
+                )
+            return " ".join(_finaliza_corretor(words, " ".join(words), tipos))
+        # Proteção: se o modelo "respondeu" em vez de corrigir, mantém o original.
+        if not out or len(out) > 2 * len(text) + 20 or len(out) < 0.5 * len(text):
+            out = text
+        result = " ".join(_finaliza_corretor(words, out, tipos))
+        _chunk_cache_put(cache_key, result)
+        return result
+    finally:
+        _corretor_ctx.cfg = None
 
 
 def correct_text(text):
@@ -1256,7 +1805,7 @@ WEB_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)
 
 
 CANCEL_FILE = os.path.join(RUN_DIR, "cancelar")  # a extensão cria quando o usuário aperta Parar
-AGENT = {"rodando": False}
+AGENT = {"rodando": False, "acesso": "perguntar"}
 
 
 class Cancelled(BaseException):  # BaseException: o "except Exception" das ferramentas não engole
@@ -1269,50 +1818,69 @@ def _cancel_check():
         raise Cancelled()
 
 
-def chat_stream(body, on_text=None, timeout=180):
-    """Chama o modelo com stream: o texto vai chegando (on_text recebe o que
-    já saiu) e as chamadas de ferramenta são montadas pedaço por pedaço."""
-    body = {**body, "stream": True}
-    req = urllib.request.Request(f"{LLAMA_URL}/v1/chat/completions", json.dumps(body).encode(),
-                                 {"Content-Type": "application/json"})
-    content, calls, last = "", {}, 0.0
-    _cancel_check()
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        for raw in r:
-            _cancel_check()
-            line = raw.decode("utf-8", "replace").strip()
-            if not line.startswith("data:"):
-                continue
-            data = line[5:].strip()
-            if data == "[DONE]":
-                break
-            try:
-                delta = json.loads(data)["choices"][0].get("delta") or {}
-            except (ValueError, KeyError, IndexError):
-                continue
-            if delta.get("content"):
-                content += delta["content"]
-                if on_text and time.time() - last > 0.12:  # sem escrever o arquivo a cada letra
-                    last = time.time()
-                    on_text(content)
-            for tc in delta.get("tool_calls") or []:
-                c = calls.setdefault(tc.get("index", 0), {"id": "", "type": "function",
-                                                          "function": {"name": "", "arguments": ""}})
-                c["id"] = tc.get("id") or c["id"]
-                fn = tc.get("function") or {}
-                c["function"]["name"] += fn.get("name") or ""
-                c["function"]["arguments"] += fn.get("arguments") or ""
-    if on_text and content:
-        on_text(content)
-    return {"content": content, "tool_calls": [calls[k] for k in sorted(calls)]}
+def chat_stream(body, on_text=None, timeout=180, tarefa="chat"):
+    """Chama o modelo da tarefa com stream (local ou da nuvem, conforme `modelo_<tarefa>`): o texto vai chegando
+    (on_text recebe o que já saiu) e as chamadas de ferramenta voltam montadas. Parar (Cancelled) vale no meio."""
+    return IA.completar(tarefa, body, on_text, timeout, True, _cancel_check)
 
 
-def _status(text):
+_STATUS_LOCK = threading.Lock()
+_STATUS_ULTIMA = [0.0]
+_STATUS_PENDENTE = [None]
+_STATUS_TIMER = [None]
+_STATUS_INTERVALO = 0.1  # a tela lê a cada 250 ms: escrever mais vezes que isso por segundo é desperdício
+
+
+def _status_gravar(text):
+    # A tela lê este arquivo a cada 250 ms: escreve num ao lado e troca de nome, para ela nunca pegar pela metade.
+    tmp = f"{AGENT_STATUS}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
-        with open(AGENT_STATUS, "w", encoding="utf-8") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             f.write(text)
+        os.replace(tmp, AGENT_STATUS)
     except OSError:
-        pass
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _status_agendar(agora):
+    """Com o `_STATUS_LOCK` na mão: garante que o que ficou esperando seja escrito logo depois do intervalo, mesmo
+    que nenhuma outra atualização chegue (um passo novo seguido de um comando demorado ficaria invisível)."""
+    if _STATUS_TIMER[0] is not None:
+        return
+    espera = max(0.0, _STATUS_INTERVALO - (agora - _STATUS_ULTIMA[0])) + 0.005
+    timer = threading.Timer(espera, _status_flush)
+    timer.daemon = True
+    _STATUS_TIMER[0] = timer
+    timer.start()
+
+
+def _status(text, forcar=False):
+    """Publica o que a tela mostra enquanto a IA trabalha. Durante uma pergunta, atualizações que chegam coladas
+    (cada pedaço do texto) esperam o intervalo e só a mais nova é escrita. Tudo é escrito com o lock na mão:
+    a ordem em que as escritas acontecem é a ordem em que a tela as vê."""
+    agora = time.monotonic()
+    with _STATUS_LOCK:
+        if AGENT["rodando"] and not forcar and agora - _STATUS_ULTIMA[0] < _STATUS_INTERVALO:
+            _STATUS_PENDENTE[0] = text
+            _status_agendar(agora)
+            return
+        _STATUS_PENDENTE[0] = None
+        _STATUS_ULTIMA[0] = agora
+        _status_gravar(text)
+
+
+def _status_flush():
+    """Escreve já a última atualização que ficou esperando (fim da pergunta, ou o intervalo que venceu)."""
+    with _STATUS_LOCK:
+        _STATUS_TIMER[0] = None
+        pend = _STATUS_PENDENTE[0]
+        _STATUS_PENDENTE[0] = None
+        if pend:
+            _STATUS_ULTIMA[0] = time.monotonic()
+            _status_gravar(pend)
 
 
 def _run(argv, timeout=8):
@@ -1438,15 +2006,83 @@ def tool_cotacao(args):
                      for v in d.values())
 
 
+_MSG_URL_LOCAL = "Não abro endereços da rede local ou do próprio computador."
+
+
+def _ip_acessivel(ip):
+    if ip.is_unspecified:
+        return False
+    return not (ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved
+                or ip.is_multicast)
+
+
+def _host_acessivel(host):
+    host = (host or "").strip().lower()
+    if not host:
+        return False
+    if host in ("localhost", "localhost.localdomain"):
+        return False
+    host = host.strip("[]")
+    try:
+        ip = ipaddress.ip_address(host)
+        return _ip_acessivel(ip)
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for *_, sockaddr in infos:
+        try:
+            ip = ipaddress.ip_address(sockaddr[0])
+        except ValueError:
+            continue
+        if not _ip_acessivel(ip):
+            return False
+    return True
+
+
+def _url_publica_permitida(url):
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        return False
+    if "@" in (parsed.netloc or ""):
+        return False
+    host = parsed.hostname
+    if not host:
+        return False
+    return _host_acessivel(host)
+
+
+class _RedirectSeguro(urllib.request.HTTPRedirectHandler):
+    def __init__(self):
+        self._saltos = 0
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self._saltos += 1
+        if self._saltos > 5:
+            raise urllib.error.HTTPError(req.full_url, code, "Muitos redirecionamentos.", headers, fp)
+        if not _url_publica_permitida(newurl):
+            raise urllib.error.HTTPError(req.full_url, code, _MSG_URL_LOCAL, headers, fp)
+        return urllib.request.Request(newurl, headers=req.headers, method=req.get_method())
+
+
 def tool_abrir_pagina(args):
     import html as htmlmod
     url = (args.get("url") or "").strip()
-    if not url.startswith("http"):
+    if not url.startswith(("http://", "https://")):
         return "URL inválida."
+    if not _url_publica_permitida(url):
+        return _MSG_URL_LOCAL
     try:
+        opener = urllib.request.build_opener(_RedirectSeguro())
         req = urllib.request.Request(url, headers={"User-Agent": WEB_UA})
-        raw = urllib.request.urlopen(req, timeout=12).read(800_000).decode("utf-8", "replace")
+        raw = opener.open(req, timeout=12).read(800_000).decode("utf-8", "replace")
     except Exception as e:
+        if _MSG_URL_LOCAL in str(e):
+            return _MSG_URL_LOCAL
         return f"Não consegui abrir: {e}"
     raw = re.sub(r"(?is)<(script|style|noscript|svg|header|footer|nav)[^>]*>.*?</\1>", " ", raw)
     text = htmlmod.unescape(re.sub(r"<[^>]+>", " ", raw))
@@ -3222,8 +3858,7 @@ def tool_modo_de_energia(args):
 def diagnose(payload):
     if not ai_on("doutor"):
         return "{}"
-    if RT:
-        RT.use("doutor")
+    IA.preparar("doutor")
     return _diagnose(payload)
 
 
@@ -3232,7 +3867,9 @@ def _diagnose(payload):
     como corrigir. Só pode escolher uma correção da lista de seguras; outra
     coisa vai como comando sugerido (o usuário confere e aperta Rodar)."""
     safe = payload.get("correcoes_seguras") or {}
-    erros = "\n\n".join(f"({e.get('vezes', 1)}x)\n{e.get('trecho', '')}" for e in payload.get("erros", []))[:6000]
+    erros = "\n\n".join(
+        f"({e.get('vezes', 1)}x)\n{redigir_para_ia(e.get('trecho', '') or '')}"
+        for e in payload.get("erros", []))[:6000]
     system = ("Você é o doutor do Clippit (gerenciador de área de transferência + corretor + IA local, no GNOME). "
               "Partes: extensão do GNOME (core.js), clippit-daemon (histórico, serviço systemd 'clippit'), "
               "clippit-correct (servidor da IA local com llama.cpp), scripts em ~/.local/bin. "
@@ -3245,7 +3882,7 @@ def _diagnose(payload):
     out = chat_stream({"messages": [{"role": "system", "content": system},
                                     {"role": "user", "content": f"Erros novos nos logs:\n{erros}"}],
                        "temperature": 0.1, "max_tokens": 500, "chat_template_kwargs": {"enable_thinking": False},
-                       "id_slot": 0})
+                       "id_slot": 0}, tarefa="doutor")
     raw = out.get("content") or ""
     m = re.search(r"\{.*\}", raw, re.S)
     try:
@@ -3521,8 +4158,7 @@ def transform_text(d):
         return correct_text(texto)
     if not ai_on("acoes"):
         return AI_OFF_MSG
-    if RT:
-        RT.use("acoes")
+    IA.preparar("acoes")
     instr = TRANSFORMS.get(acao) or (f"Faça isto com o texto: {d.get('instrucao')}. Responda só com o resultado."
                                      if d.get("instrucao") else TRANSFORMS["explicar"])
     _status(json.dumps({"passos": [], "pensando": True, "texto": ""}, ensure_ascii=False))
@@ -3530,11 +4166,12 @@ def transform_text(d):
         "messages": [{"role": "system", "content": "Você ajuda o usuário com textos. " + instr},
                      {"role": "user", "content": texto[:12000]}],
         "temperature": 0.3, "max_tokens": 1200, "chat_template_kwargs": {"enable_thinking": False}, "id_slot": 1,
-    }, lambda t: _status(json.dumps({"passos": [], "pensando": False, "texto": t}, ensure_ascii=False)))
+    }, lambda t: _status(json.dumps({"passos": [], "pensando": False, "texto": t}, ensure_ascii=False)),
+        tarefa="acoes")
     return out["content"].strip()
 
 
-def ask_question(question, history=None, confirmed=None, attachments=None):
+def ask_question(question, history=None, confirmed=None, attachments=None, aprovacao=None, conversa=None, projeto=None):
     """Agente com botão de parar: o Parar da extensão cria CANCEL_FILE e tudo
     para no próximo pedaço (resposta, ferramenta ou comando)."""
     try:
@@ -3544,18 +4181,28 @@ def ask_question(question, history=None, confirmed=None, attachments=None):
     if not ai_on("chat"):
         return json.dumps({"resposta": AI_OFF_MSG, "passos": [], "fontes": [], "saidas": [], "acoes": [],
                            "escolha": None, "confirmar": None}, ensure_ascii=False)
-    if RT:
-        RT.use("chat")
     AGENT["rodando"] = True
     AFTER_ANSWER.clear()
     try:
+        IA.preparar("chat")
+        if IA.eh_agente("chat"):
+            return _ask_question_agente(question, history, attachments, aprovacao, conversa=conversa, projeto=projeto,
+                                          confirmed=confirmed)
         return _ask_question(question, history, confirmed, attachments)
     except Cancelled:
         ACTIONS.clear()
         PENDING.clear()
         return json.dumps({"resposta": "Parado.", "passos": [], "fontes": [], "saidas": OUTPUTS, "acoes": [],
                            "escolha": None, "confirmar": None, "cancelado": True}, ensure_ascii=False)
+    except ia_erros.ErroProvedor as erro:
+        # A IA (local ou da nuvem) não atendeu: o chat mostra o motivo, em vez de um erro seco.
+        ACTIONS.clear()
+        PENDING.clear()
+        return json.dumps({"resposta": f"Não consegui falar com a IA. {erro}", "passos": [], "fontes": [],
+                           "saidas": OUTPUTS, "acoes": [], "escolha": None, "confirmar": None},
+                          ensure_ascii=False)
     finally:
+        _status_flush()  # a última atualização da tela (o passo que acabou de chegar) não pode ficar esperando
         AGENT["rodando"] = False
         try:
             os.unlink(CANCEL_FILE)
@@ -3566,10 +4213,412 @@ def ask_question(question, history=None, confirmed=None, attachments=None):
         AFTER_ANSWER.clear()
 
 
-def _ask_question(question, history=None, confirmed=None, attachments=None):
+def _encerrar_sessao_turno(sessao):
+    if not sessao:
+        return
+    try:
+        sessao.fechar()
+    finally:
+        GERENTE.remover_viva(sessao)
+
+
+def _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso):
+    if res.fim == "aprovacao" and res.aprovacao:
+        GERENTE.guardar(sessao, res.aprovacao, {"alvo": ag_uso, "conversa": conversa_id, "assinatura": assinatura})
+        return
+    if ag_uso:
+        IA.registrar_uso_agente(ag_uso, res.uso)
+    if ag_uso and res.limites:
+        agente_limites.gravar(STATE_DIR, ag_uso.provedor.id, res.limites)
+    if conversa_id and res.fim == "completo":
+        if getattr(sessao, "retomou", None) is False:
+            QUENTES.esquecer(conversa_id)
+        sid = res.sessao_id or getattr(sessao, "sessao_id", None)
+        if ag_uso:
+            prov = ag_uso.provedor.id
+        elif hasattr(sessao, "params"):
+            prov = sessao.params.provedor
+        else:
+            prov = ""
+        if sid and prov:
+            QUENTES.lembrar(conversa_id, prov, sid)
+        QUENTES.devolver(conversa_id, assinatura, sessao)
+        return
+    _encerrar_sessao_turno(sessao)
+
+
+def _criar_token_mcp():
+    global _MCP_TOKEN
+    os.makedirs(RUN_DIR, mode=0o700, exist_ok=True)
+    _MCP_TOKEN = secrets.token_urlsafe(32)
+    fd = os.open(MCP_TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, _MCP_TOKEN.encode())
+    finally:
+        os.close(fd)
+
+
+def _apagar_token_mcp():
+    global _MCP_TOKEN
+    _MCP_TOKEN = None
+    try:
+        os.unlink(MCP_TOKEN_FILE)
+    except OSError:
+        pass
+
+
+def _config_mcp_agente(acesso):
+    env = {
+        "CLIPPIT_PORT": str(PIPE_PORT),
+        "CLIPPIT_TOKEN_FILE": MCP_TOKEN_FILE,
+        "CLIPPIT_ACESSO": str(acesso or "perguntar"),
+    }
+    # Quem abre o servidor MCP é o Codex/Claude Code, que só repassa o `env` daqui: sem o `CLIPPIT_IA_DIR` o `-I` não
+    # acha o pacote `clippit_ia` quando o script não está ao lado dele (a instalação do Nix copia cada script) e o
+    # agente fica sem as ferramentas do Clippit ("MCP startup failed: handshaking").
+    if os.environ.get("CLIPPIT_IA_DIR"):
+        env["CLIPPIT_IA_DIR"] = os.environ["CLIPPIT_IA_DIR"]
+    return {
+        "clippit": {
+            "command": sys.executable,
+            "args": ["-I", os.path.realpath(__file__), "--mcp"],
+            "env": env,
+        }
+    }
+
+
+def _limpar_canais_agente():
+    ACTIONS.clear()
+    QUESTION.clear()
+    IMAGES.clear()
+    OUTPUTS.clear()
+    PENDING.clear()
+    CONFIRMED.clear()
+
+
+def _extras_resposta_agente():
+    return {
+        "saidas": list(OUTPUTS),
+        "acoes": list(ACTIONS),
+        "escolha": QUESTION[0] if QUESTION else None,
+        "confirmar": PENDING[0] if PENDING else None,
+    }
+
+
+def _json_resultado_agente(res, trecho, passos_prefixo=None):
+    corpo = json.loads(agente_conversa.json_de_resultado(res, trecho, extras=_extras_resposta_agente()))
+    if passos_prefixo:
+        corpo["passos"] = list(passos_prefixo) + list(corpo.get("passos") or [])
+    return json.dumps(corpo, ensure_ascii=False)
+
+
+def _executar_confirmado_agente(confirmed):
+    CONFIRMED.add(confirmed)
+    task = confirmed.startswith(TASK_MARK)
+    if task:
+        tid, nome = _start_task(confirmed)
+        code, out = 0, (
+            f"A tarefa '{nome}' começou no fundo (id {tid}). O usuário recebe uma notificação "
+            "quando terminar; para ver o andamento use a ferramenta tarefas."
+        )
+    else:
+        code, out = run_command(confirmed)
+    saida = (out or "(sem saída)")[:4000]
+    nota = (
+        "O usuário confirmou na tela e o Clippit executou o comando.\n"
+        f"$ {confirmed}\n"
+        f"Código de saída {code}\n"
+        f"{saida}\n"
+        "Continue a partir daí e responda ao usuário."
+    )
+    return nota, f"Rodando comando: {confirmed}"
+
+
+def _responder_post_tool(cabecalhos, texto):
+    global _MCP_TOKEN
+    def _json_resposta(ok, msg, codigo):
+        return json.dumps({"ok": ok, "texto": msg}, ensure_ascii=False).encode(), codigo
+
+    token_cab = (cabecalhos.get("X-Clippit-Token") or "").strip()
+    if not _MCP_TOKEN or not token_cab or not hmac.compare_digest(token_cab, _MCP_TOKEN):
+        return _json_resposta(False, "Token inválido ou ausente.", 403)
+    ok, motivo, codigo = _pedido_local_permitido(cabecalhos)
+    if not ok:
+        return _json_resposta(False, motivo, codigo)
+    if not AGENT["rodando"]:
+        return _json_resposta(False, "Nenhum turno do agente está em andamento.", 409)
+    try:
+        dados = json.loads(texto or "{}")
+    except ValueError:
+        return _json_resposta(False, "Corpo inválido.", 400)
+    nome = str(dados.get("ferramenta") or "")
+    args = dados.get("args") if isinstance(dados.get("args"), dict) else {}
+    acesso_turno = AGENT.get("acesso") or "perguntar"
+    if nome not in ferramentas_clippit.oferecidas(acesso_turno):
+        return _json_resposta(False, f"A ferramenta {nome!r} não está disponível neste nível.", 403)
+    motivo = ferramentas_clippit.recusa(nome, args, acesso_turno)
+    if motivo:
+        return _json_resposta(False, motivo, 403)
+    fn = TOOLS.get(nome, (None,))[0]
+    if not fn:
+        return _json_resposta(False, f"A ferramenta {nome!r} não existe.", 403)
+    try:
+        _cancel_check()
+    except Cancelled:
+        return _json_resposta(False, "Parado.", 200)
+    with TOOL_LOCK:
+        try:
+            resultado = fn(args)
+        except Cancelled:
+            return _json_resposta(False, "Parado.", 200)
+        except Exception as e:
+            return _json_resposta(False, f"Erro: {e}", 200)
+    texto_saida = str(resultado or "")
+    if len(texto_saida) > 20000:
+        texto_saida = texto_saida[:20000] + "…"
+    return _json_resposta(True, texto_saida, 200)
+
+
+def _resolver_projeto_chat(projeto, attachments):
+    lista = ia_projetos.carregar(CONFIG_DIR)
+    entrada = ia_projetos.resolver(lista, anexos=attachments, explicito=projeto or "")
+    if not entrada:
+        return {}, "", ""
+    try:
+        alvo = IA.alvo("chat")
+        cli = (alvo.provedor.cli or {})
+        oferecidos = agente_acesso.ids_oferecidos(cli)
+    except ia_erros.ErroConfiguracao:
+        oferecidos = []
+    ef = ia_projetos.efetivo(entrada, oferecidos)
+    sobrescrever = {}
+    for chave in ("modelo", "esforco", "acesso"):
+        if ef.get(chave):
+            sobrescrever[chave] = ef[chave]
+    return sobrescrever, (ef.get("instrucoes") or "").strip(), (ef.get("cwd") or "").strip()
+
+
+def _cwd_do_agente(ag, cwd_projeto):
+    if cwd_projeto:
+        return cwd_projeto
+    if ag.acesso in ("automatico", "edicoes"):
+        pasta = os.path.join(DATA, "trabalho")
+        os.makedirs(pasta, mode=0o700, exist_ok=True)
+        return pasta
+    return None
+
+
+def _turno_agente_enviar(sessao, conversa_id, assinatura, quente, texto_novo, texto_hist, ao_mudar):
+    if conversa_id and quente:
+        return sessao.enviar(texto_novo, ao_mudar)
+    if conversa_id:
+        return sessao.enviar(texto_novo, ao_mudar, reserva=texto_hist)
+    return sessao.enviar(texto_hist, ao_mudar)
+
+
+def _ask_question_agente(question, history=None, attachments=None, aprovacao=None, conversa=None, projeto=None,
+                         confirmed=None, forcar_acesso=None, ja_confirmado=None):
+    """Chat com Codex ou Claude Code com ferramentas do Clippit via MCP.
+
+    `forcar_acesso`: um nível de acesso que vale neste pedido, acima do que está configurado (o programa não aceitou
+    o modo automático e o pedido recomeça em "perguntar").
+    `ja_confirmado`: `(nota, passo)` de um comando que o usuário confirmou e que uma tentativa anterior DESTE mesmo
+    pedido já rodou: não roda de novo."""
+    conversa_id = id_conversa_valido(conversa)
+    sob_proj, instr_proj, cwd_proj = _resolver_projeto_chat(projeto, attachments)
+    saidas_antes = list(OUTPUTS) if ja_confirmado else []
+    _limpar_canais_agente()
+    OUTPUTS.extend(saidas_antes)  # a saída do comando que a tentativa anterior rodou continua na tela
+    executado = ja_confirmado
+    saidas_confirmado = list(saidas_antes)  # o que o comando confirmado escreveu (para a tela, se o texto assumir)
+    cfg = load_config()
+    names = my_names(cfg)
+    trecho = agente_conversa.RastreadorTrecho(retomada=bool(aprovacao))
+    sessao = None
+    ag = None  # só da pergunta nova: é o que se devolve se o pedido não chegou a sair
+    ag_uso = None  # de quem contar os tokens no fim (numa retomada vem junto com a sessão parada)
+    assinatura = ""
+    res = None
+
+    def publicar(texto_json):
+        _status(texto_json)
+
+    def ao_mudar(passos, pensando, texto):
+        agente_conversa.publicar_trecho(publicar, trecho, passos, pensando, texto)
+
+    passos_prefixo = []
+    try:
+        AGENT["acesso"] = "perguntar"
+        if aprovacao:
+            ap_id = (aprovacao.get("id") or "").strip()
+            decisao = (aprovacao.get("decisao") or "").strip()
+            achado = GERENTE.retomar_com_contexto(ap_id)
+            if achado is None:
+                return agente_conversa.json_resposta_curta(agente_conversa._APROVACAO_EXPIRADA)
+            sessao, ctx = achado
+            if isinstance(ctx, dict):
+                ag_uso = ctx.get("alvo") or ag_uso
+                conversa_id = conversa_id or id_conversa_valido(ctx.get("conversa"))
+                assinatura = ctx.get("assinatura") or assinatura
+            else:
+                ag_uso = ctx
+            if ag_uso:
+                AGENT["acesso"] = ag_uso.acesso
+            if decisao == agente_conversa.DECISAO_CANCELAR:
+                try:
+                    sessao.fechar()
+                finally:
+                    GERENTE.remover_viva(sessao)
+                _status_flush()
+                return agente_conversa.json_resposta_curta(agente_conversa._APROVACAO_CANCELADA)
+            sessao.manter_viva = bool(conversa_id)
+            GERENTE.registrar_viva(sessao)
+            try:
+                res = sessao.responder(ap_id, decisao, ao_mudar)
+            except ValueError:
+                _encerrar_sessao_turno(sessao)
+                _status_flush()
+                return agente_conversa.json_resposta_curta(agente_conversa._DECISAO_INVALIDA)
+        else:
+            GERENTE.cancelar_todas()
+            sobrescrita = dict(sob_proj or {})
+            if forcar_acesso:
+                sobrescrita["acesso"] = forcar_acesso
+            ag = ag_uso = IA.agente("chat", sobrescrever=sobrescrita or None)
+            if (not forcar_acesso and ag.acesso == agente_acesso.AUTOMATICO and ag.provedor.id in _SEM_AUTOMATICO):
+                # Já se sabe que este programa não aceita o modo automático: abre direto no nível que vale.
+                IA.devolver_agente(ag)
+                forcar_acesso = agente_acesso.PERGUNTAR
+                sobrescrita["acesso"] = forcar_acesso
+                ag = ag_uso = IA.agente("chat", sobrescrever=sobrescrita)
+                passos_prefixo.append(agente_conversa.passo_nivel_indisponivel(ag.nome))
+            AGENT["acesso"] = ag.acesso
+            pasta_agente = _cwd_do_agente(ag, cwd_proj)
+            instr = agente_conversa.instrucoes(
+                names[0] if names else "",
+                tool_data_hora({}),
+                acesso=ag.acesso,
+                instrucoes_projeto=instr_proj,
+            )
+            mcp = _config_mcp_agente(ag.acesso)
+            liberadas = ferramentas_clippit.liberadas(ag.acesso)
+            persistente = bool(conversa_id)
+            kwargs_sessao = dict(
+                conversa=conversa_id, persistente=persistente, cfg=cfg, mcp=mcp, liberadas=liberadas,
+                cwd=pasta_agente,
+            )
+            params = agente_conversa.parametros_sessao(ag, instr, _cancel_check, **kwargs_sessao)
+            assinatura = agente_conversa.assinatura_para_agente(
+                ag, instr, _cancel_check, **kwargs_sessao,
+            )
+            texto_hist = agente_conversa.montar_texto(question, history, attachments)
+            texto_novo = agente_conversa.montar_texto_continuacao(question, attachments)
+            enviar_novo = texto_novo
+            enviar_reserva = texto_hist
+            if confirmed and not executado:
+                executado = _executar_confirmado_agente(confirmed)
+                saidas_confirmado = list(OUTPUTS)
+            if executado:
+                nota, passo_cmd = executado
+                passos_prefixo.append(passo_cmd)
+                enviar_novo = nota
+                enviar_reserva = (f"{texto_hist}\n\n{nota}".strip() if texto_hist.strip() else nota)
+            sessao = QUENTES.pegar(conversa_id, assinatura) if conversa_id else None
+            quente = sessao is not None
+            if not sessao:
+                if conversa_id:
+                    retomar = QUENTES.lembrada(conversa_id, ag.provedor.id)
+                    if retomar:
+                        params.retomar = retomar
+                sessao = criar_sessao(params)
+                assinatura = sessao.assinatura or assinatura
+            sessao.manter_viva = bool(conversa_id)
+            GERENTE.registrar_viva(sessao)
+            publicar(json.dumps({"passos": [], "pensando": True, "texto": ""}, ensure_ascii=False))
+            try:
+                if executado:
+                    if conversa_id and quente:
+                        res = sessao.enviar(enviar_novo, ao_mudar)
+                    elif conversa_id:
+                        res = sessao.enviar(enviar_novo, ao_mudar, reserva=enviar_reserva)
+                    else:
+                        res = sessao.enviar(enviar_reserva, ao_mudar)
+                else:
+                    res = _turno_agente_enviar(sessao, conversa_id, assinatura, quente, texto_novo, texto_hist,
+                                               ao_mudar)
+            except ProtocoloIndisponivel as erro_protocolo:
+                nome_prog = ag.nome
+                nivel_pedido = ag.acesso
+                provedor_id = ag.provedor.id
+                _encerrar_sessao_turno(sessao)
+                sessao = None
+                IA.devolver_agente(ag)
+                ag = None
+                if (isinstance(erro_protocolo, NivelIndisponivel) and not forcar_acesso
+                        and nivel_pedido == agente_acesso.AUTOMATICO):
+                    # O programa fala o protocolo mas não aceita o modo automático: o pedido recomeça COM as
+                    # ferramentas, no nível em que a pessoa aprova cada ação (e o servidor lembra, para as
+                    # próximas perguntas não subirem um processo só para falhar).
+                    _SEM_AUTOMATICO.add(provedor_id)
+                    resp = _ask_question_agente(question, history, attachments, None, conversa=conversa,
+                                                projeto=projeto, confirmed=None,
+                                                forcar_acesso=agente_acesso.PERGUNTAR, ja_confirmado=executado)
+                    corpo = json.loads(resp)
+                    corpo["passos"] = ([agente_conversa.passo_nivel_indisponivel(nome_prog)]
+                                       + list(corpo.get("passos") or []))
+                    return json.dumps(corpo, ensure_ascii=False)
+                # Sem o modo com ferramentas: responde só com texto. O comando que a pessoa confirmou, se havia, já
+                # rodou aqui: vai como nota na pergunta, não roda de novo.
+                pergunta_texto = f"{question}\n\n{executado[0]}" if executado else question
+                resp = _ask_question(pergunta_texto, history, None, attachments,
+                                     aviso_inicial=agente_conversa.passo_protocolo_antigo_ao_vivo(nome_prog))
+                corpo = json.loads(resp)
+                info = agente_conversa.passo_protocolo_antigo(nome_prog)
+                corpo["passos"] = [info] + list(passos_prefixo) + list(corpo.get("passos") or [])
+                corpo["saidas"] = saidas_confirmado + list(corpo.get("saidas") or [])
+                _status_flush()
+                return json.dumps(corpo, ensure_ascii=False)
+
+        if res is None:
+            raise RuntimeError("turno do agente sem resultado")
+        agente_conversa.publicar_trecho(publicar, trecho, res.passos, False, res.texto or "")
+        saida = _json_resultado_agente(res, trecho, passos_prefixo or None)
+        _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso)
+        _status_flush()
+        return saida
+    except Cancelled:
+        if sessao:
+            try:
+                sessao.interromper()
+            except Exception:
+                pass
+            _encerrar_sessao_turno(sessao)
+        raise  # o Parar não devolve o pedido: a pergunta já saiu
+    except Exception as erro:
+        _encerrar_sessao_turno(sessao)
+        if ag and res is None and agente_conversa.pedido_nao_saiu(erro):
+            IA.devolver_agente(ag)
+        raise
+
+
+def _system_so_texto(names):
+    """O assistente quando o modelo não usa as ferramentas do Clippit (Claude Code, Codex): só conversa, e diz
+    isso em vez de prometer o que não faz (o texto com ferramentas manda "usar a ferramenta certa")."""
+    return (
+        "Você é o assistente do computador do usuário (Linux, GNOME), dentro do Clippit. "
+        + (f"O usuário se chama {names[0]}. " if names else "") + "Responda em português do Brasil, curto e prático. "
+        "Aqui você só conversa: não consegue ler a tela, abrir programas, mexer em arquivos, rodar comandos nem "
+        "pesquisar na internet. Se o pedido depender disso, diga em uma frase e, se der, explique como a pessoa "
+        "faz sozinha. NUNCA invente números, previsões, preços ou fatos: se não souber, diga que não sabe. "
+        f"Agora: {tool_data_hora({})}."
+    )
+
+
+def _ask_question(question, history=None, confirmed=None, attachments=None, aviso_inicial=None):
     """Agente: pergunta livre → usa ferramentas quando precisa → resposta + passos.
     `history`: a conversa até aqui ([{role, content}]), para perguntas de seguimento.
-    `confirmed`: comando que o usuário autorizou no chat (roda antes de tudo)."""
+    `confirmed`: comando que o usuário autorizou no chat (roda antes de tudo).
+    `aviso_inicial`: um passo informativo que já aparece na tela (o Codex ou o Claude Code antigo demais)."""
     ACTIONS.clear()
     QUESTION.clear()
     IMAGES.clear()
@@ -3577,8 +4626,9 @@ def _ask_question(question, history=None, confirmed=None, attachments=None):
     PENDING.clear()
     CONFIRMED.clear()
     names = my_names(load_config())
-    system = (
-        "Você é o assistente do computador do usuário (Linux, GNOME), rodando localmente no Clippit. "
+    # Provedor sem ferramentas (Claude Code, Codex): um texto curto e honesto, em vez do que manda usá-las.
+    system = _system_so_texto(names) if not IA.aceita_ferramentas("chat") else (
+        "Você é o assistente do computador do usuário (Linux, GNOME), dentro do Clippit. "
         + (f"O usuário se chama {names[0]}. " if names else "") + "Responda em português do Brasil, curto e prático. "
         "Você TEM ferramentas: use-as sempre que a resposta depender do computador (memória, processos, "
         "arquivos, bateria), da internet (fatos atuais, preços, notícias, documentação), da data/hora ou do "
@@ -3649,9 +4699,10 @@ def _ask_question(question, history=None, confirmed=None, attachments=None):
             note += f"\n\n[Texto selecionado pelo usuário]\n{a['texto'][:6000]}"
     content = question.strip() + note
     if images:
-        # Com visão (4B na placa), o modelo vê a imagem; sem, recebe o texto lido (OCR).
+        # Com visão (4B na placa, ou um modelo da nuvem que enxerga), o modelo vê a imagem; sem, recebe o texto
+        # lido (OCR).
         seen = []
-        if RT and RT.ensure_vision():
+        if IA.tem_visao("chat"):
             import base64
             for i, img in enumerate(images):
                 small = os.path.join(RUN_DIR, f"anexo-{i}.png")
@@ -3676,7 +4727,7 @@ def _ask_question(question, history=None, confirmed=None, attachments=None):
     steps, sources = [], []
     # Passo a passo para a tela (como no Claude): cada ferramenta aparece
     # "rodando" e depois "feita", com o tempo e um resumo do que achou.
-    live = []
+    live = [dict(aviso_inicial)] if aviso_inicial else []
 
     partial = {"texto": ""}
 
@@ -3694,6 +4745,20 @@ def _ask_question(question, history=None, confirmed=None, attachments=None):
                            "saidas": OUTPUTS, "acoes": ACTIONS,
                            "escolha": QUESTION[0] if QUESTION else None,
                            "confirmar": PENDING[0] if PENDING else None}, ensure_ascii=False)
+
+    # O aviso inicial já diz que a resposta é só texto: o "este modelo não usa ferramentas" não precisa repetir.
+    avisados = {"sem_ferramentas"} if aviso_inicial else set()
+    primeira = not history  # o que é só informação aparece uma vez, na primeira pergunta da conversa
+
+    def avisar(msg):
+        """O modelo não usa ferramentas (informação, só na primeira pergunta), ou a nuvem falhou e o local
+        assumiu (problema, sempre): aparece como um passo na tela."""
+        for chave, titulo, detalhe, estado in (
+                ("sem_ferramentas", "Este modelo não usa ferramentas", "respondi só com texto", "info"),
+                ("aviso", "A nuvem falhou", msg.get("aviso") or "", "erro")):
+            if msg.get(chave) and chave not in avisados and (estado != "info" or primeira):
+                avisados.add(chave)
+                live.append({"ferramenta": "aviso", "titulo": titulo, "detalhe": detalhe, "estado": estado})
 
     plan = None if (confirmed or attachments) else _window_plan(question)
     if plan:
@@ -3744,6 +4809,7 @@ def _ask_question(question, history=None, confirmed=None, attachments=None):
             "messages": messages, "tools": _tool_specs(), "temperature": 0.2, "max_tokens": 900,
             "chat_template_kwargs": {"enable_thinking": False}, "id_slot": 1,
         }, on_text)
+        avisar(msg)
         calls = msg.get("tool_calls") or []
         if not calls:
             return finish((msg.get("content") or "").strip())
@@ -3798,7 +4864,7 @@ def _ask_question(question, history=None, confirmed=None, attachments=None):
                              "segundos": round(time.time() - t0, 1), "resumo": first[:140]})
             publish(True)  # volta a pensar com o que achou
             messages.append({"role": "tool", "tool_call_id": call.get("id", name), "content": str(result)[:6000]})
-        if IMAGES and RT and RT.ensure_vision():
+        if IMAGES and IA.tem_visao("chat"):
             # Print pedido nesta rodada: o modelo com visão vê a imagem de verdade.
             import base64
             seen = []
@@ -3827,6 +4893,7 @@ def _ask_question(question, history=None, confirmed=None, attachments=None):
                                                 "descobriu; se não deu para descobrir, diga o que faltou.)"})
     msg = chat_stream({"messages": messages, "temperature": 0.2, "max_tokens": 500,
                        "chat_template_kwargs": {"enable_thinking": False}, "id_slot": 1}, on_text)
+    avisar(msg)
     return finish((msg.get("content") or "").strip() or "Não consegui terminar. Tente perguntar de outro jeito.")
 
 
@@ -3843,8 +4910,7 @@ def drop_invented(text, known):
 def assist(payload):
     if not ai_on("assistente"):
         return json.dumps({"opcoes": [AI_OFF_MSG]}, ensure_ascii=False)
-    if RT:
-        RT.use("assistente")
+    IA.preparar("assistente")
     context = (payload.get("context") or "").strip()
     names = my_names(load_config())
     system = ASSIST_SYSTEM + (f"\n\nSeu nome é {names[0]}. Mensagens assinadas por outros nomes são de "
@@ -3867,7 +4933,7 @@ def assist(payload):
                        + shown)
     messages = [{"role": "system", "content": system}]
     image = payload.get("image")
-    has_vision = bool(image and RT and RT.ensure_vision())
+    has_vision = bool(image and IA.tem_visao("assistente"))
     if image and has_vision and os.path.exists(image):
         # O print vai junto: o modelo vê os balões, nomes e o que é botão.
         small = os.path.join(RUN_DIR, "print-pequeno.png")
@@ -3902,14 +4968,11 @@ def assist(payload):
                              f"[Pedido do usuário, não da outra pessoa] Reescreva a sua última mensagem "
                              f"com este ajuste: {turn['ask']}. Devolva só a mensagem nova."})
     def ask(msgs, temperature):
-        body = json.dumps({
+        out = IA.completar("assistente", {
             "messages": msgs, "temperature": temperature, "max_tokens": 400,
             "chat_template_kwargs": {"enable_thinking": False},
-            "id_slot": 1, "cache_prompt": True,  # espaço do assistente
-        }).encode()
-        req = urllib.request.Request(f"{LLAMA_URL}/v1/chat/completions", body,
-                                     {"Content-Type": "application/json"})
-        out = json.load(urllib.request.urlopen(req, timeout=120))["choices"][0]["message"]["content"]
+            "id_slot": 1, "cache_prompt": True,  # espaço do assistente (só o modelo local usa estes dois)
+        }, stream=False, timeout=120)["content"]
         return out.strip().strip('"').strip()
 
     temperature = float(payload.get("temperature", 0.4))
@@ -3969,11 +5032,14 @@ class Runtime:
         self.restarting = False
 
     def threads(self):
+        raw = str(self.cfg.get("threads", "")).strip()
+        auto = max(2, min(8, (os.cpu_count() or 4) // 2))
+        if not raw:
+            return auto
         try:
-            return max(1, int(self.cfg.get("threads") or 0))
+            return max(1, int(raw))
         except ValueError:
-            pass
-        return max(2, min(8, (os.cpu_count() or 4) // 2))
+            return auto
 
     # ---- llama-server principal
     def args(self, vision):
@@ -4011,15 +5077,33 @@ class Runtime:
                     self.child.wait(10)
                 except subprocess.TimeoutExpired:
                     self.child.kill()
-            self.child = subprocess.Popen(self.args(vision), env=self.env, stdout=self.log, stderr=self.log)
+            # Um llama-server que sobrou de um servidor anterior segura a porta: o novo não subiria e o servidor
+            # acharia que o modelo caiu. Sai da frente antes.
+            liberar_modelos_orfaos((LLAMA_PORT,), os.getpid())
+            try:
+                self.child = subprocess.Popen(self.args(vision), env=self.env, stdout=self.log, stderr=self.log)
+            except OSError as erro:
+                # Sem o llama-server (não instalado, sem permissão) o servidor segue de pé, só com o dicionário e os
+                # modelos de nuvem e de assinatura: derrubá-lo deixaria até o chat do Codex sem resposta.
+                self.child = None
+                self.vision = False
+                self.log.write(f"o llama-server não abriu: {erro}\n")
+                self.log.flush()
+                self.mark_ready("sem modelo local")
+                return
             self.vision = vision
             end = time.time() + 90
             while time.time() < end and self.child.poll() is None and not llama_healthy():
                 time.sleep(0.1)
         finally:
             self.restarting = False
+        self.mark_ready(f"{self.dev or 'cpu'} com {os.path.basename(self.model)}{' + visão' if self.vision else ''}")
+
+    @staticmethod
+    def mark_ready(where):
+        """Avisa que o servidor está pronto; o --status mostra `where`."""
         with open(READY_FILE, "w") as f:
-            f.write(f"{self.dev or 'cpu'} com {os.path.basename(self.model)}{' + visão' if self.vision else ''}")
+            f.write(where)
 
     def use(self, task):
         """Garante o modelo certo para a tarefa (troca se precisar; leva alguns
@@ -4065,6 +5149,7 @@ class Runtime:
             return False
         if self.embedder and self.embedder.poll() is None:
             return True
+        liberar_modelos_orfaos((EMBED_PORT,), os.getpid())
         self.embedder = subprocess.Popen(
             [os.path.join(llama_dir(), "llama-server"), "-m", embed, "--host", "127.0.0.1",
              "--port", str(EMBED_PORT), "--embedding", "--pooling", "last", "-c", "2048", "-np", "1",
@@ -4077,6 +5162,22 @@ class Runtime:
             time.sleep(0.1)
         return False
 
+    def liberar_local(self):
+        """Tira o modelo local da memória sem matar o servidor HTTP (sessões quentes ainda ativas)."""
+        for p in (self.embedder, self.child):
+            if p and p.poll() is None:
+                p.terminate()
+        for p in (self.embedder, self.child):
+            if p:
+                try:
+                    p.wait(5)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+        self.embedder = None
+        self.child = None
+        self.vision = False
+        self.mark_ready("sem modelo local")
+
     def stop_all(self):
         for p in (self.embedder, self.child):
             if p and p.poll() is None:
@@ -4087,9 +5188,12 @@ class Runtime:
                     p.wait(5)
                 except subprocess.TimeoutExpired:
                     p.kill()
+        # Desligar é não deixar modelo nenhum na memória: nem o de um servidor anterior que morreu sem limpar.
+        liberar_modelos_orfaos(dono=os.getpid())
 
 
 RT = None  # Runtime do servidor (None nos comandos de linha)
+ESPERA_PARADA = 480  # segundos que um pedido de desligar espera a resposta em andamento (o limite do cliente)
 
 
 def serve(cfg):
@@ -4100,10 +5204,15 @@ def serve(cfg):
     except FileNotFoundError:
         pass
     RT = Runtime(cfg)
-    if ai_on():
+    if IA.precisa_local([t for t in AI_TASKS if ai_on(t)]):
         RT.start(vision=False)
+    else:
+        # Nada usa o modelo local (IA desligada ou tudo na nuvem): o servidor já está pronto, só com o dicionário.
+        RT.mark_ready("sem modelo local")
     SPELL = Speller()
     ENGLISH = Speller(DICT_EN)
+    if not SPELL.h:
+        print("[Clippit] Dicionário hunspell indisponível: o corretor só usa a IA.", file=sys.stderr, flush=True)
     freq()
     lock = threading.Lock()
 
@@ -4111,17 +5220,49 @@ def serve(cfg):
         def log_message(self, *_):
             pass
 
+        def _responder_texto(self, codigo, texto):
+            corpo = texto.encode("utf-8")
+            self.send_response(codigo)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(corpo)))
+            self.end_headers()
+            self.wfile.write(corpo)
+
         def do_GET(self):
+            permitido, motivo, codigo = _pedido_local_permitido(self.headers)
+            if not permitido:
+                self._responder_texto(codigo, motivo)
+                return
             # Sem modelo carregado (IA desligada ou ainda não usada) o servidor está pronto.
             ok = self.path == "/health" and (RT.restarting or not RT.child or llama_healthy())
             self.send_response(200 if ok else 503)
             self.end_headers()
 
         def do_POST(self):
-            text = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
-            busy[0] += 1  # pedido em andamento: não desliga por ociosidade
+            permitido, motivo, codigo = _pedido_local_permitido(self.headers)
+            if not permitido:
+                self._responder_texto(codigo, motivo)
+                return
+            tam, err, ec = _tamanho_corpo_post(self.headers)
+            if err:
+                self._responder_texto(ec, err)
+                return
+            text = self.rfile.read(tam).decode()
+            mexer_busy(+1)  # pedido em andamento: não desliga por ociosidade
             try:
-                with lock:
+                if self.path == "/tool":
+                    touch()
+                    corpo, codigo = _responder_post_tool(self.headers, text)
+                    touch()
+                    self.send_response(codigo)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(corpo)))
+                    self.end_headers()
+                    self.wfile.write(corpo)
+                    return
+                pedido_agente = self.path == "/ask" and ai_on("chat") and IA.eh_agente("chat")
+                trava = AGENTE_LOCK if pedido_agente else lock
+                with trava:
                     touch()
                     if self.path == "/assist":
                         result = assist(json.loads(text))
@@ -4129,8 +5270,10 @@ def serve(cfg):
                         # Texto puro ou {"pergunta": ..., "historico": [...]} (chat)
                         if text.lstrip().startswith("{"):
                             d = json.loads(text)
-                            result = ask_question(d.get("pergunta", ""), d.get("historico"), d.get("confirmado"),
-                                                  d.get("anexos"))
+                            result = ask_question(
+                                d.get("pergunta", ""), d.get("historico"), d.get("confirmado"),
+                                d.get("anexos"), d.get("aprovacao"), d.get("conversa"), d.get("projeto"),
+                            )
                         else:
                             result = ask_question(text)
                     elif self.path == "/diagnose":
@@ -4145,10 +5288,15 @@ def serve(cfg):
                         result = correct_text(text)
                     touch()
                 body, code = result.encode(), 200
+            except ia_erros.ErroProvedor as e:
+                # A IA (local ou da nuvem) não atendeu. 502 + o motivo para a pessoa ler; o "[IA]" separa isso de
+                # um defeito do servidor (500), que o doutor trata de outro jeito.
+                body, code = f"[IA] {e}".encode(), 502
             except Exception as e:
-                body, code = str(e).encode(), 500
+                traceback.print_exc()
+                body, code = _mensagem_erro_interno(e).encode(), 500
             finally:
-                busy[0] -= 1
+                mexer_busy(-1)
                 touch()
             self.send_response(code)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -4157,10 +5305,24 @@ def serve(cfg):
             self.wfile.write(body)
 
     busy = [0]
+    busy_lock = threading.Lock()
+
+    def mexer_busy(delta):
+        # `busy[0] += 1` não é atômico: dois pedidos juntos (o chat e um /correct) perderiam uma conta e o servidor
+        # nunca mais desligaria por ociosidade (ou desligaria com uma resposta em andamento).
+        with busy_lock:
+            busy[0] += delta
+
+    parar_depois = [0.0]  # desde quando pediram para desligar com uma resposta em andamento (0 = ninguém pediu)
+    _criar_token_mcp()
     httpd = ThreadingHTTPServer(("127.0.0.1", PIPE_PORT), Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
     def stop(*_):
+        GERENTE.fechar_todas()
+        QUENTES.fechar_todas()
+        agente_utilitario.fechar_global()
+        _apagar_token_mcp()
         RT.stop_all()
         for f in (PID_FILE, READY_FILE):
             try:
@@ -4169,21 +5331,34 @@ def serve(cfg):
                 pass
         os._exit(0)
 
-    signal.signal(signal.SIGTERM, stop)
+    def pedir_parada(*_):
+        """O --stop (painel ao salvar uma escolha, doutor, modo jogo): desliga já ou, com uma resposta em andamento,
+        deixa ela terminar. Cortar no meio perde a resposta e, na nuvem, ainda gasta o pedido da assinatura."""
+        if busy[0]:
+            parar_depois[0] = parar_depois[0] or time.time()
+        else:
+            stop()
+
+    signal.signal(signal.SIGTERM, pedir_parada)
     signal.signal(signal.SIGINT, stop)
-    # Aquece antes de avisar que está pronto (na GPU a 1ª chamada é lenta).
+    # Aquece antes de avisar que está pronto (na GPU a 1ª chamada é lenta). Corretor na nuvem não precisa.
     if RT.child:
         try:
-            ask_model("oi tudo bem", [])
+            if IA.eh_local("corretor"):
+                ask_model("oi tudo bem", [])
         except Exception:
             pass
 
-    idle = float(cfg["idle_seconds"])
+    idle = idle_seconds_cfg(cfg)
     ticks = 0
     while True:
         time.sleep(2)
         ticks += 1
-        if not RT.restarting and RT.child and RT.child.poll() is not None:
+        if parar_depois[0] and (not busy[0] or time.time() - parar_depois[0] > ESPERA_PARADA):
+            stop()
+        # O modelo local caiu: desliga para o próximo pedido subir um novo. Com uma resposta em andamento (a da
+        # nuvem não depende dele) espera ela acabar: desligar no meio a perde.
+        if not RT.restarting and RT.child and RT.child.poll() is not None and not busy[0]:
             stop()
         # Na GPU em modo auto: se outro programa passar a usar a placa
         # (render, jogo), desliga; a próxima correção sobe no processador.
@@ -4191,15 +5366,16 @@ def serve(cfg):
         # confundir o nosso próprio uso da placa com o de outro programa.
         # Jogo abriu com o modelo na placa (mesmo com device=nvidia): sai da
         # placa assim que terminar o pedido em andamento; o próximo sobe no
-        # processador.
-        if RT.dev and ticks % 2 == 0 and not busy[0] and gpu_blocked():
+        # processador. (Sem modelo local carregado não há nada a tirar da placa.)
+        on_gpu = bool(RT.child and RT.dev)
+        if on_gpu and ticks % 2 == 0 and not busy[0] and gpu_blocked():
             stop()
         # Outro programa encheu a placa: sai antes que o driver fique sem memória.
-        if RT.dev and ticks % 2 == 1 and not busy[0]:
+        if on_gpu and ticks % 2 == 1 and not busy[0]:
             st = nvidia_state()
             if st and st[1] < GPU_FREE_MIN:
                 stop()
-        if RT.dev and cfg["device"] == "auto" and ticks % 3 == 0:
+        if on_gpu and cfg["device"] == "auto" and ticks % 3 == 0:
             try:
                 quiet = time.time() - float(open(LAST_USE).read()) > 5
             except Exception:
@@ -4214,6 +5390,12 @@ def serve(cfg):
         # Perguntas à IA podem passar de um minuto (várias ferramentas):
         # enquanto houver pedido em andamento, conta como uso.
         if busy[0]:
+            continue
+        if GERENTE.pendentes() > 0:
+            continue
+        if QUENTES.quentes() > 0:
+            if time.time() - last > idle and (RT.child or RT.embedder):
+                RT.liberar_local()
             continue
         if time.time() - last > idle:
             stop()
@@ -4238,9 +5420,46 @@ def ensure_server(cfg, timeout=40):
     raise RuntimeError("modelo não subiu a tempo (veja server.log em " + RUN_DIR + ")")
 
 
+def perguntar_cliente(entrada, cfg):
+    """Processo cliente do lançador: modo terminal abre o programa na sessão gráfica; senão fala com o servidor."""
+    texto = (entrada or "").strip()
+    d = {}
+    if texto.lstrip().startswith("{"):
+        try:
+            d = json.loads(texto)
+        except ValueError:
+            d = {}
+    pergunta = (d.get("pergunta") or texto).strip() if d else texto
+    vazio = {"passos": [], "fontes": [], "saidas": [], "acoes": [], "escolha": None, "confirmar": None, "aprovar": None}
+    if not ai_on("chat"):
+        return json.dumps({"resposta": AI_OFF_MSG, **vazio}, ensure_ascii=False)
+    if d.get("aprovacao") or d.get("confirmado"):
+        return correct(json.dumps(d, ensure_ascii=False) if d else texto, cfg, "/ask")
+    if IA.eh_agente("chat"):
+        try:
+            ag = IA.agente("chat", contar=False)
+        except ia_erros.ErroProvedor as erro:
+            return json.dumps({"resposta": f"Não consegui falar com a IA. {erro}", **vazio}, ensure_ascii=False)
+        if ag and ag.modo == "terminal":
+            from clippit_ia.agente import terminal as agente_terminal  # noqa: WPS433
+
+            try:
+                ab = agente_terminal.abrir(ag, pergunta, cwd=os.path.expanduser("~"), ambiente=dict(ag.ambiente or {}))
+            except (ia_erros.ErroConfiguracao, ia_erros.ErroProvedor) as erro:
+                return json.dumps({"resposta": f"Não consegui falar com a IA. {erro}", **vazio}, ensure_ascii=False)
+            terminal = ab.get("terminal") or "terminal"
+            return json.dumps(
+                {"resposta": f"Abri o {ag.nome} no {terminal} com a sua pergunta.", **vazio}, ensure_ascii=False
+            )
+    return correct(json.dumps(d, ensure_ascii=False) if d else pergunta, cfg, "/ask")
+
+
 def correct(text, cfg, path="/correct"):
     # Perguntas à IA usam várias ferramentas e podem levar minutos.
-    timeout = 240 if path in ("/ask", "/transform") else 90
+    timeout = 480 if path == "/ask" else (240 if path == "/transform" else 90)
+    # Pergunta e ação no texto gastam o pedido da nuvem (e a pergunta mexe no computador): se o servidor caiu depois
+    # de receber, o pedido pode já ter sido feito, e repetir seria pagar duas vezes.
+    repetir_se_caiu = path not in ("/ask", "/transform")
     for attempt in range(2):
         ensure_server(cfg)
         req = urllib.request.Request(f"{PIPE_URL}{path}", text.encode(),
@@ -4248,8 +5467,21 @@ def correct(text, cfg, path="/correct"):
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.read().decode()
-        except (http.client.RemoteDisconnected, ConnectionResetError, ConnectionRefusedError):
-            # O servidor estava se desligando bem nessa hora: sobe de novo e repete.
+        except urllib.error.HTTPError as e:
+            if e.code != 502:
+                raise
+            # A IA não atendeu: o corpo diz por quê ("[IA] a chave foi recusada…") e vai direto para a pessoa.
+            raise RuntimeError(e.read().decode("utf-8", "replace").strip()[:300] or str(e)) from None
+        except urllib.error.URLError as e:
+            # A conexão falhou antes de o pedido chegar inteiro (o servidor estava se desligando): ele não foi
+            # atendido, então repetir é seguro.
+            if not isinstance(e.reason, ConnectionError) or attempt:
+                raise
+            time.sleep(1)
+        except (http.client.RemoteDisconnected, ConnectionResetError):
+            # O servidor caiu com o pedido na mão.
+            if not repetir_se_caiu:
+                raise RuntimeError("[IA] O Clippit reiniciou no meio da resposta. Pergunte de novo.") from None
             if attempt:
                 raise
             time.sleep(1)
@@ -4374,9 +5606,124 @@ def export_training():
     return len(rows)
 
 
-def main():
+# ---- Comandos dos provedores de IA (o painel chama e lê o JSON) -------------------
+PROVIDER_COMMANDS = ("--provedores", "--provedor-modelos", "--provedor-testar", "--provedor-conta",
+                     "--chave-salvar", "--chave-apagar", "--provedor-adicionar", "--provedor-remover",
+                     "--provedor-entrar", "--provedor-instalar", "--ia-rotulos", "--ia-uso")
+
+
+def dados_status(cfg):
+    """JSON de status do servidor (também impresso na segunda linha do --status)."""
+    sp = SPELL if SPELL is not None else Speller()
+    onde = open(READY_FILE).read().strip() if os.path.exists(READY_FILE) else "-"
+    return {
+        "ligado": healthy(),
+        "device": cfg.get("device"),
+        "onde": onde,
+        "dicionario": bool(sp.h),
+        "modo_jogo": bool(game_mode()),
+        "jogo_aberto": bool(game_running()),
+    }
+
+
+def _nome_do_modelo_local(tarefa):
+    """"Qwen 3.5 4B": o modelo do computador que atende a tarefa. Vale o que o servidor carregou agora; sem
+    servidor, o que está escolhido para a tarefa ou, na falta, o padrão."""
+    try:
+        with open(READY_FILE, encoding="utf-8") as f:
+            pronto = re.search(r"com (\S+\.gguf)", f.read())
+    except OSError:
+        pronto = None
     cfg = load_config()
+    arquivo = os.path.basename(model_for(tarefa) or "") or (pronto.group(1) if pronto else "")
+    if not arquivo:
+        padrao = cfg["model"] or (cfg["model_gpu"] if os.path.exists(cfg["model_gpu"]) else cfg["model_cpu"])
+        arquivo = os.path.basename(padrao)
+    for item in CATALOG:
+        if item["arquivo"] == arquivo:
+            return item["nome"]
+    return re.sub(r"\.gguf$", "", arquivo)
+
+
+def _rotulos_com_modelo_local(rotulos):
+    """Põe em cada tarefa o texto que as telas mostram (`usa`): quem responde de verdade, com o nome do modelo."""
+    for tarefa, r in rotulos.items():
+        if r.get("local") or r.get("reserva_local"):
+            nome = _nome_do_modelo_local(tarefa)
+            r["usa"] = f"IA local · {nome}" if nome else "IA local"
+        else:
+            r["usa"] = r.get("completo") or r.get("curto") or ""
+    return rotulos
+
+
+def _opcao(args, nome):
+    """O valor que vem depois de `--nome` ("" se não veio)."""
+    i = args.index(nome) + 1 if nome in args else 0
+    return args[i] if 0 < i < len(args) else ""
+
+
+def run_provider_command(arg, args):
+    """Imprime o resultado em JSON; o --provedor-entrar e o --provedor-instalar imprimem uma linha JSON por
+    etapa. A chave de API vem pela entrada padrão, nunca pela linha de comando (aparece na lista de processos)."""
+    ident = args[0] if args and not args[0].startswith("--") else ""
+    try:
+        if arg in ("--provedor-entrar", "--provedor-instalar"):
+            provedor = IA.registro.obter(ident)
+            if arg == "--provedor-instalar":
+                ia_instalador.instalar(IA, ident)
+            elif provedor is not None and provedor.protocolo == "cli":  # Claude Code, Codex: o login é do programa
+                ia_instalador.entrar(IA, ident)
+            else:
+                ia_oauth.entrar(IA, ident, codigo=_opcao(args, "--codigo") if "--codigo" in args else None)
+            return
+        if arg == "--provedores":
+            out = ia_comandos.provedores(IA)
+        elif arg == "--ia-rotulos":
+            out = _rotulos_com_modelo_local(ia_comandos.rotulos(IA))
+        elif arg == "--ia-uso":
+            out = ia_comandos.uso(IA)
+        elif arg == "--provedor-modelos":
+            out = ia_comandos.modelos(IA, ident, gratis="--gratis" in args, tools="--tools" in args,
+                                      visao="--visao" in args, busca=_opcao(args, "--busca"),
+                                      atualizar="--atualizar" in args)
+        elif arg == "--provedor-testar":
+            out = ia_comandos.testar(IA, ident)
+        elif arg == "--provedor-conta":
+            out = ia_comandos.provedor_conta(IA, ident)
+        elif arg == "--chave-salvar":
+            out = ia_comandos.salvar_chave(IA, ident, sys.stdin.read().strip(), permitir_arquivo="--arquivo" in args)
+        elif arg == "--chave-apagar":
+            out = ia_comandos.apagar_chave(IA, ident)
+        elif arg == "--provedor-remover":
+            out = ia_comandos.remover(IA, ident)
+        else:  # --provedor-adicionar: o cadastro vem em JSON pela entrada padrão
+            try:
+                out = ia_comandos.adicionar(IA, json.loads(sys.stdin.read()))
+            except ValueError:
+                out = {"ok": False, "erro": "O cadastro do provedor não é um JSON válido."}
+    except ia_erros.ErroProvedor as erro:
+        out = {"ok": False, "erro": erro.mensagem}
+    except BrokenPipeError:
+        # O painel fechou no meio do "Entrar"/"Instalar": ninguém mais lê. Aponta a saída para o vazio
+        # para o Python não reclamar ao sair (receita da documentação do módulo signal).
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        sys.exit(1)
+    print(json.dumps(out, ensure_ascii=False))
+
+
+def main():
     arg = sys.argv[1] if len(sys.argv) > 1 else ""
+    if arg == "--mcp":
+        from clippit_ia.agente import mcp as agente_mcp  # noqa: WPS433
+
+        agente_mcp.servir(
+            TOOLS,
+            porta=int(os.environ.get("CLIPPIT_PORT", PIPE_PORT)),
+            arquivo_token=os.environ.get("CLIPPIT_TOKEN_FILE", MCP_TOKEN_FILE),
+            acesso=os.environ.get("CLIPPIT_ACESSO", "perguntar"),
+        )
+        return
+    cfg = load_config()
     if arg == "--serve":
         serve(cfg)
     elif arg == "--warm":
@@ -4399,7 +5746,7 @@ def main():
     elif arg == "--transformar":
         sys.stdout.write(correct(sys.stdin.read(), cfg, "/transform"))
     elif arg == "--perguntar":
-        sys.stdout.write(correct(sys.stdin.read(), cfg, "/ask"))
+        sys.stdout.write(perguntar_cliente(sys.stdin.read(), cfg))
     elif arg == "--diagnosticar":
         sys.stdout.write(correct(sys.stdin.read(), cfg, "/diagnose"))
     elif arg == "--assist":
@@ -4451,10 +5798,14 @@ def main():
         except Exception as e:
             print(f"ERRO {e}", flush=True)
             sys.exit(1)
+    elif arg in PROVIDER_COMMANDS:
+        run_provider_command(arg, sys.argv[2:])
     elif arg == "--status":
-        where = open(READY_FILE).read() if os.path.exists(READY_FILE) else "-"
-        print("ligado" if healthy() else "desligado",
-              f"(device={cfg['device']}, rodando em {where}{', modo jogo' if game_mode() else ', jogo aberto' if game_running() else ''})")
+        info = dados_status(cfg)
+        extra = ", modo jogo" if info["modo_jogo"] else ", jogo aberto" if info["jogo_aberto"] else ""
+        print("ligado" if info["ligado"] else "desligado",
+              f"(device={info['device']}, rodando em {info['onde']}{extra})")
+        print(json.dumps(info, ensure_ascii=False))
     else:
         text = sys.stdin.read()
         if not text.strip():

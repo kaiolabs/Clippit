@@ -12,7 +12,6 @@ ela aplica; qualquer outra coisa fica como sugestão no chat (Alt+I), esperando
 o seu Rodar. O doutor nunca mexe no código nem fora do Clippit.
 """
 
-import glob
 import hashlib
 import json
 import os
@@ -42,10 +41,19 @@ def tool(name):
 
 EXT = "clippit-corretor@clippit"
 
+# Mesma regra que scripts/clippit_ia/registro.parse_ref: tarefa usa llama-server local quando
+# modelo_<tarefa> está vazio, é caminho de arquivo, ou provedor:modelo com provedor "local".
+# Remoto = provedor:modelo com outro id (ex.: openrouter:…). Valores sem ":" sem ser caminho = local.
+_REF_PROVEDOR = re.compile(r"^([a-z0-9][a-z0-9_-]*):(.*)$", re.DOTALL)
+_AI_TASKS = ("corretor", "chat", "assistente", "acoes", "doutor")
+_AI_OFF = frozenset({"false", "0", "nao", "não", "desligado", "off"})
+CORRETOR_CONF = os.path.join(CONF, "corretor.conf")
+
 
 def gnome_session():
     """No GNOME a interface é a extensão; nos outros (Hyprland, Sway…) é o clippit-shell (Quickshell)."""
     return run(["pgrep", "-x", "gnome-shell"])[0] == 0
+
 
 # Arquivos de dados em JSON (o que quebrar aqui derruba uma função inteira).
 DATA_FILES = [os.path.join(DATA, "aprendizado", "trocas.json"), os.path.join(DATA, "aprendizado", "pessoas.json"),
@@ -116,6 +124,46 @@ def allowed(st, fix):
 
 def mark(st, fix):
     st.setdefault("feitas", {}).setdefault(fix, []).append(time.time())
+
+
+def _ler_corretor_conf():
+    cfg = {}
+    try:
+        with open(CORRETOR_CONF, encoding="utf-8") as f:
+            for line in f:
+                line = line.split("#", 1)[0].strip()
+                if "=" in line:
+                    k, v = (x.strip() for x in line.split("=", 1))
+                    cfg[k] = v
+    except OSError:
+        pass
+    return cfg
+
+
+def _modelo_tarefa_local(valor):
+    """True se a tarefa usa modelo local (llama-server), não só nuvem."""
+    valor = (valor or "").strip()
+    if not valor:
+        return True
+    if valor[0] in "/~" or valor.startswith("."):
+        return True
+    m = _REF_PROVEDOR.match(valor)
+    if m:
+        return m.group(1) == "local"
+    return True
+
+
+def precisa_modelo_local():
+    """Alguma tarefa de IA ligada ainda depende do llama-server neste computador?"""
+    cfg = _ler_corretor_conf()
+    if str(cfg.get("ia", "true")).strip().lower() in _AI_OFF:
+        return False
+    for task in _AI_TASKS:
+        if str(cfg.get(f"ia_{task}", "true")).strip().lower() in _AI_OFF:
+            continue
+        if _modelo_tarefa_local(cfg.get(f"modelo_{task}", "")):
+            return True
+    return False
 
 
 def shell_call(method):
@@ -389,7 +437,8 @@ def check_common(st, out):
                      timeout=10)
     st["nvrm_desde"] = time.time()
     nvrm = [ln for ln in kern.splitlines() if "NVRM" in ln]
-    if nvrm and run(["pgrep", "-f", "llama-server.*--device Vulkan"])[0] == 0:
+    local_ia = precisa_modelo_local()
+    if nvrm and local_ia and run(["pgrep", "-f", "llama-server.*--device Vulkan"])[0] == 0:
         why = f"o driver da NVIDIA deu {len(nvrm)} erro(s) com a IA na placa"
         ok = apply(st, "reiniciar_ia", why)
         out.append(("Placa de vídeo", why, ok))
@@ -398,8 +447,10 @@ def check_common(st, out):
     else:
         out.append(("Placa de vídeo", f"ok{f' ({len(nvrm)} aviso(s) do driver sem a IA na placa)' if nvrm else ''}", None))
 
-    # 7) IA travada: servidor de pé mas sem responder.
-    if os.path.exists(os.path.join(RUN, "server.pid")) and run(["pgrep", "-f", "clippit-correct --serve"])[0] == 0:
+    # 7) IA travada: servidor de pé mas sem responder (só quando alguma tarefa usa modelo local).
+    if not local_ia:
+        out.append(("IA", "ok (nenhuma tarefa usa modelo local)", None))
+    elif os.path.exists(os.path.join(RUN, "server.pid")) and run(["pgrep", "-f", "clippit-correct --serve"])[0] == 0:
         _, http, _ = run(["curl", "-s", "-m", "3", "-o", "/dev/null", "-w", "%{http_code}", "http://127.0.0.1:18088/health"])
         code = 0 if http == "200" else 1
         busy = os.path.exists(os.path.join(RUN, "agente-status")) and \
@@ -465,7 +516,10 @@ KNOWN_ERRORS = [
     (re.compile(r"não consegui reservar|could not grab|failed to grab accelerator", re.I), "restaurar_atalhos"),
     (re.compile(r"HTTP Error 500|JSONDecodeError|Extra data|Expecting value", re.I), "consertar_dados"),
     (re.compile(r"NV_ERR|NVRM|vk::DeviceLostError|ErrorDeviceLost", re.I), "reiniciar_ia"),
-    (re.compile(r"Connection refused.*1808[89]|corretor falhou: saiu com erro", re.I), "reiniciar_ia"),
+    # "[IA] motivo" é a IA (nuvem ou local) dizendo por que não atendeu (chave recusada, sem créditos…): reiniciar o
+    # servidor não resolve, e a mensagem já chegou para a pessoa.
+    (re.compile(r"Connection refused.*1808[89]|corretor falhou: saiu com erro(?!: clippit-correct: \[IA\])", re.I),
+     "reiniciar_ia"),
 ]
 
 

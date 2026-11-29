@@ -1,16 +1,63 @@
 mod assistente;
 mod atalhos;
+mod backend;
 mod conf;
 mod corretor;
+mod corretor_conf;
+mod esforco;
 mod funcionalidades;
 mod general;
 mod hotkeys;
+mod ia_ref;
 mod modelos;
+mod provedores;
 pub mod style;
 
 use gtk::prelude::*;
 use libadwaita as adw;
 use rust_i18n::t;
+
+/// A janela que está por cima de `widget`: a dele ou, se ela tem outra aberta por cima (o seletor de modelo, por
+/// exemplo), a última da fila. Um aviso preso à janela de baixo abriria escondido atrás da de cima, e a de cima
+/// ficaria travada esperando por ele.
+pub(crate) fn janela_de_cima(widget: &impl IsA<gtk::Widget>) -> Option<gtk::Window> {
+    let mut atual = widget.root().and_downcast::<gtk::Window>()?;
+    loop {
+        let filha = gtk::Window::list_toplevels()
+            .into_iter()
+            .filter_map(|w| w.downcast::<gtk::Window>().ok())
+            .find(|w| *w != atual && w.is_visible() && w.transient_for().as_ref() == Some(&atual));
+        match filha {
+            Some(f) => atual = f,
+            None => return Some(atual),
+        }
+    }
+}
+
+/// A largura máxima do conteúdo de uma página. O `AdwPreferencesPage` limita a 600 px, e numa janela larga isso
+/// deixa faixas vazias dos dois lados e espreme as linhas (nomes de modelo cortados, botões amontoados).
+const LARGURA_MAXIMA_PAGINA: i32 = 1100;
+
+/// Alarga o `AdwClamp` interno da página (o único jeito: a biblioteca não expõe a medida).
+fn alargar_pagina(widget: &gtk::Widget) {
+    fn procurar(w: &gtk::Widget) -> Option<adw::Clamp> {
+        if let Some(c) = w.downcast_ref::<adw::Clamp>() {
+            return Some(c.clone());
+        }
+        let mut filho = w.first_child();
+        while let Some(f) = filho {
+            if let Some(c) = procurar(&f) {
+                return Some(c);
+            }
+            filho = f.next_sibling();
+        }
+        None
+    }
+    if let Some(clamp) = procurar(widget) {
+        clamp.set_maximum_size(LARGURA_MAXIMA_PAGINA);
+        clamp.set_tightening_threshold(LARGURA_MAXIMA_PAGINA * 3 / 4);
+    }
+}
 
 pub fn create_content() -> gtk::Widget {
     // Create header bar with window controls
@@ -27,17 +74,35 @@ pub fn create_content() -> gtk::Widget {
     sidebar.add_css_class("clip-sidebar");
     sidebar.set_width_request(210);
 
-    // Create menu items with icons
-    let items = vec![
-        ("Geral", "preferences-system-symbolic"),
-        ("Funcionalidades", "view-app-grid-symbolic"),
-        ("Modelos de IA", "starred-symbolic"),
-        ("Corretor", "tools-check-spelling-symbolic"),
-        ("Assistente", "mail-reply-sender-symbolic"),
-        ("Atalhos", "input-keyboard-symbolic"),
+    type Pagina = (&'static str, &'static str, fn() -> gtk::Widget);
+    // Uma tabela evita desencontro entre rótulo da barra e página no stack.
+    let paginas: &[Pagina] = &[
+        ("Geral", "preferences-system-symbolic", general::create_page),
+        (
+            "Funcionalidades",
+            "view-app-grid-symbolic",
+            funcionalidades::create_page,
+        ),
+        ("Modelos de IA", "starred-symbolic", modelos::create_page),
+        (
+            "Provedores de IA",
+            "network-server-symbolic",
+            provedores::create_page,
+        ),
+        (
+            "Corretor",
+            "tools-check-spelling-symbolic",
+            corretor::create_page,
+        ),
+        (
+            "Assistente",
+            "mail-reply-sender-symbolic",
+            assistente::create_page,
+        ),
+        ("Atalhos", "input-keyboard-symbolic", hotkeys::create_page),
     ];
 
-    for (label, icon) in items {
+    for (label, icon, _) in paginas {
         let row = gtk::ListBoxRow::new();
         let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         hbox.set_margin_start(10);
@@ -62,12 +127,11 @@ pub fn create_content() -> gtk::Widget {
     stack.set_hexpand(true);
     stack.set_vexpand(true);
 
-    stack.add_named(&general::create_page(), Some("0"));
-    stack.add_named(&funcionalidades::create_page(), Some("1"));
-    stack.add_named(&modelos::create_page(), Some("2"));
-    stack.add_named(&corretor::create_page(), Some("3"));
-    stack.add_named(&assistente::create_page(), Some("4"));
-    stack.add_named(&hotkeys::create_page(), Some("5"));
+    for (i, (_, _, build)) in paginas.iter().enumerate() {
+        let pagina = build();
+        alargar_pagina(&pagina);
+        stack.add_named(&pagina, Some(&i.to_string()));
+    }
 
     // Connect sidebar selection to stack
     let stack_clone = stack.clone();

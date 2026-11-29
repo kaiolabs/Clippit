@@ -10,6 +10,32 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 ## [Unreleased]
 
 ### Added
+- **Provedores de IA:** cloud providers (OpenRouter, OpenAI, Anthropic, Gemini, Groq, custom OpenAI-compatible
+  servers, experimental CLI bridges), per-task `provedor:modelo` references, system keyring and file-based API
+  keys, daily cloud usage limits, and the **Provedores de IA** settings page. See
+  [docs/configuration.md](docs/configuration.md).
+  - The page is split into **Assinaturas** (Claude Code, Codex), **Chaves de API** and **No seu computador**,
+    with the app's usual buttons and status pills. Each subscription shows its next step as a single button:
+    **Instalar** (shows the exact command and asks first), **Entrar** or **Escolher modelos…**.
+  - Claude Code and Codex are found wherever they live (`~/.local/bin`, npm/bun/nvm/volta folders, Cursor and
+    VS Code extensions), not only in the `PATH` of the graphical session. `clippit-correct --provedor-instalar`
+    runs the vendor's official installer and nothing else.
+  - A saved API key is shown abbreviated (first and last characters around stars) with where it is kept; the
+    whole key never goes back to the app. **Trocar** and **Remover…** act only on what Clippit stored.
+  - **Escolher modelo** is a window of its own, big enough to work in: a provider menu showing each one's
+    status, instant search by name or id, filters (free, tools, vision), sorting (name, lowest price,
+    largest context), context and price per million tokens in columns, a details panel, and **Usar em** for
+    any AI task. The model a task already uses is marked and selected when the list opens. Nothing is cut
+    off (all 400+ OpenRouter models are listed), and OpenRouter's routers, which have no fixed price, show
+    "—" instead of a price. Cloud consent is asked when you pick a model, not when you open the list.
+  - **Model version and effort level for Claude Code and Codex**, per task: the list in **Escolher modelo** is
+    asked of the program itself (Claude Code's own model menu, `codex debug models`), so it shows every exact
+    version the account has (Opus 5.5, Opus 4.6, Fable 5.1, Haiku 4.5…) and each model's description, and
+    updates without a new Clippit. A **Nível de esforço** menu (Baixo, Médio, Alto, Extra alto, Máximo…) offers
+    only the levels that model accepts, and the choice is saved as `esforco_<tarefa>` and passed on as
+    `--effort` (Claude Code) or `model_reasoning_effort` (Codex). **Settings → Modelos de IA** shows it next to
+    the model. If the program cannot be asked, the picker falls back to the short list and says so. No prompt
+    is sent to ask, so it uses none of your quota, and the account data in the answer is discarded.
 - Settings → Atalhos: the shortcuts used inside the launcher (close/stop, back, clipboard beside, copy only,
   dictation, new/previous conversation, transform, pin, delete, enlarge preview, emoji category) can now be
   changed too. New global shortcuts open the emoji picker (Alt+E) and the snippets list (Alt+;) directly.
@@ -29,10 +55,38 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   web, mail and home-folder links on its own; the doctor only touches the interface if it is in use.
 
 ### Changed
+- **`idle_seconds`:** `0` now means the model **never** unloads for idleness (it stays until you unload or change
+  the setting). Before, `0` unloaded the model right after use.
+- **`nuvem` off:** no user content goes to cloud providers in any chat mode (including terminal); automatic
+  provider calls for usage limits stop; the UI shows the last cached limits (`limites_ao_vivo: false`).
+- **Local server (`127.0.0.1:18088`):** rejects browser `Origin` requests, non-local `Host` headers, and bodies
+  over 32 MiB; `/tool` still requires the token.
+- **Docs:** cloud consent, Clippit chat tools vs agent sandbox, `verificar_sozinho`/`verificar_modo`,
+  `apps_ignorados` on Quickshell (app id, class and title), and `nuvem_limite_dia` invalid → `500`.
 - GPUs are detected by name; threads, CPU mask, llama.cpp folder and the vision model are configurable.
+- The launcher says who actually answers the AI ("Codex · gpt-6-luna · esforço Baixo") in the chat footer, the
+  search header and the text actions, instead of a fixed "IA local" (GNOME extension and Quickshell). The empty
+  chat screen only promises what the chosen model does, and a model that does not use Clippit's tools (Claude
+  Code, Codex) gets short "you only chat" instructions and a single notice on the first question (an info
+  step, no longer a red error).
+- **Chat com Codex e Claude Code:** no lançador esses programas usam as ferramentas deles neste computador
+  (ler arquivos, rodar comandos, pesquisar), com aprovações no chat e níveis de acesso (`perguntar`, `leitura`,
+  `edicoes` no Claude Code, `total`). Modo **Conversa** (resposta no chat) ou **Terminal** (abre o programa com a
+  pergunta). As outras funções continuam só com texto; avisos do catálogo e da tela vazia foram corrigidos.
 
 ### Fixed
+- GNOME chat: Enter on a **Run** command card now respects the same 0.6 s guard as agent approvals (no accidental run).
+- Extension and Quickshell: `off`, `desligado` and `no` in `corretor.conf` now turn boolean keys off like Python/Rust.
 - Clipboard history stopped recording after the GNOME session crashed (daemon now reconnects).
+- A question to a cloud model (Codex, Claude Code…) could be cut off a couple of seconds after it started. A
+  `llama-server` left behind by a crash kept Clippit's own from starting, and Clippit shut itself down in the
+  middle of the answer; the question was then sent a second time, spending twice the quota. Clippit now ends its
+  own leftover model before starting (and on `--stop`), a shutdown waits for the question in progress, and a
+  question that was already sent is never repeated: if the server did go down you get "O Clippit reiniciou no
+  meio da resposta. Pergunte de novo."
+- Codex: the "Reconnecting…" notices (it keeps trying on its own) were treated as a failure, and its error
+  message was lost ("{}"). Claude Code: the subscription meter event (`rate_limit_event`, also sent when
+  everything is fine) made every answer fail; only a rejected request now counts as a usage limit.
 
 ### Removed
 - Old autocomplete (IBus, tooltip, Qt bridge), outdated docs and duplicate build scripts.

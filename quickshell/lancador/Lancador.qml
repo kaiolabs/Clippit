@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import "../services"
 import "../lib/busca.js" as Busca
+import "../lib/aprovacao.js" as Aprov
 import "../lib/compat.js" as Compat
 
 // Launcher (Alt+Space), the same as the GNOME extension: a search bar in the
@@ -223,7 +224,24 @@ Scope {
         });
     }
 
+    function pendingApprove() {
+        const lastA = chat.slice().reverse().find(m => m.role === "assistant" && !m.pending);
+        return lastA && Aprov.approveOffersButtons(lastA) ? lastA : null;
+    }
+
+    function cancelPendingApproval() {
+        const m = pendingApprove();
+        if (!m || !m.approve || !m.approve.id)
+            return;
+        m.approveState = "cancelado";
+        Sys.run(Sys.tool("clippit-correct").concat(["--perguntar"]),
+            JSON.stringify(Aprov.bodyAprovacaoCancelar(m.approve.id)), Aprov.CHAT_APROVACAO_CANCEL_TIMEOUT).catch(() => {});
+        saveChat();
+    }
+
     function close() {
+        if (view === "ia")
+            cancelPendingApproval();
         if (open && !consumed && (query || (view === "ia" && chat.length)))
             saved = {time: Date.now(), view, text: query};
         else if (consumed)
@@ -297,7 +315,16 @@ Scope {
         texto: "O que fazer com o texto? Escolha abaixo ou escreva…", emoji: "Buscar emoji e símbolos…",
     })[view] || ""
 
-    readonly property string modeLabel: isHistory ? "Histórico" : ({ia: "IA local", conversas: "Conversas", texto: "Texto selecionado"})[view] || ""
+    // The AI screen says who answers ("Codex · gpt-6-luna"), not a fixed "IA local".
+    readonly property string modeLabel: isHistory ? "Histórico" : ({ia: IaRotulos.nome("chat"), conversas: "Conversas", texto: "Texto selecionado"})[view] || ""
+
+    // The names arrive after the launcher may already be drawn: collect the list again when they do.
+    Connections {
+        target: IaRotulos
+        function onRotulosChanged() {
+            l.refresh(true);
+        }
+    }
 
     // ---- Usage (most used first) --------------------------------------------
 
@@ -390,8 +417,9 @@ Scope {
                 subtitle: "Configurações do Clippit → Geral → Inteligência artificial", keepOpen: true, run: () => {}}];
         if (view === "ia" || q.startsWith("?")) {
             const question = view === "ia" ? q : q.slice(1).trim();
-            items.push({id: "ia", section: "IA local", icon: "starred-symbolic", score: 1000,
-                title: question ? "Perguntar à IA: " + question : "Pergunte algo à IA (roda no seu computador)",
+            // The header says who will answer (the local model or the cloud one you picked).
+            items.push({id: "ia", section: IaRotulos.nome("chat", "completo"), kind: "IA", icon: "starred-symbolic", score: 1000,
+                title: question ? "Perguntar à IA: " + question : "Pergunte algo à IA",
                 subtitle: "Enter envia · a resposta aparece aqui", hint: "Perguntar", keepOpen: true,
                 run: () => {
                     l.enterView("ia");
@@ -825,7 +853,7 @@ Scope {
         const text = h.tipo === "image" ? (h.ocr || "").trim() : h.texto || "";
         const items = Busca.TEXT_TRANSFORMS.map(tf => ({tf, s: q ? Busca.matchScore(q, tf.title) : 100})).filter(x => x.s >= 40)
             .map(x => ({id: "cbtx:" + x.tf.id, data: h, icon: x.tf.icon, score: x.s, title: x.tf.title,
-                subtitle: x.tf.ai ? "IA local" : "", hint: "Colar", keepOpen: true,
+                subtitle: x.tf.ai ? IaRotulos.nome("acoes") : "", hint: "Colar", keepOpen: true,
                 run: () => l.applyCbTransform(x.tf, text, false), alt: () => l.applyCbTransform(x.tf, text, true)}));
         items.push({id: "cbtx:pin", data: h, icon: "view-pin-symbolic", score: 0,
             title: h.fixado ? "Desafixar do topo" : "Fixar no topo (não some com o tempo)", subtitle: "Ctrl+P", hint: "Aplicar",
@@ -934,7 +962,7 @@ Scope {
         txPoll.target = t;
         txPoll.start();
         Sys.run(Sys.tool("clippit-correct").concat(["--transformar"]), JSON.stringify({acao, texto: selText, instrucao}), 240)
-            .then(out => t.text = out.trim()).catch(e => t.error = e.message).then(() => {
+            .then(out => t.text = out.trim()).catch(e => t.error = Sys.iaReason(e) || e.message).then(() => {
                 t.pending = false;
                 txPoll.stop();
                 if (l.tx === t)
@@ -1172,10 +1200,10 @@ Scope {
             chatId = String(Date.now());
         const data = {
             id: chatId, titulo: msgs.find(m => m.role === "user").text.slice(0, 90), atualizado: Date.now(),
-            mensagens: msgs.map(m => ({role: m.role, text: m.text, steps: m.steps, sources: m.sources, outputs: m.outputs,
+            mensagens: msgs.map(m => Object.assign({role: m.role, text: m.text, steps: m.steps, sources: m.sources, outputs: m.outputs,
                 attachments: m.attachments, confirm: m.confirm, choice: m.choice,
                 choiceAnswered: m.choice ? (m.choiceAnswered !== undefined ? m.choiceAnswered : "texto") : undefined,
-                confirmState: m.confirmState || (m.confirm ? "no" : undefined)})),
+                confirmState: m.confirmState || (m.confirm ? "no" : undefined)}, Aprov.saveFieldsAprovacao(m))),
         };
         Sys.writeJson(convDir + "/" + chatId + ".json", data);
     }
@@ -1204,7 +1232,7 @@ Scope {
                     title: x.c.titulo, subtitle: Busca.when(x.c.atualizado) + " · " + n + " " + (n === 1 ? "pergunta" : "perguntas"),
                     hint: "Abrir", keepOpen: true, data: {conv: x.c},
                     run: () => {
-                        l.chat = x.c.mensagens.map(m => Object.assign({}, m));
+                        l.chat = x.c.mensagens.map(m => Aprov.convMsgAprovacao(Object.assign({}, m)));
                         l.chatId = x.c.id;
                         l.chatTime = Date.now();
                         l.enterView("ia");
@@ -1614,7 +1642,14 @@ Scope {
         send(asked ? asked.text : "", {confirmed: m.confirm, upTo: chat.indexOf(asked)});
     }
 
-    readonly property int confirmGuardMs: 600
+    function approve(m, decisao) {
+        if (m.approveState || busyChat)
+            return;
+        const n = updateMsg(m, {approveState: decisao});
+        const i = chat.indexOf(n);
+        const asked = chat.slice(0, i).reverse().find(x => x.role === "user");
+        send(asked ? asked.text : "", {aprovacao: {id: m.approve.id, decisao: decisao}, upTo: chat.indexOf(asked)});
+    }
 
     // What the model may open: web pages and mail, or a file inside the home folder.
     // Its input includes web pages and OCR'd screens, so nothing else (smb://, custom handlers…).
@@ -1687,18 +1722,21 @@ Scope {
             const p = {};
             if (m.confirm && !m.confirmState && !opts.confirmed)
                 p.confirmState = "no";
+            if (m.approve && !m.approveState && !opts.aprovacao)
+                p.approveState = "no";
             if (m.choice && m.choiceAnswered === undefined)
                 p.choiceAnswered = opts.choiceIndex !== undefined ? opts.choiceIndex : "texto";
             return Object.keys(p).length ? Object.assign({}, m, p) : m;
         });
         debounce.stop();
-        const upTo = opts.confirmed ? Math.max(0, opts.upTo || 0) : chat.length;
+        const continua = opts.confirmed || opts.aprovacao;
+        const upTo = continua ? Math.max(0, opts.upTo || 0) : chat.length;
         const history = chat.slice(0, upTo).filter(m => !m.pending && m.text).map(m => ({role: m.role, content: m.choice
             ? m.text + "\n" + m.choice.opcoes.map((o, i) => Busca.LETTERS[i] + ") " + o).join("\n") : m.text}));
-        const asked = opts.confirmed ? chat[opts.upTo] : null;
-        const attachments = opts.confirmed ? ((asked && asked.attachments) || []) : attach.filter(a => question.indexOf("@" + a.nome) >= 0);
+        const asked = continua ? chat[opts.upTo] : null;
+        const attachments = continua ? ((asked && asked.attachments) || []) : attach.filter(a => question.indexOf("@" + a.nome) >= 0);
         let list = chat.slice();
-        if (!opts.confirmed) {
+        if (!continua) {
             attach = [];
             list.push({role: "user", text: question, attachments});
         }
@@ -1706,8 +1744,11 @@ Scope {
         list.push({role: "assistant", pending: true, rid: replyId, live: {passos: [], pensando: true}, elapsed: 0});
         chat = list;
         chatTime = Date.now();
-        if (!opts.confirmed)
+        if (!continua) {
             setEntry("", 0);
+            if (!chatId)
+                chatId = String(Date.now());
+        }
         const g = ++askGen;
         const started = Date.now();
         Sys.write(statusFile, "");
@@ -1716,8 +1757,9 @@ Scope {
         livePoll.started = started;
         livePoll.start();
         const findReply = () => l.chat.find(m => m.rid === replyId);
-        Sys.run(Sys.tool("clippit-correct").concat(["--perguntar"]), JSON.stringify({pergunta: question, historico: history,
-            confirmado: opts.confirmed || null, anexos: attachments}), 240).then(raw => {
+        const conversa = chatId || "";
+        Sys.run(Sys.tool("clippit-correct").concat(["--perguntar"]), JSON.stringify(Aprov.bodyPerguntar(
+            question, history, opts.confirmed || null, attachments, opts.aprovacao || null, conversa || null)), Aprov.CHAT_PERGUNTAR_TIMEOUT).then(raw => {
             raw = raw.trim();
             const r = findReply();
             if (!r || r.stopped)
@@ -1729,7 +1771,7 @@ Scope {
             return Sys.readJson(l.statusFile, {}).then(last => {
                 l.updateMsg(findReply(), {pending: false, text: data.resposta, steps: (last && last.passos) || [],
                     sources: data.fontes || [], outputs: data.saidas || [], confirm: data.confirmar || null,
-                    choice: data.escolha || null, choiceSel: 0, answeredAt: Date.now()});
+                    approve: Aprov.parseAprovar(data.aprovar), choice: data.escolha || null, choiceSel: 0, answeredAt: Date.now()});
                 l.saveChat();
                 if (data.acoes && data.acoes.length && l.runActions(data.acoes)) {
                     l.chatTime = Date.now();
@@ -1741,7 +1783,7 @@ Scope {
             const r = findReply();
             if (!r || r.stopped)
                 return;
-            l.updateMsg(r, {pending: false, text: "A IA não respondeu: " + e.message, steps: []});
+            l.updateMsg(r, {pending: false, text: "A IA não respondeu: " + (Sys.iaReason(e) || e.message), steps: []});
             l.saveChat();
         }).then(() => {
             if (livePoll.rid === replyId)
@@ -1795,9 +1837,14 @@ Scope {
         const lastA = chat.slice().reverse().find(m => m.role === "assistant" && !m.pending);
         if (q) {
             send(q, {});
+        } else if (lastA && lastA.approve && !lastA.approveState) {
+            const o0 = lastA.approve.opcoes && lastA.approve.opcoes[0];
+            if (o0 && Aprov.approveEnterAllowed(Date.now(), lastA.answeredAt))
+                approve(lastA, o0.id);
+            return;
         } else if (lastA && lastA.confirm && !lastA.confirmState) {
             // An Enter pressed out of habit right as the command shows up must not run it.
-            if (Date.now() - (lastA.answeredAt || 0) > confirmGuardMs)
+            if (Aprov.approveEnterAllowed(Date.now(), lastA.answeredAt))
                 confirm(lastA, true);
         } else if (lastA && ctrl && lastA.sources && lastA.sources.length && Busca.isWebUrl(lastA.sources[0])) {
             Sys.openUri(lastA.sources[0]);

@@ -1,0 +1,69 @@
+{
+  "provedor": "cli-claude",
+  "modelos": [
+    {
+      "id": "padrao",
+      "nome": "Padrão da assinatura",
+      "contexto": null,
+      "gratis": false,
+      "tools": null,
+      "visao": null,
+      "preco": {
+        "entrada": null,
+        "saida": null
+      },
+      "descricao": "Opus 5.5 · Best for everyday, complex tasks",
+      "esforcos": ["low", "medium", "high", "xhigh", "max"],
+      "esforco_padrao": null
+    },
+    {
+      "id": "opus",
+      "nome": "Opus 5.5 (mais recente)",
+      "contexto": null,
+      "gratis": false,
+      "tools": null,
+      "visao": null,
+      "preco": {
+        "entrada": null,
+        "saida": null
+      },
+      "descricao": "For complex work and everyday tasks",
+      "esforcos": ["low", "medium", "high", "xhigh", "max"],
+      "esforco_padrao": null
+    },
+    {
+      "id": "claude-opus-4-6",
+      "nome": "Opus 4.6",
+      "contexto": null,
+      "gratis": false,
+      "tools": null,
+      "visao": null,
+      "preco": {
+        "entrada": null,
+        "saida": null
+      },
+      "descricao": "Best for everyday, complex tasks",
+      "esforcos": ["low", "medium", "high", "max"],
+      "esforco_padrao": null
+    },
+    {
+      "id": "claude-haiku-4-5-20251001",
+      "nome": "Haiku 4.5",
+      "contexto": null,
+      "gratis": false,
+      "tools": null,
+      "visao": null,
+      "preco": {
+        "entrada": null,
+        "saida": null
+      },
+      "descricao": "Fastest for quick answers",
+      "esforcos": [],
+      "esforco_padrao": null
+    }
+  ],
+  "total": 4,
+  "do_cache": false,
+  "apenas_sugeridos": false,
+  "erro": null
+}

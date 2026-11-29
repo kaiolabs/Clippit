@@ -21,6 +21,7 @@ let
   ];
 
   tomlFormat = pkgs.formats.toml { };
+  jsonFormat = pkgs.formats.json { };
 
   knownKeys = builtins.fromJSON (builtins.readFile ./known-keys.json);
 
@@ -41,6 +42,62 @@ let
 
   unknownSettings = unknownKeys knownKeys.corretor (lib.attrNames cfg.settings);
   unknownHistorySettings = unknownKeys knownKeys.config (leafPaths [ ] cfg.historySettings);
+
+  apiKeyInSettings = lib.filter (
+    k:
+    k == "brave_api_key"
+    || k == "api_key"
+    || lib.hasSuffix "_api_key" k
+    || lib.hasSuffix "_API_KEY" k
+  ) (lib.attrNames cfg.settings);
+
+  # A provider drop-in is copied as JSON into the world-readable /nix/store, so it may point at a
+  # secret (`auth.arquivo` = path of an agenix/sops file, `auth.env` = name of an environment
+  # variable) but never carry one. Reported: any attribute named like a secret, and any string
+  # shaped like the keys the providers hand out (sk-..., gsk_..., AIza...).
+  secretFieldNames = [
+    "chave"
+    "key"
+    "api_key"
+    "apikey"
+    "api-key"
+    "x-api-key"
+    "x-goog-api-key"
+    "token"
+    "access_token"
+    "secret"
+    "client_secret"
+    "senha"
+    "password"
+    "authorization"
+    "proxy-authorization"
+  ];
+
+  looksLikeKey =
+    value:
+    lib.isString value
+    && builtins.match "(.*[^A-Za-z0-9])?(sk-|gsk_|xai-|pplx-|AIza)[A-Za-z0-9_-]{8,}.*" value != null;
+
+  inlineSecrets =
+    prefix: attrs:
+    lib.concatLists (
+      lib.mapAttrsToList (
+        name: value:
+        let
+          path = prefix ++ [ name ];
+        in
+        if lib.elem (lib.toLower name) secretFieldNames || looksLikeKey value then
+          [ (lib.concatStringsSep "." path) ]
+        else if lib.isAttrs value then
+          inlineSecrets path value
+        else
+          [ ]
+      ) attrs
+    );
+
+  secretsInProviders = lib.concatLists (
+    lib.mapAttrsToList (id: body: inlineSecrets [ id ] body) cfg.providers
+  );
 
   plan = pkgs.writeText "clippit-settings.json" (
     builtins.toJSON {
@@ -170,6 +227,40 @@ in
         the daemon restarts when they change.
       '';
     };
+
+    providers = mkOption {
+      type = types.attrsOf (
+        types.submodule {
+          freeformType = jsonFormat.type;
+        }
+      );
+      default = { };
+      example = lib.literalExpression ''
+        {
+          meu-openai-compat = {
+            nome = "Servidor interno";
+            protocolo = "openai";
+            base_url = "https://ia.interno.exemplo/v1";
+            auth = {
+              tipo = "bearer";
+              arquivo = config.age.secrets.clippit_ia_interno.path;
+            };
+          };
+        }
+      '';
+      description = ''
+        Drop-in provider definitions under `~/.config/clippit/provedores.d/<name>.json`.
+        Each attribute name becomes the provider `id` in the JSON file (overriding any `id`
+        inside the value). Use this for OpenAI-compatible servers on your network: point
+        `auth.arquivo` at an agenix or sops secret path so the API key never enters the Nix
+        store (only the file path is stored). Keys themselves belong in the system keyring (GNOME
+        Keyring, KWallet…), that file, or `~/.config/clippit/segredos/` — never in
+        `programs.clippit.settings`.
+        The evaluation fails if a provider carries a key inline (an attribute named like
+        `token`, `key` or `authorization`, or a string shaped like `sk-...`).
+        See `docs/configuration.md` (AI providers).
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -187,20 +278,40 @@ in
         message = "programs.clippit.settings: values cannot contain `#`, corretor.conf reads it as a comment.";
       }
       {
-        assertion = !(cfg.settings ? brave_api_key);
+        assertion = apiKeyInSettings == [ ];
         message = ''
-          programs.clippit.settings.brave_api_key would be copied to the world-readable
-          /nix/store. Set the key in the Clippit settings app (or in
-          ~/.config/clippit/corretor.conf) instead.
+          programs.clippit.settings must not contain API keys (${lib.concatStringsSep ", " apiKeyInSettings}):
+          they would be copied to the world-readable /nix/store. Store provider keys in the system
+          keyring (Settings → Provedores de IA), in a secret file referenced by `auth.arquivo`
+          in `programs.clippit.providers`, or in ~/.config/clippit/segredos/ after you allow it
+          in the app. The Brave Search key is the same: set it in the app or in
+          ~/.config/clippit/corretor.conf, not in Nix.
+        '';
+      }
+      {
+        assertion = secretsInProviders == [ ];
+        message = ''
+          programs.clippit.providers must not contain API keys or tokens (${lib.concatStringsSep ", " secretsInProviders}):
+          they would be copied to the world-readable /nix/store. Point `auth.arquivo` at a secret
+          file (agenix, sops) or `auth.env` at the name of an environment variable instead.
         '';
       }
     ];
 
     home.packages = [ cfg.package ];
 
-    xdg.configFile."autostart/clippit-popup.desktop" = lib.mkIf cfg.popupAutostart {
-      source = "${cfg.package}/share/clippit/clippit-popup-autostart.desktop";
-    };
+    xdg.configFile = lib.mkMerge [
+      {
+        "autostart/clippit-popup.desktop" = lib.mkIf cfg.popupAutostart {
+          source = "${cfg.package}/share/clippit/clippit-popup-autostart.desktop";
+        };
+      }
+      (lib.mapAttrs' (name: body:
+        lib.nameValuePair "clippit/provedores.d/${name}.json" {
+          text = builtins.toJSON (body // { id = name; });
+        }
+      ) cfg.providers)
+    ];
 
     systemd.user.services.clippit = {
       Unit = {

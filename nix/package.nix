@@ -36,6 +36,8 @@
   cairo,
   pango,
   llama-cpp,
+  libsecret,
+  cacert,
   # The local AI server. Pass `withAI = false` to leave it out, or a GPU build
   # with `llama-cpp = pkgs.llama-cpp.override { vulkanSupport = true; }`.
   withAI ? true,
@@ -168,6 +170,11 @@ rustPlatform.buildRustPackage {
       sed -i '1s|^#!/usr/bin/env -S python3 -I$|#!${python.interpreter} -I|' $out/bin/$s
     done
 
+    mkdir -p $out/lib/clippit
+    cp -r scripts/clippit_ia $out/lib/clippit/
+    find $out/lib/clippit/clippit_ia -depth -type d -name __pycache__ -exec rm -rf {} +
+    find $out/lib/clippit/clippit_ia -name '*.pyc' -delete
+
     mkdir -p $out/share/gnome-shell/extensions
     cp -r gnome-extension/${extensionUuid} $out/share/gnome-shell/extensions/
 
@@ -199,6 +206,7 @@ rustPlatform.buildRustPackage {
       wrapProgram "$f" \
         "''${gappsWrapperArgs[@]}" \
         --suffix PATH : ${lib.makeBinPath runtimeTools}:$out/bin \
+        --prefix PATH : ${lib.makeBinPath [ libsecret ]} \
         --prefix LD_LIBRARY_PATH : ${
           lib.makeLibraryPath [
             hunspell
@@ -207,8 +215,10 @@ rustPlatform.buildRustPackage {
             libxkbcommon
           ]
         } \
+        --set-default CLIPPIT_IA_DIR $out/lib/clippit \
         --set-default CLIPPIT_HUNSPELL_DIR ${dictionaries}/share/hunspell \
         --set-default TESSDATA_PREFIX ${ocr}/share/tessdata \
+        --set-default SSL_CERT_FILE ${cacert}/etc/ssl/certs/ca-bundle.crt \
         --set-default CLIPPIT_IBUS_DICTS ${ibus}/share/ibus/dicts \
         --set-default CLIPPIT_QUICKSHELL $out/share/clippit/quickshell
     done

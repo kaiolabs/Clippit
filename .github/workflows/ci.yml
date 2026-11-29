@@ -60,9 +60,24 @@ jobs:
           for f in scripts/clippit-correct scripts/clippit-busca scripts/clippit-doutor scripts/clippit-jogos-nvidia scripts/*.py; do
             python3 -m py_compile "$f"
           done
+          for f in scripts/clippit_ia/*.py scripts/clippit_ia/adaptadores/*.py scripts/clippit_ia/agente/*.py; do
+            python3 -m py_compile "$f"
+          done
 
       - name: Config keys known to Nix
         run: python3 scripts/check-known-keys.py
+
+      - name: Shortcut helpers of the extension
+        run: node scripts/test-shortcuts.mjs
+
+      - name: IA label snippets in the extension
+        run: node scripts/test-ia-rotulo.mjs
+
+      - name: Approval UI snippets in the extension
+        run: node scripts/test-aprovacao.mjs
+
+      - name: Provider layer unit tests
+        run: python3 -W error -m unittest discover -s scripts/tests -t scripts
 
       - name: Shell syntax
         run: |

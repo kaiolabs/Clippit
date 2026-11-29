@@ -33,18 +33,22 @@ import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import System from 'system';
 
 const TAG = '[clippit-corretor]';
-const CHECK_DELAY_MS = 500;     // pausa antes de verificar o trecho que está sendo digitado
-const CHUNK_WORDS = 16;         // o texto é verificado em trechos de até N palavras
 const CONTEXT_WORDS = 6;        // palavras do trecho anterior mandadas como contexto
 // Opções do painel do Clippit (seção Corretor), em ~/.config/clippit/corretor.conf:
 //   ativo = true|false              mostra o selo nos campos
 //   verificar_sozinho = true|false  false = só verifica ao clicar no selo
 const CONF_PATH = GLib.build_filenamev([GLib.get_user_config_dir(), 'clippit', 'corretor.conf']);
 let _confCache = {stamp: null, values: {}};
+let _confLastStatUs = 0;
+const CONF_STAT_MIN_US = 250 * 1000;
 
 function confValue(key, fallback) {
+    const nowUs = GLib.get_monotonic_time();
+    if (_confCache.stamp != null && nowUs - _confLastStatUs < CONF_STAT_MIN_US)
+        return _confCache.values[key] ?? fallback;
     const file = Gio.File.new_for_path(CONF_PATH);
     let stamp = null;
+    _confLastStatUs = nowUs;
     try {
         const info = file.query_info('time::modified,time::modified-usec', Gio.FileQueryInfoFlags.NONE, null);
         stamp = `${info.get_attribute_uint64('time::modified')}.${info.get_attribute_uint32('time::modified-usec')}`;
@@ -257,7 +261,107 @@ function aiOffNotice(what) {
     Main.notify('Clippit', `${what} está desligado. Para ligar: Configurações do Clippit → Geral → Inteligência artificial.`);
 }
 
-const confOn = (key, fallback = true) => !['false', 'nao', 'não', '0'].includes(String(confValue(key, fallback)).toLowerCase());
+const _CONF_OFF = new Set(['false', '0', 'nao', 'não', 'off', 'desligado', 'no']);
+const confOn = (key, fallback = true) => !_CONF_OFF.has(String(confValue(key, fallback)).trim().toLowerCase());
+
+// @corretorconf:begin
+const CHECK_DELAY_MS = 500;     // padrão de pausa_ms (corretorPausaMs)
+const CHUNK_WORDS = 16;         // padrão de trecho_palavras (corretorChunkWords)
+const _CORRETOR_RESULT_KEYS = [
+    'corrigir_ortografia', 'corrigir_acentos', 'corrigir_pontuacao', 'corrigir_maiusculas', 'corrigir_girias', 'idiomas_corretor',
+];
+
+function corretorClampInt(raw, min, max, def) {
+    const n = parseInt(String(raw ?? '').trim(), 10);
+    if (!Number.isFinite(n))
+        return def;
+    return Math.min(max, Math.max(min, n));
+}
+
+function corretorPausaMs() {
+    return corretorClampInt(confValue('pausa_ms', CHECK_DELAY_MS), 150, 3000, CHECK_DELAY_MS);
+}
+
+function corretorChunkWords() {
+    return corretorClampInt(confValue('trecho_palavras', CHUNK_WORDS), 6, 40, CHUNK_WORDS);
+}
+
+function corretorVerificarModo() {
+    if (!confOn('verificar_sozinho', true))
+        return 'manual';
+    const raw = String(confValue('verificar_modo', '') ?? '').trim().toLowerCase();
+    if (!raw)
+        return 'digitando';
+    if (raw === 'digitando' || raw === 'frase' || raw === 'manual')
+        return raw;
+    return 'digitando';
+}
+
+function corretorModoAuto() {
+    const m = corretorVerificarModo();
+    return m === 'digitando' || m === 'frase';
+}
+
+function corretorChunkFrasePronta(ch, line, isCurrent) {
+    if (!isCurrent)
+        return true;
+    const t = ch.text.replace(/\s+$/, '');
+    if (/[.!?…]$/.test(t))
+        return true;
+    if (ch.e >= line.e)
+        return true;
+    return false;
+}
+
+function corretorAppsIgnorados() {
+    const raw = String(confValue('apps_ignorados', '') ?? '');
+    return raw.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+}
+
+function corretorAppIgnorado(focusDesktop, focusWmClass) {
+    const list = corretorAppsIgnorados();
+    if (!list.length)
+        return false;
+    const id = String(focusDesktop ?? '').trim().toLowerCase();
+    const wm = String(focusWmClass ?? '').trim().toLowerCase();
+    return list.some(a => a === id || a === wm);
+}
+
+function corretorResultSignature() {
+    const base = _CORRETOR_RESULT_KEYS.map(k => String(confValue(k, ''))).join('\u0001');
+    return base + '\u0001' + String(corretorChunkWords());
+}
+
+function corretorSeloTamanho() {
+    const raw = String(confValue('selo_tamanho', '') ?? '').trim().toLowerCase();
+    if (raw === 'compacto' || raw === 'grande')
+        return raw;
+    return 'normal';
+}
+
+function corretorSeloPosicao() {
+    const raw = String(confValue('selo_posicao', '') ?? '').trim().toLowerCase();
+    return raw === 'acima' ? 'acima' : 'abaixo';
+}
+
+function corretorSeloSomeOkMs() {
+    return corretorClampInt(confValue('selo_some_ok', 0), 0, 60, 0) * 1000;
+}
+
+function corretorBadgeScale() {
+    const t = corretorSeloTamanho();
+    return t === 'grande' ? 1.25 : 1;
+}
+
+function corretorBadgeLabelText(state, fullText) {
+    if (corretorSeloTamanho() === 'compacto') {
+        const icon = {idle: '✎', checking: '…', ok: '✓', issues: '!', error: '⚠'}[state] ?? '✎';
+        return icon;
+    }
+    return fullText;
+}
+// @corretorconf:end
+
 const WATCH_INTERVAL_MS = 300;  // checa se o campo perdeu o foco
 const CORRECT_TIMEOUT_S = 25;
 const MIN_CHARS = 8;
@@ -390,14 +494,38 @@ function makeFooter() {
     const bar = new St.BoxLayout({style: UI.footer});
     const icon = new St.Icon({icon_size: 14, y_align: Clutter.ActorAlign.CENTER});
     const where = new St.Label({style: TX.small, y_align: Clutter.ActorAlign.CENTER});
+    // Nome comprido ("Codex · gpt-6-luna · esforço Baixo") encolhe com "…" em vez de empurrar as ações para fora.
+    where.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+    // Limite da assinatura, como no Orca: "5h ▬▬ 1% 4h 40m · sem ▬▬ 80% 1d 21h" (barra, porcentagem e tempo que falta).
+    const uso = new St.BoxLayout({style: 'spacing: 10px;', y_align: Clutter.ActorAlign.CENTER, visible: false});
     const right = new St.BoxLayout({style: 'spacing: 8px;', x_expand: true, x_align: Clutter.ActorAlign.END});
     bar.add_child(icon);
     bar.add_child(where);
+    bar.add_child(uso);
     bar.add_child(right);
     const api = {
         actor: bar, primary: '',
-        set(whereText, iconName, actions = []) {
+        set(whereText, iconName, actions = [], limites = []) {
             where.text = whereText;
+            uso.destroy_all_children();
+            for (const lim of limites ?? []) {
+                const pct = Math.max(0, Math.min(100, Number(lim.usado_pct) || 0));
+                const item = new St.BoxLayout({style: 'spacing: 5px;', y_align: Clutter.ActorAlign.CENTER});
+                item.add_child(new St.Label({text: lim.nome, style: TX.small, y_align: Clutter.ActorAlign.CENTER}));
+                const trilho = new St.Bin({style: `background-color: ${C.border}; border-radius: 2px;`,
+                    y_align: Clutter.ActorAlign.CENTER, x_align: Clutter.ActorAlign.START});
+                trilho.set_size(36, 4);
+                const enchimento = new St.Widget({style: `background-color: ${pct >= 80 ? C.danger : C.accent}; border-radius: 2px;`});
+                enchimento.set_size(Math.max(2, Math.round(36 * pct / 100)), 4);
+                trilho.set_child(enchimento);
+                item.add_child(trilho);
+                item.add_child(new St.Label({text: `${Math.round(pct)}%`, style: TX.smallStrong, y_align: Clutter.ActorAlign.CENTER}));
+                const tempo = iaTempoCurto(lim.reinicia_em);
+                if (tempo)
+                    item.add_child(new St.Label({text: tempo, style: TX.small, y_align: Clutter.ActorAlign.CENTER}));
+                uso.add_child(item);
+            }
+            uso.visible = uso.get_n_children() > 0;
             where.visible = icon.visible = Boolean(whereText);
             const map = ICON_MAP[iconName];
             const gi = map ? lucide(map[0], 'g') : null;
@@ -685,12 +813,13 @@ function kindOf(sug) {
 }
 
 // ---- Trechos ------------------------------------------------------------
-// O texto é dividido em trechos estáveis (até CHUNK_WORDS palavras, ou até
+// O texto é dividido em trechos estáveis (até trecho_palavras palavras, ou até
 // um ponto final). Cada trecho é corrigido uma vez e fica em cache: enquanto
 // você digita no fim, só o último trecho é verificado de novo, e os trechos
 // que já ficaram para trás são verificados sem esperar a pausa.
 
 function chunksOf(text) {
+    const chunkWords = corretorChunkWords();
     const cps = [...text];
     return linesWithPos(cps).map(line => {
         const words = wordsWithPos(cps, line.s, line.e);
@@ -703,13 +832,14 @@ function chunksOf(text) {
                 // Contexto: últimas palavras do trecho anterior da mesma linha.
                 const prev = chunks.at(-1);
                 const ctx = prev ? prev.words.slice(-CONTEXT_WORDS).join(' ') : '';
-                chunks.push({s, e, text, ctx, key: ctx ? `${ctx}\u0001${text}` : text, words: group.map(w => w.t)});
+                const body = ctx ? `${ctx}\u0001${text}` : text;
+                chunks.push({s, e, text, ctx, key: `${chunkWords}\u0002${body}`, words: group.map(w => w.t), lineS: line.s, lineE: line.e});
             }
             group = [];
         };
         for (const w of words) {
             group.push(w);
-            if (group.length >= CHUNK_WORDS || (group.length >= 4 && /[.!?…]$/.test(w.t)))
+            if (group.length >= chunkWords || (group.length >= 4 && /[.!?…]$/.test(w.t)))
                 close();
         }
         close();
@@ -873,6 +1003,137 @@ function makeRing(size = 14) {
     };
 }
 
+// ---- Movimento do chat ---------------------------------------------------------
+// Respeita o "reduzir animações" do GNOME: sem ele, tudo aparece de uma vez.
+function animacoesLigadas() {
+    try {
+        return St.Settings.get().enable_animations !== false;
+    } catch (_e) {
+        return true;
+    }
+}
+
+// Entra suave: sobe `dy` px e aparece. Só o que é novo na tela usa isto (o que já estava lá não pisca de novo).
+function animEntrada(actor, {dy = 10, duration = 260, delay = 0} = {}) {
+    if (!animacoesLigadas())
+        return;
+    actor.opacity = 0;
+    actor.translation_y = dy;
+    actor.ease({opacity: 255, translation_y: 0, duration, delay, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+}
+
+// Estoura de leve (o ✓ que acaba de aparecer).
+function animPop(actor, {duration = 320} = {}) {
+    if (!animacoesLigadas())
+        return;
+    actor.set_pivot_point(0.5, 0.5);
+    actor.scale_x = actor.scale_y = 0.3;
+    actor.opacity = 0;
+    actor.ease({scale_x: 1, scale_y: 1, opacity: 255, duration, mode: Clutter.AnimationMode.EASE_OUT_BACK});
+}
+
+// Roda `go` quando o ator já está na tela (antes disso o GNOME reclama de transição).
+function quandoMapeado(actor, go) {
+    if (actor.mapped) {
+        go();
+        return;
+    }
+    const id = actor.connect('notify::mapped', () => {
+        if (actor.mapped) {
+            actor.disconnect(id);
+            go();
+        }
+    });
+}
+
+// Pulsa sem parar (opacidade entre `de` e `ate`, e sobe `subir` px), com `atraso` só na primeira vez: é o "respirar"
+// das pontinhas e do traço azul. Para sozinho quando o ator some.
+function pulsar(actor, {de = 0.35, ate = 1, duration = 650, atraso = 0, subir = 0} = {}) {
+    let morto = false;
+    actor.connect('destroy', () => (morto = true));
+    const alto = Math.round(255 * ate);
+    const baixo = Math.round(255 * de);
+    const ciclo = sobe => {
+        if (morto)
+            return;
+        actor.ease({opacity: sobe ? alto : baixo, translation_y: sobe ? -subir : 0, duration,
+            mode: Clutter.AnimationMode.EASE_IN_OUT_SINE, onComplete: () => ciclo(!sobe)});
+    };
+    quandoMapeado(actor, () => {
+        if (atraso <= 0) {
+            ciclo(true);
+            return;
+        }
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, atraso, () => {
+            ciclo(true);
+            return GLib.SOURCE_REMOVE;
+        });
+    });
+}
+
+// Três pontinhas respirando em sequência: "a IA está pensando".
+function makeDots() {
+    const box = new St.BoxLayout({style: 'spacing: 4px;', y_align: Clutter.ActorAlign.CENTER});
+    [0, 1, 2].forEach(i => {
+        const d = new St.Widget({style: `background-color: ${C.accent}; border-radius: 3px; width: 6px; height: 6px;`,
+            opacity: 90, y_align: Clutter.ActorAlign.CENTER});
+        box.add_child(d);
+        if (animacoesLigadas())
+            pulsar(d, {de: 0.3, ate: 1, duration: 520, atraso: i * 170, subir: 3});
+        else
+            d.opacity = 255;
+    });
+    return box;
+}
+
+// O ícone e o nome de cada ferramenta que a IA usa, no jeito que a pessoa fala (scripts/test-passos.mjs testa o trecho).
+// @passos:begin
+const PASSO_ICONE_TIPO = {
+    comando: 'terminal', executar_comando: 'terminal', arquivo: 'file-text', busca: 'search', web: 'globe',
+    mcp: 'sparkles', agente: 'wand-sparkles', janelas: 'app-window', aviso: 'triangle-alert', info: 'info',
+    ferramenta: 'sparkles',
+};
+const PASSO_FERRAMENTA = {
+    info_sistema: ['monitor', 'Lendo o sistema'], processos: ['monitor', 'Vendo os processos'],
+    pesquisar_web: ['globe', 'Pesquisando na web'], noticias: ['globe', 'Buscando notícias'],
+    cotacao: ['calculator', 'Consultando a cotação'], abrir_pagina: ['globe', 'Lendo uma página'],
+    data_hora: ['clock', 'Vendo data e hora'], buscar_arquivos: ['search', 'Procurando arquivos'],
+    area_de_transferencia: ['clipboard-list', 'Lendo a área de transferência'],
+    apps_mais_usados: ['app-window', 'Vendo os apps mais usados'], git: ['github', 'Consultando o Git'],
+    espaco_em_disco: ['folder', 'Medindo o espaço em disco'], calcular: ['calculator', 'Calculando'],
+    converter: ['calculator', 'Convertendo'], arquivos_recentes: ['file-text', 'Vendo arquivos recentes'],
+    ler_arquivo: ['file-text', 'Lendo um arquivo'], clima: ['sun', 'Consultando o clima'],
+    janelas: ['app-window', 'Mexendo nas janelas'], controles: ['sliders-horizontal', 'Ajustando controles'],
+    historico_copiados: ['clipboard-list', 'Olhando o que você copiou'],
+    escrever_no_campo: ['text-cursor-input', 'Escrevendo no campo'], print_da_tela: ['camera', 'Tirando print da tela'],
+    notas: ['pencil', 'Mexendo nas notas'], tarefas: ['list', 'Mexendo nas tarefas'],
+    abrir_projeto: ['folder', 'Abrindo o projeto'], modo_de_energia: ['sliders-horizontal', 'Ajustando a energia'],
+    diagnosticar: ['monitor', 'Diagnosticando'], abrir: ['link', 'Abrindo'],
+    perguntar_usuario: ['circle-help', 'Perguntando a você'], lembrete: ['alarm-clock', 'Criando lembrete'],
+    lembretes: ['alarm-clock', 'Vendo lembretes'], criar_snippet: ['pencil', 'Criando snippet'],
+    converter_arquivos: ['file-text', 'Convertendo arquivos'], organizar_arquivos: ['folder', 'Organizando arquivos'],
+    tarefa_longa: ['terminal', 'Rodando uma tarefa longa'], encerrar_programa: ['power', 'Encerrando um programa'],
+};
+
+// Ícone + título + detalhe de um passo. Ferramentas do Clippit viram frases ("Medindo o espaço em disco");
+// as outras ficam com o nome que o programa deu.
+function passoAmigavel(p) {
+    const tipo = String(p.ferramenta ?? '');
+    const ferr = tipo === 'mcp' ? PASSO_FERRAMENTA[String(p.detalhe ?? '').trim()] : null;
+    if (ferr)
+        return {icone: ferr[0], titulo: ferr[1], detalhe: ''};
+    return {icone: PASSO_ICONE_TIPO[tipo] ?? 'sparkles', titulo: p.titulo ?? '', detalhe: p.detalhe || p.resumo || ''};
+}
+
+// "3,2 s" / "1 min 05 s": o tempo de um passo ou da resposta inteira.
+function tempoLegivel(seg) {
+    const s = Math.max(0, seg);
+    if (s < 60)
+        return `${(Math.round(s * 10) / 10).toFixed(1).replace('.', ',')} s`;
+    return `${Math.floor(s / 60)} min ${String(Math.floor(s % 60)).padStart(2, '0')} s`;
+}
+// @passos:end
+
 function runProcess(argv, input = null, timeoutS = 120) {
     return new Promise((resolve, reject) => {
         let proc;
@@ -901,6 +1162,208 @@ function runProcess(argv, input = null, timeoutS = 120) {
         });
     });
 }
+
+// "clippit-correct: [IA] a chave foi recusada…" → "a chave foi recusada…": o motivo que a IA (nuvem ou modelo
+// local) deu para não atender, ou '' se o erro foi outro.
+function iaReason(e) {
+    return /\[IA\]\s*([\s\S]+)$/.exec(e?.message ?? '')?.[1].trim() ?? '';
+}
+
+// Quem atende cada tarefa de IA, com o nome que a pessoa lê ("Codex · gpt-6-luna · esforço Baixo"), em vez de
+// um "IA local" fixo. Quem sabe é o `clippit-correct --ia-rotulos` (ele conhece os provedores): roda na primeira
+// vez e de novo só quando o corretor.conf muda; `aoChegar` redesenha a tela quando a resposta vem.
+// Devolve o rótulo da tarefa ({curto, completo, local, ferramentas, apresentacao...}) ou null enquanto não chegou.
+// @ia-rotulo:begin (o scripts/test-ia-rotulo.mjs testa este trecho)
+const _iaRotulos = {stamp: undefined, valores: null, carregando: false};
+
+function iaRotulo(tarefa, aoChegar = null) {
+    confValue('', null); // só renova o carimbo do corretor.conf (_confCache.stamp)
+    if (_iaRotulos.stamp !== _confCache.stamp && !_iaRotulos.carregando) {
+        _iaRotulos.stamp = _confCache.stamp;
+        _iaRotulos.carregando = true;
+        runProcess([CORRECTOR_CMD, '--ia-rotulos'], null, 15)
+            .then(texto => {
+                _iaRotulos.valores = JSON.parse(texto);
+            })
+            .catch(e => console.log(`${TAG} rótulos da IA: ${e.message}`))
+            .finally(() => {
+                _iaRotulos.carregando = false;
+                aoChegar?.();
+            });
+    }
+    return _iaRotulos.valores?.[tarefa] ?? null;
+}
+
+// Quanto do limite de cada assinatura já foi usado ("limite 5 h: 42% · semana: 31%"). Quem sabe é o
+// `clippit-correct --ia-uso` (lê o que ficou guardado ou pergunta ao programa): roda na primeira vez e de novo a
+// cada 5 minutos. Se falhar, só tenta outra vez depois desse prazo (nunca em laço, a cada redesenho).
+const _iaUso = {valores: null, quando: 0, carregando: false, aoChegar: null};
+const IA_USO_VALIDADE_MS = 5 * 60 * 1000;
+
+function iaUso(provedorId, aoChegar = null) {
+    if (!provedorId)
+        return '';
+    if (aoChegar)
+        _iaUso.aoChegar = aoChegar; // vale o último pedido de redesenho: o painel que está aberto agora
+    if (!_iaUso.carregando && (_iaUso.quando === 0 || Date.now() - _iaUso.quando > IA_USO_VALIDADE_MS)) {
+        _iaUso.carregando = true;
+        runProcess([CORRECTOR_CMD, '--ia-uso'], null, 20)
+            .then(texto => {
+                _iaUso.valores = JSON.parse(texto);
+            })
+            .catch(e => console.log(`${TAG} uso da IA: ${e.message}`))
+            .finally(() => {
+                _iaUso.quando = Date.now();
+                _iaUso.carregando = false;
+                _iaUso.aoChegar?.();
+            });
+    }
+    return _iaUso.valores?.[provedorId]?.texto ?? '';
+}
+
+// As janelas de limite de uma assinatura, para as barrinhas do rodapé: [{nome: '5h', usado_pct: 42, reinicia_em}].
+// Vazio enquanto não chegou (ou se o programa não informa). Só quem usa a assinatura de verdade tem barrinhas.
+function iaUsoBarras(tarefa, aoChegar = null) {
+    const r = _iaRotulos.valores?.[tarefa];
+    if (!r || r.local || r.reserva_local || r.modo === 'terminal' || !r.provedor_id)
+        return [];
+    iaUso(r.provedor_id, aoChegar);
+    const agora = Date.now() / 1000;
+    return (_iaUso.valores?.[r.provedor_id]?.limites ?? []).filter(l => l.reinicia_em == null || l.reinicia_em >= agora);
+}
+
+// "4h 40m", "1d 21h", "35m": quanto falta para a janela reiniciar (o texto curto ao lado da barrinha).
+function iaTempoCurto(reiniciaEm, agora = Date.now() / 1000) {
+    if (reiniciaEm == null)
+        return '';
+    const falta = Math.round(reiniciaEm - agora);
+    if (falta <= 0)
+        return '';
+    const d = Math.floor(falta / 86400);
+    const h = Math.floor((falta % 86400) / 3600);
+    const m = Math.floor((falta % 3600) / 60);
+    if (d > 0)
+        return `${d}d ${h}h`;
+    if (h > 0)
+        return `${h}h ${m}m`;
+    return `${Math.max(m, 1)}m`;
+}
+
+// O que o rodapé de uma tarefa de IA diz: quem responde de verdade e, nas assinaturas, o limite usado.
+// `nome` é onde a pessoa está ("Corretor"); sem o rótulo ainda, só o nome.
+function iaRodapeTarefa(tarefa, nome, aoChegar = null) {
+    iaRotulo(tarefa, aoChegar);
+    const r = _iaRotulos.valores?.[tarefa];
+    if (!r)
+        return nome;
+    const quem = r.usa || r.completo || r.curto;
+    const usaAssinatura = !r.local && !r.reserva_local;
+    if (usaAssinatura)
+        iaUso(r.provedor_id, aoChegar); // o limite aparece em barrinhas (iaUsoBarras), não no texto
+    return [nome, quem].filter(Boolean).join(' · ');
+}
+
+function iaRotuloRodape(tarefa, aoChegar = null) {
+    iaRotulo(tarefa, aoChegar);
+    const r = _iaRotulos.valores?.[tarefa];
+    if (!r)
+        return null;
+    if (r.modo === 'terminal') {
+        const nome = (typeof r.provedor === 'string' && r.provedor) ? r.provedor
+            : (String(r.curto || '').split(' · ')[0] || 'IA');
+        return `${nome} · modo terminal`;
+    }
+    const quem = r.usa || r.completo || r.curto || null;
+    if (!quem)
+        return null;
+    if (!r.local && !r.reserva_local)
+        iaUso(r.provedor_id, aoChegar);
+    return quem;
+}
+// @ia-rotulo:end
+
+// Cartão de aprovação do chat com agente: normaliza o pedido do servidor, monta o JSON do --perguntar
+// e os rótulos depois da decisão (compartilhado com quickshell/lib/aprovacao.js, testado em Node).
+// @aprovacao:begin (o scripts/test-aprovacao.mjs testa este trecho)
+const CHAT_PERGUNTAR_TIMEOUT = 480;
+const CHAT_APPROVE_GUARD_MS = 600;
+const CHAT_APROVACAO_CANCEL_TIMEOUT = 5;
+
+function parseAprovar(raw) {
+    if (raw == null || typeof raw !== 'object')
+        return null;
+    const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+    const titulo = typeof raw.titulo === 'string' ? raw.titulo : '';
+    const detalhe = typeof raw.detalhe === 'string' ? raw.detalhe : '';
+    const tipo = typeof raw.tipo === 'string' ? raw.tipo : 'permissao';
+    let opcoes = Array.isArray(raw.opcoes)
+        ? raw.opcoes.map(o => (o && typeof o === 'object'
+            ? {id: typeof o.id === 'string' ? o.id : '', rotulo: typeof o.rotulo === 'string' ? o.rotulo : ''}
+            : null)).filter(o => o && o.id)
+        : [];
+    if (!opcoes.length)
+        opcoes = [{id: 'negar', rotulo: 'Negar'}];
+    if (!id && !titulo && !detalhe)
+        return null;
+    return {id: id || 'sem-id', tipo, titulo: titulo || 'Permissão necessária', detalhe, opcoes};
+}
+
+function bodyPerguntar({pergunta, historico, confirmado = null, anexos = [], aprovacao = null, conversa = null}) {
+    const body = {pergunta, historico, confirmado, anexos, aprovacao};
+    if (conversa)
+        body.conversa = conversa;
+    return body;
+}
+
+function bodyAprovacaoCancelar(id) {
+    return bodyPerguntar({pergunta: '', historico: [], aprovacao: {id, decisao: 'cancelar'}});
+}
+
+function approveEnterAllowed(nowMs, answeredAt, guardMs = CHAT_APPROVE_GUARD_MS) {
+    if (answeredAt == null || !Number.isFinite(answeredAt))
+        return false;
+    return nowMs - answeredAt >= guardMs;
+}
+
+function approveOpcaoNegar(m) {
+    return (m?.approve?.opcoes ?? []).find(o => o?.id === 'negar') ?? null;
+}
+
+function approveStateLabel(state) {
+    if (state === 'permitir')
+        return 'Permitido.';
+    if (state === 'sessao')
+        return 'Permitido nesta conversa.';
+    if (state === 'negar')
+        return 'Negado.';
+    if (state === 'cancelado')
+        return 'Cancelado.';
+    if (state === 'no')
+        return 'Não respondido.';
+    return '';
+}
+
+function approveOffersButtons(m) {
+    return !!(m?.approve && !m.approveState);
+}
+
+function convMsgAprovacao(m) {
+    if (!m || typeof m !== 'object')
+        return m;
+    const approve = m.approve ? parseAprovar(m.approve) ?? m.approve : undefined;
+    let approveState = m.approveState;
+    if (approve && approveState == null)
+        approveState = 'no';
+    return {...m, approve, approveState};
+}
+
+function saveFieldsAprovacao(m) {
+    return {
+        approve: m.approve ?? undefined,
+        approveState: m.approveState ?? (m.approve ? 'no' : undefined),
+    };
+}
+// @aprovacao:end
 
 // Aprendizado: roda em segundo plano e nunca atrapalha se falhar.
 function learn(args, input = null) {
@@ -1173,7 +1636,7 @@ class Assistente {
         } catch (e) {
             console.log(`${TAG} assistente falhou: ${e.message}`);
             if (gen === this._gen)
-                this._setStatus(`O modelo não respondeu. Tente de novo (${keyLabel('assistente', '+')}).`, false);
+                this._setStatus(iaReason(e) || `O modelo não respondeu. Tente de novo (${keyLabel('assistente', '+')}).`, false);
         }
     }
 
@@ -1293,11 +1756,20 @@ class Assistente {
 
         // Rodapé padrão (o mesmo do lançador).
         const foot = makeFooter();
-        foot.set('Assistente', 'starred-symbolic', [{label: 'Inserir', key: '↵'}, {label: 'Ajustar', key: keyLabel('ajuste')},
-            {label: 'Outra', key: keyLabel('assistente')}, {label: 'Fechar', key: 'Esc'}]);
+        const footActions = [{label: 'Inserir', key: '↵'}, {label: 'Ajustar', key: keyLabel('ajuste')},
+            {label: 'Outra', key: keyLabel('assistente')}, {label: 'Fechar', key: 'Esc'}];
+        // "Assistente · Codex · gpt-6-luna · esforço Baixo · limite em barrinhas": o rodapé diz quem responde.
+        const refazerRodape = () => {
+            try {
+                if (this._footer === footer)
+                    foot.set(iaRodapeTarefa('assistente', 'Assistente', refazerRodape), 'starred-symbolic', footActions,
+                        iaUsoBarras('assistente', refazerRodape));
+            } catch (_e) {} // o painel já foi fechado
+        };
         const footer = foot.actor;
-        panel.add_child(footer);
         this._footer = footer;
+        refazerRodape();
+        panel.add_child(footer);
 
         // Editor de contexto (fica escondido até "ver/editar" ou "novo").
         this._editor = new St.BoxLayout({vertical: true, style: ASTYLE.edBox, visible: false});
@@ -1967,7 +2439,7 @@ const LSTYLE = {
 const KIND = {
     'Apps': 'Aplicativo', 'Mais usados': 'Aplicativo', 'Janelas abertas': 'Janela', 'Comandos': 'Comando',
     'Calculadora': 'Calculadora', 'Web': 'Web', 'Arquivos': 'Arquivo', 'Histórico do Clippit': 'Histórico',
-    'IA local': 'IA', 'Atalhos': 'Atalho', 'Sugestões': 'Comando',
+    'Atalhos': 'Atalho', 'Sugestões': 'Comando',
 };
 const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
@@ -2987,6 +3459,15 @@ class Lancador {
         const idx = this._prevWin?.get_monitor() ?? -1;
         this._mon = (idx >= 0 ? lm.monitors[idx] : null) ?? lm.currentMonitor ?? lm.primaryMonitor;
         this._applySize();
+        // A janela chega suave: sobe um pouco, cresce de 97% a 100% e aparece (nada disso com "reduzir animações").
+        if (animacoesLigadas()) {
+            panel.set_pivot_point(0.5, 0.3);
+            panel.opacity = 0;
+            panel.scale_x = panel.scale_y = 0.97;
+            panel.translation_y = 12;
+            panel.ease({opacity: 255, scale_x: 1, scale_y: 1, translation_y: 0, duration: 200,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+        }
 
         this._grab = Main.pushModal(panel, {actionMode: Shell.ActionMode.POPUP});
         this._c.setSuspended?.(true);
@@ -3329,7 +3810,7 @@ class Lancador {
             .filter(x => x.s >= 40)
             .map(({tf, s}) => ({
                 id: `cbtx:${tf.id}`, data: h, icon: tf.icon, score: s, title: tf.title,
-                subtitle: tf.ai ? 'IA local' : '', hint: 'Colar', keepOpen: true,
+                subtitle: tf.ai ? this._iaNome('acoes') ?? 'IA' : '', hint: 'Colar', keepOpen: true,
                 run: () => this._applyCbTransform(tf, text),
                 alt: () => this._applyCbTransform(tf, text, true),
             }));
@@ -3500,7 +3981,7 @@ class Lancador {
                 JSON.stringify({acao, texto: this._selText, instrucao}), 240);
             tx.text = out.trim();
         } catch (e) {
-            tx.error = e.message;
+            tx.error = iaReason(e) || e.message;
         } finally {
             tx.pending = false;
             GLib.source_remove(pollId);
@@ -4261,8 +4742,9 @@ class Lancador {
             const sg = JSON.parse(new TextDecoder().decode(GLib.file_get_contents(path)[1]));
             GLib.unlink(path);
             this._chat.push({role: 'user', text: 'Diagnóstico do Clippit'});
+            // answeredAt: a trava do Enter no cartão "Rodar" conta a partir daqui (sem ele o Enter nunca confirmaria).
             this._chat.push({role: 'assistant', text: sg.texto ?? 'Achei um problema.', confirm: sg.comando || null,
-                steps: [], sources: []});
+                steps: [], sources: [], answeredAt: Date.now()});
             this._saveChat();
         } catch (e) {
             console.log(`${TAG} doutor: sugestão ilegível (${e.message})`);
@@ -4283,7 +4765,8 @@ class Lancador {
             id: this._chatId, titulo: msgs.find(m => m.role === 'user').text.slice(0, 90), atualizado: Date.now(),
             mensagens: msgs.map(m => ({role: m.role, text: m.text, steps: m.steps, sources: m.sources,
                 outputs: m.outputs, attachments: m.attachments, confirm: m.confirm, choice: m.choice,
-                choiceAnswered: m.choice ? (m.choiceAnswered ?? 'texto') : undefined, confirmState: m.confirmState ?? (m.confirm ? 'no' : undefined)})),
+                choiceAnswered: m.choice ? (m.choiceAnswered ?? 'texto') : undefined, confirmState: m.confirmState ?? (m.confirm ? 'no' : undefined),
+                ...saveFieldsAprovacao(m)})),
         };
         try {
             GLib.mkdir_with_parents(this._convDir(), 0o700);
@@ -4329,7 +4812,7 @@ class Lancador {
                 title: c.titulo, subtitle: `${when(c.atualizado)} · ${(n => `${n} ${n === 1 ? 'pergunta' : 'perguntas'}`)(c.mensagens.filter(m => m.role === 'user').length)}`,
                 hint: 'Abrir', keepOpen: true, data: {conv: c},
                 run: () => {
-                    this._chat = c.mensagens.map(m => ({...m}));
+                    this._chat = c.mensagens.map(m => convMsgAprovacao({...m}));
                     this._chatId = c.id;
                     this._chatTime = GLib.get_monotonic_time();
                     this._enterView('ia');
@@ -4888,6 +5371,11 @@ class Lancador {
     }
 
     _close() {
+        if (this._view === 'ia') {
+            const pendingAp = this._pendingApprove();
+            if (pendingAp)
+                this._cancelApprovalOnServer(pendingAp);
+        }
         if (this._panel && !this._consumed && (this._entry.text || (this._view === 'ia' && this._chat?.length))) {
             this._saved = {time: GLib.get_monotonic_time(), view: this._view, text: this._entry.text};
         } else if (this._consumed) {
@@ -5064,6 +5552,13 @@ class Lancador {
                 this._stopAsk();
                 return Clutter.EVENT_STOP;
             }
+            if (this._view === 'ia') {
+                const pendingAp = this._pendingApprove();
+                if (pendingAp && approveOpcaoNegar(pendingAp)) {
+                    this._approve(pendingAp, 'negar');
+                    return Clutter.EVENT_STOP;
+                }
+            }
             // Esc fecha tudo, de qualquer tela (o texto fica guardado por
             // 5 min). Para voltar ao início: seta ← ou Backspace no campo vazio.
             this._close();
@@ -5097,8 +5592,15 @@ class Lancador {
                 const last = [...(this._chat ?? [])].reverse().find(m => m.role === 'assistant' && !m.pending);
                 if (q) {
                     this._send(q);
+                } else if (last?.approve && !last.approveState) {
+                    const o0 = last.approve?.opcoes?.[0];
+                    if (o0 && approveEnterAllowed(Date.now(), last.answeredAt))
+                        this._approve(last, o0.id);
+                    return Clutter.EVENT_STOP;
                 } else if (last?.confirm && !last.confirmState) {
-                    this._confirm(last, true);
+                    if (approveEnterAllowed(Date.now(), last.answeredAt))
+                        this._confirm(last, true);
+                    return Clutter.EVENT_STOP;
                 } else if (last && copy && last.sources?.length) {
                     Gio.AppInfo.launch_default_for_uri(last.sources[0], global.create_app_launch_context(0, -1));
                     this._close();
@@ -5219,8 +5721,9 @@ class Lancador {
         if (this._view === 'ia' || q.startsWith('?')) {
             const question = this._view === 'ia' ? q : q.slice(1).trim();
             items.push({
-                id: 'ia', section: 'IA local', icon: 'starred-symbolic', score: 1000,
-                title: question ? `Perguntar à IA: ${question}` : 'Pergunte algo à IA (roda no seu computador)',
+                // O cabeçalho diz quem vai responder (o modelo local ou o da nuvem que você escolheu).
+                id: 'ia', section: this._iaNome('chat', 'completo') ?? 'IA', kind: 'IA', icon: 'starred-symbolic', score: 1000,
+                title: question ? `Perguntar à IA: ${question}` : 'Pergunte algo à IA',
                 subtitle: 'Enter envia · a resposta aparece aqui', hint: 'Perguntar', keepOpen: true,
                 run: () => {
                     this._enterView('ia');
@@ -5557,8 +6060,9 @@ class Lancador {
         this._stepsBox = null;
         if (!this._chat.length) {
             this._chatEmpty.get_child()?.destroy();
+            // O que a tela promete vem do modelo escolhido (um que só conversa não "vê o sistema").
             this._chatEmpty.set_child(emptyState('sparkles', '#3b82f6', 'Pergunte qualquer coisa',
-                'A IA vê o seu computador, cotações, clima, notícias e a web, e lembra da conversa.\n' +
+                `${this._iaNome('chat', 'apresentacao') ?? 'Escreva sua pergunta e aperte Enter. Ela lembra da conversa.'}\n` +
                 `@ anexa app, arquivo ou print · ${keyLabel('ditado', '+')} para falar`));
             this._answerScroll.hide();
             this._chatEmpty.show();
@@ -5575,6 +6079,10 @@ class Lancador {
                 bubble.clutter_text.line_wrap = true;
                 bubble.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
                 this._chatBox.add_child(bubble);
+                if (m.novo) {
+                    m.novo = false;
+                    animEntrada(bubble, {dy: 10, duration: 240});
+                }
                 continue;
             }
             const block = new St.BoxLayout({vertical: true, style: LSTYLE.aiBlock});
@@ -5584,7 +6092,7 @@ class Lancador {
                 this._stepsBox = steps; // atualizado ao vivo
                 this._stepsKey = null;
                 const live = m.live ?? {passos: [], pensando: true};
-                this._renderSteps({...live, pensando: live.pensando !== false && !live.texto}, m.elapsed ?? 0);
+                this._renderSteps({...live, pensando: live.pensando !== false && !live.texto}, m.elapsed ?? 0, false, (m._vistos ??= {}));
                 // A resposta aparece enquanto o modelo escreve.
                 this._liveText = new St.Label({style: LSTYLE.aiText});
                 this._liveText.clutter_text.line_wrap = true;
@@ -5607,21 +6115,57 @@ class Lancador {
                     block.add_child(this._outputBox(o));
                 text.clutter_text.set_markup(`${mdToMarkup(m.text)}${sources}`);
                 block.add_child(text);
+                const extras = [];
                 if (m.confirm)
-                    block.add_child(this._confirmBox(m));
+                    extras.push(this._confirmBox(m));
+                if (m.approve)
+                    extras.push(this._approveBox(m));
                 if (m.choice)
-                    block.add_child(this._choiceBox(m));
+                    extras.push(this._choiceBox(m));
+                extras.forEach((e, k) => {
+                    block.add_child(e);
+                    if (m.extrasNovos)
+                        animEntrada(e, {dy: 12, duration: 300, delay: 120 + k * 80});
+                });
+                m.extrasNovos = false;
+                // "Concluído em 8,2 s · 3 passos": o que aconteceu, em uma linha apagada.
+                if (m.duracao >= 2 && !m.stopped) {
+                    const n = (m.steps ?? []).filter(p => p.estado !== 'info').length;
+                    block.add_child(new St.Label({
+                        text: `Concluído em ${tempoLegivel(m.duracao)}${n ? ` · ${n} ${n === 1 ? 'passo' : 'passos'}` : ''}`,
+                        style: LSTYLE.stepTime}));
+                }
                 this._stepsBox = null;
             }
             this._chatBox.add_child(block);
+            if (m.novo) {
+                m.novo = false;
+                animEntrada(block, {dy: 12, duration: 300, delay: 90});
+            }
         }
         const busy = this._chat.some(m => m.pending);
         const last = [...this._chat].reverse().find(m => m.role === 'assistant' && !m.pending);
+        const askingApprove = approveOffersButtons(last);
         const asking = last?.confirm && !last.confirmState;
-        this._setFooter('IA local', 'starred-symbolic', busy ? [{label: 'Parar', key: keyLabel('fechar'), run: () => this._stopAsk()}]
-            : asking ? [{label: 'Rodar', key: '↵'}, {label: 'Cancelar', key: keyLabel('fechar')}]
+        const footApprove = askingApprove && last.approve?.opcoes?.length
+            ? (() => {
+                const ops = last.approve.opcoes;
+                const row = [{label: ops[0].rotulo, key: '↵'}];
+                const neg = ops.find(o => o.id === 'negar');
+                if (neg && ops.length > 1)
+                    row.push({label: neg.rotulo, key: keyLabel('fechar')});
+                return row;
+            })()
+            : null;
+        this._setFooter(this._iaRodapeChat() ?? 'IA', 'starred-symbolic', busy ? [{label: 'Parar', key: keyLabel('fechar'), run: () => this._stopAsk()}]
+            : footApprove ? footApprove
+                : asking ? [{label: 'Rodar', key: '↵'}, {label: 'Cancelar', key: keyLabel('fechar')}]
                 : [{label: 'Enviar', key: '↵'}, last?.sources?.length && {label: 'Abrir fonte', key: keyLabel('copiar')},
-                    {label: 'Nova', key: keyLabel('nova_conversa')}, {label: 'Conversas', key: keyLabel('conversas')}, {label: 'Copiados', key: keyLabel('lado')}]);
+                    {label: 'Nova', key: keyLabel('nova_conversa')}, {label: 'Conversas', key: keyLabel('conversas')}, {label: 'Copiados', key: keyLabel('lado')}],
+        iaUsoBarras('chat', () => {
+            if (this._panel)
+                this._render();
+        }));
         this._scrollChatToEnd();
     }
 
@@ -5716,6 +6260,45 @@ class Lancador {
         return wrap;
     }
 
+    // Ferramenta/comando do agente: mostra o pedido e espera uma das opções (ou Enter na primeira).
+    _approveBox(m) {
+        const wrap = new St.BoxLayout({vertical: true, style: 'spacing: 6px;'});
+        const titulo = new St.Label({text: m.approve.titulo, style: `${LSTYLE.choiceText} font-weight: 600;`});
+        titulo.clutter_text.line_wrap = true;
+        wrap.add_child(titulo);
+        const box = new St.BoxLayout({vertical: true, style: LSTYLE.outBox});
+        const det = new St.Label({text: m.approve.detalhe || '', style: LSTYLE.outText});
+        det.clutter_text.line_wrap = true;
+        det.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        box.add_child(det);
+        wrap.add_child(box);
+        if (m.approveState) {
+            wrap.add_child(new St.Label({text: approveStateLabel(m.approveState), style: LSTYLE.outCode}));
+            return wrap;
+        }
+        const row = new St.BoxLayout({style: LSTYLE.confirmRow});
+        for (const [i, o] of (m.approve.opcoes ?? []).entries()) {
+            const primary = i === 0;
+            const label = primary ? `${o.rotulo}  ↵` : o.rotulo;
+            row.add_child(textButton(label,
+                primary ? LSTYLE.runBtn : LSTYLE.cancelBtn,
+                primary ? LSTYLE.runBtnHover : LSTYLE.cancelBtnHover,
+                () => this._approve(m, o.id)));
+        }
+        wrap.add_child(row);
+        return wrap;
+    }
+
+    _approve(m, decisao) {
+        if (m.approveState || this._chat.some(x => x.pending))
+            return;
+        m.approveState = decisao;
+        this._renderChat();
+        const i = this._chat.indexOf(m);
+        const asked = this._chat.slice(0, i).reverse().find(x => x.role === 'user');
+        this._send(asked?.text ?? '', {aprovacao: {id: m.approve.id, decisao}, upTo: this._chat.indexOf(asked)});
+    }
+
     _confirm(m, run) {
         if (m.confirmState || this._chat.some(x => x.pending))
             return;
@@ -5807,6 +6390,8 @@ class Lancador {
         for (const m of this._chat) {
             if (m.confirm && !m.confirmState && !opts.confirmed)
                 m.confirmState = 'no';
+            if (m.approve && !m.approveState && !opts.aprovacao)
+                m.approveState = 'no';
             if (m.choice && m.choiceAnswered === undefined)
                 m.choiceAnswered = opts.choiceIndex ?? 'texto';
         }
@@ -5814,22 +6399,23 @@ class Lancador {
             GLib.source_remove(this._debounceId);
             this._debounceId = 0;
         }
-        const upTo = opts.confirmed ? Math.max(0, opts.upTo ?? 0) : this._chat.length;
+        const continua = opts.confirmed != null || opts.aprovacao;
+        const upTo = continua ? Math.max(0, opts.upTo ?? 0) : this._chat.length;
         const history = this._chat.slice(0, upTo).filter(m => !m.pending && m.text)
             .map(m => ({role: m.role, content: m.choice
                 ? `${m.text}\n${m.choice.opcoes.map((o, i) => `${LETTERS[i]}) ${o}`).join('\n')}` : m.text}));
         // Anexos (@app, @arquivo) que continuam no texto da pergunta.
-        const asked = opts.confirmed ? this._chat[opts.upTo] : null;
-        const attachments = opts.confirmed ? (asked?.attachments ?? [])
+        const asked = continua ? this._chat[opts.upTo] : null;
+        const attachments = continua ? (asked?.attachments ?? [])
             : (this._attach ?? []).filter(a => question.includes(`@${a.nome}`));
-        if (!opts.confirmed) {
+        if (!continua) {
             this._attach = [];
-            this._chat.push({role: 'user', text: question, attachments});
+            this._chat.push({role: 'user', text: question, attachments, novo: true});
         }
-        const reply = {role: 'assistant', pending: true, live: {passos: [], pensando: true}, elapsed: 0};
+        const reply = {role: 'assistant', pending: true, live: {passos: [], pensando: true}, elapsed: 0, novo: true, _vistos: {}};
         this._chat.push(reply);
         this._chatTime = GLib.get_monotonic_time();
-        if (!opts.confirmed)
+        if (!continua)
             this._entry.text = ''; // a pergunta vai para a conversa
         this._renderChat();
 
@@ -5854,26 +6440,36 @@ class Lancador {
             if (this._panel && this._view === 'ia' && this._stepsBox) {
                 const before = this._stepsBox.get_n_children();
                 const live = reply.live ?? {};
-                this._renderSteps({...live, pensando: live.pensando !== false && !live.texto}, reply.elapsed);
+                this._renderSteps({...live, pensando: live.pensando !== false && !live.texto}, reply.elapsed, false, reply._vistos);
                 let grew = this._stepsBox.get_n_children() !== before;
-                if (this._liveText && (live.texto ?? '') !== this._liveShown) {
-                    this._liveShown = live.texto ?? '';
-                    try {
-                        this._liveText.clutter_text.set_markup(mdToMarkup(this._liveShown));
-                    } catch (_e) {
-                        this._liveText.text = this._liveShown;
+                if (this._liveText) {
+                    // O cursor ▍ no fim do texto pisca enquanto a IA escreve (liga 2 tiques, desliga 2).
+                    const cursor = ((this._tiqueLive = (this._tiqueLive ?? 0) + 1) >> 1) % 2 === 0;
+                    const textoMudou = (live.texto ?? '') !== this._liveShown;
+                    if (textoMudou || (this._liveShown && cursor !== this._cursorLigado)) {
+                        this._liveShown = live.texto ?? '';
+                        this._cursorLigado = cursor;
+                        const ponta = cursor && this._liveShown ? ` <span foreground="${C.accent}">▍</span>` : '';
+                        try {
+                            this._liveText.clutter_text.set_markup(mdToMarkup(this._liveShown) + ponta);
+                        } catch (_e) {
+                            this._liveText.text = this._liveShown;
+                        }
+                        grew = grew || textoMudou;
                     }
-                    grew = true;
                 }
                 if (grew)
                     this._scrollChatToEnd();
             }
             return GLib.SOURCE_CONTINUE;
         });
+        if (!continua)
+            this._chatId ??= String(Date.now());
+        const conversa = this._chatId ? String(this._chatId) : '';
         try {
             const raw = (await runProcess([CORRECTOR_CMD, '--perguntar'],
-                JSON.stringify({pergunta: question, historico: history, confirmado: opts.confirmed ?? null,
-                    anexos: attachments}), 240)).trim();
+                JSON.stringify(bodyPerguntar({pergunta: question, historico: history, confirmado: opts.confirmed ?? null,
+                    anexos: attachments, aprovacao: opts.aprovacao ?? null, conversa: conversa || null})), CHAT_PERGUNTAR_TIMEOUT)).trim();
             if (reply.stopped)
                 return; // você apertou Parar: a resposta que chegou depois não vale
             let data = {resposta: raw, passos: [], fontes: []};
@@ -5885,7 +6481,9 @@ class Lancador {
                 last = JSON.parse(new TextDecoder().decode(GLib.file_get_contents(statusFile)[1]).trim() || '{}');
             } catch (_e) {}
             Object.assign(reply, {pending: false, text: data.resposta, steps: last.passos ?? [], sources: data.fontes ?? [],
-                outputs: data.saidas ?? [], confirm: data.confirmar ?? null, choice: data.escolha ?? null, choiceSel: 0});
+                outputs: data.saidas ?? [], confirm: data.confirmar ?? null, approve: parseAprovar(data.aprovar),
+                choice: data.escolha ?? null, choiceSel: 0, answeredAt: Date.now(),
+                duracao: (GLib.get_monotonic_time() - started) / 1e6, extrasNovos: true});
             this._saveChat();
             if (data.acoes?.length && this._runActions(data.acoes)) {
                 // Abriu um app/site: sai da frente para ele ganhar o foco
@@ -5898,7 +6496,7 @@ class Lancador {
         } catch (e) {
             if (reply.stopped)
                 return;
-            Object.assign(reply, {pending: false, text: `A IA não respondeu: ${e.message}`, steps: []});
+            Object.assign(reply, {pending: false, text: `A IA não respondeu: ${iaReason(e) || e.message}`, steps: []});
             this._saveChat();
         } finally {
             if (pollAlive)
@@ -5931,63 +6529,146 @@ class Lancador {
             this._renderChat();
     }
 
-    // Uma linha por ferramenta: círculo girando enquanto roda, ✓ e o tempo
-    // quando termina, com o detalhe (o que pesquisou, que página…) apagado.
-    _renderSteps(st, elapsed, final = false) {
+    // A frase de espera, que muda com o tempo e com o que já foi feito: parece que está acontecendo mesmo.
+    _frasePensando(passos, secs) {
+        const base = passos
+            ? ['Juntando o que encontrei', 'Montando a resposta', 'Escrevendo a resposta']
+            : ['Pensando', 'Analisando o pedido', 'Organizando as ideias', 'Ainda pensando'];
+        const frase = base[Math.min(base.length - 1, Math.floor(secs / 6))];
+        return secs > 2 ? `${frase} · ${secs} s` : `${frase}…`;
+    }
+
+    // Uma linha por ferramenta: ícone do que ela faz, nome em português, o detalhe apagado e, à direita, o círculo
+    // girando com o tempo correndo enquanto roda — ou o ✓ (que estoura de leve) e o tempo quando termina.
+    // `vistos` lembra o que já entrou na tela: só o que é novo anima.
+    _renderSteps(st, elapsed, final = false, vistos = null) {
         const secs = Math.floor(elapsed);
-        const thinkText = (st.passos ?? []).length ? 'Juntando o que encontrei…' : `Pensando${secs > 2 ? ` · ${secs} s` : '…'}`;
-        // O texto ao vivo não entra na chave (senão os círculos recomeçam a cada letra).
-        const key = JSON.stringify({p: st.passos, t: st.pensando}) + (final ? 'f' : '');
+        const steps = st.passos ?? [];
+        const thinkText = this._frasePensando(steps.length > 0, secs);
+        const agora = GLib.get_monotonic_time();
+        const fmtRodando = t0 => tempoLegivel((GLib.get_monotonic_time() - t0) / 1e6);
+        // O texto ao vivo e os segundos de quem ainda roda não entram na chave (senão tudo recomeçaria a cada tique).
+        const key = JSON.stringify({
+            p: steps.map(p => [p.ferramenta, p.titulo, p.detalhe, p.estado, p.resumo, p.estado === 'rodando' ? 0 : p.segundos]),
+            t: st.pensando,
+        }) + (final ? 'f' : '');
         if (key === this._stepsKey) {
-            // Só o tempo mudou: troca o texto, sem recriar os círculos girando.
-            if (this._thinkLabel)
+            // Só o tempo mudou: troca os textos, sem recriar os círculos girando.
+            if (this._thinkLabel && this._thinkLabel.text !== thinkText)
                 this._thinkLabel.text = thinkText;
+            for (const r of this._runTimes ?? [])
+                r.label.text = fmtRodando(r.t0);
             return;
         }
         this._thinkLabel = null;
+        this._runTimes = [];
         this._stepsKey = key;
         this._stepsBox.destroy_all_children();
-        const steps = st.passos ?? [];
-        for (const p of steps) {
-            const row = new St.BoxLayout({style: LSTYLE.step});
-            let icon;
-            if (p.estado === 'rodando') {
-                const ring = makeRing(14);
-                ring.start();
-                icon = ring.actor;
-            } else {
-                const [n, c] = {erro: ['triangle-alert', 'err'], espera: ['circle-help', 'acc']}[p.estado] ?? ['check', 'ok'];
-                icon = new St.Icon({gicon: lucide(n, c), icon_size: 14});
+        steps.forEach((p, idx) => {
+            const info = passoAmigavel(p);
+            const calado = p.estado === 'info';
+            const vistoAntes = vistos?.[idx];
+            const novo = !final && vistos && !vistoAntes;
+            const virouFeito = !final && vistoAntes?.estado === 'rodando' && p.estado !== 'rodando';
+            if (vistos && !final)
+                vistos[idx] = {estado: p.estado, t0: vistoAntes?.t0 ?? agora};
+            const rodando = p.estado === 'rodando';
+            const row = new St.BoxLayout({style: calado ? `${LSTYLE.step} background-color: transparent;` : LSTYLE.step});
+            // O traço azul que respira só na linha que está trabalhando agora.
+            if (rodando) {
+                const barra = new St.Widget({style: `background-color: ${C.accent}; border-radius: 2px; width: 3px;`,
+                    y_expand: true, y_align: Clutter.ActorAlign.FILL});
+                row.add_child(barra);
+                if (animacoesLigadas())
+                    pulsar(barra, {de: 0.35, ate: 1, duration: 700});
             }
-            icon.y_align = Clutter.ActorAlign.CENTER;
-            row.add_child(icon);
-            row.add_child(new St.Label({text: p.titulo, style: LSTYLE.stepTitle, y_align: Clutter.ActorAlign.CENTER}));
-            const detail = new St.Label({text: p.detalhe || p.resumo || '', style: LSTYLE.stepDetail,
-                x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+            // O quadradinho com o ícone do tipo de passo.
+            const cor = rodando ? 'w' : 'g';
+            const gicon = lucide(info.icone, cor) ?? lucide(info.icone, 'g');
+            if (gicon) {
+                const tile = new St.Bin({style: `border-radius: ${T.r2}; padding: 4px; background-color: ${rodando ? T.accentSoft : T.hover};`,
+                    y_align: Clutter.ActorAlign.CENTER, child: new St.Icon({gicon, icon_size: 13})});
+                row.add_child(tile);
+            }
+            const titulo = new St.Label({text: info.titulo, style: calado ? LSTYLE.stepDetail : LSTYLE.stepTitle,
+                y_align: Clutter.ActorAlign.CENTER});
+            row.add_child(titulo);
+            const detail = new St.Label({text: info.detalhe, style: LSTYLE.stepDetail, x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER});
             detail.clutter_text.ellipsize = Pango.EllipsizeMode.END;
             row.add_child(detail);
-            if (p.segundos !== undefined)
-                row.add_child(new St.Label({text: `${String(p.segundos).replace('.', ',')} s`, style: LSTYLE.stepTime,
-                    y_align: Clutter.ActorAlign.CENTER}));
+            // Estado à direita.
+            if (rodando) {
+                const ring = makeRing(13);
+                ring.start();
+                ring.actor.y_align = Clutter.ActorAlign.CENTER;
+                row.add_child(ring.actor);
+                const t0 = vistos?.[idx]?.t0 ?? agora;
+                const rel = new St.Label({text: fmtRodando(t0), style: LSTYLE.stepTime, y_align: Clutter.ActorAlign.CENTER});
+                row.add_child(rel);
+                this._runTimes.push({label: rel, t0});
+            } else if (!calado) {
+                const [n, c] = {erro: ['triangle-alert', 'err'], espera: ['circle-help', 'acc']}[p.estado] ?? ['check', 'ok'];
+                const marca = new St.Icon({gicon: lucide(n, c), icon_size: 14, y_align: Clutter.ActorAlign.CENTER});
+                row.add_child(marca);
+                if (virouFeito)
+                    animPop(marca);
+                if (p.segundos !== undefined)
+                    row.add_child(new St.Label({text: tempoLegivel(p.segundos), style: LSTYLE.stepTime,
+                        y_align: Clutter.ActorAlign.CENTER}));
+            }
             this._stepsBox.add_child(row);
-        }
+            if (novo)
+                animEntrada(row, {dy: 8, duration: 240});
+        });
         if (!final && st.pensando !== false) {
-            const row = new St.BoxLayout({style: 'spacing: 10px; padding: 5px 10px;'});
-            const ring = makeRing(14);
-            ring.start();
-            ring.actor.y_align = Clutter.ActorAlign.CENTER;
-            row.add_child(ring.actor);
+            const row = new St.BoxLayout({style: 'spacing: 10px; padding: 6px 10px;'});
+            row.add_child(makeDots());
             this._thinkLabel = new St.Label({text: thinkText, style: LSTYLE.thinking, y_align: Clutter.ActorAlign.CENTER});
             row.add_child(this._thinkLabel);
             this._stepsBox.add_child(row);
+            if (vistos && !vistos.pensando) {
+                vistos.pensando = true; // a primeira vez entra suave; depois só troca de lugar
+                animEntrada(row, {dy: 6, duration: 220});
+            }
         }
         this._stepsBox.visible = this._stepsBox.get_n_children() > 0;
     }
 
     // ---- Desenho -------------------------------------------------------------
 
-    _setFooter(where, icon, actions = []) {
-        this._foot?.set(where, icon, actions);
+    _setFooter(where, icon, actions = [], limites = []) {
+        this._foot?.set(where, icon, actions, limites);
+    }
+
+    // Quem responde a tarefa de IA ("Codex · gpt-6-luna · esforço Baixo"; `tipo`: 'curto' ou 'completo'), ou null
+    // enquanto o nome não chegou (a tela se redesenha sozinha quando chega). Nunca um "IA local" chutado.
+    _iaNome(tarefa, tipo = 'curto') {
+        return iaRotulo(tarefa, () => {
+            if (this._panel)
+                this._render();
+        })?.[tipo] ?? null;
+    }
+
+    _iaRodapeChat() {
+        return iaRotuloRodape('chat', () => {
+            if (this._panel)
+                this._render();
+        });
+    }
+
+    _pendingApprove() {
+        const last = [...(this._chat ?? [])].reverse().find(m => m.role === 'assistant' && !m.pending);
+        return last && approveOffersButtons(last) ? last : null;
+    }
+
+    _cancelApprovalOnServer(m) {
+        if (!m?.approve?.id || !approveOffersButtons(m))
+            return;
+        m.approveState = 'cancelado';
+        runProcess([CORRECTOR_CMD, '--perguntar'], JSON.stringify(bodyAprovacaoCancelar(m.approve.id)),
+            CHAT_APROVACAO_CANCEL_TIMEOUT).catch(() => {});
+        this._saveChat();
     }
 
     _render() {
@@ -6021,7 +6702,7 @@ class Lancador {
         this._scroll.visible = !(cbMode && this._zoom);
         this._detailScroll.set_width(cbMode && this._zoom ? W : Math.round(W * 0.6));
         this._back.visible = this._view !== 'root' || cbMode;
-        this._modeLabel.text = cbMode ? 'Histórico' : {ia: 'IA local', conversas: 'Conversas', texto: 'Texto selecionado'}[this._view] ?? '';
+        this._modeLabel.text = cbMode ? 'Histórico' : {ia: 'IA', conversas: 'Conversas', texto: 'Texto selecionado'}[this._view] ?? '';
         this._list.destroy_all_children();
         this._rows = [];
         if (!this._shown.length) {
@@ -6064,7 +6745,7 @@ class Lancador {
             line.style = LSTYLE.title;
             row.add_child(line);
             if (!cbMode)
-                row.add_child(new St.Label({text: KIND[it.section] ?? '', style: LSTYLE.kind, y_align: Clutter.ActorAlign.CENTER}));
+                row.add_child(new St.Label({text: it.kind ?? KIND[it.section] ?? '', style: LSTYLE.kind, y_align: Clutter.ActorAlign.CENTER}));
             row.connect('motion-event', () => {
                 if (this._sel !== i) {
                     this._sel = i;
@@ -6190,6 +6871,8 @@ export class Corretor {
         this._checkId = 0;
         this._watchId = 0;
         this._hideId = 0;
+        this._okHideId = 0;
+        this._resultSig = '';
         this._reqId = 0;
         this._state = 'idle';
         this._result = null;          // {text, corrected, sugs}
@@ -6257,7 +6940,10 @@ export class Corretor {
         if (GLib.file_test(probe, GLib.FileTest.EXISTS)) {
             const dir = new TextDecoder().decode(GLib.file_get_contents(probe)[1]).trim();
             GLib.unlink(probe);
-            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 700, () => {
+            this._selftestFotoOuterId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 700, () => {
+                this._selftestFotoOuterId = 0;
+                if (!this._im)
+                    return GLib.SOURCE_REMOVE;
                 try {
                     this._result = {text: 'quais processo estao masi consumindo', sugs: [
                         {key: 'processo→processos', from: 'processo', to: 'processos', before: 'quais ', after: ' estao masi'},
@@ -6265,7 +6951,10 @@ export class Corretor {
                         {key: 'masi→mais', from: 'masi', to: 'mais', before: 'estao ', after: ' consumindo'},
                     ]};
                     this._openPanel();
-                    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 600, () => {
+                    this._selftestFotoInnerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 600, () => {
+                        this._selftestFotoInnerId = 0;
+                        if (!this._im)
+                            return GLib.SOURCE_REMOVE;
                         if (this._panel)
                             shootActor(this._panel, `${dir}/corretor.png`).then(() => {
                                 this._closePanel();
@@ -6292,6 +6981,7 @@ export class Corretor {
         this._closePanel();
         this._ungrabKeys();
         this._clearTimers();
+        this._clearSelftestTimers();
         this._im?.disconnectObject(this);
         global.display.disconnectObject(this);
         if (this._badge) {
@@ -6304,12 +6994,59 @@ export class Corretor {
     }
 
     _clearTimers() {
-        for (const id of ['_checkId', '_watchId', '_hideId']) {
+        for (const id of ['_checkId', '_watchId', '_hideId', '_okHideId']) {
             if (this[id]) {
                 GLib.source_remove(this[id]);
                 this[id] = 0;
             }
         }
+    }
+
+    // Os timers da foto de autoteste só caem no disable(): o _reset() roda a cada troca de foco e não pode
+    // cancelar a foto no meio.
+    _clearSelftestTimers() {
+        for (const id of ['_selftestFotoOuterId', '_selftestFotoInnerId']) {
+            if (this[id]) {
+                GLib.source_remove(this[id]);
+                this[id] = 0;
+            }
+        }
+    }
+
+    _appIgnorado() {
+        try {
+            const app = Shell.WindowTracker.get_default().focus_app;
+            const desktop = (app?.get_id() ?? '').replace(/\.desktop$/i, '');
+            const wm = global.display.focus_window?.get_wm_class() ?? '';
+            return corretorAppIgnorado(desktop, wm);
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    _syncResultSignature() {
+        const sig = corretorResultSignature();
+        if (sig === this._resultSig)
+            return;
+        this._resultSig = sig;
+        this._cache.clear();
+        this._chunkCache.clear();
+    }
+
+    _scheduleOkHide() {
+        if (this._okHideId) {
+            GLib.source_remove(this._okHideId);
+            this._okHideId = 0;
+        }
+        const ms = corretorSeloSomeOkMs();
+        if (this._state !== 'ok' || !ms)
+            return;
+        this._okHideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+            this._okHideId = 0;
+            if (this._state === 'ok' && !this._panel)
+                this._badge?.hide();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     // Com o lançador aberto, o selo e os atalhos do campo de trás saem do
@@ -6396,6 +7133,8 @@ export class Corretor {
     _usable(field) {
         if (!confOn('ativo'))
             return false; // desligado no painel do Clippit
+        if (this._appIgnorado())
+            return false;
         const t = field.text?.trim() ?? '';
         const r = field.rect;
         return this._im.currentFocus && !this._isSensitive() &&
@@ -6423,7 +7162,8 @@ export class Corretor {
         // Entrou num campo de texto: já começa a carregar o modelo, para a
         // primeira correção não esperar (ele desliga sozinho se não usar).
         const focus = this._im.currentFocus;
-        if (focus && focus !== this._warmFocus && confOn('ativo') && !this._isSensitive()) {
+        this._syncResultSignature();
+        if (focus && focus !== this._warmFocus && confOn('ativo') && !this._isSensitive() && !this._appIgnorado()) {
             this._warmFocus = focus;
             const now = GLib.get_monotonic_time();
             if (now - (this._lastWarm ?? 0) > 20_000_000) {
@@ -6447,24 +7187,32 @@ export class Corretor {
 
         this._refreshFromChunks(field);
         this._placeBadge(field.rect);
-        if (!confOn('verificar_sozinho'))
+        if (!corretorModoAuto())
             return;
 
+        const modo = corretorVerificarModo();
         // Trechos completos (longe do cursor) entram na fila na hora;
-        // o trecho onde está o cursor espera uma pausa curta.
+        // o trecho onde está o cursor espera uma pausa curta (modo digitando) ou pontuação final (frase).
         const {lines, current} = this._split(field);
         for (const line of lines) {
             for (const ch of line.chunks) {
-                if (ch !== current)
-                    this._enqueue(ch);
+                if (ch === current)
+                    continue;
+                if (modo === 'frase' && !corretorChunkFrasePronta(ch, {s: ch.lineS, e: ch.lineE}, false))
+                    continue;
+                this._enqueue(ch);
             }
         }
         if (this._checkId)
             GLib.source_remove(this._checkId);
-        this._checkId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, CHECK_DELAY_MS, () => {
+        const delay = corretorPausaMs();
+        this._checkId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
             this._checkId = 0;
-            if (current)
-                this._enqueue(current);
+            if (current) {
+                const line = {s: current.lineS, e: current.lineE};
+                if (modo !== 'frase' || corretorChunkFrasePronta(current, line, true))
+                    this._enqueue(current);
+            }
             return GLib.SOURCE_REMOVE;
         });
     }
@@ -6580,24 +7328,69 @@ export class Corretor {
 
     // ---- Selo -----------------------------------------------------------
 
+    _textoAvisoCorretor(maxSeg = 600) {
+        try {
+            const path = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit-correct', 'corretor-aviso']);
+            const [, bytes] = GLib.file_get_contents(path);
+            const aviso = JSON.parse(new TextDecoder().decode(bytes).trim() || '{}');
+            const quando = aviso.quando ?? 0;
+            if (!aviso.texto || (Date.now() / 1000 - quando) > maxSeg)
+                return '';
+            return String(aviso.texto).trim();
+        } catch (_e) {
+            return '';
+        }
+    }
+
+    _rotuloErroCorretor() {
+        const aviso = this._textoAvisoCorretor(600);
+        if (!aviso)
+            return '⚠  Corretor indisponível';
+        const curto = aviso.split(/(?<=[.!?])\s+/)[0] ?? aviso;
+        return curto.length > 72 ? `${curto.slice(0, 69)}…` : curto;
+    }
+
     _setState(state) {
         this._state = state;
         const n = this._pending().length;
-        this._badgeLabel.text = {
+        const full = {
             idle: '✎  Verificar',
             checking: 'Verificando',
             ok: '✓  Sem erros',
             issues: `${n} ${n === 1 ? 'sugestão' : 'sugestões'}`,
-            error: '⚠  Corretor indisponível',
+            error: this._rotuloErroCorretor(),
         }[state];
+        const compact = corretorSeloTamanho() === 'compacto';
+        this._badgeLabel.text = corretorBadgeLabelText(state, full);
+        if (state === 'error' && full !== '⚠  Corretor indisponível')
+            this._badgeLabel.tooltip_text = compact ? full : this._textoAvisoCorretor(600);
+        else if (compact)
+            this._badgeLabel.tooltip_text = full;
+        else
+            this._badgeLabel.tooltip_text = '';
         this._paintBadge();
+        if (state === 'ok')
+            this._scheduleOkHide();
+        else if (this._okHideId) {
+            GLib.source_remove(this._okHideId);
+            this._okHideId = 0;
+        }
     }
 
     _paintBadge() {
         if (!this._badge)
             return;
-        const base = STYLE.badge[this._state] ?? STYLE.badge.idle;
-        this._badgeBtn.style = this._badgeBtn.hover ? `${base} ${STYLE.badgeHover}` : base;
+        const scale = corretorBadgeScale();
+        const h = Math.round(BADGE_H * scale);
+        const extra = corretorSeloTamanho() === 'grande' ? ' padding: 0 11px;' : corretorSeloTamanho() === 'compacto' ? ' padding: 0 7px; min-width: 18px;' : '';
+        const base = `${STYLE.badge[this._state] ?? STYLE.badge.idle}${extra}`;
+        if (scale !== 1) {
+            const pt = Math.round(10 * scale);
+            this._badgeBtn.style = (this._badgeBtn.hover ? `${base} ${STYLE.badgeHover}` : base).replace(/font-size: [^;]+;/, `font-size: ${pt}pt;`);
+        } else
+            this._badgeBtn.style = this._badgeBtn.hover ? `${base} ${STYLE.badgeHover}` : base;
+        this._badgeBtn.set_height(h);
+        this._ringBox.set_size(h, h);
         // Aplicar tudo direto, sem abrir o painel.
         this._fixBtn.visible = this._state === 'issues' && !this._writing;
         this._setBusy(this._working);
@@ -6634,10 +7427,13 @@ export class Corretor {
         const [, w] = this._badge.get_preferred_width(-1);
         const [, h] = this._badge.get_preferred_height(-1);
         let x = rect.x + rect.width + 8;
-        let y = rect.y + rect.height + 6;
+        const abaixo = corretorSeloPosicao() === 'abaixo';
+        let y = abaixo ? rect.y + rect.height + 6 : rect.y - h - 6;
         x = Math.min(Math.max(x, monitor.x + 4), monitor.x + monitor.width - w - 8);
-        if (y + h > monitor.y + monitor.height - 4)
+        if (abaixo && y + h > monitor.y + monitor.height - 4)
             y = rect.y - h - 6;
+        else if (!abaixo && y < monitor.y + 4)
+            y = rect.y + rect.height + 6;
         this._badge.set_position(Math.round(x), Math.round(y));
         if (!this._panel)
             this._badge.show();
@@ -6720,11 +7516,20 @@ export class Corretor {
 
         // Rodapé padrão (o mesmo do lançador).
         const foot = makeFooter();
-        foot.set('Corretor', 'tools-check-spelling-symbolic', [{label: 'Corrigir tudo', key: keyLabel('aplicar')},
-            {label: 'Fechar', key: 'Esc'}]);
+        const footActions = [{label: 'Corrigir tudo', key: keyLabel('aplicar')}, {label: 'Fechar', key: 'Esc'}];
+        // "Corretor · IA local · Qwen 3.5 0.8B": o rodapé diz quem corrige de verdade.
+        const refazerRodape = () => {
+            try {
+                if (this._panel === panel)
+                    foot.set(iaRodapeTarefa('corretor', 'Corretor', refazerRodape), 'tools-check-spelling-symbolic', footActions,
+                        iaUsoBarras('corretor', refazerRodape));
+            } catch (_e) {} // o painel já foi fechado
+        };
+        foot.set('Corretor', 'tools-check-spelling-symbolic', footActions);
         panel.add_child(foot.actor);
 
         this._panel = panel;
+        refazerRodape();
         this._updateKeyGrabs();
         Main.layoutManager.addTopChrome(panel);
 

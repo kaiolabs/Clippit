@@ -1,0 +1,54 @@
+{
+  "provedor": "cli-codex",
+  "modelos": [
+    {
+      "id": "padrao",
+      "nome": "Padrão da assinatura",
+      "contexto": null,
+      "gratis": false,
+      "tools": null,
+      "visao": null,
+      "preco": {
+        "entrada": null,
+        "saida": null
+      },
+      "descricao": "O modelo que o Codex escolhe para a sua conta.",
+      "esforcos": ["low", "medium", "high", "xhigh", "max"],
+      "esforco_padrao": null
+    },
+    {
+      "id": "gpt-6-luna",
+      "nome": "GPT-6-Luna",
+      "contexto": null,
+      "gratis": false,
+      "tools": null,
+      "visao": null,
+      "preco": {
+        "entrada": null,
+        "saida": null
+      },
+      "descricao": "Fast and affordable model for easier tasks.",
+      "esforcos": ["low", "medium", "high", "xhigh", "max"],
+      "esforco_padrao": "medium"
+    },
+    {
+      "id": "gpt-5.6-terra",
+      "nome": "GPT-5.6-Terra",
+      "contexto": null,
+      "gratis": false,
+      "tools": null,
+      "visao": null,
+      "preco": {
+        "entrada": null,
+        "saida": null
+      },
+      "descricao": "Legacy balanced model for agentic coding.",
+      "esforcos": ["low", "medium", "high", "xhigh", "max", "ultra"],
+      "esforco_padrao": "medium"
+    }
+  ],
+  "total": 3,
+  "do_cache": false,
+  "apenas_sugeridos": false,
+  "erro": null
+}

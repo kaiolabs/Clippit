@@ -5,7 +5,6 @@
 // lines with positions, suggestions from the model's correction, chunks that
 // are checked one at a time and cached. Positions are in code points.
 
-const CHUNK_WORDS = 16;
 const CONTEXT_WORDS = 6;
 
 const last = Compat.last;
@@ -177,7 +176,8 @@ function kindOf(sug) {
     return "ORTOGRAFIA";
 }
 
-function chunksOf(text) {
+function chunksOf(text, chunkWords) {
+    const cw = chunkWords > 0 ? chunkWords : 16;
     const cps = Compat.chars(text);
     return linesWithPos(cps).map(line => {
         const words = wordsWithPos(cps, line.s, line.e);
@@ -189,13 +189,14 @@ function chunksOf(text) {
                 const t = cps.slice(s, e).join("");
                 const prev = last(chunks);
                 const ctx = prev ? prev.words.slice(-CONTEXT_WORDS).join(" ") : "";
-                chunks.push({s, e, text: t, ctx, key: ctx ? ctx + "\u0001" + t : t, words: group.map(w => w.t)});
+                const body = ctx ? ctx + "\u0001" + t : t;
+                chunks.push({s, e, text: t, ctx, key: cw + "\u0002" + body, words: group.map(w => w.t), lineS: line.s, lineE: line.e});
             }
             group = [];
         };
         for (const w of words) {
             group.push(w);
-            if (group.length >= CHUNK_WORDS || (group.length >= 4 && /[.!?…]$/.test(w.t)))
+            if (group.length >= cw || (group.length >= 4 && /[.!?…]$/.test(w.t)))
                 close();
         }
         close();

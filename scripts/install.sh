@@ -74,6 +74,28 @@ if ((${#MISSING[@]})); then
     fi
 fi
 ok "system packages"
+MISSING_OPT=()
+if command -v dpkg >/dev/null; then
+    dpkg -s libsecret-tools >/dev/null 2>&1 || MISSING_OPT+=(libsecret-tools)
+elif command -v rpm >/dev/null; then
+    rpm -q libsecret >/dev/null 2>&1 || MISSING_OPT+=(libsecret)
+elif command -v pacman >/dev/null; then
+    pacman -Q libsecret >/dev/null 2>&1 || MISSING_OPT+=(libsecret)
+fi
+if ((${#MISSING_OPT[@]})); then
+    warn "Optional (keeps cloud AI provider keys in the system keyring; needs a Secret Service such as GNOME Keyring, KWallet or KeePassXC): ${MISSING_OPT[*]}"
+    if ((WANT_DEPS)); then
+        if command -v apt-get >/dev/null; then
+            sudo apt-get install -y "${MISSING_OPT[@]}"
+        elif command -v dnf >/dev/null; then
+            sudo dnf install -y "${MISSING_OPT[@]}"
+        elif command -v pacman >/dev/null; then
+            sudo pacman -S --needed --noconfirm "${MISSING_OPT[@]}"
+        fi
+    else
+        warn "Without it, the settings app can keep the key in ~/.config/clippit/segredos/ (with your permission)."
+    fi
+fi
 if ! command -v cargo >/dev/null; then
     warn "Rust is not installed. Get it from https://rustup.rs and run this again."
     exit 1

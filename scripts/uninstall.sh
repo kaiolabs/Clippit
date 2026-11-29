@@ -37,7 +37,12 @@ gsettings reset org.gnome.desktop.wm.keybindings activate-window-menu 2>/dev/nul
 
 read -r -p "Delete your clipboard history, learned data and AI models (~/.local/share/clippit)? [y/N] " r
 if [[ "$r" =~ ^[Yy] ]]; then rm -rf "${HOME:?}/.local/share/clippit"; echo "    deleted"; fi
-read -r -p "Delete your settings (~/.config/clippit)? [y/N] " r
-if [[ "$r" =~ ^[Yy] ]]; then rm -rf "${HOME:?}/.config/clippit"; echo "    deleted"; fi
+read -r -p "Delete your settings and saved AI provider keys (~/.config/clippit and Clippit's entries in the system keyring)? [y/N] " r
+if [[ "$r" =~ ^[Yy] ]]; then
+    # Keys saved from Settings → Provedores de IA would outlive the app in the keyring otherwise.
+    command -v secret-tool >/dev/null && secret-tool clear application clippit 2>/dev/null
+    rm -rf "${HOME:?}/.config/clippit" "${XDG_STATE_HOME:-$HOME/.local/state}/clippit"
+    echo "    deleted"
+fi
 
 echo "Clippit was removed."

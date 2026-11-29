@@ -102,6 +102,13 @@ Singleton {
         });
     }
 
+    // "clippit-correct: [IA] a chave foi recusada…" → "a chave foi recusada…": o motivo que a IA (nuvem ou
+    // modelo local) deu para não atender, ou "" se o erro foi outro.
+    function iaReason(e) {
+        const m = /\[IA\]\s*([\s\S]+)$/.exec((e && e.message) || "");
+        return m ? m[1].trim() : "";
+    }
+
     function sh(script) {
         return run(["sh", "-c", script]);
     }

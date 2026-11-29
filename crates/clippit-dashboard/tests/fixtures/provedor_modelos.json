@@ -1,0 +1,54 @@
+{
+  "provedor": "openrouter",
+  "modelos": [
+    {
+      "id": "openai/gpt-4o-mini",
+      "nome": "GPT-4o mini",
+      "contexto": 128000,
+      "gratis": false,
+      "tools": true,
+      "visao": true,
+      "preco": {
+        "entrada": 0.15,
+        "saida": 0.6
+      },
+      "descricao": "",
+      "esforcos": [],
+      "esforco_padrao": null
+    },
+    {
+      "id": "meta-llama/llama-3.3-70b-instruct:free",
+      "nome": "Llama 3.3 70B (grátis)",
+      "contexto": 131072,
+      "gratis": true,
+      "tools": true,
+      "visao": false,
+      "preco": {
+        "entrada": 0.0,
+        "saida": 0.0
+      },
+      "descricao": "",
+      "esforcos": [],
+      "esforco_padrao": null
+    },
+    {
+      "id": "gpt-4o-mini-2024-07-18",
+      "nome": "gpt-4o-mini-2024-07-18",
+      "contexto": null,
+      "gratis": false,
+      "tools": null,
+      "visao": null,
+      "preco": {
+        "entrada": null,
+        "saida": null
+      },
+      "descricao": "",
+      "esforcos": [],
+      "esforco_padrao": null
+    }
+  ],
+  "total": 3,
+  "do_cache": false,
+  "apenas_sugeridos": false,
+  "erro": null
+}

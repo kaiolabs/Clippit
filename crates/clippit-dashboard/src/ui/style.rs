@@ -1,7 +1,10 @@
 //! Visual do painel no mesmo padrão do popup novo do Clippit:
 //! mesmos tokens do lançador (vidro escuro, cantos 4–8 px, Inter, azul #4c9dff só em ação).
 
+use adw::prelude::*;
 use gtk::gdk;
+use gtk::prelude::*;
+use libadwaita as adw;
 
 const CSS: &str = r#"
 /* Tokens (iguais aos T/C do core.js da extensão). */
@@ -87,7 +90,7 @@ window.clippit-dashboard paned > separator {
 
 /* Páginas: título da seção pequeno e apagado, cartão translúcido. */
 window.clippit-dashboard preferencespage > scrolledwindow > viewport > clamp > box {
-    margin: 8px 0 24px 0;
+    margin: 8px 28px 24px 28px;
 }
 window.clippit-dashboard preferencesgroup > box > box.header {
     margin-bottom: 6px;
@@ -230,6 +233,7 @@ label.clip-pill {
 }
 label.clip-pill.on { color: #4ade80; background-color: alpha(#4ade80, 0.12); background-image: none; }
 label.clip-pill.off { color: @clip_muted; background-color: alpha(white, 0.06); background-image: none; }
+label.clip-pill.warn { color: #f5b14c; background-color: alpha(#f5b14c, 0.12); background-image: none; }
 
 popover > contents {
     background-color: @clip_raised; background-image: none;
@@ -287,6 +291,75 @@ window.clippit-dashboard list.boxed-list > row.expander > box > revealer > list 
 window.clippit-dashboard list.boxed-list > row.expander:checked { background-color: alpha(white, 0.03); }
 label.clip-key-big { font-size: 12pt; padding: 8px 14px; margin: 6px 0; }
 label.clip-warn { color: #f5b14c; font-size: 9pt; }
+/* Comando que vai rodar, na caixa de confirmação */
+label.clip-comando {
+    font-size: 9pt; color: @clip_text; background-color: alpha(white, 0.06); background-image: none;
+    border-radius: 6px; padding: 8px 10px; margin-top: 6px;
+}
+
+/* Seletor de modelos: cartões, lista em colunas, filtros em pílula e o rodapé da janela. */
+window.clippit-dashboard .clip-card {
+    background-color: alpha(white, 0.04); background-image: none;
+    border-radius: 8px;
+}
+/* Aviso dentro de uma lista (ex.: o Corretor com um modelo lento): faixa âmbar, sem botão grande. */
+window.clippit-dashboard row.clip-aviso { background-color: alpha(#f5b14c, 0.10); background-image: none; }
+window.clippit-dashboard row.clip-aviso image.clip-aviso-icone { color: #f5b14c; }
+/* Nível de esforço: pílulas lado a lado (a escolhida em azul), como no Orca. */
+window.clippit-dashboard button.clip-nivel {
+    min-height: 0; min-width: 0; padding: 4px 11px; border-radius: 999px; font-size: 9pt;
+    background-color: alpha(white, 0.06); background-image: none; box-shadow: none; color: @clip_muted;
+}
+window.clippit-dashboard button.clip-nivel:hover { background-color: alpha(white, 0.11); color: @clip_text; }
+window.clippit-dashboard button.clip-nivel:checked {
+    background-color: alpha(@clip_accent, 0.2); color: @clip_accent; font-weight: 600;
+}
+window.clippit-dashboard label.clip-muted { color: @clip_muted; font-size: 9pt; }
+window.clippit-dashboard label.clip-titulo { color: @clip_text; font-size: 11pt; font-weight: 600; }
+window.clippit-dashboard label.clip-nome { color: @clip_text; font-size: 10pt; font-weight: 600; }
+window.clippit-dashboard label.clip-mono { color: @clip_muted; font-family: monospace; font-size: 8pt; }
+window.clippit-dashboard label.clip-col { color: @clip_faint; font-size: 8pt; font-weight: 600; }
+window.clippit-dashboard label.clip-num { color: @clip_muted; font-size: 9pt; font-feature-settings: "tnum"; }
+window.clippit-dashboard label.clip-num.gratis,
+window.clippit-dashboard label.clip-gratis { color: #4ade80; font-weight: 600; }
+label.clip-pill.accent { color: @clip_accent; background-color: alpha(@clip_accent, 0.14); background-image: none; }
+window.clippit-dashboard label.clip-aviso {
+    color: #f5b14c; font-size: 9pt;
+    background-color: alpha(#f5b14c, 0.10); background-image: none;
+    border-radius: 6px; padding: 8px 12px;
+}
+window.clippit-dashboard box.clip-rodape {
+    padding: 12px 16px;
+    border-top: 1px solid alpha(white, 0.06);
+}
+window.clippit-dashboard button.clip-chip {
+    background-color: alpha(white, 0.06); background-image: none;
+    color: @clip_muted;
+    border: 1px solid transparent; border-radius: 999px;
+    padding: 2px 12px; min-height: 0;
+    box-shadow: none; font-weight: 500;
+}
+window.clippit-dashboard button.clip-chip:hover { background-color: alpha(white, 0.10); background-image: none; color: @clip_text; }
+window.clippit-dashboard button.clip-chip:checked {
+    background-color: alpha(@clip_accent, 0.16); background-image: none;
+    color: @clip_accent; border-color: alpha(@clip_accent, 0.55);
+}
+window.clippit-dashboard listview.clip-modelos { background-color: transparent; background-image: none; }
+window.clippit-dashboard listview.clip-modelos > row {
+    margin: 1px 4px; padding: 0; min-height: 0;
+    border-radius: 6px; outline: none; box-shadow: none;
+    background-color: transparent; background-image: none;
+    color: @clip_text;
+}
+window.clippit-dashboard listview.clip-modelos > row:hover { background-color: alpha(white, 0.05); background-image: none; }
+window.clippit-dashboard listview.clip-modelos > row:selected {
+    background-color: alpha(@clip_accent, 0.16); background-image: none;
+    color: @clip_text;
+}
+/* Itens dos menus (provedor, ordem, tarefa) */
+popover listview > row { border-radius: 6px; margin: 1px 4px; padding: 4px 8px; min-height: 0; }
+popover listview > row:hover { background-color: alpha(white, 0.06); background-image: none; }
+popover listview > row:selected { background-color: alpha(@clip_accent, 0.16); background-image: none; color: @clip_text; }
 "#;
 
 pub fn install() {
@@ -302,4 +375,21 @@ pub fn install() {
             u32::MAX / 2, // acima do tema do Zorin (a libadwaita dele aplica o azul-claro por cima)
         );
     }
+}
+
+/// Seta de uma linha que abre (`ExpanderRow`). O CSS acima esconde a da libadwaita, que usa um ícone
+/// que nem todo tema tem; por isso cada linha leva esta no fim (`add_action`) e ela vira "para cima"
+/// quando a linha abre.
+pub fn seta_expansor(linha: &adw::ExpanderRow) -> gtk::Image {
+    let seta = gtk::Image::from_icon_name("pan-down-symbolic");
+    seta.add_css_class("clip-arrow");
+    let na_linha = seta.clone();
+    linha.connect_expanded_notify(move |r| {
+        na_linha.set_icon_name(Some(if r.is_expanded() {
+            "pan-up-symbolic"
+        } else {
+            "pan-down-symbolic"
+        }));
+    });
+    seta
 }

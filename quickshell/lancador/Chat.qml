@@ -1,8 +1,10 @@
 import QtQuick
 import QtQuick.Layouts
 import "../components"
+import "../services"
 import ".."
 import "../lib/busca.js" as Busca
+import "../lib/aprovacao.js" as Aprov
 
 // Conversation with the AI: your questions, and the answers with the steps
 // (tools that ran), command outputs, "Rodar" confirmations and A/B/C choices.
@@ -16,7 +18,9 @@ Item {
         visible: l.chat.length === 0
         icon: "sparkles"
         title: "Pergunte qualquer coisa"
-        sub: "A IA vê o seu computador, cotações, clima, notícias e a web, e lembra da conversa.\n@ anexa app, arquivo ou print · Alt+V para falar"
+        // What the screen promises comes from the chosen model (one that only chats does not "see the system").
+        sub: IaRotulos.nome("chat", "apresentacao", "Escreva sua pergunta e aperte Enter. Ela lembra da conversa.")
+            + "\n@ anexa app, arquivo ou print · " + Conf.label("ditado", "+") + " para falar"
     }
 
     Flickable {
@@ -117,8 +121,10 @@ Item {
                         Icon {
                             visible: modelData.estado !== "rodando"
                             size: 14
-                            name: modelData.estado === "erro" ? "triangle-alert" : modelData.estado === "espera" ? "circle-help" : "check"
-                            tone: modelData.estado === "erro" ? "err" : modelData.estado === "espera" ? "acc" : "ok"
+                            // "info": a notice that is not an error (e.g. the model only chats, no tools).
+                            name: modelData.estado === "erro" ? "triangle-alert" : modelData.estado === "espera" ? "circle-help"
+                                : modelData.estado === "info" ? "info" : "check"
+                            tone: modelData.estado === "erro" ? "err" : modelData.estado === "espera" || modelData.estado === "info" ? "acc" : "ok"
                         }
                         Txt {
                             text: modelData.titulo
@@ -184,6 +190,57 @@ Item {
                         + block.m.sources.map(u => Busca.isWebUrl(u) ? "<a href=\"" + Busca.esc(u) + "\"><font color=\"" + Theme.accent + "\" size=\"2\">"
                             + Busca.esc(u) + "</font></a>" : Busca.esc(u)).join("<br>") : "";
                     return Busca.mdToHtml(block.m.text || "") + src;
+                }
+            }
+
+            // Agent approval: title, monospace detail, one button per option (Enter = first).
+            ColumnLayout {
+                visible: !block.m.pending && !!block.m.approve
+                Layout.fillWidth: true
+                spacing: 6
+                Txt {
+                    Layout.fillWidth: true
+                    text: block.m.approve ? block.m.approve.titulo : ""
+                    strong: true
+                    wrapMode: Text.WordWrap
+                }
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: det.implicitHeight + 16
+                    radius: Theme.r3
+                    color: Theme.code
+                    Text {
+                        id: det
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        anchors.leftMargin: 10
+                        width: parent.width - 20
+                        text: block.m.approve ? (block.m.approve.detalhe || "") : ""
+                        textFormat: Text.PlainText
+                        font.family: "monospace"
+                        font.pointSize: Theme.small
+                        color: "#c8c8cc"
+                        wrapMode: Text.WrapAnywhere
+                    }
+                }
+                Txt {
+                    visible: !!block.m.approveState
+                    text: Aprov.approveStateLabel(block.m.approveState)
+                    size: "tiny"
+                }
+                RowLayout {
+                    visible: Aprov.approveOffersButtons(block.m)
+                    spacing: 8
+                    Repeater {
+                        model: block.m.approve && Aprov.approveOffersButtons(block.m) ? block.m.approve.opcoes : []
+                        delegate: Btn {
+                            required property var modelData
+                            required property int index
+                            text: index === 0 ? modelData.rotulo + "  ↵" : modelData.rotulo
+                            primary: index === 0
+                            onClicked: chat.l.approve(block.m, modelData.id)
+                        }
+                    }
                 }
             }
 

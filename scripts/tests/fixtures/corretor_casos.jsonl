@@ -1,0 +1,18 @@
+{"antes": "vc pode mandar o link", "depois": "Você pode mandar o link.", "nota": "giria"}
+{"antes": "nao esquece a reuniao", "depois": "Não esquece a reunião.", "nota": "acento+ortografia"}
+{"antes": "preciso do deploy hoje", "depois": "Preciso do deploy hoje.", "nota": "en ok pt,en"}
+{"antes": "ja terminei", "depois": "Já terminei.", "nota": "acento"}
+{"antes": "blz entao", "depois": "Beleza, então.", "nota": "giria expandida"}
+{"antes": "segue https://exemplo.org/foo", "depois": "Segue https://exemplo.org/foo", "nota": "url intocavel"}
+{"antes": "falei com kaio@mx2.unisc.br", "depois": "Falei com kaio@mx2.unisc.br", "nota": "email"}
+{"antes": "use @usuario no tweet", "depois": "Use @usuario no tweet", "nota": "menção"}
+{"antes": "tag #projeto2026", "depois": "Tag #projeto2026", "nota": "hashtag"}
+{"antes": "valor 42,50 reais", "depois": "Valor 42,50 reais", "nota": "numero"}
+{"antes": "rode npm_install", "depois": "Rode npm_install", "nota": "snake_case"}
+{"antes": "abri o Firefox", "depois": "Abri o Firefox", "nota": "nome proprio"}
+{"antes": "tudo certo por aqui.", "depois": "tudo certo por aqui.", "nota": "ja correto minusculo"}
+{"antes": "O relatório foi aprovado.", "depois": "O relatório foi aprovado.", "nota": "ja correto"}
+{"antes": "veja o `console.log`", "depois": "Veja o `console.log`", "nota": "codigo crase"}
+{"antes": "mandei no grupo das 15:30", "depois": "Mandei no grupo das 15:30", "nota": "horario"}
+{"antes": "deploi amanha", "depois": "Deploy amanhã.", "nota": "en typo"}
+{"antes": "entao nao tem problema", "depois": "Então não tem problema.", "nota": "sem virgula extra"}

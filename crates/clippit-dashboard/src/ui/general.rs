@@ -41,7 +41,9 @@ fn switch_row(
 fn ai_group() -> adw::PreferencesGroup {
     use super::conf;
     let g = group("Inteligência artificial");
-    g.set_description(Some("Tudo roda no seu computador. Escolha onde quer usar a IA; os modelos ficam em Modelos de IA."));
+    g.set_description(Some(
+        "Por padrão a IA roda no seu computador. A nuvem só é usada se você ligar em Provedores de IA. Escolha onde quer usar a IA; os modelos ficam em Modelos de IA.",
+    ));
     let on = |k: &str| conf::get_bool(k, true);
     let master = adw::ActionRow::new();
     master.set_title("Usar IA");

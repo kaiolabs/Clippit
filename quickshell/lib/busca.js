@@ -240,7 +240,7 @@ const WEB = [
 const KIND = {
     "Apps": "Aplicativo", "Mais usados": "Aplicativo", "Janelas abertas": "Janela", "Comandos": "Comando",
     "Calculadora": "Calculadora", "Web": "Web", "Arquivos": "Arquivo", "Histórico do Clippit": "Histórico",
-    "IA local": "IA", "Atalhos": "Atalho", "Sugestões": "Comando",
+    "Atalhos": "Atalho", "Sugestões": "Comando",
 };
 
 const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;

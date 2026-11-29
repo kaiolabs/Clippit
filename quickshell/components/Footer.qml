@@ -9,6 +9,9 @@ Item {
     property string where: ""
     property string icon: ""
     property var actions: []
+    // Subscription limit windows, drawn like Orca: name, bar, percent and time left.
+    // [{nome: "5h", usado_pct: 42, reinicia_em: epochSeconds}]
+    property var usage: []
     readonly property string primary: (actions.filter(a => a && a.label)[0] || {}).label || ""
     implicitHeight: 44
     RowLayout {
@@ -29,6 +32,45 @@ Item {
             size: "small"
             elide: Text.ElideRight
             Layout.maximumWidth: 360
+        }
+        Repeater {
+            model: foot.usage
+            delegate: RowLayout {
+                id: lim
+                required property var modelData
+                readonly property real pct: Math.max(0, Math.min(100, Number(modelData.usado_pct) || 0))
+                spacing: 5
+                Layout.leftMargin: 4
+                Txt {
+                    text: lim.modelData.nome
+                    size: "small"
+                    color: Theme.text2
+                }
+                Rectangle {
+                    implicitWidth: 36
+                    implicitHeight: 4
+                    radius: 2
+                    color: Theme.line
+                    Rectangle {
+                        width: Math.max(2, parent.width * lim.pct / 100)
+                        height: parent.height
+                        radius: 2
+                        color: lim.pct >= 80 ? Theme.danger : Theme.accent
+                    }
+                }
+                Txt {
+                    text: Math.round(lim.pct) + "%"
+                    size: "small"
+                    strong: true
+                }
+                Txt {
+                    readonly property string tempo: IaRotulos.tempoCurto(lim.modelData.reinicia_em)
+                    visible: tempo !== ""
+                    text: tempo
+                    size: "small"
+                    color: Theme.text2
+                }
+            }
         }
         Item {
             Layout.fillWidth: true
