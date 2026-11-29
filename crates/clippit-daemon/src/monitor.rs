@@ -10,6 +10,44 @@ use tracing::{error, info, warn};
 
 use crate::ocr_processor;
 
+#[derive(Debug, PartialEq, Eq)]
+enum TextOutcome {
+    Unchanged,
+    Saved(i64),
+    Duplicate,
+    Failed,
+}
+
+/// Processa um novo texto da área de transferência (sem depender de arboard).
+fn handle_clipboard_text(
+    manager: &mut HistoryManager,
+    last_text: &mut Option<String>,
+    text: String,
+) -> TextOutcome {
+    if last_text.as_ref() == Some(&text) {
+        return TextOutcome::Unchanged;
+    }
+
+    info!("Clipboard text changed, saving to history");
+
+    let entry = ClipboardEntry::new_text(text.clone());
+    match manager.add_entry(entry) {
+        Ok(Some(id)) => {
+            *last_text = Some(text);
+            TextOutcome::Saved(id)
+        }
+        Ok(None) => {
+            *last_text = Some(text);
+            TextOutcome::Duplicate
+        }
+        Err(e) => {
+            error!("Failed to save entry: {}", e);
+            *last_text = Some(text);
+            TextOutcome::Failed
+        }
+    }
+}
+
 pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Result<()> {
     info!("Starting clipboard monitor (Wayland-native with arboard)...");
 
@@ -84,24 +122,11 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
         }
         match text_read {
             Ok(text) => {
-                // Check if content changed
-                if last_text.as_ref() != Some(&text) {
-                    info!("Clipboard text changed, saving to history");
-
-                    let entry = ClipboardEntry::new_text(text.clone());
-                    let mut manager = history_manager.lock().unwrap();
-
-                    match manager.add_entry(entry) {
-                        Ok(Some(id)) => {
-                            info!("Saved text entry with id {}", id);
-                            last_text = Some(text);
-                        }
-                        Ok(None) => {
-                            // Duplicate, skip
-                        }
-                        Err(e) => {
-                            error!("Failed to save entry: {}", e);
-                        }
+                let mut manager = history_manager.lock().unwrap();
+                match handle_clipboard_text(&mut manager, &mut last_text, text) {
+                    TextOutcome::Unchanged | TextOutcome::Duplicate | TextOutcome::Failed => {}
+                    TextOutcome::Saved(id) => {
+                        info!("Saved text entry with id {}", id);
                     }
                 }
             }
@@ -196,7 +221,6 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                                             }
                                                         }
                                                         Ok(None) => {
-                                                            info!("⏭️  Image duplicate, skipped");
                                                             // Update hash even for duplicates to avoid loop
                                                             last_image_hash =
                                                                 Some(current_hash.clone());
@@ -206,16 +230,20 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                                                 "❌ Failed to save image entry: {}",
                                                                 e
                                                             );
+                                                            last_image_hash =
+                                                                Some(current_hash.clone());
                                                         }
                                                     }
                                                 }
                                                 Err(e) => {
                                                     error!("❌ Failed to save image file: {}", e);
+                                                    last_image_hash = Some(current_hash.clone());
                                                 }
                                             }
                                         }
                                         Err(e) => {
                                             error!("❌ Failed to optimize image: {}", e);
+                                            last_image_hash = Some(current_hash.clone());
                                         }
                                     }
                                 } else {
@@ -390,4 +418,98 @@ pub fn set_clipboard_content(entry: &ClipboardEntry) -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_text_saved_and_last_text_updated() {
+        let mut manager = HistoryManager::new_in_memory(100).unwrap();
+        let mut last_text = None;
+
+        let outcome = handle_clipboard_text(&mut manager, &mut last_text, "hello".to_string());
+        assert_eq!(outcome, TextOutcome::Saved(1));
+        assert_eq!(last_text, Some("hello".to_string()));
+
+        let outcome = handle_clipboard_text(&mut manager, &mut last_text, "hello".to_string());
+        assert_eq!(outcome, TextOutcome::Unchanged);
+    }
+
+    #[test]
+    fn duplicate_in_history_updates_last_text_regression() {
+        let mut manager = HistoryManager::new_in_memory(100).unwrap();
+        manager
+            .add_entry(ClipboardEntry::new_text("already".to_string()))
+            .unwrap();
+
+        let mut last_text = None;
+        assert_eq!(
+            handle_clipboard_text(&mut manager, &mut last_text, "already".to_string()),
+            TextOutcome::Duplicate
+        );
+        assert_eq!(last_text, Some("already".to_string()));
+
+        assert_eq!(
+            handle_clipboard_text(&mut manager, &mut last_text, "already".to_string()),
+            TextOutcome::Unchanged
+        );
+    }
+
+    #[test]
+    fn after_duplicate_new_text_still_saved() {
+        let mut manager = HistoryManager::new_in_memory(100).unwrap();
+        manager
+            .add_entry(ClipboardEntry::new_text("dup".to_string()))
+            .unwrap();
+
+        let mut last_text = None;
+        assert_eq!(
+            handle_clipboard_text(&mut manager, &mut last_text, "dup".to_string()),
+            TextOutcome::Duplicate
+        );
+
+        let outcome = handle_clipboard_text(&mut manager, &mut last_text, "fresh".to_string());
+        assert!(matches!(outcome, TextOutcome::Saved(_)));
+    }
+
+    #[test]
+    fn invalid_text_failed_then_unchanged() {
+        let mut manager = HistoryManager::new_in_memory(100).unwrap();
+        let mut last_text = None;
+
+        assert_eq!(
+            handle_clipboard_text(&mut manager, &mut last_text, String::new()),
+            TextOutcome::Failed
+        );
+        assert_eq!(last_text, Some(String::new()));
+
+        assert_eq!(
+            handle_clipboard_text(&mut manager, &mut last_text, String::new()),
+            TextOutcome::Unchanged
+        );
+    }
+
+    #[test]
+    fn sequence_a_b_a_yields_two_history_entries() {
+        let mut manager = HistoryManager::new_in_memory(100).unwrap();
+        let mut last_text = None;
+
+        handle_clipboard_text(&mut manager, &mut last_text, "A".to_string());
+        handle_clipboard_text(&mut manager, &mut last_text, "B".to_string());
+        assert_eq!(
+            handle_clipboard_text(&mut manager, &mut last_text, "A".to_string()),
+            TextOutcome::Duplicate
+        );
+
+        let recent = manager.get_recent(10).unwrap();
+        assert_eq!(recent.len(), 2);
+        let texts: Vec<_> = recent
+            .iter()
+            .filter_map(|e| e.content_text.as_deref())
+            .collect();
+        assert!(texts.contains(&"A"));
+        assert!(texts.contains(&"B"));
+    }
 }
