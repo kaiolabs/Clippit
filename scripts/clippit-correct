@@ -71,10 +71,19 @@ Configuração opcional em ~/.config/clippit/corretor.conf (chave=valor):
     nuvem_limite_dia = 500                  (pedidos por dia na nuvem; 0 = sem limite)
     nuvem_fallback_local = true|false       (nuvem falhou: o modelo local assume, se puder; padrão: true)
     openrouter_negar_coleta = true|false    (OpenRouter só usa provedores que não guardam seus dados)
+    corrigir_ortografia = true|false        (padrão: true)
+    corrigir_acentos = true|false           (padrão: true)
+    corrigir_pontuacao = true|false         (padrão: true)
+    corrigir_maiusculas = true|false        (padrão: true)
+    corrigir_girias = true|false            (padrão: true)
+    idiomas_corretor = pt | pt,en             (padrão: pt,en — palavras em inglês aceitas no dicionário)
+    idle_seconds = 0                        (0 = nunca desliga por ociosidade; inválido → 60)
+    threads =                                 (vazio = automático, 2 a 8 núcleos)
 """
 
 import ctypes
 import difflib
+import functools
 import hmac
 import http.client
 import json
@@ -286,6 +295,67 @@ def load_config():
     return cfg
 
 
+def config_on(cfg, key, default=True):
+    """true/false e sinônimos como no resto do conf; ausente ou inválido → default."""
+    if key not in cfg:
+        return default
+    v = str(cfg.get(key, "")).strip().lower()
+    if v in _OFF:
+        return False
+    if v in ("true", "1", "sim", "yes", "ligado", "on"):
+        return True
+    return default
+
+
+def corretor_tipos(cfg=None):
+    cfg = cfg or load_config()
+    return {
+        "ortografia": config_on(cfg, "corrigir_ortografia"),
+        "acentos": config_on(cfg, "corrigir_acentos"),
+        "pontuacao": config_on(cfg, "corrigir_pontuacao"),
+        "maiusculas": config_on(cfg, "corrigir_maiusculas"),
+        "girias": config_on(cfg, "corrigir_girias"),
+    }
+
+
+def idiomas_corretor(cfg=None):
+    cfg = cfg or load_config()
+    v = str(cfg.get("idiomas_corretor", "pt,en")).strip().lower().replace(" ", "")
+    return "pt" if v == "pt" else "pt,en"
+
+
+def ingles_no_dicionario(cfg=None):
+    return idiomas_corretor(cfg) != "pt"
+
+
+def idle_seconds_cfg(cfg):
+    try:
+        raw = str(cfg.get("idle_seconds", DEFAULTS["idle_seconds"])).strip()
+        v = float(raw if raw else DEFAULTS["idle_seconds"])
+    except (TypeError, ValueError):
+        v = float(DEFAULTS["idle_seconds"])
+    if v <= 0:
+        # 0 = nunca desligar só por ociosidade (não para o servidor na hora nem quebra o laço).
+        return float("inf")
+    return v
+
+
+_corretor_ctx = threading.local()
+_CHUNK_CACHE = {}
+
+
+def _cfg_corretor():
+    return getattr(_corretor_ctx, "cfg", None) or load_config()
+
+
+def _conf_stamp():
+    path = os.path.join(CONFIG_DIR, "corretor.conf")
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0
+
+
 def my_names(cfg):
     names = [n.strip() for n in cfg.get("nomes", "").split(",") if n.strip()]
     if not names:
@@ -444,9 +514,31 @@ def osa(a, b):
     return d[len(a)][len(b)]
 
 
-def checkable(word, index):
+def palavra_intocavel(word):
+    """URLs, e-mails, menções, números, código: o corretor não deve alterar."""
+    c = core(word)
+    if not c:
+        return False
+    if "://" in word:
+        return True
+    if word.startswith(("@", "#")):
+        return True
+    if "@" in word and re.search(r"@\w", word):
+        return True
+    if re.fullmatch(r"[\d][\d.,:/%-]*", c):
+        return True
+    if "`" in word:
+        return True
+    if re.fullmatch(r"[a-z][a-z0-9_]*(?:_[a-z0-9_]+)+", c):
+        return True
+    return False
+
+
+def checkable(word, index, cfg=None):
     c = core(word)
     if len(c) < 2 or not re.fullmatch(r"[A-Za-zÀ-ÿ]+(?:-[A-Za-zÀ-ÿ]+)*", c):
+        return False
+    if palavra_intocavel(word):
         return False
     if c.lower() in SLANG or c.lower() in personal_words():
         return False  # gíria ou palavra do seu dicionário pessoal
@@ -454,18 +546,21 @@ def checkable(word, index):
         return False  # provável nome próprio
     if c.isupper() and len(c) <= 5:
         return False  # sigla
-    if ENGLISH and ENGLISH.h and ENGLISH.ok(c):
+    cfg = cfg or _cfg_corretor()
+    if ingles_no_dicionario(cfg) and ENGLISH and ENGLISH.h and ENGLISH.ok(c):
         return False  # palavra em inglês (dark, card, deploy…)
     return True
 
 
-def misspelled(words):
-    return [core(w) for i, w in enumerate(words) if checkable(w, i) and not SPELL.ok(core(w))]
+def misspelled(words, cfg=None):
+    cfg = cfg or _cfg_corretor()
+    return [core(w) for i, w in enumerate(words) if checkable(w, i, cfg) and not SPELL.ok(core(w))]
 
 
-def valid(word):
-    """Existe em português ou em inglês."""
-    return SPELL.ok(word) or bool(ENGLISH and ENGLISH.h and ENGLISH.ok(word))
+def valid(word, cfg=None):
+    """Existe em português ou em inglês (conforme idiomas_corretor)."""
+    cfg = cfg or _cfg_corretor()
+    return SPELL.ok(word) or bool(ingles_no_dicionario(cfg) and ENGLISH and ENGLISH.h and ENGLISH.ok(word))
 
 
 # ---- Frequência das palavras (lista FrequencyWords pt_br, 50 mil palavras) ----
@@ -545,6 +640,71 @@ def dress(word, like):
     return f"{lead}{word}{trail}"
 
 
+def _vestir(core_txt, src, out, tipos):
+    if not tipos["pontuacao"]:
+        return dress(core_txt, src)
+    if not tipos["maiusculas"]:
+        return dress(core_txt, _case_como(src, out, core_txt))
+    return dress(core_txt, out)
+
+
+def _case_como(modelo, out, core_txt):
+    """Pontuação de `out`, mas a capitalização do núcleo fica como em `modelo`."""
+    c = core(modelo)
+    if not c or not core_txt:
+        return out
+    base = core_txt.lower()
+    if len(c) > 1 and c.isupper():
+        base = base.upper()
+    elif c[:1].isupper():
+        base = base[:1].upper() + base[1:]
+    return dress(base, out)
+
+
+def _ajusta_par_tipo(src, out, tipos):
+    if src == out:
+        return out
+    oc, cc = core(src), core(out)
+    if oc == cc:
+        w = cc
+        if not tipos["acentos"]:
+            w = oc
+        return _vestir(w, src, out, tipos)
+    w = cc
+    giria = oc.lower() in SLANG and oc.lower() != cc.lower()
+    if giria and not tipos["girias"]:
+        w = oc
+    elif norm(oc) != norm(cc) and not tipos["ortografia"]:
+        w = oc
+    elif norm(oc) == norm(cc) and not tipos["acentos"]:
+        w = oc
+    return _vestir(w, src, out, tipos)
+
+
+def filter_por_tipos(src_words, out_words, tipos=None):
+    """Desfaz mudanças de tipos desligados (após o guard), palavra a palavra."""
+    tipos = tipos or corretor_tipos()
+    if all(tipos.values()):
+        return out_words
+    a = [norm(w) for w in src_words]
+    b = [norm(w) for w in out_words]
+    result = []
+    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            for k in range(i2 - i1):
+                result.append(_ajusta_par_tipo(src_words[i1 + k], out_words[j1 + k], tipos))
+        elif tag == "replace" and i2 - i1 == j2 - j1:
+            for k in range(i2 - i1):
+                result.append(_ajusta_par_tipo(src_words[i1 + k], out_words[j1 + k], tipos))
+        elif tag == "delete":
+            for k in range(i1, i2):
+                result.append(src_words[k])
+        else:
+            result.extend(out_words[j1:j2])
+    return result
+
+
 def guard(src_words, out_words):
     """Confere a saída do modelo palavra a palavra com o dicionário."""
     a = [norm(w) for w in src_words]
@@ -555,6 +715,9 @@ def guard(src_words, out_words):
         if tag == "equal":
             for k in range(i2 - i1):
                 o, c = src_words[i1 + k], out_words[j1 + k]
+                if palavra_intocavel(o):
+                    result.append(o)
+                    continue
                 oc = core(o)
                 # O modelo deixou passar um erro simples: o dicionário resolve.
                 # Só letras trocadas de lugar (emio → meio): é o caso seguro.
@@ -580,12 +743,16 @@ def guard(src_words, out_words):
         elif tag == "replace" and i2 - i1 == j2 - j1:
             for k in range(i2 - i1):
                 o, c = src_words[i1 + k], out_words[j1 + k]
+                if palavra_intocavel(o):
+                    result.append(o)
+                    continue
                 oc, cc = core(o), core(c)
                 if oc.lower() in personal_words() and norm(oc) != norm(cc):
                     result.append(dress(oc, c))  # palavra do seu dicionário: não mexe
                     continue
                 o_ok = not checkable(o, i1 + k) or SPELL.ok(oc)
-                english = oc and not SPELL.ok(oc) and ENGLISH and ENGLISH.h and ENGLISH.ok(oc)
+                english = (ingles_no_dicionario(_cfg_corretor()) and oc and not SPELL.ok(oc)
+                           and ENGLISH and ENGLISH.h and ENGLISH.ok(oc))
                 if english:
                     result.append(dress(oc, c))  # palavra em inglês: não "traduz" (dark → dar)
                 elif o_ok and len(oc) > 2 and osa(norm(oc), norm(cc)) > 1:
@@ -1138,12 +1305,72 @@ def pick_device(cfg):
     return None
 
 
-def hints(bad):
+_SHOTS_PREFIX = {}
+
+
+def system_corretor(cfg=None):
+    cfg = cfg or load_config()
+    tipos = corretor_tipos(cfg)
+    idiomas = idiomas_corretor(cfg)
+    if all(tipos.values()) and idiomas == "pt,en":
+        return SYSTEM
+    partes = [
+        "Você é um corretor de texto em português do Brasil.",
+        "Você recebe o texto e a lista de palavras que o dicionário não reconheceu: descubra pelo "
+        "contexto qual palavra a pessoa quis digitar. Palavras que não estão na lista provavelmente "
+        "estão certas: não troque por outra palavra.",
+    ]
+    ajustes = []
+    if tipos["ortografia"]:
+        ajustes.append("ortografia e palavras grudadas ou trocadas por erro de digitação")
+    if tipos["acentos"]:
+        ajustes.append("acentuação")
+    if tipos["pontuacao"]:
+        ajustes.append("pontuação")
+    if tipos["maiusculas"]:
+        ajustes.append("maiúsculas")
+    if ajustes:
+        partes.append("Corrija " + ", ".join(ajustes) + ".")
+    if not tipos["girias"]:
+        partes.append("Mantenha abreviações e gírias como estão (vc, blz, pq, tb…).")
+    if idiomas == "pt":
+        partes.append("O texto é em português: não mantenha palavras em inglês; adapte ou corrija pelo contexto.")
+    else:
+        partes.append(
+            "É normal o texto misturar português com palavras em inglês (deploy, feature, layout, meeting): "
+            "mantenha essas palavras em inglês, sem traduzir e sem acentuar, e só corrija a grafia delas em inglês "
+            "(deploi → deploy)."
+        )
+    partes.append(
+        "Mantenha as mesmas palavras, os mesmos tempos verbais, o tom informal e o sentido. "
+        "Não reescreva, não resuma, não traduza e não responda ao conteúdo. Devolva somente o texto corrigido."
+    )
+    return " ".join(partes)
+
+
+def mensagens_shots(cfg=None):
+    cfg = cfg or load_config()
+    idiomas = idiomas_corretor(cfg)
+    if idiomas not in _SHOTS_PREFIX:
+        extra = dict(cfg, idiomas_corretor=idiomas)
+        blocos = []
+        for a, b in SHOTS:
+            blocos += [{"role": "user", "content": prompt_for(a, misspelled(a.split(), extra), extra)},
+                       {"role": "assistant", "content": b}]
+        _SHOTS_PREFIX[idiomas] = blocos
+    return _SHOTS_PREFIX[idiomas]
+
+
+def hints(bad, cfg=None):
     """Palavra errada + palpites dos dicionários: "deploi (talvez: deploy)"."""
+    cfg = cfg or load_config()
     out = []
     for w in bad:
         guesses = []
-        for sp in (SPELL, ENGLISH):
+        spellers = [SPELL]
+        if ingles_no_dicionario(cfg) and ENGLISH and ENGLISH.h:
+            spellers.append(ENGLISH)
+        for sp in spellers:
             if sp and sp.h:
                 g = best_suggestion(w, 1, sp)
                 if g and g not in guesses:
@@ -1158,17 +1385,17 @@ def hints(bad):
     return out
 
 
-def prompt_for(text, bad):
-    return f"Texto: {text}\nPalavras que o dicionário não reconheceu: {', '.join(hints(bad)) if bad else 'nenhuma'}"
+def prompt_for(text, bad, cfg=None):
+    cfg = cfg or load_config()
+    return (f"Texto: {text}\nPalavras que o dicionário não reconheceu: "
+            f"{', '.join(hints(bad, cfg)) if bad else 'nenhuma'}")
 
 
-def ask_model(text, bad):
-    messages = [{"role": "system", "content": SYSTEM}]
-    for a, b in SHOTS:
-        words = a.split()
-        messages += [{"role": "user", "content": prompt_for(a, misspelled(words))},
-                     {"role": "assistant", "content": b}]
-    messages.append({"role": "user", "content": prompt_for(text, bad)})
+def ask_model(text, bad, cfg=None):
+    cfg = cfg or load_config()
+    messages = ([{"role": "system", "content": system_corretor(cfg)}]
+                + mensagens_shots(cfg)
+                + [{"role": "user", "content": prompt_for(text, bad, cfg)}])
     out = IA.completar("corretor", {
         "messages": messages, "temperature": 0,
         "max_tokens": max(64, len(text)),
@@ -1180,18 +1407,29 @@ def ask_model(text, bad):
     return out
 
 
-def looks_fine(text, words, bad):
+def looks_fine(text, words, bad, cfg=None):
     """Trecho que não precisa do modelo: sem palavra errada, sem gíria a expandir,
-    começando com maiúscula e terminando com pontuação."""
+    começando com maiúscula e terminando com pontuação (conforme tipos ligados)."""
+    cfg = cfg or _cfg_corretor()
+    tipos = corretor_tipos(cfg)
     if bad or not words:
         return False
-    if any(core(w).lower() in SLANG for w in words):
+    if tipos["girias"] and any(core(w).lower() in SLANG for w in words):
         return False
-    if not text[:1].isupper() or text.rstrip()[-1:] not in ".!?…:)":
+    if tipos["maiusculas"] and not text[:1].isupper():
         return False
-    # Palavras que quase sempre levam acento e o dicionário aceita sem (esta, voce…).
-    risky = {"esta", "voce", "ja", "nao", "so", "ate", "tambem", "entao", "ta", "ne", "la", "ai", "pra"}
-    return not any(core(w).lower() in risky for w in words)
+    if tipos["pontuacao"] and text.rstrip()[-1:] not in ".!?…:)":
+        return False
+    if tipos["acentos"]:
+        risky = {"esta", "voce", "ja", "nao", "so", "ate", "tambem", "entao", "ta", "ne", "la", "ai", "pra"}
+        if any(core(w).lower() in risky for w in words):
+            return False
+    return True
+
+
+def _finaliza_corretor(words, out_text, tipos):
+    guarded = guard(words, out_text.split())
+    return filter_por_tipos(words, guarded, tipos)
 
 
 def _escrever_corretor_aviso(codigo, texto):
@@ -1228,33 +1466,47 @@ def _cai_para_o_dicionario(erro):
 
 
 def correct_chunk(text):
-    words = text.split()
-    bad = misspelled(words)
-    if looks_fine(text, words, bad):
-        return text  # já está certo: nem chama o modelo
-    if not ai_on("corretor"):
-        # IA desligada: só o dicionário (o guard abaixo corrige o que ele sabe).
-        return " ".join(guard(words, words))
+    cfg = load_config()
+    tipos = corretor_tipos(cfg)
+    idiomas = idiomas_corretor(cfg)
+    cache_key = (text, tuple(sorted(tipos.items())), idiomas, _conf_stamp())
+    if cache_key in _CHUNK_CACHE:
+        return _CHUNK_CACHE[cache_key]
+    _corretor_ctx.cfg = cfg
     try:
-        IA.preparar("corretor")
-        out = ask_model(text, bad)
-        _apagar_corretor_aviso()
-    except ia_erros.ErroProvedor as erro:
-        if not _cai_para_o_dicionario(erro):
-            raise
-        if isinstance(erro, ia_erros.ProvedorLento):
-            _escrever_corretor_aviso("provedor_lento", erro.mensagem)
-        elif erro.provedor:
-            _escrever_corretor_aviso(
-                "provedor_erro",
-                f"Não consegui usar o modelo escolhido para o corretor. {erro.mensagem} "
-                "Escolha outro modelo em Provedores de IA.",
-            )
-        return " ".join(guard(words, words))
-    # Proteção: se o modelo "respondeu" em vez de corrigir, mantém o original.
-    if not out or len(out) > 2 * len(text) + 20 or len(out) < 0.5 * len(text):
-        out = text
-    return " ".join(guard(words, out.split()))
+        words = text.split()
+        bad = misspelled(words, cfg)
+        if looks_fine(text, words, bad, cfg):
+            return text  # já está certo: nem chama o modelo
+        if not ai_on("corretor"):
+            result = " ".join(_finaliza_corretor(words, " ".join(words), tipos))
+            return result
+        try:
+            IA.preparar("corretor")
+            out = ask_model(text, bad, cfg)
+            _apagar_corretor_aviso()
+        except ia_erros.ErroProvedor as erro:
+            if not _cai_para_o_dicionario(erro):
+                raise
+            if isinstance(erro, ia_erros.ProvedorLento):
+                _escrever_corretor_aviso("provedor_lento", erro.mensagem)
+            elif erro.provedor:
+                _escrever_corretor_aviso(
+                    "provedor_erro",
+                    f"Não consegui usar o modelo escolhido para o corretor. {erro.mensagem} "
+                    "Escolha outro modelo em Provedores de IA.",
+                )
+            return " ".join(_finaliza_corretor(words, " ".join(words), tipos))
+        # Proteção: se o modelo "respondeu" em vez de corrigir, mantém o original.
+        if not out or len(out) > 2 * len(text) + 20 or len(out) < 0.5 * len(text):
+            out = text
+        result = " ".join(_finaliza_corretor(words, out, tipos))
+        _CHUNK_CACHE[cache_key] = result
+        if len(_CHUNK_CACHE) > 48:
+            _CHUNK_CACHE.pop(next(iter(_CHUNK_CACHE)))
+        return result
+    finally:
+        _corretor_ctx.cfg = None
 
 
 def correct_text(text):
@@ -4616,11 +4868,14 @@ class Runtime:
         self.restarting = False
 
     def threads(self):
+        raw = str(self.cfg.get("threads", "")).strip()
+        auto = max(2, min(8, (os.cpu_count() or 4) // 2))
+        if not raw:
+            return auto
         try:
-            return max(1, int(self.cfg.get("threads") or 0))
+            return max(1, int(raw))
         except ValueError:
-            pass
-        return max(2, min(8, (os.cpu_count() or 4) // 2))
+            return auto
 
     # ---- llama-server principal
     def args(self, vision):
@@ -4907,7 +5162,7 @@ def serve(cfg):
         except Exception:
             pass
 
-    idle = float(cfg["idle_seconds"])
+    idle = idle_seconds_cfg(cfg)
     ticks = 0
     while True:
         time.sleep(2)

@@ -27,7 +27,7 @@ class CorretorAlternativaTest(unittest.TestCase):
             mock.patch.object(self.correct, "RUN_DIR", self.tmp.name),
             mock.patch.object(self.correct, "CORRETOR_AVISO", self.aviso),
             mock.patch.object(self.correct, "ai_on", lambda *a, **k: True),
-            mock.patch.object(self.correct, "misspelled", lambda words: [w for w in words if "gnete" in w]),
+            mock.patch.object(self.correct, "misspelled", lambda words, cfg=None: [w for w in words if "gnete" in w]),
             mock.patch.object(self.correct, "guard", lambda orig, corr: corr),
         ]
         for p in self.patches:
