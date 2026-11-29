@@ -46,7 +46,7 @@ Configuração opcional em ~/.config/clippit/corretor.conf (chave=valor):
     device = auto | cpu | nvidia | intel   (padrão: auto)
       auto = usa a NVIDIA só se ela estiver livre (pouco uso e VRAM sobrando)
              e sai dela sozinho se outro programa começar a usar; senão, CPU.
-    idle_seconds = 60
+    idle_seconds = 60   (0 = nunca desliga o modelo por ociosidade; valor inválido → 60)
     threads = 6
     model_gpu = /caminho/para/modelo.gguf   (padrão: Qwen 3.5 4B)
     model_cpu = /caminho/para/modelo.gguf   (padrão: Qwen 3.5 0.8B)
@@ -77,25 +77,28 @@ Configuração opcional em ~/.config/clippit/corretor.conf (chave=valor):
     corrigir_maiusculas = true|false        (padrão: true)
     corrigir_girias = true|false            (padrão: true)
     idiomas_corretor = pt | pt,en             (padrão: pt,en — palavras em inglês aceitas no dicionário)
-    idle_seconds = 0                        (0 = nunca desliga por ociosidade; inválido → 60)
     threads =                                 (vazio = automático, 2 a 8 núcleos)
 """
 
 import ctypes
 import difflib
-import functools
+import getpass
 import hmac
+import ipaddress
 import http.client
 import json
 import os
 import re
 import secrets
 import signal
+import socket
 import subprocess
 import sys
 import threading
 import time
+import traceback
 import unicodedata
+from collections import OrderedDict
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -132,6 +135,7 @@ EMBED_PORT = 18087
 EMBED_URL = f"http://127.0.0.1:{EMBED_PORT}"
 LLAMA_URL = f"http://127.0.0.1:{LLAMA_PORT}"
 PIPE_URL = f"http://127.0.0.1:{PIPE_PORT}"
+MAX_CORPO_POST = 32 * 1024 * 1024
 # CLIPPIT_HUNSPELL_DIR: onde ficam os dicionários quando não é /usr/share/hunspell (o pacote do Nix aponta).
 DICT_DIR = os.environ.get("CLIPPIT_HUNSPELL_DIR", "/usr/share/hunspell")
 DICT = (os.path.join(DICT_DIR, "pt_BR.aff"), os.path.join(DICT_DIR, "pt_BR.dic"))
@@ -341,7 +345,9 @@ def idle_seconds_cfg(cfg):
 
 
 _corretor_ctx = threading.local()
-_CHUNK_CACHE = {}
+_CHUNK_CACHE = OrderedDict()
+_CHUNK_CACHE_LOCK = threading.Lock()
+_CHUNK_CACHE_MAX = 48
 
 
 def _cfg_corretor():
@@ -388,6 +394,90 @@ def llama_healthy():
 
 def healthy():
     return _get_ok(f"{PIPE_URL}/health")
+
+
+def _pedido_local_permitido(headers):
+    """Bloqueia POST/GET de páginas web (Origin) e hosts estranhos (DNS rebinding)."""
+    if headers.get("Origin"):
+        return False, "Origem não permitida.", 403
+    host = (headers.get("Host") or "").strip().lower()
+    if host:
+        ok_hosts = {f"127.0.0.1:{PIPE_PORT}".lower(), f"localhost:{PIPE_PORT}".lower()}
+        if host not in ok_hosts:
+            return False, "Host não permitido.", 403
+    return True, "", 0
+
+
+def _teto_corpo_post():
+    try:
+        return int(os.environ.get("CLIPPIT_MAX_CORPO_POST", MAX_CORPO_POST))
+    except (TypeError, ValueError):
+        return MAX_CORPO_POST
+
+
+def _tamanho_corpo_post(headers):
+    """Devolve (bytes ou None, mensagem ou None, código HTTP)."""
+    bruto = headers.get("Content-Length")
+    if bruto is None or str(bruto).strip() == "":
+        return 0, None, 0
+    try:
+        n = int(str(bruto).strip())
+    except ValueError:
+        return None, "Pedido inválido.", 400
+    if n < 0:
+        return None, "Pedido inválido.", 400
+    teto = _teto_corpo_post()
+    if n > teto:
+        return None, "Corpo grande demais.", 413
+    return n, None, 0
+
+
+def _mensagem_erro_interno(exc):
+    return f"Erro interno do servidor ({type(exc).__name__}). Veja o registro do Clippit."
+
+
+_RE_CHAVE_IA = re.compile(
+    r"sk(?:-[a-zA-Z]+)?-[A-Za-z0-9_-]{8,}|"
+    r"AIza[A-Za-z0-9_-]{20,}|"
+    r"gsk_[A-Za-z0-9_-]{10,}|"
+    r"Bearer\s+\S+|"
+    r"Authorization:\s*\S+|"
+    r"api_key\s*=\s*\S+|"
+    r"(?<=[=:])\s*(?:" + r"[A-Za-z0-9+/]{32,}|" + r"[0-9a-f]{32,})",
+    re.I,
+)
+
+
+def redigir_para_ia(texto):
+    """Tira caminhos pessoais e segredos de trechos de log antes de mandar à IA."""
+    if not texto:
+        return texto
+    usuario = getpass.getuser()
+    out = texto.replace(HOME + os.sep, "~/")
+    out = re.sub(r"/home/[^/\s]+/", "~/", out)
+    if usuario:
+        out = out.replace(usuario, "<usuario>")
+    env_user = os.environ.get("USER", "")
+    if env_user and env_user != usuario:
+        out = out.replace(env_user, "<usuario>")
+    out = _RE_CHAVE_IA.sub("[redigido]", out)
+    return out
+
+
+def _chunk_cache_get(key):
+    with _CHUNK_CACHE_LOCK:
+        if key not in _CHUNK_CACHE:
+            return None
+        _CHUNK_CACHE.move_to_end(key)
+        return _CHUNK_CACHE[key]
+
+
+def _chunk_cache_put(key, value):
+    with _CHUNK_CACHE_LOCK:
+        _CHUNK_CACHE[key] = value
+        _CHUNK_CACHE.move_to_end(key)
+        while len(_CHUNK_CACHE) > _CHUNK_CACHE_MAX:
+            _CHUNK_CACHE.popitem(last=False)
 
 
 def server_pid():
@@ -1396,13 +1486,15 @@ def ask_model(text, bad, cfg=None):
     messages = ([{"role": "system", "content": system_corretor(cfg)}]
                 + mensagens_shots(cfg)
                 + [{"role": "user", "content": prompt_for(text, bad, cfg)}])
-    out = IA.completar("corretor", {
+    res = IA.completar("corretor", {
         "messages": messages, "temperature": 0,
         "max_tokens": max(64, len(text)),
         "chat_template_kwargs": {"enable_thinking": False},
         "id_slot": 0, "cache_prompt": True,  # espaço do corretor (só o modelo local usa estes dois)
-    }, stream=False, timeout=60)["content"]
-    out = out.strip().strip('"').strip()
+    }, stream=False, timeout=60)
+    if (res.get("finish_reason") or "") == "length":
+        return None
+    out = (res.get("content") or "").strip().strip('"').strip()
     out = re.sub(r"^Texto:\s*", "", out).split("\nPalavras que")[0].strip()
     return out
 
@@ -1470,8 +1562,9 @@ def correct_chunk(text):
     tipos = corretor_tipos(cfg)
     idiomas = idiomas_corretor(cfg)
     cache_key = (text, tuple(sorted(tipos.items())), idiomas, _conf_stamp())
-    if cache_key in _CHUNK_CACHE:
-        return _CHUNK_CACHE[cache_key]
+    em_cache = _chunk_cache_get(cache_key)
+    if em_cache is not None:
+        return em_cache
     _corretor_ctx.cfg = cfg
     try:
         words = text.split()
@@ -1484,6 +1577,12 @@ def correct_chunk(text):
         try:
             IA.preparar("corretor")
             out = ask_model(text, bad, cfg)
+            if out is None:
+                _escrever_corretor_aviso(
+                    "resposta_cortada",
+                    "A IA cortou a resposta por limite de tamanho; o trecho original foi mantido.",
+                )
+                return text
             _apagar_corretor_aviso()
         except ia_erros.ErroProvedor as erro:
             if not _cai_para_o_dicionario(erro):
@@ -1501,9 +1600,7 @@ def correct_chunk(text):
         if not out or len(out) > 2 * len(text) + 20 or len(out) < 0.5 * len(text):
             out = text
         result = " ".join(_finaliza_corretor(words, out, tipos))
-        _CHUNK_CACHE[cache_key] = result
-        if len(_CHUNK_CACHE) > 48:
-            _CHUNK_CACHE.pop(next(iter(_CHUNK_CACHE)))
+        _chunk_cache_put(cache_key, result)
         return result
     finally:
         _corretor_ctx.cfg = None
@@ -1909,15 +2006,83 @@ def tool_cotacao(args):
                      for v in d.values())
 
 
+_MSG_URL_LOCAL = "Não abro endereços da rede local ou do próprio computador."
+
+
+def _ip_acessivel(ip):
+    if ip.is_unspecified:
+        return False
+    return not (ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved
+                or ip.is_multicast)
+
+
+def _host_acessivel(host):
+    host = (host or "").strip().lower()
+    if not host:
+        return False
+    if host in ("localhost", "localhost.localdomain"):
+        return False
+    host = host.strip("[]")
+    try:
+        ip = ipaddress.ip_address(host)
+        return _ip_acessivel(ip)
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for *_, sockaddr in infos:
+        try:
+            ip = ipaddress.ip_address(sockaddr[0])
+        except ValueError:
+            continue
+        if not _ip_acessivel(ip):
+            return False
+    return True
+
+
+def _url_publica_permitida(url):
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        return False
+    if "@" in (parsed.netloc or ""):
+        return False
+    host = parsed.hostname
+    if not host:
+        return False
+    return _host_acessivel(host)
+
+
+class _RedirectSeguro(urllib.request.HTTPRedirectHandler):
+    def __init__(self):
+        self._saltos = 0
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self._saltos += 1
+        if self._saltos > 5:
+            raise urllib.error.HTTPError(req.full_url, code, "Muitos redirecionamentos.", headers, fp)
+        if not _url_publica_permitida(newurl):
+            raise urllib.error.HTTPError(req.full_url, code, _MSG_URL_LOCAL, headers, fp)
+        return urllib.request.Request(newurl, headers=req.headers, method=req.get_method())
+
+
 def tool_abrir_pagina(args):
     import html as htmlmod
     url = (args.get("url") or "").strip()
-    if not url.startswith("http"):
+    if not url.startswith(("http://", "https://")):
         return "URL inválida."
+    if not _url_publica_permitida(url):
+        return _MSG_URL_LOCAL
     try:
+        opener = urllib.request.build_opener(_RedirectSeguro())
         req = urllib.request.Request(url, headers={"User-Agent": WEB_UA})
-        raw = urllib.request.urlopen(req, timeout=12).read(800_000).decode("utf-8", "replace")
+        raw = opener.open(req, timeout=12).read(800_000).decode("utf-8", "replace")
     except Exception as e:
+        if _MSG_URL_LOCAL in str(e):
+            return _MSG_URL_LOCAL
         return f"Não consegui abrir: {e}"
     raw = re.sub(r"(?is)<(script|style|noscript|svg|header|footer|nav)[^>]*>.*?</\1>", " ", raw)
     text = htmlmod.unescape(re.sub(r"<[^>]+>", " ", raw))
@@ -3702,7 +3867,9 @@ def _diagnose(payload):
     como corrigir. Só pode escolher uma correção da lista de seguras; outra
     coisa vai como comando sugerido (o usuário confere e aperta Rodar)."""
     safe = payload.get("correcoes_seguras") or {}
-    erros = "\n\n".join(f"({e.get('vezes', 1)}x)\n{e.get('trecho', '')}" for e in payload.get("erros", []))[:6000]
+    erros = "\n\n".join(
+        f"({e.get('vezes', 1)}x)\n{redigir_para_ia(e.get('trecho', '') or '')}"
+        for e in payload.get("erros", []))[:6000]
     system = ("Você é o doutor do Clippit (gerenciador de área de transferência + corretor + IA local, no GNOME). "
               "Partes: extensão do GNOME (core.js), clippit-daemon (histórico, serviço systemd 'clippit'), "
               "clippit-correct (servidor da IA local com llama.cpp), scripts em ~/.local/bin. "
@@ -4175,12 +4342,9 @@ def _responder_post_tool(cabecalhos, texto):
     token_cab = (cabecalhos.get("X-Clippit-Token") or "").strip()
     if not _MCP_TOKEN or not token_cab or not hmac.compare_digest(token_cab, _MCP_TOKEN):
         return _json_resposta(False, "Token inválido ou ausente.", 403)
-    if cabecalhos.get("Origin"):
-        return _json_resposta(False, "Origem não permitida.", 403)
-    host = (cabecalhos.get("Host") or "").strip().lower()
-    esperado = f"127.0.0.1:{PIPE_PORT}".lower()
-    if host and host != esperado:
-        return _json_resposta(False, "Host não permitido.", 403)
+    ok, motivo, codigo = _pedido_local_permitido(cabecalhos)
+    if not ok:
+        return _json_resposta(False, motivo, codigo)
     if not AGENT["rodando"]:
         return _json_resposta(False, "Nenhum turno do agente está em andamento.", 409)
     try:
@@ -5047,6 +5211,8 @@ def serve(cfg):
         RT.mark_ready("sem modelo local")
     SPELL = Speller()
     ENGLISH = Speller(DICT_EN)
+    if not SPELL.h:
+        print("[Clippit] Dicionário hunspell indisponível: o corretor só usa a IA.", file=sys.stderr, flush=True)
     freq()
     lock = threading.Lock()
 
@@ -5054,14 +5220,34 @@ def serve(cfg):
         def log_message(self, *_):
             pass
 
+        def _responder_texto(self, codigo, texto):
+            corpo = texto.encode("utf-8")
+            self.send_response(codigo)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(corpo)))
+            self.end_headers()
+            self.wfile.write(corpo)
+
         def do_GET(self):
+            permitido, motivo, codigo = _pedido_local_permitido(self.headers)
+            if not permitido:
+                self._responder_texto(codigo, motivo)
+                return
             # Sem modelo carregado (IA desligada ou ainda não usada) o servidor está pronto.
             ok = self.path == "/health" and (RT.restarting or not RT.child or llama_healthy())
             self.send_response(200 if ok else 503)
             self.end_headers()
 
         def do_POST(self):
-            text = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
+            permitido, motivo, codigo = _pedido_local_permitido(self.headers)
+            if not permitido:
+                self._responder_texto(codigo, motivo)
+                return
+            tam, err, ec = _tamanho_corpo_post(self.headers)
+            if err:
+                self._responder_texto(ec, err)
+                return
+            text = self.rfile.read(tam).decode()
             mexer_busy(+1)  # pedido em andamento: não desliga por ociosidade
             try:
                 if self.path == "/tool":
@@ -5107,7 +5293,8 @@ def serve(cfg):
                 # um defeito do servidor (500), que o doutor trata de outro jeito.
                 body, code = f"[IA] {e}".encode(), 502
             except Exception as e:
-                body, code = str(e).encode(), 500
+                traceback.print_exc()
+                body, code = _mensagem_erro_interno(e).encode(), 500
             finally:
                 mexer_busy(-1)
                 touch()
@@ -5425,6 +5612,20 @@ PROVIDER_COMMANDS = ("--provedores", "--provedor-modelos", "--provedor-testar", 
                      "--provedor-entrar", "--provedor-instalar", "--ia-rotulos", "--ia-uso")
 
 
+def dados_status(cfg):
+    """JSON de status do servidor (também impresso na segunda linha do --status)."""
+    sp = SPELL if SPELL is not None else Speller()
+    onde = open(READY_FILE).read().strip() if os.path.exists(READY_FILE) else "-"
+    return {
+        "ligado": healthy(),
+        "device": cfg.get("device"),
+        "onde": onde,
+        "dicionario": bool(sp.h),
+        "modo_jogo": bool(game_mode()),
+        "jogo_aberto": bool(game_running()),
+    }
+
+
 def _nome_do_modelo_local(tarefa):
     """"Qwen 3.5 4B": o modelo do computador que atende a tarefa. Vale o que o servidor carregou agora; sem
     servidor, o que está escolhido para a tarefa ou, na falta, o padrão."""
@@ -5600,9 +5801,11 @@ def main():
     elif arg in PROVIDER_COMMANDS:
         run_provider_command(arg, sys.argv[2:])
     elif arg == "--status":
-        where = open(READY_FILE).read() if os.path.exists(READY_FILE) else "-"
-        print("ligado" if healthy() else "desligado",
-              f"(device={cfg['device']}, rodando em {where}{', modo jogo' if game_mode() else ', jogo aberto' if game_running() else ''})")
+        info = dados_status(cfg)
+        extra = ", modo jogo" if info["modo_jogo"] else ", jogo aberto" if info["jogo_aberto"] else ""
+        print("ligado" if info["ligado"] else "desligado",
+              f"(device={info['device']}, rodando em {info['onde']}{extra})")
+        print(json.dumps(info, ensure_ascii=False))
     else:
         text = sys.stdin.read()
         if not text.strip():
