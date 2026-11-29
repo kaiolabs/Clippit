@@ -43,9 +43,10 @@ def _inteiro_texto(valor: Optional[str], padrao: int) -> int:
     if valor is None or str(valor).strip() == "":
         return padrao
     try:
-        return int(str(valor).strip())
+        n = int(str(valor).strip())
     except ValueError:
         return padrao
+    return padrao if n < 0 else n
 
 
 def _hoje_local(agora: float) -> str:
@@ -67,6 +68,16 @@ class Guarda:
     def limite_dia(self) -> int:
         return _inteiro_texto(self._carregar_config().get("nuvem_limite_dia"), 500)
 
+    def exigir_nuvem(self, provedor) -> None:
+        """Bloqueia qualquer uso de provedor em nuvem se o interruptor estiver desligado (também modo terminal)."""
+        if not provedor.nuvem:
+            return
+        if not self.nuvem_ligada():
+            raise erros.ErroNuvemDesligada(
+                "A nuvem está desligada: nada sai do seu computador. Ligue em Configurações -> Provedores de IA.",
+                provedor=provedor.id,
+            )
+
     def fallback_local(self) -> bool:
         return _verdadeiro_texto(self._carregar_config().get("nuvem_fallback_local"), True)
 
@@ -74,8 +85,9 @@ class Guarda:
         return _verdadeiro_texto(self._carregar_config().get("openrouter_negar_coleta"), False)
 
     def _com_flock(self, callback):
-        os.makedirs(self._state_dir, exist_ok=True)
-        with open(self._lock_arquivo, "a") as lf:
+        os.makedirs(self._state_dir, mode=0o700, exist_ok=True)
+        fd = os.open(self._lock_arquivo, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a") as lf:
             fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
             try:
                 return callback()
@@ -91,13 +103,22 @@ class Guarda:
             return _estado_vazio()
 
     def _gravar_estado(self, dados: dict) -> None:
-        os.makedirs(self._state_dir, exist_ok=True)
+        os.makedirs(self._state_dir, mode=0o700, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=self._state_dir, suffix=".tmp")
         try:
+            try:
+                os.fchmod(fd, 0o600)
+            except OSError:
+                pass
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(dados, f, ensure_ascii=False, indent=2)
                 f.write("\n")
+            os.chmod(tmp, 0o600)
             os.replace(tmp, self._arquivo)
+            try:
+                os.chmod(self._arquivo, 0o600)
+            except OSError:
+                pass
         except Exception:
             try:
                 os.unlink(tmp)
@@ -125,11 +146,7 @@ class Guarda:
         computador chama `devolver` com esse dia."""
         if not provedor.nuvem:
             return None
-        if not self.nuvem_ligada():
-            raise erros.ErroNuvemDesligada(
-                "A nuvem está desligada: nada sai do seu computador. Ligue em Configurações -> Provedores de IA.",
-                provedor=provedor.id,
-            )
+        self.exigir_nuvem(provedor)
         limite = self.limite_dia()
 
         def contar():

@@ -44,6 +44,7 @@ class GuardaTest(unittest.TestCase):
     def test_limite_invalido(self):
         self.assertEqual(self.g({"nuvem_limite_dia": "abc"}).limite_dia(), 500)
         self.assertEqual(self.g({"nuvem_limite_dia": "0"}).limite_dia(), 0)
+        self.assertEqual(self.g({"nuvem_limite_dia": "-1"}).limite_dia(), 500)
 
     def test_verificar_local_ignora(self):
         self.g().verificar(provedor_local(), "corretor")
