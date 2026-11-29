@@ -76,6 +76,19 @@ jobs:
       - name: Approval UI snippets in the extension
         run: node scripts/test-aprovacao.mjs
 
+      - name: Corretor conf snippets in the extension
+        run: node scripts/test-corretor-conf.mjs
+
+      - name: Chat step snippets in the extension
+        run: node scripts/test-passos.mjs
+
+      - name: Hunspell and dictionaries for the corrector tests
+        run: |
+          sudo apt-get update \
+            -o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" \
+            -o Dir::Etc::sourceparts="-"
+          sudo apt-get install -y libhunspell-1.7-0 hunspell-pt-br hunspell-en-us
+
       - name: Provider layer unit tests
         run: python3 -W error -m unittest discover -s scripts/tests -t scripts
 
