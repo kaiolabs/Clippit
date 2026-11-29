@@ -2,8 +2,8 @@
 
 use super::grupo::GrupoDinamico;
 use crate::ui::conf;
-use crate::ui::esforco::opcoes;
-use crate::ui::ia_ref::parse_json_resposta;
+use crate::ui::esforco::{self, Opcao};
+use crate::ui::ia_ref::{parse_json_resposta, parse_referencia_nuvem};
 use crate::ui::provedores::seletor::agente::{parse_agente_provedor, Acesso};
 use crate::ui::provedores::widgets::botao;
 use crate::ui::style;
@@ -11,7 +11,7 @@ use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
 use serde_json::Value;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -96,6 +96,56 @@ pub fn gravar(projetos: &[Projeto]) -> Result<(), String> {
         let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
     }
     std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
+fn referencia_modelo_projeto(modelo_projeto: &str, modelo_chat: &str) -> String {
+    let t = modelo_projeto.trim();
+    if t.is_empty() {
+        modelo_chat.to_string()
+    } else {
+        t.to_string()
+    }
+}
+
+fn niveis_esforco_referencia(ref_str: &str) -> Vec<String> {
+    let Some((prov, modelo)) = parse_referencia_nuvem(ref_str) else {
+        return Vec::new();
+    };
+    esforco::niveis_guardados(&prov.to_lowercase(), modelo)
+}
+
+/// Opções do combo de esforço de um projeto, com "(atual)" quando o valor gravado saiu da lista.
+pub fn opcoes_esforco_projeto(niveis: &[String], gravado: &str) -> Vec<Opcao> {
+    let gravado = gravado.trim();
+    if niveis.is_empty() {
+        let mut out = vec![Opcao {
+            nivel: None,
+            rotulo: "Padrão".to_string(),
+            descricao: String::new(),
+        }];
+        if !gravado.is_empty() {
+            out.push(Opcao {
+                nivel: Some(gravado.to_string()),
+                rotulo: format!("{} (atual)", esforco::rotulo(gravado)),
+                descricao: String::new(),
+            });
+        }
+        return out;
+    }
+    let mut op = esforco::opcoes(niveis, None);
+    if !gravado.is_empty() && !niveis.iter().any(|n| n == gravado) {
+        op.push(Opcao {
+            nivel: Some(gravado.to_string()),
+            rotulo: format!("{} (atual)", esforco::rotulo(gravado)),
+            descricao: String::new(),
+        });
+    }
+    op
+}
+
+/// Só dispara o callback se o pedido ainda é o mais recente (testável).
+pub fn debounce_ainda_vale(geracao_atual: u32, geracao_pedido: u32) -> bool {
+    geracao_atual == geracao_pedido
 }
 
 pub fn caminho_absoluto_valido(raw: &str) -> Option<PathBuf> {
@@ -185,17 +235,14 @@ pub fn construir(dados: Rc<RefCell<Value>>) -> CartaoProjetos {
             let modelo_chat = conf::get("modelo_chat").unwrap_or_default();
             *ultima_chave.borrow_mut() = Some(chave_dos_acessos(&dados.borrow(), &modelo_chat));
             let acessos = acessos_do_chat(&dados.borrow(), &modelo_chat);
-            let niveis: Vec<String> = ["minimal", "low", "medium", "high", "xhigh", "max"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect();
-            let op_esforco = opcoes(&niveis, None);
 
             let acessos_base = acessos.clone();
-            let op_esforco_base = op_esforco.clone();
+            let modelo_chat_base = modelo_chat.clone();
             for pj in projetos.borrow().iter().cloned() {
                 let acessos = acessos_base.clone();
-                let op_esforco = op_esforco_base.clone();
+                let ref_modelo = referencia_modelo_projeto(&pj.modelo, &modelo_chat_base);
+                let niveis = niveis_esforco_referencia(&ref_modelo);
+                let op_esforco = opcoes_esforco_projeto(&niveis, &pj.esforco);
                 let exp = adw::ExpanderRow::new();
                 exp.set_title(&titulo_projeto(&pj));
                 exp.set_subtitle(&pj.caminho);
@@ -226,7 +273,11 @@ pub fn construir(dados: Rc<RefCell<Value>>) -> CartaoProjetos {
                 esf.set_selected(
                     op_esforco
                         .iter()
-                        .position(|o| o.nivel.as_deref() == Some(pj.esforco.as_str()))
+                        .position(|o| match (o.nivel.as_deref(), pj.esforco.trim()) {
+                            (Some(n), g) if n == g => true,
+                            (None, "") => true,
+                            _ => false,
+                        })
                         .unwrap_or(0) as u32,
                 );
                 exp.add_row(&esf);
@@ -292,11 +343,35 @@ pub fn construir(dados: Rc<RefCell<Value>>) -> CartaoProjetos {
                     let salvar = salvar.clone();
                     move |_| salvar()
                 });
-                modelo.connect_changed({
+                let geracao_texto = Rc::new(Cell::new(0u32));
+                let agendar_salvar: Rc<dyn Fn()> = {
                     let salvar = salvar.clone();
-                    move |_| salvar()
+                    let geracao_texto = geracao_texto.clone();
+                    Rc::new(move || {
+                        let g = geracao_texto.get().wrapping_add(1);
+                        geracao_texto.set(g);
+                        let salvar = salvar.clone();
+                        let geracao_texto = geracao_texto.clone();
+                        gtk::glib::timeout_add_local_once(
+                            std::time::Duration::from_millis(500),
+                            move || {
+                                if !debounce_ainda_vale(geracao_texto.get(), g) {
+                                    return;
+                                }
+                                salvar();
+                            },
+                        );
+                    })
+                };
+                modelo.connect_changed({
+                    let agendar = agendar_salvar.clone();
+                    move |_| agendar()
                 });
                 inst.connect_changed({
+                    let agendar = agendar_salvar.clone();
+                    move |_| agendar()
+                });
+                exp.connect_unrealize({
                     let salvar = salvar.clone();
                     move |_| salvar()
                 });
@@ -401,6 +476,26 @@ mod tests {
     fn parse_json_tolerante() {
         let v: Value = parse_json_resposta("{\"projetos\":[{\"caminho\":\"/tmp/x\"}]}");
         assert_eq!(v["projetos"][0]["caminho"], "/tmp/x");
+        let lixo = parse_json_resposta("log\nlixo\n{\"projetos\":[]}");
+        assert!(lixo["projetos"].is_array());
+    }
+
+    #[test]
+    fn debounce_só_o_ultimo_pedido() {
+        assert!(debounce_ainda_vale(3, 3));
+        assert!(!debounce_ainda_vale(4, 3));
+    }
+
+    #[test]
+    fn opcoes_esforco_projeto_padrao_e_atual() {
+        let op = opcoes_esforco_projeto(&[], "high");
+        assert_eq!(op.len(), 2);
+        assert_eq!(op[0].rotulo, "Padrão");
+        assert!(op[1].rotulo.contains("(atual)"));
+        let com_nivel = opcoes_esforco_projeto(&["low".into(), "high".into()], "");
+        assert_eq!(com_nivel.len(), 3);
+        let fora = opcoes_esforco_projeto(&["low".into()], "max");
+        assert!(fora.iter().any(|o| o.rotulo.contains("(atual)")));
     }
 
     #[test]
