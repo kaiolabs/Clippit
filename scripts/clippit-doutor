@@ -12,7 +12,6 @@ ela aplica; qualquer outra coisa fica como sugestão no chat (Alt+I), esperando
 o seu Rodar. O doutor nunca mexe no código nem fora do Clippit.
 """
 
-import glob
 import hashlib
 import json
 import os
