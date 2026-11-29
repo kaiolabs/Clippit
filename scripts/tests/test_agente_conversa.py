@@ -14,14 +14,13 @@ from clippit_ia.agente.conversa import (
     RastreadorTrecho,
     instrucoes,
     json_de_resultado,
-    json_resposta_curta,
     montar_texto,
     montar_texto_continuacao,
     parametros_sessao,
     passos_strings,
     pedido_nao_saiu,
 )
-from clippit_ia.agente.sessao import Aprovacao, Resultado, nova_aprovacao
+from clippit_ia.agente.sessao import Resultado, nova_aprovacao
 from tests.test_agente_util import params_codex
 
 

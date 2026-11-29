@@ -1,7 +1,6 @@
 """Validação SSRF de tool_abrir_pagina (sem rede externa)."""
 
 import http.server
-import socket
 import threading
 import unittest
 
@@ -28,11 +27,6 @@ class AbrirPaginaPublicaTest(unittest.TestCase):
         self.assertTrue(self.m._host_acessivel("93.184.216.34"))
 
     def test_servidor_local_recusado(self):
-        porta_livre = socket.socket()
-        porta_livre.bind(("127.0.0.1", 0))
-        porta = porta_livre.getsockname()[1]
-        porta_livre.close()
-
         class H(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_):
                 pass
@@ -42,7 +36,10 @@ class AbrirPaginaPublicaTest(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(b"ok")
 
-        srv = http.server.ThreadingHTTPServer(("127.0.0.1", porta), H)
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        porta = srv.server_address[1]
+        # Os cleanups rodam do último para o primeiro: shutdown para o laço, depois server_close solta a porta.
+        self.addCleanup(srv.server_close)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.addCleanup(srv.shutdown)
         url = f"http://127.0.0.1:{porta}/"

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from clippit_ia.agente import criar_sessao
-from tests.test_agente_util import FAKE_CODEX, params_codex, params_codex_cenario
+from tests.test_agente_util import params_codex, params_codex_cenario
 
 
 class CodexContinuidadeTest(unittest.TestCase):

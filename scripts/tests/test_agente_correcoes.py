@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import json
 import os
-import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
 import uuid
@@ -16,7 +14,6 @@ import uuid
 from clippit_ia import erros
 from clippit_ia.agente import ProtocoloIndisponivel, criar_sessao
 from clippit_ia.agente import mensagens, passos
-from clippit_ia.agente.pensando import ControlePensando
 from tests.test_agente_util import FAKE_CODEX, _env, params_claude, params_codex, params_codex_cenario
 
 
