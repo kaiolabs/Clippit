@@ -33,8 +33,6 @@ import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import System from 'system';
 
 const TAG = '[clippit-corretor]';
-const CHECK_DELAY_MS = 500;     // pausa antes de verificar o trecho que está sendo digitado
-const CHUNK_WORDS = 16;         // o texto é verificado em trechos de até N palavras
 const CONTEXT_WORDS = 6;        // palavras do trecho anterior mandadas como contexto
 // Opções do painel do Clippit (seção Corretor), em ~/.config/clippit/corretor.conf:
 //   ativo = true|false              mostra o selo nos campos
@@ -260,6 +258,8 @@ function aiOffNotice(what) {
 const confOn = (key, fallback = true) => !['false', 'nao', 'não', '0'].includes(String(confValue(key, fallback)).toLowerCase());
 
 // @corretorconf:begin
+const CHECK_DELAY_MS = 500;     // padrão de pausa_ms (corretorPausaMs)
+const CHUNK_WORDS = 16;         // padrão de trecho_palavras (corretorChunkWords)
 const _CORRETOR_RESULT_KEYS = [
     'corrigir_ortografia', 'corrigir_acentos', 'corrigir_pontuacao', 'corrigir_maiusculas', 'corrigir_girias', 'idiomas_corretor',
 ];
@@ -272,11 +272,11 @@ function corretorClampInt(raw, min, max, def) {
 }
 
 function corretorPausaMs() {
-    return corretorClampInt(confValue('pausa_ms', 500), 150, 3000, 500);
+    return corretorClampInt(confValue('pausa_ms', CHECK_DELAY_MS), 150, 3000, CHECK_DELAY_MS);
 }
 
 function corretorChunkWords() {
-    return corretorClampInt(confValue('trecho_palavras', 16), 6, 40, 16);
+    return corretorClampInt(confValue('trecho_palavras', CHUNK_WORDS), 6, 40, CHUNK_WORDS);
 }
 
 function corretorVerificarModo() {
@@ -321,7 +321,8 @@ function corretorAppIgnorado(focusDesktop, focusWmClass) {
 }
 
 function corretorResultSignature() {
-    return _CORRETOR_RESULT_KEYS.map(k => String(confValue(k, ''))).join('\u0001');
+    const base = _CORRETOR_RESULT_KEYS.map(k => String(confValue(k, ''))).join('\u0001');
+    return base + '\u0001' + String(corretorChunkWords());
 }
 
 function corretorSeloTamanho() {
@@ -805,7 +806,7 @@ function kindOf(sug) {
 }
 
 // ---- Trechos ------------------------------------------------------------
-// O texto é dividido em trechos estáveis (até CHUNK_WORDS palavras, ou até
+// O texto é dividido em trechos estáveis (até trecho_palavras palavras, ou até
 // um ponto final). Cada trecho é corrigido uma vez e fica em cache: enquanto
 // você digita no fim, só o último trecho é verificado de novo, e os trechos
 // que já ficaram para trás são verificados sem esperar a pausa.

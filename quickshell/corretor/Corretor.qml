@@ -5,10 +5,10 @@ import "../lib/texto.js" as Texto
 import "../lib/compat.js" as Compat
 import "../lib/corretorConf.js" as CorConf
 
-// selo_posicao e selo_tamanho=grande: posição/tamanho do selo vêm do clippit-wl (Ime.badge); aqui só compacto via rótulo.
-// Spell checker of the focused field (same flow as the GNOME extension):
-// you type → pause → the chunks are checked by clippit-correct → the badge
-// next to the cursor shows how many suggestions → the panel applies them.
+// Paridade com a extensão GNOME (limitações no Wayland):
+// - apps_ignorados: app_id/classe (Compositor.focused().app) e título da janela; não há id .desktop separado.
+// - selo_posicao e selo_tamanho=grande: vêm do clippit-wl (Ime.badge); aqui só rótulo compacto/normal.
+// Fluxo: digita → pausa → trechos no clippit-correct → selo → painel aplica sugestões.
 Scope {
     id: c
 
@@ -35,6 +35,7 @@ Scope {
     property bool badgeShown: false
     property bool panelOpen: false
     property string app: ""
+    property string winTitle: ""
     property var panelPos: null
     property var cache: new Map()
     property var chunkCache: new Map()
@@ -52,7 +53,7 @@ Scope {
 
     function usable(f) {
         const t = (f.text || "").trim();
-        if (CorConf.appIgnorado(Conf, app))
+        if (CorConf.appIgnorado(Conf, app, winTitle))
             return false;
         return Conf.on("ativo") && Ime.active && !Ime.sensitive && t.length >= minChars && /\s/.test(t);
     }
@@ -93,7 +94,10 @@ Scope {
         }
         function onFocusIdChanged() {
             c.reset();
-            Compositor.focused().then(w => c.app = w ? w.app : "");
+            Compositor.focused().then(w => {
+                c.app = w ? w.app : "";
+                c.winTitle = w ? (w.title || "") : "";
+            });
         }
         function onActiveChanged() {
             if (!Ime.active && !c.writing)
@@ -159,7 +163,7 @@ Scope {
         }
         // Entered a text field: start loading the model now (it unloads by itself).
         syncResultSignature();
-        if (Ime.active && Ime.focusId !== warmFocus && Conf.on("ativo") && !Ime.sensitive && !CorConf.appIgnorado(Conf, app)) {
+        if (Ime.active && Ime.focusId !== warmFocus && Conf.on("ativo") && !Ime.sensitive && !CorConf.appIgnorado(Conf, app, winTitle)) {
             warmFocus = Ime.focusId;
             if (Date.now() - lastWarm > 20000) {
                 lastWarm = Date.now();

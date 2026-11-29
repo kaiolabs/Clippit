@@ -85,11 +85,20 @@ assert(corretorAppIgnorado('firefox', 'outro'));
 assert(corretorAppIgnorado('outro', 'code'));
 assert(!corretorAppIgnorado('slack', 'discord'));
 
-// assinatura do resultado do servidor
+// assinatura do resultado do servidor (inclui trecho_palavras normalizado)
 reset();
 const s0 = corretorResultSignature();
 conf = { corrigir_ortografia: 'true', idiomas_corretor: 'pt' };
 assert.notEqual(corretorResultSignature(), s0);
+reset();
+const sChunk = corretorResultSignature();
+conf = { trecho_palavras: '20' };
+assert.notEqual(corretorResultSignature(), sChunk);
+conf = { trecho_palavras: '3' };
+assert.notEqual(corretorResultSignature(), sChunk);
+const sChunkClamped = corretorResultSignature();
+conf = { trecho_palavras: '3', pausa_ms: '999' };
+assert.equal(corretorResultSignature(), sChunkClamped);
 
 // selo
 reset();
@@ -109,4 +118,4 @@ conf = { selo_some_ok: '100' };
 assert.equal(corretorSeloSomeOkMs(), 60000);
 
 assert(source.includes('// @corretorconf:begin') && source.includes('corretorResultSignature'));
-console.log('test-corretor-conf: ok (' + 32 + ' asserções)');
+console.log('test-corretor-conf: ok (' + 36 + ' asserções)');

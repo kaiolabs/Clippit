@@ -52,17 +52,19 @@ function appsIgnorados(Conf) {
     return String(Conf.value("apps_ignorados", "") || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
 }
 
-function appIgnorado(Conf, appId) {
+function appIgnorado(Conf, appId, title) {
     const list = appsIgnorados(Conf);
     if (!list.length)
         return false;
     const id = String(appId || "").trim().toLowerCase();
-    // Quickshell: só app_id da janela (sem classe WM separada).
-    return list.indexOf(id) >= 0;
+    const tit = String(title || "").trim().toLowerCase();
+    // Wayland: Compositor.focused() expõe app (app_id / classe Hypr) e title; não há .desktop id separado.
+    return list.some(a => a === id || (tit && a === tit));
 }
 
 function resultSignature(Conf) {
-    return RESULT_KEYS.map(k => String(Conf.value(k, ""))).join("\u0001");
+    const base = RESULT_KEYS.map(k => String(Conf.value(k, ""))).join("\u0001");
+    return base + "\u0001" + String(chunkWords(Conf));
 }
 
 function seloTamanho(Conf) {
