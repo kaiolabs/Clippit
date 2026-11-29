@@ -194,6 +194,28 @@ class RotuloTest(ClienteTestBase):
         self.assertEqual(c.rotulo("chat")["completo"], "Nuvem Falsa · modelo-a")
         self.assertEqual(c.rotulo("corretor")["curto"], "IA local")  # o corretor segue no modelo local
 
+    def test_esforco_chat_so_aparece_em_provedor_cli(self):
+        c_http = self.usar_nuvem("nuvem:modelo-z")
+        self.config["esforco_chat"] = "low"
+        self.assertEqual(c_http.alvo("chat").esforco, "")
+        self.assertEqual(c_http.rotulo("chat")["completo"], "Nuvem Falsa · modelo-z")
+        self.assertNotIn("esforço", c_http.rotulo("chat")["completo"])
+
+        bin_dir = os.path.join(self.tmp.name, "bin-esforco")
+        os.makedirs(bin_dir)
+        codex = os.path.join(bin_dir, "codex")
+        with open(codex, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(codex, 0o755)
+        self.config["modelo_chat"] = "cli-codex:gpt-6-luna"
+        c_cli = self.cliente(
+            ambiente={"PATH": bin_dir},
+            tarefas={"chat": {"nome": "Chat", "agente": True}},
+            home=self.tmp.name,
+        )
+        self.assertEqual(c_cli.alvo("chat").esforco, "low")
+        self.assertEqual(c_cli.rotulo("chat")["completo"], "Codex · gpt-6-luna · esforço Baixo")
+
 
 class LocalTest(ClienteTestBase):
     def test_local_leva_os_campos_do_llama_e_nao_envia_modelo(self):

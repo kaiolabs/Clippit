@@ -277,7 +277,7 @@ class SemFerramentasTest(ClippitCorrectNuvemTest):
         self.assertEqual(set(rotulos), set(TAREFAS))
         chat = rotulos["chat"]
         self.assertEqual(chat["curto"], "Só Texto · modelo-z")
-        self.assertEqual(chat["completo"], "Só Texto · modelo-z · esforço Baixo")
+        self.assertEqual(chat["completo"], "Só Texto · modelo-z")
         self.assertFalse(chat["ferramentas"] or chat["local"])
         self.assertEqual(rotulos["corretor"]["curto"], "Nuvem Falsa · modelo-a")  # cada tarefa tem o seu
         self.assertNotIn("apresentacao", rotulos["corretor"])  # a tela vazia é só do chat
@@ -295,7 +295,7 @@ class SemFerramentasTest(ClippitCorrectNuvemTest):
     def test_o_rotulo_usa_traz_o_nome_do_modelo_de_nuvem(self):
         self.configurar(modelo_chat="so-texto:modelo-z", esforco_chat="low")
         chat = json.loads(self.executar("--ia-rotulos").stdout)["chat"]
-        self.assertEqual(chat["usa"], "Só Texto · modelo-z · esforço Baixo")
+        self.assertEqual(chat["usa"], "Só Texto · modelo-z")
 
     def test_rotulo_de_provedor_que_nao_existe_mostra_o_texto_da_configuracao(self):
         self.configurar(modelo_chat="fantasma:x")
@@ -307,7 +307,7 @@ class SemFerramentasTest(ClippitCorrectNuvemTest):
     def test_a_tela_vazia_so_promete_o_que_o_modelo_faz(self):
         self.configurar(modelo_chat="so-texto:modelo-z", esforco_chat="low")
         sem = json.loads(self.executar("--ia-rotulos").stdout)["chat"]["apresentacao"]
-        self.assertIn("Responde com Só Texto · modelo-z · esforço Baixo, só com texto", sem)
+        self.assertIn("Responde com Só Texto · modelo-z, só com texto", sem)
         self.assertIn("escolha o modelo local", sem)
         self.assertNotIn("Ela vê o sistema", sem)  # ele não usa as ferramentas: não pode prometer isso
         self.configurar(modelo_chat="nuvem:modelo-a")
