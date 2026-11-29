@@ -82,6 +82,26 @@ def _levantar_erro_do_corpo(dados, provedor, segredos):
     raise rede.erro_por_status(_codigo_do_erro(err), msg, provedor, segredos)
 
 
+def _texto_da_mensagem(msg, provedor):
+    refusal = msg.get("refusal")
+    if refusal:
+        texto = rede.redigir(str(refusal).strip())[:300]
+        raise erros.ErroConteudo(
+            f"O modelo recusou responder{f': {texto}' if texto else '.'}",
+            provedor=getattr(provedor, "id", None),
+        )
+    content = msg.get("content")
+    if content is None:
+        return ""
+    if isinstance(content, list):
+        partes = []
+        for parte in content:
+            if isinstance(parte, dict) and parte.get("type") == "text":
+                partes.append(parte.get("text") or "")
+        return "".join(partes)
+    return str(content)
+
+
 def _interpretar_resposta(dados, provedor, segredos):
     _levantar_erro_do_corpo(dados, provedor, segredos)
     escolhas = dados.get("choices") or []
@@ -90,7 +110,7 @@ def _interpretar_resposta(dados, provedor, segredos):
     msg = escolhas[0].get("message") or {}
     usage = dados.get("usage")
     return resultado(
-        content=msg.get("content") or "",
+        content=_texto_da_mensagem(msg, provedor),
         tool_calls=_normalizar_tool_calls(msg.get("tool_calls")),
         usage=uso(usage.get("prompt_tokens"), usage.get("completion_tokens")) if usage else None,
         modelo=dados.get("model"),
@@ -145,8 +165,12 @@ class _Acumulador:
         if not escolhas:
             return
         delta = escolhas[0].get("delta") or {}
-        if delta.get("content"):
-            self._texto(delta["content"])
+        pedaco = delta.get("content")
+        if pedaco:
+            if isinstance(pedaco, list):
+                pedaco = "".join(
+                    p.get("text") or "" for p in pedaco if isinstance(p, dict) and p.get("type") == "text")
+            self._texto(pedaco)
         for tc in delta.get("tool_calls") or []:
             self._chamada(tc)
         if escolhas[0].get("finish_reason"):

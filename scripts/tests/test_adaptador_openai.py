@@ -61,6 +61,23 @@ class ExecutarSemStreamTest(unittest.TestCase):
             r = adaptador_com(srv).executar(req())
         self.assertEqual(r["content"], "")
 
+    def test_content_lista_de_partes(self):
+        corpo = {"choices": [{"message": {
+            "content": [{"type": "text", "text": "Oi"}, {"type": "image", "url": "x"}],
+        }, "finish_reason": "stop"}]}
+        with ServidorFalso() as srv:
+            srv.rota("POST", "/v1/chat/completions", json_resp(corpo))
+            r = adaptador_com(srv).executar(req())
+        self.assertEqual(r["content"], "Oi")
+
+    def test_refusal_levanta_erro_conteudo(self):
+        corpo = {"choices": [{"message": {"content": None, "refusal": "Política de uso"}, "finish_reason": "stop"}]}
+        with ServidorFalso() as srv:
+            srv.rota("POST", "/v1/chat/completions", json_resp(corpo))
+            with self.assertRaises(erros.ErroConteudo) as ctx:
+                adaptador_com(srv).executar(req())
+        self.assertIn("Política", str(ctx.exception))
+
     def test_200_com_error_no_corpo(self):
         with ServidorFalso() as srv:
             srv.rota("POST", "/v1/chat/completions",
