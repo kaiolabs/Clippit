@@ -84,13 +84,6 @@ pub fn pausa_ms_de(texto: Option<&str>) -> u32 {
         .unwrap_or(500)
 }
 
-pub fn indice_pausa(v: u32) -> usize {
-    PAUSA_OPCOES
-        .iter()
-        .position(|(n, _)| *n == v)
-        .unwrap_or_else(|| opção_mais_próxima(v, &PAUSA_OPCOES).1)
-}
-
 pub const TRECHO_OPCOES: [(u32, &str); 7] = [
     (8, "8 palavras (rápido)"),
     (12, "12 palavras"),
@@ -112,14 +105,8 @@ pub fn trecho_palavras_de(texto: Option<&str>) -> u32 {
         .unwrap_or(16)
 }
 
-pub fn indice_trecho(v: u32) -> usize {
-    TRECHO_OPCOES
-        .iter()
-        .position(|(n, _)| *n == v)
-        .unwrap_or_else(|| opção_mais_próxima(v, &TRECHO_OPCOES).1)
-}
-
-pub const IDLE_OPCOES: [(u32, &str); 6] = [
+pub const IDLE_OPCOES: [(u32, &str); 7] = [
+    (0, "Nunca"),
     (30, "30 segundos"),
     (60, "1 minuto"),
     (120, "2 minutos"),
@@ -129,16 +116,159 @@ pub const IDLE_OPCOES: [(u32, &str); 6] = [
 ];
 
 pub fn idle_seconds_de(texto: Option<&str>) -> u32 {
-    texto
-        .and_then(|s| s.trim().parse::<u32>().ok())
-        .unwrap_or(60)
+    match texto.and_then(|s| s.trim().parse::<i64>().ok()) {
+        Some(n) if n < 0 => 60,
+        Some(0) => 0,
+        Some(n) if (1..=u32::MAX as i64).contains(&n) => n as u32,
+        _ => 60,
+    }
 }
 
-pub fn indice_idle(v: u32) -> usize {
-    IDLE_OPCOES
+/// Lista de rótulos e valores de um `ComboRow` montada a partir do conf atual.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListaCombo {
+    pub rotulos: Vec<String>,
+    pub valores_conf: Vec<String>,
+    pub indice: usize,
+}
+
+pub fn rotulo_pausa_ms(v: u32) -> String {
+    format!("{v} ms (personalizado)")
+}
+
+pub fn rotulo_palavras(v: u32) -> String {
+    format!("{v} palavras (personalizado)")
+}
+
+pub fn rotulo_idle_segundos(v: u32) -> String {
+    format!("{v} segundos (personalizado)")
+}
+
+pub fn rotulo_selo_some_seg(v: u32) -> String {
+    format!("{v} segundos (personalizado)")
+}
+
+pub fn rotulo_chave_personalizado(v: &str) -> String {
+    format!("{v} (personalizado)")
+}
+
+fn inserir_personalizado_u32(
+    valor: u32,
+    presets: &[(u32, &str)],
+    rotulo_extra: fn(u32) -> String,
+) -> (Vec<String>, Vec<String>, usize) {
+    let mut rotulos: Vec<String> = presets.iter().map(|(_, l)| (*l).to_string()).collect();
+    let mut valores_conf: Vec<String> = presets.iter().map(|(n, _)| n.to_string()).collect();
+    let pos = presets
         .iter()
-        .position(|(n, _)| *n == v)
-        .unwrap_or_else(|| opção_mais_próxima(v, &IDLE_OPCOES).1)
+        .position(|(n, _)| *n > valor)
+        .unwrap_or(presets.len());
+    rotulos.insert(pos, rotulo_extra(valor));
+    valores_conf.insert(pos, valor.to_string());
+    (rotulos, valores_conf, pos)
+}
+
+pub fn montar_combo_u32(
+    valor: u32,
+    presets: &[(u32, &str)],
+    rotulo_extra: fn(u32) -> String,
+) -> ListaCombo {
+    if let Some(i) = presets.iter().position(|(n, _)| *n == valor) {
+        return ListaCombo {
+            rotulos: presets.iter().map(|(_, l)| (*l).to_string()).collect(),
+            valores_conf: presets.iter().map(|(n, _)| n.to_string()).collect(),
+            indice: i,
+        };
+    }
+    let (rotulos, valores_conf, indice) = inserir_personalizado_u32(valor, presets, rotulo_extra);
+    ListaCombo {
+        rotulos,
+        valores_conf,
+        indice,
+    }
+}
+
+pub fn montar_combo_str(
+    valor: &str,
+    presets: &[(&str, &str)],
+    rotulo_extra: fn(&str) -> String,
+) -> ListaCombo {
+    if let Some(i) = presets.iter().position(|(k, _)| *k == valor) {
+        return ListaCombo {
+            rotulos: presets.iter().map(|(_, l)| (*l).to_string()).collect(),
+            valores_conf: presets.iter().map(|(k, _)| (*k).to_string()).collect(),
+            indice: i,
+        };
+    }
+    let mut rotulos: Vec<String> = presets.iter().map(|(_, l)| (*l).to_string()).collect();
+    let mut valores_conf: Vec<String> = presets.iter().map(|(k, _)| (*k).to_string()).collect();
+    rotulos.push(rotulo_extra(valor));
+    valores_conf.push(valor.to_string());
+    let indice = rotulos.len() - 1;
+    ListaCombo {
+        rotulos,
+        valores_conf,
+        indice,
+    }
+}
+
+pub fn montar_combo_idiomas(valor: &str) -> ListaCombo {
+    montar_combo_str(valor, &IDIOMAS_OPCOES, rotulo_chave_personalizado)
+}
+
+pub fn montar_combo_threads(atual: Option<u32>, nucleos: u32) -> ListaCombo {
+    let opts = rotulos_threads(nucleos);
+    let mut rotulos: Vec<String> = opts.iter().map(|(_, l)| l.clone()).collect();
+    let mut valores_conf: Vec<String> = opts
+        .iter()
+        .map(|(n, _)| {
+            if *n == THREADS_AUTO {
+                String::new()
+            } else {
+                n.to_string()
+            }
+        })
+        .collect();
+    match atual {
+        None => ListaCombo {
+            rotulos,
+            valores_conf,
+            indice: 0,
+        },
+        Some(n) => {
+            if let Some(i) = opts.iter().position(|(v, _)| *v == n) {
+                ListaCombo {
+                    rotulos,
+                    valores_conf,
+                    indice: i,
+                }
+            } else {
+                rotulos.insert(1, format!("{n} threads (personalizado)"));
+                valores_conf.insert(1, n.to_string());
+                ListaCombo {
+                    rotulos,
+                    valores_conf,
+                    indice: 1,
+                }
+            }
+        }
+    }
+}
+
+pub fn selo_tamanho_bruto(texto: Option<&str>) -> String {
+    texto
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("normal")
+        .to_string()
+}
+
+pub fn selo_posicao_bruto(texto: Option<&str>) -> String {
+    texto
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("abaixo")
+        .to_string()
 }
 
 pub const THREADS_AUTO: u32 = 0;
@@ -149,11 +279,6 @@ pub fn threads_de(texto: Option<&str>) -> Option<u32> {
         return None;
     }
     s.parse().ok()
-}
-
-pub fn clamp_threads(v: u32, nucleos: u32) -> u32 {
-    let max = nucleos.clamp(1, 8);
-    v.clamp(1, max)
 }
 
 pub fn nucleos_disp() -> u32 {
@@ -175,32 +300,10 @@ pub fn rotulos_threads(nucleos: u32) -> Vec<(u32, String)> {
     v
 }
 
-pub fn indice_threads(atual: Option<u32>, nucleos: u32) -> usize {
-    match atual {
-        None => 0,
-        Some(n) => clamp_threads(n, nucleos) as usize,
-    }
-}
-
 pub const IDIOMAS_OPCOES: [(&str, &str); 2] = [
     ("pt,en", "Português e inglês (recomendado)"),
     ("pt", "Só português"),
 ];
-
-pub fn idiomas_corretor_de(texto: Option<&str>) -> &'static str {
-    match texto.map(str::trim) {
-        Some("pt") => "pt",
-        _ => "pt,en",
-    }
-}
-
-pub fn indice_idiomas(v: &str) -> usize {
-    if v == "pt" {
-        1
-    } else {
-        0
-    }
-}
 
 /// Normaliza um identificador de app para a lista `apps_ignorados`.
 pub fn normalizar_app_id(raw: &str) -> Option<String> {
@@ -250,25 +353,10 @@ pub const SELO_TAMANHO_OPCOES: [(&str, &str); 3] = [
     ("grande", "Grande"),
 ];
 
-pub fn selo_tamanho_de(texto: Option<&str>) -> &'static str {
-    match texto.map(str::trim) {
-        Some("compacto") => "compacto",
-        Some("grande") => "grande",
-        _ => "normal",
-    }
-}
-
 pub const SELO_POSICAO_OPCOES: [(&str, &str); 2] = [
     ("abaixo", "Abaixo do cursor (padrão)"),
     ("acima", "Acima do cursor"),
 ];
-
-pub fn selo_posicao_de(texto: Option<&str>) -> &'static str {
-    match texto.map(str::trim) {
-        Some("acima") => "acima",
-        _ => "abaixo",
-    }
-}
 
 pub const SELO_SOME_OPCOES: [(u32, &str); 5] = [
     (0, "Nunca"),
@@ -287,22 +375,6 @@ pub fn selo_some_de(texto: Option<&str>) -> u32 {
         .and_then(|s| s.trim().parse::<i64>().ok())
         .map(clamp_selo_some)
         .unwrap_or(0)
-}
-
-pub fn indice_selo_some(v: u32) -> usize {
-    SELO_SOME_OPCOES
-        .iter()
-        .position(|(n, _)| *n == v)
-        .unwrap_or(0)
-}
-
-fn opção_mais_próxima(v: u32, opcoes: &[(u32, &str)]) -> (u32, usize) {
-    let (i, (n, _)) = opcoes
-        .iter()
-        .enumerate()
-        .min_by_key(|(_, (n, _))| n.abs_diff(v))
-        .unwrap_or((0, &opcoes[0]));
-    (*n, i)
 }
 
 #[derive(Debug, Clone)]
@@ -415,7 +487,8 @@ mod tests {
         assert_eq!(threads_de(Some("")), None);
         assert_eq!(threads_de(None), None);
         assert_eq!(threads_de(Some("4")), Some(4));
-        assert_eq!(clamp_threads(99, 4), 4);
+        let t = montar_combo_threads(Some(99), 4);
+        assert_eq!(t.valores_conf[t.indice], "99");
     }
 
     #[test]
@@ -424,5 +497,32 @@ mod tests {
         let r = parse_ultima_prova(ln).unwrap();
         assert_eq!(r.nota, "88.5");
         assert!(legenda_prova(&r).contains("placa de vídeo"));
+    }
+
+    #[test]
+    fn idle_zero_e_invalidos() {
+        assert_eq!(idle_seconds_de(Some("0")), 0);
+        assert_eq!(idle_seconds_de(Some("45")), 45);
+        assert_eq!(idle_seconds_de(Some("-1")), 60);
+        assert_eq!(idle_seconds_de(Some("lixo")), 60);
+        assert_eq!(idle_seconds_de(None), 60);
+        assert_eq!(
+            montar_combo_u32(0, &IDLE_OPCOES, rotulo_idle_segundos).indice,
+            0
+        );
+    }
+
+    #[test]
+    fn combo_preserva_valor_fora_da_lista() {
+        let l = montar_combo_u32(750, &PAUSA_OPCOES, rotulo_pausa_ms);
+        assert_eq!(l.valores_conf[l.indice], "750");
+        assert!(l.rotulos[l.indice].contains("personalizado"));
+        assert_eq!(
+            montar_combo_u32(500, &PAUSA_OPCOES, rotulo_pausa_ms).indice,
+            1
+        );
+        let idle = montar_combo_u32(45, &IDLE_OPCOES, rotulo_idle_segundos);
+        assert_eq!(idle.valores_conf[idle.indice], "45");
+        assert!(idle.rotulos[idle.indice].contains("45 segundos"));
     }
 }

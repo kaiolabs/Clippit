@@ -48,7 +48,7 @@ Same switches in the settings app: **Geral → Inteligência artificial**.
 | `llama_dir` | newest `~/.local/share/clippit/llama.cpp/llama-*`, then `llama-server` in `PATH` | Folder with `llama-server`. |
 | `threads` | empty (half of the CPU cores, 2–8) | CPU threads for the model. Empty or missing = automatic; or an integer from 1 up to your core count (capped at 8). |
 | `cpu_mask` | — | Pin the model to some cores, e.g. `555` = performance cores of a hybrid Intel CPU. |
-| `idle_seconds` | `60` | The model unloads after this many seconds without use (e.g. 30, 60, 120, 300, 900, 3600). |
+| `idle_seconds` | `60` | The model unloads after this many seconds without use (e.g. 30, 60, 120, 300, 900, 3600). `0` never unloads for idleness — the model stays in RAM/VRAM until you unload it or change this setting. |
 | `especulativo` | `false` | Speculative decoding with the small model (no gain measured on Qwen 3.5). |
 
 Change models from the settings app (**Corretor → Modelos**), or from the terminal:
@@ -256,9 +256,9 @@ name is the `id`). Point `auth.arquivo` at a secret path — the key itself stay
 | `corrigir_maiusculas` | `true` | Suggest capitalization fixes. |
 | `corrigir_girias` | `true` | Expand casual abbreviations (e.g. “vc” → “você”). |
 | `idiomas_corretor` | `pt,en` | Hunspell languages treated as correct: `pt`, or `pt,en` (recommended). |
-| `apps_ignorados` | — | Comma-separated app IDs where the badge is hidden (`.desktop` id without the suffix, lowercase, no spaces). |
-| `selo_tamanho` | `normal` | Badge size: `compacto` (icon only), `normal`, `grande`. |
-| `selo_posicao` | `abaixo` | Badge placement: `abaixo` (default, below/to the right of the cursor) or `acima`. |
+| `apps_ignorados` | — | Comma-separated app IDs where the badge is hidden (lowercase, no spaces). On **GNOME**, each entry matches the `.desktop` id without the suffix **or** the window class. On **Hyprland/Sway with Quickshell**, only the app id is compared (not the window class). |
+| `selo_tamanho` | `normal` | Badge size: `compacto` (icon only), `normal`, `grande`. `grande` and the settings below apply only on **GNOME**; on Hyprland/Sway the badge comes from `clippit-wl` and ignores size and placement. |
+| `selo_posicao` | `abaixo` | Badge placement on GNOME: `abaixo` (default, below/to the right of the cursor) or `acima`. Ignored on Hyprland/Sway (see `selo_tamanho`). |
 | `selo_some_ok` | `0` | Seconds after showing “no errors” before hiding the badge (`0` = never hide; up to `60`). |
 | `aprender` | `true` | Learn from accepted fixes and sent replies (stored locally). |
 | `nomes` | — | How you appear in chats, comma-separated (`Maria Silva, Maria`), so the assistant knows which messages are yours. |
