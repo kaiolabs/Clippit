@@ -1,5 +1,6 @@
 use super::apps;
 use super::{key_row, switch_row};
+use crate::ui::backend::run_async;
 use crate::ui::conf;
 use crate::ui::corretor_conf::{
     idle_seconds_de, legenda_prova, ler_ultima_prova, montar_combo_idiomas, montar_combo_str,
@@ -62,30 +63,43 @@ fn combo_conf(
     row
 }
 
-fn model_status() -> (bool, String) {
-    let out = std::process::Command::new(corrector_cmd())
-        .arg("--status")
-        .output();
-    match out {
-        Ok(o) => {
-            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            let on = s.starts_with("ligado");
-            let detail = s
-                .split("rodando em ")
-                .nth(1)
-                .map(|d| {
-                    d.trim_end_matches(')')
-                        .replace("Vulkan1", "placa de vídeo NVIDIA")
-                        .replace("cpu", "processador")
-                })
-                .unwrap_or_default();
-            (on, detail)
-        }
-        Err(_) => (
+fn interpretar_status(stdout: &str) -> (bool, String) {
+    let s = stdout.trim();
+    if s.is_empty() {
+        return (
             false,
             "clippit-correct não encontrado (~/.local/bin ou PATH)".into(),
-        ),
+        );
     }
+    let on = s.starts_with("ligado");
+    let detail = s
+        .split("rodando em ")
+        .nth(1)
+        .map(|d| {
+            d.trim_end_matches(')')
+                .replace("Vulkan1", "placa de vídeo NVIDIA")
+                .replace("cpu", "processador")
+        })
+        .unwrap_or_default();
+    (on, detail)
+}
+
+fn aplicar_status_ui(
+    pill: &gtk::Label,
+    status: &adw::ActionRow,
+    stop: &gtk::Button,
+    on: bool,
+    detail: &str,
+) {
+    pill.set_text(if on { "Ligado" } else { "Desligado" });
+    pill.remove_css_class(if on { "off" } else { "on" });
+    pill.add_css_class(if on { "on" } else { "off" });
+    status.set_subtitle(if on {
+        detail
+    } else {
+        "Sobe sozinho na próxima correção"
+    });
+    stop.set_sensitive(on);
 }
 
 fn gravar_verificar_modo(m: VerificarModo) {
@@ -379,35 +393,48 @@ pub fn create_page() -> gtk::Widget {
     status.add_suffix(&pill);
     status.add_suffix(&stop);
 
-    let refresh = {
+    let status_em_andamento = Rc::new(Cell::new(false));
+    let refresh: Rc<dyn Fn()> = {
         let pill = pill.clone();
         let status = status.clone();
         let stop = stop.clone();
-        move || {
-            let (on, detail) = model_status();
-            pill.set_text(if on { "Ligado" } else { "Desligado" });
-            pill.remove_css_class(if on { "off" } else { "on" });
-            pill.add_css_class(if on { "on" } else { "off" });
-            status.set_subtitle(if on {
-                detail.as_str()
-            } else {
-                "Sobe sozinho na próxima correção"
+        let em_andamento = status_em_andamento.clone();
+        Rc::new(move || {
+            if em_andamento.get() {
+                return;
+            }
+            em_andamento.set(true);
+            let pill = pill.clone();
+            let status = status.clone();
+            let stop = stop.clone();
+            let em_andamento = em_andamento.clone();
+            run_async(&["--status"], move |s| {
+                let (on, detail) = interpretar_status(&s);
+                aplicar_status_ui(&pill, &status, &stop, on, &detail);
+                em_andamento.set(false);
             });
-            stop.set_sensitive(on);
-        }
+        })
     };
     refresh();
     {
         let refresh = refresh.clone();
+        let em_andamento = status_em_andamento.clone();
         stop.connect_clicked(move |_| {
-            let _ = std::process::Command::new(corrector_cmd())
-                .arg("--stop")
-                .status();
-            refresh();
+            if em_andamento.get() {
+                return;
+            }
+            em_andamento.set(true);
+            let refresh = refresh.clone();
+            let em_andamento = em_andamento.clone();
+            run_async(&["--stop"], move |_| {
+                em_andamento.set(false);
+                refresh();
+            });
         });
     }
     {
         let pill = pill.clone();
+        let refresh = refresh.clone();
         gtk::glib::timeout_add_seconds_local(3, move || {
             if pill.root().is_none() {
                 return gtk::glib::ControlFlow::Break;
