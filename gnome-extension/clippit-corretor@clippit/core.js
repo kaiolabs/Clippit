@@ -39,10 +39,16 @@ const CONTEXT_WORDS = 6;        // palavras do trecho anterior mandadas como con
 //   verificar_sozinho = true|false  false = só verifica ao clicar no selo
 const CONF_PATH = GLib.build_filenamev([GLib.get_user_config_dir(), 'clippit', 'corretor.conf']);
 let _confCache = {stamp: null, values: {}};
+let _confLastStatUs = 0;
+const CONF_STAT_MIN_US = 250 * 1000;
 
 function confValue(key, fallback) {
+    const nowUs = GLib.get_monotonic_time();
+    if (_confCache.stamp != null && nowUs - _confLastStatUs < CONF_STAT_MIN_US)
+        return _confCache.values[key] ?? fallback;
     const file = Gio.File.new_for_path(CONF_PATH);
     let stamp = null;
+    _confLastStatUs = nowUs;
     try {
         const info = file.query_info('time::modified,time::modified-usec', Gio.FileQueryInfoFlags.NONE, null);
         stamp = `${info.get_attribute_uint64('time::modified')}.${info.get_attribute_uint32('time::modified-usec')}`;
@@ -255,7 +261,8 @@ function aiOffNotice(what) {
     Main.notify('Clippit', `${what} está desligado. Para ligar: Configurações do Clippit → Geral → Inteligência artificial.`);
 }
 
-const confOn = (key, fallback = true) => !['false', 'nao', 'não', '0'].includes(String(confValue(key, fallback)).toLowerCase());
+const _CONF_OFF = new Set(['false', '0', 'nao', 'não', 'off', 'desligado', 'no']);
+const confOn = (key, fallback = true) => !_CONF_OFF.has(String(confValue(key, fallback)).trim().toLowerCase());
 
 // @corretorconf:begin
 const CHECK_DELAY_MS = 500;     // padrão de pausa_ms (corretorPausaMs)
@@ -5590,7 +5597,9 @@ class Lancador {
                         this._approve(last, o0.id);
                     return Clutter.EVENT_STOP;
                 } else if (last?.confirm && !last.confirmState) {
-                    this._confirm(last, true);
+                    if (approveEnterAllowed(Date.now(), last.answeredAt))
+                        this._confirm(last, true);
+                    return Clutter.EVENT_STOP;
                 } else if (last && copy && last.sources?.length) {
                     Gio.AppInfo.launch_default_for_uri(last.sources[0], global.create_app_launch_context(0, -1));
                     this._close();
@@ -6930,7 +6939,10 @@ export class Corretor {
         if (GLib.file_test(probe, GLib.FileTest.EXISTS)) {
             const dir = new TextDecoder().decode(GLib.file_get_contents(probe)[1]).trim();
             GLib.unlink(probe);
-            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 700, () => {
+            this._selftestFotoOuterId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 700, () => {
+                this._selftestFotoOuterId = 0;
+                if (!this._im)
+                    return GLib.SOURCE_REMOVE;
                 try {
                     this._result = {text: 'quais processo estao masi consumindo', sugs: [
                         {key: 'processo→processos', from: 'processo', to: 'processos', before: 'quais ', after: ' estao masi'},
@@ -6938,7 +6950,10 @@ export class Corretor {
                         {key: 'masi→mais', from: 'masi', to: 'mais', before: 'estao ', after: ' consumindo'},
                     ]};
                     this._openPanel();
-                    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 600, () => {
+                    this._selftestFotoInnerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 600, () => {
+                        this._selftestFotoInnerId = 0;
+                        if (!this._im)
+                            return GLib.SOURCE_REMOVE;
                         if (this._panel)
                             shootActor(this._panel, `${dir}/corretor.png`).then(() => {
                                 this._closePanel();
@@ -6977,7 +6992,7 @@ export class Corretor {
     }
 
     _clearTimers() {
-        for (const id of ['_checkId', '_watchId', '_hideId', '_okHideId']) {
+        for (const id of ['_checkId', '_watchId', '_hideId', '_okHideId', '_selftestFotoOuterId', '_selftestFotoInnerId']) {
             if (this[id]) {
                 GLib.source_remove(this[id]);
                 this[id] = 0;
