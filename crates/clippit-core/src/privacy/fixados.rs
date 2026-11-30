@@ -1,11 +1,14 @@
 //! IDs de histórico com cópia fixada (`fixados.json`).
 
-use super::permissoes::{criar_pasta_privada, escrever_arquivo_privado};
+use super::permissoes::{criar_pasta_privada, escrever_arquivo_privado_atomico};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Quanto do texto de uma entrada fica no `fixados.json` (em bytes).
+const MAX_BYTES_TEXTO_FIXADO: usize = 20_000;
 
 fn fixados_path() -> PathBuf {
     let mut data = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
@@ -45,13 +48,48 @@ fn fixados_dir() -> PathBuf {
     data
 }
 
+/// Corta o texto em no máximo `max` bytes, sempre numa fronteira de caractere (cortar no meio de um `é` ou de
+/// um emoji dá pânico em `&texto[..max]`).
+fn truncar_em_bytes(texto: &str, max: usize) -> &str {
+    if texto.len() <= max {
+        return texto;
+    }
+    let mut fim = max;
+    while !texto.is_char_boundary(fim) {
+        fim -= 1;
+    }
+    &texto[..fim]
+}
+
+/// Lê a lista de fixados. Arquivo ausente ou vazio é lista vazia; arquivo que existe mas não é uma lista JSON
+/// é erro: quem grava por cima de um arquivo que não entendeu apaga os fixados que a pessoa tinha.
+fn ler_fixados(path: &Path) -> io::Result<Vec<Value>> {
+    match std::fs::read_to_string(path) {
+        Ok(raw) if raw.trim().is_empty() => Ok(Vec::new()),
+        Ok(raw) => serde_json::from_str(&raw).map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("fixados.json ilegível, não vou sobrescrever: {e}"),
+            )
+        }),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
 /// Fixa no lançador uma entrada de texto já gravada no histórico (`origem_id` = id do SQLite).
 pub fn fixar_texto_do_historico(id: i64, texto: &str, quando_iso: &str) -> io::Result<()> {
-    let path = fixados_path();
-    let pins: Vec<Value> = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default();
+    fixar_texto_em(&fixados_path(), &fixados_dir(), id, texto, quando_iso)
+}
+
+fn fixar_texto_em(
+    path: &Path,
+    pasta_imagens: &Path,
+    id: i64,
+    texto: &str,
+    quando_iso: &str,
+) -> io::Result<()> {
+    let pins = ler_fixados(path)?;
     let mut pins: Vec<Value> = pins
         .into_iter()
         .filter(|p| p.get("origem_id").and_then(Value::as_i64) != Some(id))
@@ -63,18 +101,13 @@ pub fn fixar_texto_do_historico(id: i64, texto: &str, quando_iso: &str) -> io::R
             .map(|d| d.as_millis())
             .unwrap_or(0)
     );
-    let trecho = if texto.len() > 20_000 {
-        &texto[..20_000]
-    } else {
-        texto
-    };
     pins.insert(
         0,
         json!({
             "id": pid,
             "origem_id": id,
             "tipo": "text",
-            "texto": trecho,
+            "texto": truncar_em_bytes(texto, MAX_BYTES_TEXTO_FIXADO),
             "ocr": "",
             "imagem": "",
             "quando": quando_iso,
@@ -84,9 +117,9 @@ pub fn fixar_texto_do_historico(id: i64, texto: &str, quando_iso: &str) -> io::R
     if let Some(parent) = path.parent() {
         criar_pasta_privada(parent)?;
     }
-    let _ = criar_pasta_privada(&fixados_dir());
+    let _ = criar_pasta_privada(pasta_imagens);
     let body = serde_json::to_string(&pins).map_err(io::Error::other)?;
-    escrever_arquivo_privado(&path, body.as_bytes())?;
+    escrever_arquivo_privado_atomico(path, body.as_bytes())?;
     Ok(())
 }
 
@@ -122,5 +155,116 @@ mod tests {
     fn json_invalido_vira_vazio() {
         assert!(ids_de_json("não é json").is_empty());
         assert!(ids_de_json(r#"{"id":"p1"}"#).is_empty());
+    }
+
+    fn pasta_temporaria(nome: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "clippit-fixados-{nome}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    fn fixar(pasta: &Path, id: i64, texto: &str) -> io::Result<()> {
+        fixar_texto_em(
+            &pasta.join("fixados.json"),
+            &pasta.join("fixados"),
+            id,
+            texto,
+            "2026-01-01T00:00:00Z",
+        )
+    }
+
+    fn ler(pasta: &Path) -> Vec<Value> {
+        serde_json::from_str(&std::fs::read_to_string(pasta.join("fixados.json")).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn truncar_nunca_corta_no_meio_de_um_caractere() {
+        // '€' tem 3 bytes: 20_000 não é fronteira (20_000 % 3 == 2).
+        let texto = "€".repeat(10_000);
+        let curto = truncar_em_bytes(&texto, MAX_BYTES_TEXTO_FIXADO);
+        assert_eq!(curto.len(), 19_998);
+        assert!(curto.chars().all(|c| c == '€'));
+        // Emoji de 4 bytes e texto que cabe inteiro.
+        let emoji = "🙂".repeat(6_000);
+        assert_eq!(
+            truncar_em_bytes(&emoji, MAX_BYTES_TEXTO_FIXADO).len(),
+            20_000
+        );
+        assert_eq!(truncar_em_bytes("curto", MAX_BYTES_TEXTO_FIXADO), "curto");
+        assert_eq!(truncar_em_bytes("ação", 2), "a");
+        assert_eq!(truncar_em_bytes("ação", 0), "");
+    }
+
+    #[test]
+    fn fixar_texto_longo_com_acentos_nao_da_panico() {
+        let pasta = pasta_temporaria("longo");
+        fixar(&pasta, 7, &"€".repeat(10_000)).unwrap();
+        let pins = ler(&pasta);
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0]["origem_id"], 7);
+        assert_eq!(pins[0]["texto"].as_str().unwrap().len(), 19_998);
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
+
+    #[test]
+    fn fixar_o_mesmo_id_de_novo_troca_o_item_e_mantem_os_outros() {
+        let pasta = pasta_temporaria("troca");
+        fixar(&pasta, 1, "primeiro").unwrap();
+        fixar(&pasta, 2, "segundo").unwrap();
+        fixar(&pasta, 1, "primeiro de novo").unwrap();
+        let pins = ler(&pasta);
+        assert_eq!(pins.len(), 2);
+        assert_eq!(pins[0]["texto"], "primeiro de novo");
+        assert_eq!(pins[1]["texto"], "segundo");
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
+
+    #[test]
+    fn arquivo_que_nao_e_lista_nao_e_sobrescrito() {
+        let pasta = pasta_temporaria("corrompido");
+        let caminho = pasta.join("fixados.json");
+        for conteudo in ["[{\"id\":\"p1\"", "{\"id\":\"p1\"}", "lixo"] {
+            std::fs::write(&caminho, conteudo).unwrap();
+            let erro = fixar(&pasta, 3, "novo").unwrap_err();
+            assert_eq!(erro.kind(), io::ErrorKind::InvalidData, "{conteudo}");
+            assert_eq!(
+                std::fs::read_to_string(&caminho).unwrap(),
+                conteudo,
+                "o arquivo que não deu para ler não pode ser apagado"
+            );
+        }
+        // Vazio e ausente são listas vazias.
+        std::fs::write(&caminho, "  \n").unwrap();
+        fixar(&pasta, 3, "novo").unwrap();
+        assert_eq!(ler(&pasta).len(), 1);
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn grava_fechado_e_sem_temporario_sobrando() {
+        use std::os::unix::fs::PermissionsExt;
+        let pasta = pasta_temporaria("modo");
+        fixar(&pasta, 1, "a").unwrap();
+        let modo = std::fs::metadata(pasta.join("fixados.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(modo, 0o600);
+        let nomes: Vec<String> = std::fs::read_dir(&pasta)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(nomes.iter().all(|n| !n.contains(".tmp")), "{nomes:?}");
+        let _ = std::fs::remove_dir_all(&pasta);
     }
 }

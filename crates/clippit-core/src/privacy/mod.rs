@@ -21,7 +21,8 @@ pub use fixados::{fixar_texto_do_historico, ids_fixados_no_banco};
 pub use fonte_copia::{ler_fonte_recente, FonteCopia, FonteCopiaLeitor};
 pub use ignored_apps::{app_deve_ser_ignorado, default_ignored_apps};
 pub use permissoes::{
-    criar_pasta_privada, escrever_arquivo_privado, restringir_dados, RelatorioPermissoes,
+    criar_pasta_privada, escrever_arquivo_privado, escrever_arquivo_privado_atomico,
+    restringir_dados, RelatorioPermissoes,
 };
 pub use secrets::texto_parece_segredo;
 
