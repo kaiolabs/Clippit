@@ -3,6 +3,7 @@ use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use tracing::{info, warn};
 
+use crate::meta::{ClipboardMeta, ClipboardMetaInsert};
 use crate::storage::Storage;
 use crate::types::{ClipboardEntry, ContentType};
 use crate::validator::ContentValidator;
@@ -145,6 +146,10 @@ impl HistoryManager {
         self.storage.count()
     }
 
+    pub fn all_ids(&self) -> Result<std::collections::HashSet<i64>> {
+        self.storage.all_ids()
+    }
+
     pub fn delete_by_id(&self, id: i64) -> Result<bool> {
         self.storage.delete_by_id(id)
     }
@@ -181,6 +186,14 @@ impl HistoryManager {
     /// Update OCR text for an existing entry (used by OCR processor)
     pub fn update_ocr_text(&self, id: i64, ocr_text: &str) -> Result<()> {
         self.storage.update_ocr_text(id, ocr_text)
+    }
+
+    pub fn insert_meta(&self, entry_id: i64, meta: &ClipboardMetaInsert) -> Result<()> {
+        self.storage.insert_meta(entry_id, meta)
+    }
+
+    pub fn get_meta(&self, entry_id: i64) -> Result<Option<ClipboardMeta>> {
+        self.storage.get_meta(entry_id)
     }
 }
 
@@ -220,5 +233,19 @@ mod tests {
         }
 
         assert_eq!(manager.count().unwrap(), 5);
+    }
+
+    #[test]
+    fn all_ids_coleta_do_banco() {
+        let mut manager = HistoryManager::new_in_memory(100).unwrap();
+        let mut esperados = std::collections::HashSet::new();
+        for i in 0..3 {
+            let id = manager
+                .add_entry(ClipboardEntry::new_text(format!("Item {i}")))
+                .unwrap()
+                .unwrap();
+            esperados.insert(id);
+        }
+        assert_eq!(manager.all_ids().unwrap(), esperados);
     }
 }

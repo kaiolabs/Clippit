@@ -1,9 +1,7 @@
 #!/usr/bin/env node
-import {readFileSync, writeFileSync} from 'node:fs';
+// Regressão proposital: usa a propriedade `orientation` do St.BoxLayout mesmo onde ela não existe (GNOME 46).
+import {aplicarPatch} from './patch-util.mjs';
 
-const [src, dest] = process.argv.slice(2);
-const core = readFileSync(src, 'utf8');
-const bad = core.replace(
-    /const BOX_USA_ORIENTATION = \(\(\) => \{[\s\S]*?\}\)\(\);/,
-    'const BOX_USA_ORIENTATION = true; /* regressão proposital */');
-writeFileSync(dest, bad);
+aplicarPatch(process.argv.slice(2), [
+    [/const BOX_USA_ORIENTATION = \(\(\) => \{[\s\S]*?\}\)\(\);/, 'const BOX_USA_ORIENTATION = true; /* regressão proposital */'],
+]);

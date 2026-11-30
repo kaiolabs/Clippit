@@ -6,7 +6,7 @@ import unittest
 from clippit_ia import erros
 from clippit_ia.agente import claude, criar_sessao
 from clippit_ia.agente.claude import SessaoClaude
-from tests.test_agente_util import params_claude
+from tests.test_agente_util import apagar_saida_fake, params_claude
 
 
 class ClaudeAgenteTest(unittest.TestCase):
@@ -86,7 +86,7 @@ class ClaudeAgenteTest(unittest.TestCase):
             self.assertTrue(perm)
             self.assertEqual(perm[0].get("destination"), "session")
         finally:
-            os.unlink(caminho)
+            apagar_saida_fake(caminho)
 
     def test_tool_result_redigido(self):
         env = dict(os.environ)

@@ -9,7 +9,7 @@ import unittest
 from clippit_ia import erros
 from clippit_ia.agente import NivelIndisponivel, ProtocoloIndisponivel, criar_sessao
 from clippit_ia.agente.codex import SessaoCodex
-from tests.test_agente_util import FAKE_CODEX, params_codex, params_codex_cenario
+from tests.test_agente_util import FAKE_CODEX, apagar_saida_fake, params_codex, params_codex_cenario
 
 
 class Cancelado(Exception):
@@ -113,7 +113,7 @@ class CodexAgenteTest(unittest.TestCase):
             self.assertIn("q1", ui["answers"])
             self.assertEqual(ui["answers"]["q1"], {"answers": []})
         finally:
-            os.unlink(caminho)
+            apagar_saida_fake(caminho)
 
     def test_permissoes_aprovacao_formato(self):
         decisoes = (
@@ -136,7 +136,7 @@ class CodexAgenteTest(unittest.TestCase):
                         apr = next(json.loads(ln)["aprovacao"] for ln in f if "aprovacao" in ln)
                     self.assertEqual(apr, esperado)
                 finally:
-                    os.unlink(caminho)
+                    apagar_saida_fake(caminho)
 
     def test_tool_call_resposta_no_esquema(self):
         with tempfile.NamedTemporaryFile("w+", delete=False) as tmp:
@@ -148,7 +148,7 @@ class CodexAgenteTest(unittest.TestCase):
                 tc = next(json.loads(ln)["tool_call"] for ln in f if "tool_call" in ln)
             self.assertEqual(tc, {"contentItems": [], "success": False})
         finally:
-            os.unlink(caminho)
+            apagar_saida_fake(caminho)
 
     def test_saida_comando_redigida(self):
         r = criar_sessao(params_codex("saida_segredo")).enviar("x", self._sem_mudar)

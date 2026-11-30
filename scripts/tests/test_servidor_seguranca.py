@@ -14,11 +14,15 @@ from tests.test_clippit_correct import ClippitCorrectNuvemTest, completa
 from tests.test_correct_status import carregar_correct
 
 
-def _porta_do_script(caminho):
+def _porta_do_script(caminho, env=None):
+    if env and env.get("CLIPPIT_PORT"):
+        return int(env["CLIPPIT_PORT"])
     with open(caminho, encoding="utf-8") as f:
         for linha in f:
             if linha.startswith("PIPE_PORT = "):
-                return int(linha.split("=", 1)[1].strip())
+                parte = linha.split("=", 1)[1].strip()
+                if parte.isdigit():
+                    return int(parte)
     raise AssertionError("PIPE_PORT não encontrado")
 
 
@@ -45,7 +49,7 @@ class ServidorSegurancaNuvemTest(ClippitCorrectNuvemTest):
     def setUp(self):
         super().setUp()
         self.nuvem.rota("POST", "/v1/chat/completions", completa('{"resposta":"oi"}'))
-        self.porta = _porta_do_script(self.script)
+        self.porta = _porta_do_script(self.script, self.env)
         self.executar("--warm")
 
     def test_ask_com_origin_bloqueia_e_nao_chama_nuvem(self):
@@ -68,6 +72,30 @@ class ServidorSegurancaNuvemTest(ClippitCorrectNuvemTest):
             {"Host": f"evil.example:{self.porta}"},
         ).enviar()
         self.assertEqual(cod, 403)
+
+    def test_rotas_do_historico_e_dos_documentos_bloqueiam_origin_e_host_de_fora(self):
+        # Essas rotas devolvem trechos do histórico da área de transferência e dos documentos do usuário.
+        # Uma página qualquer no navegador consegue mandar um POST "simples" (text/plain, sem preflight)
+        # para 127.0.0.1; só a checagem de Origin/Host impede que ela leia a resposta.
+        rotas = (
+            "/semantica/historico",
+            "/documentos/status",
+            "/documentos/indexar",
+            "/documentos/buscar",
+            "/documentos/perguntar",
+        )
+        for rota in rotas:
+            with self.subTest(rota=rota, cabecalho="Origin"):
+                cod, corpo = _PedidoHttp(
+                    self.porta, rota, b'{"consulta": "senha"}', {"Origin": "http://evil.example"}
+                ).enviar()
+                self.assertEqual(cod, 403)
+                self.assertIn(b"Origem", corpo)
+            with self.subTest(rota=rota, cabecalho="Host"):
+                cod, _ = _PedidoHttp(
+                    self.porta, rota, b'{"consulta": "senha"}', {"Host": f"evil.example:{self.porta}"}
+                ).enviar()
+                self.assertEqual(cod, 403)
 
     def test_host_localhost_sem_origin_ok(self):
         cod, _ = _PedidoHttp(

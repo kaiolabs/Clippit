@@ -19,6 +19,10 @@ on:
       - 'scripts/tests/test-gnome-smoke-regression.sh'
       - '.github/workflows/gnome-compat.yml'
 
+# Nenhum passo publica nada: só lê o repositório.
+permissions:
+  contents: read
+
 concurrency:
   group: gnome-compat-${{ github.ref }}
   cancel-in-progress: true
@@ -27,7 +31,7 @@ jobs:
   smoke-ubuntu:
     name: headless smoke (Ubuntu 24.04 / GNOME 46)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -45,15 +49,26 @@ jobs:
           gnome-shell --version
           bash scripts/tests/gnome-headless.sh start gnome-extension/clippit-corretor@clippit "$GNOME_HEADLESS_BASE"
           bash scripts/tests/gnome-headless.sh smoke "$GNOME_HEADLESS_BASE"
-          bash scripts/tests/gnome-headless.sh stop "$GNOME_HEADLESS_BASE"
 
-      - name: Fumaça reprova regressão orientation (GNOME 46)
+      # Num passo à parte e com `always()`: se a fumaça falhar o Shell de teste (e o dbus e os serviços dele) não pode
+      # ficar vivo, o que importa num runner que dura mais que o job.
+      - name: Derruba o Shell de teste
+        if: always()
+        env:
+          GNOME_HEADLESS_BASE: /tmp/gs-test/ci-ubuntu
+        run: bash scripts/tests/gnome-headless.sh stop "$GNOME_HEADLESS_BASE"
+
+      # Cada caso quebra a extensão de propósito (orientation, segredo do cofre, busca com texto do cofre…) e exige que a
+      # fumaça reprove pelo motivo certo; um caso que reprova por outro motivo também falha.
+      - name: Fumaça reprova as regressões propositais (GNOME 46)
         run: bash scripts/tests/test-gnome-smoke-regression.sh
 
   smoke-fedora:
-    # GNOME 47+ no Fedora em container, com o logind simulado (scripts/tests/gnome/logind-mock.sh).
-    # Fedora 41 = GNOME 47 (o Shell não termina de subir no container), 42 = 48, 43 = 49, 44 = 50.
-    # Canário: o resultado é informação para a extensão declarar mais versões, não bloqueia o merge.
+    # GNOME 47+ no Fedora em container, com o logind, o upower e o localed simulados (scripts/tests/gnome/logind-mock.sh).
+    # Fedora 41 = GNOME 47, 42 = 48, 43 = 49, 44 = 50. O que passa aqui é o que o metadata.json da extensão declara:
+    # vermelho num destes jobs é uma regressão naquela versão. NUNCA bloqueia o merge (`continue-on-error`), nem por
+    # regressão nem por falha de infraestrutura (espelho do dnf, imagem) travar o PR: o workflow fica verde mesmo com
+    # estes jobs vermelhos, então quem revisa tem que olhar a cor de cada um.
     name: headless canário (${{ matrix.image }})
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -74,11 +89,13 @@ jobs:
       - name: Dependências mínimas
         run: |
           dnf -y install gnome-shell mutter dbus-daemon python3-dbusmock dbus-x11 dbus-libs \
-            glib2 gjs nodejs mesa-dri-drivers mesa-libEGL mesa-libGL coreutils
+            glib2 gjs nodejs mesa-dri-drivers mesa-libEGL mesa-libGL coreutils dbus-tools
 
-      - name: Fumaça headless (experimental)
+      - name: Fumaça headless (GNOME 47–50)
         env:
           GNOME_HEADLESS_BASE: /var/tmp/gs-test-ci
+          # Não para na primeira seção que falha: o canário existe para dizer o que funciona em cada versão.
+          GNOME_HEADLESS_SMOKE_CONTINUAR: '1'
         run: |
           gnome-shell --version
           bash scripts/tests/gnome-headless.sh start gnome-extension/clippit-corretor@clippit "$GNOME_HEADLESS_BASE" || {
@@ -86,4 +103,9 @@ jobs:
             exit 1
           }
           bash scripts/tests/gnome-headless.sh smoke "$GNOME_HEADLESS_BASE"
-          bash scripts/tests/gnome-headless.sh stop "$GNOME_HEADLESS_BASE"
+
+      - name: Derruba o Shell de teste
+        if: always()
+        env:
+          GNOME_HEADLESS_BASE: /var/tmp/gs-test-ci
+        run: bash scripts/tests/gnome-headless.sh stop "$GNOME_HEADLESS_BASE"

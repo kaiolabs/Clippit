@@ -1,10 +1,12 @@
 //! Funcionalidades: tudo o que o Clippit faz, como funciona e como usar.
 //! Cada item abre para mostrar os passos e as teclas. Tem busca no topo.
 
+use super::conf;
 use super::style;
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
+use rust_i18n::t;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -67,6 +69,26 @@ const GRUPOS: &[(&str, &[Feature])] = &[
                 "Para criar: peça à IA (\"cria um snippet ;pix com a minha chave\"). Aceita {data}, {hora} e {area} (o que está copiado).",
             ],
         },
+        Feature {
+            titulo: "Ferramentas de desenvolvedor",
+            resumo: "JSON, Base64, URL, hash, JWT… tudo local no lançador",
+            teclas: &[">"],
+            passos: &[
+                "No lançador, digite > ou abra o comando Ferramentas de desenvolvedor.",
+                "A ferramenta usa o texto depois do > ou a última cópia.",
+                "Enter copia o resultado; {copiar} cola na janela de trás. JWT só mostra cabeçalho e corpo (não valida assinatura).",
+            ],
+        },
+        Feature {
+            titulo: "Navegador na busca",
+            resumo: "Favoritos do Firefox e do Chromium na busca inicial (opt-in)",
+            teclas: &[],
+            passos: &[
+                "Desligado por padrão: ligue abaixo se quiser ver favoritos (e opcionalmente histórico) ao buscar no lançador.",
+                "Só leitura local, sem rede; URLs com senha ou parâmetros sensíveis são ignoradas.",
+                "Não entra no histórico do Clippit nem na busca por significado.",
+            ],
+        },
     ]),
     ("Histórico do que você copia", &[
         Feature {
@@ -89,6 +111,45 @@ const GRUPOS: &[(&str, &[Feature])] = &[
             ],
         },
         Feature {
+            titulo: "Histórico com cara de produto",
+            resumo: "Origem, arquivos, cores, links, código com prévia e coleções",
+            teclas: &["{menu_acoes}"],
+            passos: &[
+                "Cada item mostra de onde veio, tipo de conteúdo e prévia rica (links, código, cores, arquivos).",
+                "Coleções: Hoje, Imagens, Links, Cores, Arquivos, Código, E-mails e apps que você mais usa.",
+                "{menu_acoes} abre o painel de ações do item selecionado.",
+            ],
+        },
+        Feature {
+            titulo: "Cofre",
+            resumo: "Textos secretos cifrados, fora do histórico copiável",
+            teclas: &["{cofre}"],
+            passos: &[
+                "Guarde chaves de API, senhas e tokens; mover do histórico apaga o original de verdade.",
+                "Não é criptografia do histórico inteiro; não guarda imagens; não impede malware com o cofre aberto.",
+                "Trava sozinha após inatividade, ao bloquear a tela ou ao suspender.",
+            ],
+        },
+        Feature {
+            titulo: "Fila de colagem",
+            resumo: "Coleta vários itens do histórico e cola na ordem",
+            teclas: &["{fila_modo}", "{fila_proximo}", "{fila_adicionar}"],
+            passos: &[
+                "{fila_modo} liga o modo de coleta: cada cópia entra na fila em vez de colar na hora.",
+                "{fila_adicionar} manda o item do histórico para a fila.",
+                "{fila_proximo} cola o próximo da fila na janela de trás.",
+            ],
+        },
+        Feature {
+            titulo: "Busca por significado no histórico",
+            resumo: "Acha cópias antigas pelo sentido, não só pela palavra exata",
+            teclas: &[],
+            passos: &[
+                "No lançador, digite o que procura: entradas parecidas sobem mesmo sem o texto igual.",
+                "Liga em Documentos → Histórico (precisa da IA e do modelo de busca). O índice guarda só números, nunca o texto copiado.",
+            ],
+        },
+        Feature {
             titulo: "Prints pesquisáveis",
             resumo: "O texto dos prints e imagens copiadas é lido sozinho",
             teclas: &[],
@@ -96,6 +157,17 @@ const GRUPOS: &[(&str, &[Feature])] = &[
                 "Copie ou tire um print: o Clippit lê o texto dele (OCR) no fundo.",
                 "Depois é só procurar no histórico por uma palavra que estava na imagem.",
                 "Liga, desliga e escolhe os idiomas em Geral → Imagens.",
+            ],
+        },
+        Feature {
+            titulo: "OCR por região",
+            resumo: "Arraste na tela e copie o texto de um pedaço qualquer",
+            teclas: &["{ocr_regiao}"],
+            passos: &[
+                "Desligado por padrão: ligue em Geral → Imagens (lê a tela só quando você pedir).",
+                "{ocr_regiao} abre a sobreposição; arraste o retângulo. Esc cancela.",
+                "O texto vai para a área de transferência; a imagem some na hora.",
+                "Idiomas: os mesmos de Geral → Imagens (config.toml). Precisa do Tesseract instalado.",
             ],
         },
     ]),
@@ -108,7 +180,7 @@ const GRUPOS: &[(&str, &[Feature])] = &[
                 "{ia} abre o chat (ou digite ? no lançador).",
                 "@ anexa um app, um arquivo ou um print; {ditado} fala a pergunta.",
                 "{nova_conversa} começa outra conversa; {conversas} mostra as anteriores.",
-                "{fechar} para a resposta no meio; o segundo {fechar} fecha.",
+                "{fechar} fecha o lançador e a IA segue respondendo em segundo plano (o GNOME avisa quando termina); {parar} interrompe a resposta.",
             ],
         },
         Feature {
@@ -148,6 +220,26 @@ const GRUPOS: &[(&str, &[Feature])] = &[
             resumo: "Fale em vez de digitar",
             teclas: &["{ditado}"],
             passos: &["No chat da IA, aperte {ditado}, fale e aperte de novo. A voz vira texto no seu computador."],
+        },
+        Feature {
+            titulo: "Ditado global",
+            resumo: "Atalho de sistema: fala vira texto onde você estiver",
+            teclas: &["{ditado_global}", "{ditar_ia}"],
+            passos: &[
+                "Ligue em Atalhos → Ditado global (desligado por padrão).",
+                "{ditado_global}: grava até 90 s; aperte de novo para transcrever ou Esc para cancelar (o áudio é apagado).",
+                "Por padrão cola no campo em foco; no modo IA (ou {ditar_ia}) vira pergunta no chat.",
+            ],
+        },
+        Feature {
+            titulo: "Perguntar aos documentos",
+            resumo: "Respostas com trechos das suas pastas, tudo local",
+            teclas: &[],
+            passos: &[
+                "No lançador, use “Perguntar aos documentos” ou o comando equivalente.",
+                "Escolha as pastas e ligue o índice em Documentos no painel do Clippit.",
+                "A busca é por significado; a resposta cita os arquivos de onde veio cada trecho.",
+            ],
         },
     ]),
     ("Escrita", &[
@@ -260,10 +352,70 @@ fn keycaps(keys: &[&'static str], live: &Live) -> gtk::Box {
     b
 }
 
+fn switch_conf(key: &'static str, default: bool) -> gtk::Switch {
+    let sw = gtk::Switch::new();
+    sw.set_active(conf::get_bool(key, default));
+    sw.set_valign(gtk::Align::Center);
+    sw.connect_active_notify(move |s| {
+        conf::set(key, if s.is_active() { "true" } else { "false" });
+    });
+    sw
+}
+
+fn row_switch(title: &str, subtitle: &str, key: &'static str, default: bool) -> adw::ActionRow {
+    let row = adw::ActionRow::new();
+    row.set_title(title);
+    row.set_subtitle(subtitle);
+    let sw = switch_conf(key, default);
+    row.add_suffix(&sw);
+    row.set_activatable_widget(Some(&sw));
+    row
+}
+
 pub fn create_page() -> gtk::Widget {
     let page = adw::PreferencesPage::new();
     // Textos com atalho: refeitos toda vez que a tela aparece (pega trocas feitas em Atalhos).
     let live: Live = Rc::new(RefCell::new(Vec::new()));
+
+    let g_cofre = adw::PreferencesGroup::new();
+    g_cofre.set_title(&t!("func.vault_group"));
+    g_cofre.set_description(Some(&t!("func.vault_group_desc")));
+    g_cofre.add(&row_switch(
+        &t!("func.vault_title"),
+        &t!("func.vault_desc"),
+        "cofre",
+        true,
+    ));
+    page.add(&g_cofre);
+
+    let g_priv = adw::PreferencesGroup::new();
+    g_priv.set_title(&t!("func.privacy_group"));
+    g_priv.add(&row_switch(
+        &t!("func.devtools_title"),
+        &t!("func.devtools_desc"),
+        "devtools",
+        true,
+    ));
+    g_priv.add(&row_switch(
+        &t!("func.navegador_busca_title"),
+        &t!("func.navegador_busca_desc"),
+        "navegador_busca",
+        false,
+    ));
+    g_priv.add(&row_switch(
+        &t!("func.navegador_historico_title"),
+        &t!("func.navegador_historico_desc"),
+        "navegador_historico",
+        false,
+    ));
+    let aviso = gtk::Label::new(Some(&t!("func.navegador_privacy")));
+    aviso.set_wrap(true);
+    aviso.set_xalign(0.0);
+    aviso.set_margin_start(18);
+    aviso.set_margin_end(18);
+    aviso.add_css_class("dim-label");
+    g_priv.add(&aviso);
+    page.add(&g_priv);
 
     // Busca
     let search_group = adw::PreferencesGroup::new();

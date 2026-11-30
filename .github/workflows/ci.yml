@@ -5,6 +5,10 @@ on:
     branches: [master]
   pull_request:
 
+# Nenhum passo publica nada: checkout, cache, compilação e testes só precisam ler o repositório.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -16,6 +20,8 @@ jobs:
   rust:
     name: Rust (fmt, clippy, test, build)
     runs-on: ubuntu-24.04
+    # Uma CI normal leva de 3 a 6 minutos (uns 15 com o cache frio): um teste pendurado não ocupa o runner por horas.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -48,6 +54,7 @@ jobs:
   scripts:
     name: Scripts and GNOME extension
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -57,7 +64,7 @@ jobs:
 
       - name: Python syntax
         run: |
-          for f in scripts/clippit-correct scripts/clippit-busca scripts/clippit-doutor scripts/clippit-jogos-nvidia scripts/*.py; do
+          for f in scripts/clippit-correct scripts/clippit-busca scripts/clippit-doutor scripts/clippit-jogos-nvidia scripts/clippit-mcp scripts/clippit-cofre scripts/*.py; do
             python3 -m py_compile "$f"
           done
           for f in scripts/clippit_ia/*.py scripts/clippit_ia/adaptadores/*.py scripts/clippit_ia/agente/*.py; do
@@ -88,19 +95,47 @@ jobs:
       - name: Top bar indicator snippets in the extension
         run: node scripts/test-indicador.mjs
 
+      - name: Rich history snippets in the extension
+        run: node scripts/test-historico-rico.mjs
+
+      - name: Launcher start-screen suggestions
+        run: node scripts/test-sugestoes.mjs
+
+      - name: Background agents, notifications and indicator counters
+        run: node scripts/test-agentes.mjs
+
+      - name: AI activity log screen snippets
+        run: node scripts/test-atividade.mjs
+
+      - name: Global dictation (pure helpers and shortcuts)
+        run: node scripts/test-ditado.mjs
+
+      - name: OCR by region (selection geometry and notification preview)
+        run: node scripts/test-ocrregiao.mjs
+
+      - name: Developer toolbox (launcher ">" prefix)
+        run: node scripts/test-devtools.mjs
+
+      - name: Browser bookmarks and history search (launcher)
+        run: node scripts/test-navegador.mjs
+
+      - name: History vault (launcher screen, locking, secret copies)
+        run: node scripts/test-cofre.mjs
+
       - name: Hunspell and dictionaries for the corrector tests
         run: |
           sudo apt-get update \
             -o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" \
             -o Dir::Etc::sourceparts="-"
-          sudo apt-get install -y libhunspell-1.7-0 hunspell-pt-br hunspell-en-us
+          # python3-nacl: o teste de interoperabilidade abre o arquivo do cofre com libsodium.
+          sudo apt-get install -y libhunspell-1.7-0 hunspell-pt-br hunspell-en-us python3-nacl
 
       - name: Provider layer unit tests
         run: python3 -W error -m unittest discover -s scripts/tests -t scripts
 
       - name: Shell syntax
         run: |
-          for f in scripts/*.sh scripts/clippit-historico; do bash -n "$f"; done
+          for f in scripts/*.sh scripts/tests/*.sh scripts/tests/gnome/*.sh scripts/clippit-historico; do bash -n "$f"; done
 
       - name: Extension syntax
         run: |
@@ -129,5 +164,17 @@ jobs:
           node scripts/check-gnome-api.mjs
           node scripts/test-check-gnome-api.mjs
 
-      - name: Sintaxe do harness gnome-headless
-        run: bash -n scripts/tests/gnome-headless.sh
+      - name: Sintaxe e guardas do harness gnome-headless
+        run: |
+          bash -n scripts/tests/gnome-headless.sh
+          # Sem subir GNOME: a base trocada por um link não pode ser apagada, e o start derruba a base no Ctrl+C.
+          bash scripts/tests/test-gnome-headless-guardas.sh
+          for f in scripts/tests/gnome/pw-record-falso.py scripts/tests/gnome/clippit-cofre-falso.py; do
+            python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$f"
+          done
+          # As regressões propositais do smoke precisam continuar casando com o core.js (um padrão que deixou de casar
+          # viraria um teste que passa sem provar nada).
+          for p in scripts/tests/gnome/patch-*-regression.mjs; do
+            node --check "$p"
+            node "$p" gnome-extension/clippit-corretor@clippit/core.js "$RUNNER_TEMP/core-quebrado.js"
+          done

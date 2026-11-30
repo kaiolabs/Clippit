@@ -169,6 +169,10 @@ English or Portuguese, but keep one language per commit. Example:
 ### Pull requests — what it takes to merge
 
 1. **CI is green** (format, clippy, tests, build, script and extension syntax, provider unit tests).
+   Changes under `gnome-extension/**` or to the headless harness (`scripts/tests/gnome*`) also start
+   **GNOME extension compat** (`gnome-compat.yml`): a headless GNOME Shell 46 smoke test on Ubuntu, plus
+   canaries for GNOME 47–50 on Fedora. It is not one of the required checks and the Fedora canaries never fail the
+   workflow, so look at the colour of each job before you merge.
 2. **One approving review** from a code owner ([CODEOWNERS](.github/CODEOWNERS)).
 3. **All review conversations resolved.**
 4. The branch is **up to date with `master`**.

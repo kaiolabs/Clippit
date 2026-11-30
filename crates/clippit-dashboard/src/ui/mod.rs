@@ -1,9 +1,12 @@
+mod agentes_externos;
 mod assistente;
 mod atalhos;
 mod backend;
+mod cofre;
 mod conf;
 mod corretor;
 mod corretor_conf;
+mod documentos;
 mod esforco;
 mod funcionalidades;
 mod general;
@@ -12,6 +15,8 @@ mod ia_ref;
 mod modelos;
 mod privacy;
 mod provedores;
+mod regras;
+mod regras_form;
 pub mod style;
 
 use gtk::prelude::*;
@@ -105,6 +110,18 @@ pub fn create_content() -> gtk::Widget {
             "mail-reply-sender-symbolic",
             assistente::create_page,
         ),
+        (
+            "Documentos",
+            "folder-documents-symbolic",
+            documentos::create_page,
+        ),
+        (
+            "Agentes externos",
+            "applications-engineering-symbolic",
+            agentes_externos::create_page,
+        ),
+        ("Cofre", "system-lock-symbolic", cofre::create_page),
+        ("Regras", "system-run-symbolic", regras::create_page),
         ("Atalhos", "input-keyboard-symbolic", hotkeys::create_page),
     ];
 

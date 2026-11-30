@@ -1,0 +1,12 @@
+#!/usr/bin/env -S python3 -I
+"""clippit-cofre — cofre de segredos do histórico (fala com o daemon por IPC)."""
+
+import os
+import sys
+
+_dir = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.environ.get("CLIPPIT_IA_DIR") or _dir)
+from clippit_ia import cofre  # noqa: E402
+
+if __name__ == "__main__":
+    raise SystemExit(cofre.executar(sys.argv[1:]))

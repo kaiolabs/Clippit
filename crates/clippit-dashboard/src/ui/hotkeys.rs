@@ -45,9 +45,81 @@ fn convert_to_gnome_format(modifier: &str, key: &str) -> String {
     }
 }
 
+fn row_conf_switch(
+    title: &str,
+    subtitle: &str,
+    key: &'static str,
+    default: bool,
+) -> adw::ActionRow {
+    let row = adw::ActionRow::new();
+    row.set_title(title);
+    row.set_subtitle(subtitle);
+    let sw = gtk::Switch::new();
+    sw.set_active(super::conf::get_bool(key, default));
+    sw.set_valign(gtk::Align::Center);
+    sw.connect_active_notify(move |s| {
+        super::conf::set(key, if s.is_active() { "true" } else { "false" });
+    });
+    row.add_suffix(&sw);
+    row.set_activatable_widget(Some(&sw));
+    row
+}
+
 pub fn create_page() -> gtk::Widget {
     let config = Config::load().unwrap_or_default();
     let page = adw::PreferencesPage::new();
+
+    let ditado = adw::PreferencesGroup::new();
+    ditado.set_title("Ditado global");
+    ditado.set_description(Some(
+        "Microfone só enquanto o atalho estiver ativo. O áudio fica no seu computador e é apagado logo depois.",
+    ));
+    ditado.add(&row_conf_switch(
+        "Ligar ditado global",
+        "Desligado por padrão. Grava com o atalho e cola no campo em foco ou manda para o chat.",
+        "ditado_global",
+        false,
+    ));
+    let modo = adw::ComboRow::new();
+    modo.set_title("Modo do atalho principal");
+    modo.set_subtitle("Texto cola no app; IA abre o chat e envia a pergunta");
+    let modos = [
+        ("texto", "Colar no campo em foco"),
+        ("ia", "Perguntar à IA"),
+    ];
+    modo.set_model(Some(&gtk::StringList::new(
+        &modos.iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+    )));
+    let atual = super::conf::get("ditado_modo").unwrap_or_else(|| "texto".into());
+    modo.set_selected(
+        modos
+            .iter()
+            .position(|(v, _)| v == &atual.as_str())
+            .unwrap_or(0) as u32,
+    );
+    modo.connect_selected_notify(move |r| {
+        if let Some((v, _)) = modos.get(r.selected() as usize) {
+            super::conf::set("ditado_modo", v);
+        }
+    });
+    ditado.add(&modo);
+    ditado.add(&row_conf_switch(
+        "Limpar transcrição com IA",
+        "Pontuação e hesitações; se falhar, usa o texto cru. Com provedor na nuvem, o texto pode sair do computador.",
+        "ditado_limpar",
+        false,
+    ));
+    let aviso = gtk::Label::new(Some(
+        "«Ditar para a IA» e «Limpar transcrição» enviam o texto transcrito para o provedor de IA se você \
+        usa nuvem em Provedores de IA.",
+    ));
+    aviso.set_wrap(true);
+    aviso.set_xalign(0.0);
+    aviso.set_margin_start(18);
+    aviso.set_margin_end(18);
+    aviso.add_css_class("dim-label");
+    ditado.add(&aviso);
+    page.add(&ditado);
 
     // Único atalho que dá para trocar aqui (vale no sistema todo).
     let group = adw::PreferencesGroup::new();
@@ -81,24 +153,10 @@ pub fn create_page() -> gtk::Widget {
     page.add(&ext);
 
     // Atalhos de dentro do lançador: também dá para trocar (valem na hora, sem reiniciar).
-    for (title, ids) in [
-        (
-            "Dentro do lançador",
-            &["fechar", "voltar", "lado", "copiar"][..],
-        ),
-        (
-            "No chat da IA",
-            &["ditado", "nova_conversa", "conversas"][..],
-        ),
-        (
-            "No histórico",
-            &["transformar", "fixar", "apagar", "ampliar"][..],
-        ),
-        ("Nos emojis", &["categoria"][..]),
-    ] {
+    for (title, ids) in super::atalhos::INNER_GROUPS {
         let group = adw::PreferencesGroup::new();
         group.set_title(title);
-        for id in ids {
+        for id in *ids {
             if let Some((id, _def, title, sub)) = super::atalhos::INNER.iter().find(|s| s.0 == *id)
             {
                 group.add(&super::atalhos::editable_row(id, title, sub));

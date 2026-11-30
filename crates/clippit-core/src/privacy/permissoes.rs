@@ -96,6 +96,46 @@ pub fn escrever_arquivo_privado(caminho: &Path, bytes: &[u8]) -> io::Result<()> 
     }
 }
 
+/// Como `escrever_arquivo_privado`, mas troca o arquivo de uma vez: grava num temporário 0600 na mesma pasta,
+/// força para o disco e renomeia por cima. Quem lê nunca vê o arquivo pela metade, e uma queda no meio da
+/// gravação não apaga o conteúdo anterior.
+pub fn escrever_arquivo_privado_atomico(caminho: &Path, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let nome = caminho.file_name().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "caminho sem nome de arquivo")
+        })?;
+        let mut nome_tmp = nome.to_os_string();
+        nome_tmp.push(format!(".tmp-{}", std::process::id()));
+        let tmp = caminho.with_file_name(nome_tmp);
+        let gravar = || -> io::Result<()> {
+            let mut arquivo = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(MODO_ARQUIVO)
+                .open(&tmp)?;
+            // Um temporário velho (de uma queda anterior) pode ter ficado com outro modo.
+            aplicar_modo(&tmp, MODO_ARQUIVO)?;
+            arquivo.write_all(bytes)?;
+            arquivo.sync_all()?;
+            drop(arquivo);
+            fs::rename(&tmp, caminho)
+        };
+        let resultado = gravar();
+        if resultado.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        resultado
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(caminho, bytes)
+    }
+}
+
 fn ajustar(caminho: &Path, modo: u32, relatorio: &mut RelatorioPermissoes) {
     match aplicar_modo(caminho, modo) {
         Ok(true) => relatorio.ajustados += 1,
@@ -262,6 +302,31 @@ mod tests {
         escrever_arquivo_privado(&antigo, b"novo").unwrap();
         assert_eq!(modo(&antigo), 0o600);
         assert_eq!(fs::read(&antigo).unwrap(), b"novo");
+        let _ = fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
+    fn escrita_atomica_troca_o_arquivo_inteiro_e_nao_deixa_temporario() {
+        let raiz = pasta_temporaria("atomico");
+        let alvo = raiz.join("dados.json");
+        fs::write(&alvo, b"antigo").unwrap();
+        abrir(&alvo, 0o644);
+
+        escrever_arquivo_privado_atomico(&alvo, b"novo e maior que o antigo").unwrap();
+
+        assert_eq!(fs::read(&alvo).unwrap(), b"novo e maior que o antigo");
+        assert_eq!(modo(&alvo), 0o600, "o arquivo trocado nasce fechado");
+        let restos: Vec<_> = fs::read_dir(&raiz)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n != "dados.json")
+            .collect();
+        assert!(restos.is_empty(), "sobrou temporário: {restos:?}");
+
+        // Pasta que não existe: falha sem deixar nada para trás.
+        let sem_pasta = raiz.join("nao-existe/dados.json");
+        assert!(escrever_arquivo_privado_atomico(&sem_pasta, b"x").is_err());
         let _ = fs::remove_dir_all(&raiz);
     }
 

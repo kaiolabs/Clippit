@@ -39,6 +39,15 @@ const RULES = [
         allow: /compat\.box\s*\(/,
         hint: 'Use compat.box({vertical: …}) ou compat.boxProps().',
     },
+    // GNOME 46 — St.BoxLayout não tem a propriedade "spacing" (só o CSS `spacing: 8px;`); passar a
+    // propriedade lança "No property spacing on StBoxLayout" e derruba a tela inteira.
+    {
+        id: 'st_spacing_prop',
+        shell: 46,
+        pattern: /(?:new\s+St\.BoxLayout|compat\.box)\s*\(\s*\{(?:[^}]*,)?\s*spacing\s*:/g,
+        allow: null,
+        hint: "Use style: 'spacing: 8px;' em vez da propriedade spacing.",
+    },
     // GNOME 47 — Clutter.Color removido
     {
         id: 'clutter_color',
@@ -78,6 +87,23 @@ const RULES = [
         pattern: /\bnew\s+Clutter\.(Click|Tap)Action\b/g,
         allow: /Clutter\.(Click|Tap)Gesture/,
         hint: 'Use Clutter.ClickGesture / Clutter.TapGesture.',
+    },
+    // GNOME 46 (GJS 1.80) — o Shell não define as APIs de navegador. Usá-las lança ReferenceError dentro do
+    // Shell e, em try/catch, a função falha sem aviso (foi assim com o Base64 e o filtro de URL do Navegador).
+    {
+        id: 'web_api_ausente',
+        shell: 46,
+        pattern: /(?<![.\w$'"`])(?:btoa|atob|structuredClone|queueMicrotask|fetch)\s*\(|\bnew\s+(?:URL|URLSearchParams|AbortController|Blob|FormData|Headers|Request|Response|WebSocket|Worker)\b/g,
+        allow: null,
+        hint: 'O Shell 46 (GJS 1.80) não define btoa/atob/URL/URLSearchParams/structuredClone/fetch: use GLib/Gio ou código próprio.',
+    },
+    // GNOME 46 — SpiderMonkey 115 não tem estes recursos de ECMAScript mais novos
+    {
+        id: 'es_novo_demais',
+        shell: 46,
+        pattern: /\b(?:Promise\.withResolvers|Object\.groupBy|Map\.groupBy|Array\.fromAsync)\b/g,
+        allow: null,
+        hint: 'O SpiderMonkey 115 do Shell 46 não tem este recurso: escreva a versão manual.',
     },
     // GNOME 50 — Meta.is_wayland_compositor removido
     {

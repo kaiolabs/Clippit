@@ -12,7 +12,17 @@ para a nuvem — só quando você pede uma pesquisa na web ou liga um provedor e
 | | Atalho padrão |
 |---|---|
 | **Lançador** — apps, arquivos, sites, contas e conversões, controles do sistema, janelas, emoji, snippets | `Alt+Espaço` |
-| **Histórico** — textos, links, código e imagens; o texto dos prints é lido (OCR) e dá para procurar por ele; fixar, transformar, colar | `Alt+C` |
+| **Histórico** — textos, links, código, cores, arquivos e imagens, com o app de onde cada cópia veio; o texto dos prints é lido (OCR) e dá para procurar por ele; busca pelo significado; fixar, transformar, colar (como texto puro ou com formatação) | `Alt+C` |
+| **Fila de colagem** — junte várias cópias e cole todas em ordem | `Alt+Q` coleta, `Alt+N` cola |
+| **Seus documentos** *(opcional)* — pergunte sobre as pastas que você escolher; o modelo local responde com os trechos que usou | — |
+| **Agentes em segundo plano** — feche o lançador e a IA continua; uma notificação avisa quando termina ou precisa de você, e **O que a IA fez** mostra (e desfaz) o que ela fez | `Shift+Esc` para |
+| **Regras ao copiar** — ignore, apare, limpe links de rastreamento, substitua ou fixe o que você copia, por app ou tipo | — |
+| **Agentes externos** *(opcional)* — um servidor MCP para o Claude Code, o Codex ou o Cursor procurarem no seu histórico e nos documentos (só leitura) | — |
+| **Ditado em qualquer lugar** *(opcional)* — fale em qualquer app: o texto é colado no campo em foco, ou **Ditar para a IA** manda para o chat | `Ctrl+Alt+V` grava / termina |
+| **Ler texto da tela** *(opcional)* — arraste um retângulo e o texto dele é lido aqui mesmo (OCR) e copiado | `Ctrl+Alt+R` |
+| **Caixa de ferramentas do dev** — JSON, Base64, URL, hashes, UUID, timestamps, JWT e trocas de caixa, direto no lançador | `>` no lançador |
+| **Favoritos e histórico do navegador** *(opcional)* — favoritos (e histórico) do Firefox e dos navegadores baseados em Chromium na busca do lançador | — |
+| **Cofre do histórico** — chaves de API e senhas num arquivo cifrado, fora do histórico; mover uma cópia para lá apaga todas as cópias; trava sozinho parado, ao bloquear a tela e ao suspender | comando **Cofre** (`atalho_cofre` opcional) |
 | **Chat com a IA** — modelo local com 38 ferramentas: pesquisar na web, abrir apps, mexer em janelas, volume e brilho, ler e organizar arquivos, converter PDF e imagens, git, tarefas no fundo, notas, lembretes… | `Alt+I` |
 | **Ações no texto** — resumir, traduzir, explicar ou reescrever o texto selecionado | `Alt+A` |
 | **Corretor** — um selo ao lado de qualquer campo de texto; uma tecla corrige tudo | `Alt+O` / `Alt+S` |
@@ -25,11 +35,12 @@ Todos os atalhos podem ser trocados em **Configurações → Atalhos**, e os mod
 
 ## Requisitos
 
-- **GNOME Shell 46 no Wayland** (testado numa sessão real no Zorin OS 18, base Ubuntu 24.04; e na CI com Shell
-  headless isolado). O código da extensão tem camadas de compatibilidade para o GNOME 47–50, mas o
-  `metadata.json` só lista versões que passaram nessa fumaça headless (hoje: **46**). Em GNOME mais novo pode
-  ser preciso `disable-extension-version-validation` até incluir a versão ali, ou use **Hyprland / Sway / niri**
-  com a interface Quickshell (abaixo).
+- **GNOME Shell 46–50 no Wayland.** O 46 é o de uso diário (sessão real no Zorin OS 18, base Ubuntu 24.04). O 47,
+  48, 49 e 50 (Fedora 41–44) só foram verificados por uma fumaça headless na CI: um GNOME Shell isolado, com
+  renderização por software e ferramentas de mentira, que usa o lançador, o menu da barra, um turno da IA em
+  segundo plano, o ditado, o OCR por região e a tela do cofre. Ninguém usou essas versões numa sessão real ainda. O
+  `metadata.json` lista exatamente as versões que passam nesse teste; numa versão mais nova pode ser preciso
+  `disable-extension-version-validation`, ou use **Hyprland / Sway / niri** com a interface Quickshell (abaixo).
 - Pacotes do Debian/Ubuntu (o instalador diz quais faltam).
 - [Rust](https://rustup.rs) para compilar.
 - Para a IA: uns 4 GB de disco. Placa de vídeo com Vulkan (NVIDIA, AMD ou Intel) deixa rápido; também
@@ -160,9 +171,10 @@ Observações no Nix:
 
 - O motor da IA é o `llama-cpp` do nixpkgs (no processador, por padrão). Não use "instalar llama.cpp" nas
   Configurações: ele baixa uma versão do Ubuntu que não roda no NixOS. Os modelos baixam normalmente.
-- A extensão declara só o **GNOME Shell 46** no `metadata.json` (fumaça headless verificada). Há compat para
-  47–50 no código, mas versões novas só entram no metadata quando a mesma fumaça passar na CI; caso contrário o
-  GNOME pode recusar carregar, salvo desativar a validação de versão.
+- A extensão declara o **GNOME Shell 46–50** no `metadata.json`. A fumaça headless roda no 46 na CI e, como
+  canário que não bloqueia, no 47–50 (um canário vermelho não derruba o workflow: olhe a cor dele); só o 46 foi
+  usado numa sessão real. Numa versão mais nova o GNOME pode recusar carregar a extensão, salvo desativar a
+  validação de versão.
 - O ditado por voz precisa do `faster-whisper`, que não vem no pacote.
 
 ## Provedores de IA
@@ -174,6 +186,9 @@ existir). A nuvem vem **desligada** até você consentir.
 
 ## Privacidade
 
+- O histórico ignora o que gerenciadores de senha marcam como sensível, textos que parecem chave ou número de cartão e os
+  apps que você ignorar; dá para pausar pelo ícone da barra e só você consegue ler. A busca pelo significado e o
+  índice dos documentos nascem dele e são apagados junto.
 - Histórico, corretor, ditado e leitura de imagens rodam no seu computador; a IA de chat usa modelos
   locais por padrão.
 - Com a nuvem desligada, nenhum conteúdo seu vai a provedores na nuvem (inclusive no modo terminal do chat);
@@ -184,6 +199,24 @@ existir). A nuvem vem **desligada** até você consentir.
   Clippit (mover arquivos, fechar programa, rodar comando) espera **Rodar**. No chat com Codex ou Claude Code,
   o agente pede aprovação (**Permitir** / **Negar**) antes de mudar algo no nível "Pedir aprovação"; o Enter só
   confirma depois de uma pausa de 0,6 s.
+- Os **agentes externos (MCP)** ficam desligados até você ligar; só leem (histórico e documentos, cada um com seu
+  interruptor), nunca veem linhas que pareçam segredo, e toda leitura aparece em **O que a IA fez**.
+- O **ditado em qualquer lugar** e a **leitura de texto por região** ficam desligados até você ligar, e as teclas
+  deles só são reservadas enquanto estiverem ligados. A gravação e a imagem existem por segundos numa pasta que só
+  você lê e são apagadas logo depois; o texto que sai passa pela área de transferência, então o histórico pode
+  guardá-lo, com as mesmas regras de privacidade. A única exceção ao "roda no seu computador": se você ligar também
+  a limpeza do texto ditado e o chat usar um modelo na nuvem, esse texto vai para o provedor. Esses recursos, a
+  caixa de ferramentas do dev e a busca no navegador existem só na extensão do GNOME por enquanto.
+- A **busca no navegador** fica desligada até você ligar; ela só lê seus favoritos (e o histórico, se você
+  escolher), descarta endereços com credenciais ou tokens e nunca copia nada para o histórico da área de
+  transferência.
+- O **cofre do histórico** guarda chaves de API e senhas num arquivo cifrado, fora do histórico da área de
+  transferência (XChaCha20-Poly1305, chave derivada da sua senha com Argon2id). Protege contra quem lê o seu disco
+  ou um backup dele. **Não** é criptografia do histórico inteiro, guarda só texto, não há recuperação da senha e,
+  com o cofre aberto, outro programa rodando como você ainda consegue pedir o conteúdo ao daemon (ele trava sozinho
+  parado, ao bloquear a tela e ao suspender). **Mover para o cofre** apaga o original em todo o Clippit (fixados e
+  linhas do histórico) com *secure delete* do SQLite, que é o melhor possível em SSD e em sistemas de arquivos
+  copy-on-write. Existe na extensão do GNOME e em **Configurações → Cofre**.
 
 ## Documentação
 

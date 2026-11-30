@@ -120,7 +120,7 @@ for b in "${BINARIES[@]}"; do
     install -m755 "$ROOT/target/release/$b" "$BIN/$b"
 done
 # Scripts are linked, so a `git pull` updates them.
-for s in clippit-correct clippit-busca clippit-historico clippit-doutor clippit-jogos-nvidia clippit-shell; do
+for s in clippit-correct clippit-busca clippit-historico clippit-doutor clippit-jogos-nvidia clippit-shell clippit-mcp clippit-cofre; do
     chmod +x "$ROOT/scripts/$s"
     ln -sfn "$ROOT/scripts/$s" "$BIN/$s"
 done

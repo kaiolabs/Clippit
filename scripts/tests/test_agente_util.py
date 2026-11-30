@@ -54,3 +54,12 @@ def params_claude(cenario: str = "simple", **kw) -> ParametrosSessao:
     }
     base.update(kw)
     return ParametrosSessao(**base)
+
+def apagar_saida_fake(caminho: str) -> None:
+    """Apaga o arquivo de saída do programa de mentira e o `.ambiente` que ele escreve ao lado (sem ele, cada
+    execução da suíte deixava arquivos para trás em /tmp)."""
+    for extra in ("", ".ambiente"):
+        try:
+            os.unlink(caminho + extra)
+        except FileNotFoundError:
+            pass

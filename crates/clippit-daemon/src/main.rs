@@ -1,3 +1,5 @@
+mod clipboard_meta;
+mod cofre;
 mod config_cache;
 mod hotkey;
 mod image_seen;
@@ -6,6 +8,7 @@ mod ocr_processor;
 mod privacy_gate;
 mod retention;
 mod retry;
+mod rules_cache;
 mod x11_selection;
 
 use anyhow::Result;
@@ -29,6 +32,9 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter("clippit_daemon=info")
         .init();
+
+    // Antes de qualquer segredo entrar na memória: outros programas da conta não podem anexar ao daemon.
+    cofre::proteger_memoria_do_processo();
 
     info!(
         "Starting Clippit daemon v{} (Wayland-native)...",
@@ -98,15 +104,31 @@ async fn main() -> Result<()> {
     // Clone for IPC server
     let history_clone = Arc::clone(&history_manager);
 
+    // Cofre do histórico: a chave só existe na memória deste processo e some ao travar.
+    let cofre = Arc::new(cofre::CofreServico::novo(Arc::clone(&history_manager)));
+    cofre::iniciar_trava_automatica(Arc::clone(&cofre));
+
     // Start IPC server
     let server = IpcServer::new(Box::new(move |message| {
-        handle_ipc_message(message, &history_clone)
+        handle_ipc_message(message, &history_clone, &cofre)
     }));
+
+    // Sem o socket o painel, o cofre e o launcher ficam sem daemon, e quem ocupou o nome (outra instância ou um
+    // programa de outro usuário) passa a receber os pedidos deles. Seguir só com o monitor do clipboard esconderia o
+    // problema: sai com erro e deixa o systemd tentar de novo, como o monitor faz.
+    let listener = match server.bind() {
+        Ok(listener) => listener,
+        Err(e) => {
+            error!("FATAL: IPC server could not start: {:#}", e);
+            error!("Another process may be using the Clippit socket; exiting so systemd can restart the service");
+            std::process::exit(1);
+        }
+    };
 
     info!("All components started successfully");
 
     // Run IPC server (blocks)
-    if let Err(e) = server.start().await {
+    if let Err(e) = server.serve(listener) {
         error!("IPC server error: {}", e);
     }
 
@@ -119,8 +141,11 @@ async fn main() -> Result<()> {
 fn handle_ipc_message(
     message: IpcMessage,
     history_manager: &Arc<Mutex<HistoryManager>>,
+    cofre: &Arc<cofre::CofreServico>,
 ) -> IpcResponse {
     match message {
+        mensagem if mensagem.is_vault() => cofre.tratar(mensagem),
+
         IpcMessage::Ping => IpcResponse::Pong,
 
         IpcMessage::QueryHistory { limit } => {
@@ -220,11 +245,8 @@ fn handle_ipc_message(
                             timestamp: e.timestamp,
                         })
                         .collect();
-                    info!(
-                        "Search '{}' returned {} results (NO LIMIT)",
-                        query,
-                        ipc_entries.len()
-                    );
+                    // Só a quantidade: o que foi buscado não vai para o log (o journal guarda mais que o histórico).
+                    info!("Search returned {} results (NO LIMIT)", ipc_entries.len());
                     IpcResponse::SearchHistoryResponse {
                         entries: ipc_entries,
                     }
@@ -266,8 +288,7 @@ fn handle_ipc_message(
                         })
                         .collect();
                     info!(
-                        "Search '{}' returned {} results (limited to {})",
-                        query,
+                        "Search returned {} results (limited to {})",
                         ipc_entries.len(),
                         limit
                     );
@@ -381,9 +402,10 @@ fn handle_ipc_message(
             max_results,
         } => {
             // TODO: Usar typing_monitor para gerar sugestões
+            // A palavra que está sendo digitada não vai para o log.
             info!(
-                "Autocomplete request: '{}' in {} (max: {})",
-                partial_word, context.app_name, max_results
+                "Autocomplete request in {} (max: {})",
+                context.app_name, max_results
             );
             IpcResponse::AutocompleteSuggestions {
                 suggestions: vec![],
@@ -391,19 +413,31 @@ fn handle_ipc_message(
             }
         }
 
-        IpcMessage::AcceptSuggestion {
-            suggestion,
-            partial_word,
-        } => {
-            info!(
-                "Suggestion accepted: '{}' (was: '{}')",
-                suggestion, partial_word
-            );
+        IpcMessage::AcceptSuggestion { .. } => {
+            info!("Suggestion accepted");
             IpcResponse::SuggestionAccepted
         }
 
         IpcMessage::ShowAutocompletePopup { .. } => IpcResponse::Ok,
         IpcMessage::HideAutocompletePopup => IpcResponse::Ok,
+
+        // O cofre é atendido na guarda do topo (`is_vault`); estas linhas só deixam o compilador conferir que
+        // nenhuma mensagem nova fica sem tratamento.
+        IpcMessage::VaultStatus
+        | IpcMessage::VaultCreate { .. }
+        | IpcMessage::VaultUnlock { .. }
+        | IpcMessage::VaultLock
+        | IpcMessage::VaultList
+        | IpcMessage::VaultGet { .. }
+        | IpcMessage::VaultAddText { .. }
+        | IpcMessage::VaultRemove { .. }
+        | IpcMessage::VaultRename { .. }
+        | IpcMessage::VaultChangePassphrase { .. }
+        | IpcMessage::VaultExport { .. }
+        | IpcMessage::VaultImport { .. }
+        | IpcMessage::VaultCandidates => IpcResponse::Error {
+            message: "vault message not routed".to_string(),
+        },
     }
 }
 

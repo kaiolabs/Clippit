@@ -93,16 +93,13 @@ class ServidorVivoTest(unittest.TestCase):
         base = self.tmp.name
         llama, pipe, embed = portas_livres(3)
         self.porta_llama = llama
-        # Uma cópia com portas livres: o servidor de verdade do usuário pode estar rodando nas portas de sempre.
-        with open(ORIGINAL, encoding="utf-8") as f:
-            codigo = f.read()
-        for nome, porta in (("LLAMA_PORT", llama), ("PIPE_PORT", pipe), ("EMBED_PORT", embed)):
-            codigo, trocas = re.subn(rf"^{nome} = \d+", f"{nome} = {porta}", codigo, flags=re.M)
-            assert trocas == 1, nome
+        self.pipe_port = pipe
+        # Cópia do script: portas isoladas por variável de ambiente.
+        import shutil
+
         self.script = os.path.join(base, "bin", "clippit-correct")
         os.makedirs(os.path.dirname(self.script))
-        with open(self.script, "w", encoding="utf-8") as f:
-            f.write(codigo)
+        shutil.copy2(ORIGINAL, self.script)
 
         self.registro = os.path.join(base, "codex-registro.jsonl")
         self.morrer = os.path.join(base, "llama-morrer")
@@ -122,6 +119,7 @@ class ServidorVivoTest(unittest.TestCase):
             "XDG_CONFIG_HOME": os.path.join(base, "config"), "XDG_STATE_HOME": os.path.join(base, "state"),
             "XDG_CACHE_HOME": os.path.join(base, "cache"), "XDG_RUNTIME_DIR": os.path.join(base, "run"),
             "CLIPPIT_IA_DIR": SCRIPTS,
+            "CLIPPIT_PORT": str(pipe), "CLIPPIT_EMBED_PORT": str(embed), "CLIPPIT_LLAMA_PORT": str(llama),
         }
         os.makedirs(self.env["HOME"])
         os.makedirs(self.env["XDG_RUNTIME_DIR"], mode=0o700)

@@ -12,7 +12,17 @@ only when you ask for a web search or turn on a provider under **AI Providers**.
 | | Default shortcut |
 |---|---|
 | **Launcher** — apps, files, websites, math and unit conversions, system controls, window tiling, emoji, snippets | `Alt+Space` |
-| **Clipboard history** — text, links, code and images; screenshots are OCR'd so you can search the text inside them; pin, transform, paste | `Alt+C` |
+| **Clipboard history** — text, links, code, colors, files and images, with the app each copy came from; screenshots are OCR'd so you can search the text inside them; search by meaning; pin, transform, paste (as plain text or with formatting) | `Alt+C` |
+| **Paste queue** — collect several copies, then paste them in order | `Alt+Q` collects, `Alt+N` pastes |
+| **Your documents** *(opt-in)* — ask about the folders you choose; the local model answers with the passages it used | — |
+| **Background agents** — close the launcher and the AI keeps working; a notification tells you when it is done or needs you, and **O que a IA fez** shows (and undoes) what it did | `Shift+Esc` stops |
+| **Copy rules** — skip, trim, clean tracking links, replace or pin what you copy, per app or type | — |
+| **External agents** *(opt-in)* — an MCP server so Claude Code, Codex or Cursor can search your history and documents (read-only) | — |
+| **Global dictation** *(opt-in)* — speak in any app: the text is pasted into the focused field, or **Ditar para a IA** sends it to the chat | `Ctrl+Alt+V` records / stops |
+| **Read text from the screen** *(opt-in)* — drag a rectangle and the text in it is read locally (OCR) and copied | `Ctrl+Alt+R` |
+| **Developer toolbox** — JSON, Base64, URL, hashes, UUID, timestamps, JWT decode and case conversions, right in the launcher | `>` in the launcher |
+| **Browser bookmarks and history** *(opt-in)* — matching bookmarks (and history) from Firefox and Chromium-based browsers in the launcher search | — |
+| **History vault** — API keys and passwords in an encrypted file, out of the history; moving a clip there erases every text copy (screenshots that show it are left alone); it locks itself when idle, on screen lock and on suspend | command **Cofre** (`atalho_cofre` optional) |
 | **AI chat** — a local LLM with 38 tools: web search, open apps, move windows, volume/brightness, read and organize files, convert PDFs and images, git status, background build tasks, notes, reminders… | `Alt+I` |
 | **Text actions** — summarize, translate, explain or rewrite the selected text | `Alt+A` |
 | **Spell checker** — a badge next to any text field; one key fixes everything | `Alt+O` / `Alt+S` |
@@ -27,11 +37,13 @@ The settings app also has a **Funcionalidades** page that explains each feature.
 
 ## Requirements
 
-- **GNOME Shell 46 on Wayland** (tested in a real session on Zorin OS 18, based on Ubuntu 24.04; also exercised
-  in CI with an isolated headless Shell). The extension code includes compatibility shims for GNOME 47–50, but
-  `metadata.json` only lists versions verified by that headless smoke test (today: **46**). On newer GNOME you
-  may need `disable-extension-version-validation` until a version is added there, or **Hyprland / Sway / niri** with
-  the Quickshell interface (see below).
+- **GNOME Shell 46–50 on Wayland.** 46 is the one used day to day (a real session on Zorin OS 18, based on
+  Ubuntu 24.04). 47, 48, 49 and 50 (Fedora 41–44) are verified **only** by a headless smoke test in CI: an isolated
+  GNOME Shell with software rendering and fake tools that drives the launcher, the top bar menu, a background AI
+  turn, dictation, region OCR and the vault screen. Nobody has used them in a real session yet. `metadata.json`
+  lists exactly the versions that pass that test, so on anything newer you may need
+  `disable-extension-version-validation`, or use **Hyprland / Sway / niri** with the Quickshell interface (see
+  below).
 - Debian/Ubuntu packages (the installer lists the missing ones).
 - [Rust](https://rustup.rs) to build.
 - For the AI: about 4 GB of disk. A GPU with Vulkan (NVIDIA, AMD or Intel) makes it fast; it also runs on
@@ -163,9 +175,10 @@ Notes for Nix:
 
 - The AI engine is the `llama-cpp` from nixpkgs (CPU by default). Don't use "install llama.cpp" in the
   settings app: it downloads an Ubuntu build that doesn't run on NixOS. Models are downloaded as usual.
-- The GNOME extension declares only **GNOME Shell 46** in `metadata.json` (headless-smoke verified). Compatibility
-  code targets 47–50, but newer shells are not listed until the same smoke test passes in CI; without that,
-  GNOME may refuse to load the extension unless validation is disabled.
+- The GNOME extension declares **GNOME Shell 46–50** in `metadata.json`. The headless smoke test runs on 46 in CI
+  and as a non-blocking canary on 47–50 (a red canary does not fail the workflow: look at its colour); only 46
+  has been used in a real session. On a newer shell GNOME may refuse to load the extension unless version
+  validation is disabled.
 - Voice dictation needs `faster-whisper`, which is not in the package.
 
 ## AI providers
@@ -179,6 +192,9 @@ opt in.
 
 - History, spell checking, voice dictation and OCR run on your computer; chat AI uses local models by
   default.
+- The history skips what password managers mark as sensitive, text that looks like a key or a card number and the
+  apps you ignore; it can be paused from the top bar icon and is readable only by you. Search by meaning and the
+  document index are built from it and deleted along with it.
 - While cloud AI is off, none of your content is sent to cloud providers (including terminal chat mode);
   provider usage limits are only refreshed live with cloud on. See [Configuration](docs/configuration.md).
 - Cloud providers are only used if you enable them under AI Providers and assign them to a task.
@@ -188,6 +204,23 @@ opt in.
   system through Clippit's tools (moving files, killing a program, running a command) waits for **Run**.
   With Codex or Claude Code in the chat, the agent asks for approval (**Permit** / **Deny**) before changes
   at the "ask approval" access level; **Enter** only approves after a 0.6 s pause.
+- **External agents (MCP)** are off until you turn them on; they only read (history and documents, each its own
+  switch), never see lines that look like secrets, and every read is logged in **O que a IA fez**.
+- **Global dictation and OCR by region** are off until you turn them on, and their keys are only reserved while
+  they are on. The recording and the screenshot live for seconds in a folder only you can read and are deleted
+  right after; the text that comes out goes through the clipboard, so the history can keep it under the usual
+  privacy rules. The one exception to "runs on your computer": if you also turn on cleanup of dictated text and
+  the chat uses a cloud model, that text is sent to the provider. These features, the developer toolbox and the
+  browser search exist only in the GNOME extension for now.
+- **Browser search** is off until you turn it on; it only reads your bookmarks (and, if you choose, history),
+  drops URLs that carry credentials or tokens, and never copies anything into the clipboard history.
+- The **history vault** keeps API keys and passwords in an encrypted file instead of the clipboard history
+  (XChaCha20-Poly1305, key from your passphrase with Argon2id). It protects against someone reading your disk or a
+  backup of it. It is **not** encryption of the whole history, it holds text only, there is no passphrase recovery,
+  and while it is unlocked another program running as you can still ask the daemon for its contents (it locks
+  itself when idle, when the screen locks and on suspend). **Mover para o cofre** erases the original everywhere in
+  Clippit (pinned items and history rows) with SQLite secure delete, which is best effort on SSDs and
+  copy-on-write filesystems. It exists in the GNOME extension and in **Settings → Cofre**.
 
 ## Documentation
 

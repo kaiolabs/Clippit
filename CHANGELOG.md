@@ -81,12 +81,116 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   `mostrar_indicador = false`) removes it.
 - **GNOME Shell 46–50 groundwork:** the extension detects APIs instead of versions (`St.BoxLayout` orientation,
   window maximize) and `scripts/check-gnome-api.mjs` fails the CI when the extension uses an API that a newer
-  GNOME Shell removed. A headless Shell smoke test (it opens the launcher and the top bar menu, and fails on any
-  `JS ERROR`) is required in CI on Ubuntu 24.04 / GNOME 46; Fedora 41 and 42 run as non-blocking canaries. The
-  extension metadata still lists only GNOME 46: the compatibility code for 47–50 is written defensively but has
-  not been run on those versions yet.
+  GNOME Shell removed. A headless Shell smoke test (it drives the launcher, the top bar menu, a background AI
+  turn, dictation, region OCR and the vault screen, and fails on any `JS ERROR`) runs in CI on Ubuntu 24.04 /
+  GNOME 46 and as non-blocking canaries on Fedora 41–44 (GNOME 47–50). It passed on all five when this was added,
+  so the extension metadata lists GNOME 46–50. The canaries never block a merge (the workflow stays green even
+  when one is red), so whoever reviews a PR has to look at their colour. Only 46 has been used in a real session;
+  47–50 are verified by the headless test alone (software rendering, fake tools).
+- **Rich clipboard history:** each item now remembers where it came from (the app, and the window title unless
+  `history.store_source_title` is off), which formats the clipboard offered, the HTML (`history.store_html`,
+  paste with formatting), copied files, colors and links. In the launcher: filter chips (today, this week, pinned,
+  images, links, colors, files, e-mails, one per app), a type icon per item, a preview with details,
+  **paste as plain text / with formatting**, copy a color as hex / rgb / hsl, copy file paths, and a full action list
+  (`Ctrl+K`). `clippit-busca` gained `--colecao`, `--app`, `--ids` and `copiar --formato`.
+- **Paste queue (Fila de colagem):** collect mode (`Alt+Q`) sends every new copy to a queue; paste the next one
+  (`Alt+N`) or all of them in order, reorder and clear. Every shortcut is configurable in **Settings → Atalhos**,
+  which now lists all the in-launcher shortcuts by group.
+- **Search by meaning:** the history search also finds what you meant, not only the words you typed
+  ("compromissos da semana" finds the meeting note). Those results come under **Por significado**, after the
+  literal matches. It runs on the local embedding model (`historico_semantico`, on by default, needs the AI on);
+  only a short hash and the vector of each item are cached, never its text (`0600`). Results are best-effort: see
+  [docs/configuration.md](docs/configuration.md#search-by-meaning-and-documents).
+- **Ask your documents:** opt-in (`docs_ativo`, `docs_pastas`) local index of the folders you choose, a launcher
+  view that answers with the passages it used, and a **Settings → Documentos** page (folders, **Indexar agora**,
+  status). Files with sensitive names (`.env`, SSH keys, `senha`, `password`, `token`, `secret`…), hidden folders,
+  `.git`, `node_modules` and symlinks that leave the folder are never read; any line that looks like a secret is
+  dropped (never masked) before indexing. The chat model answers from the passages only ("Não encontrei isso nos
+  seus documentos." otherwise); with a cloud model the answer says the passages were sent to it.
+- **Settings:** switches for the source title and the HTML of new copies; **Funcionalidades** describes the
+  history, queue and documents.
+- **External agents (MCP):** `clippit-mcp` is a local MCP server (stdio) that lets agents such as Claude Code,
+  Codex or Cursor search your clipboard history and your document index. Off by default (`mcp_externo`); the history
+  and documents categories are separate switches, every tool is read-only, any line that looks like a secret is
+  dropped, and pinned items that look like secrets are never returned. Turn it on and see the exact command to
+  register in **Settings → Agentes externos**; details in [docs/mcp.md](docs/mcp.md).
+- **Background agents:** closing the launcher no longer stops an answer. The chat keeps working, a notification
+  tells you when it is done, failed or needs your approval, the top bar icon counts the agents working and the
+  ones waiting for you, and the conversation list shows each one's state. A Codex or Claude Code session can be
+  picked up again after Clippit restarts (`agentes/sessoes.json`, only ids, folder and title). **Shift+Esc**
+  (`atalho_parar`) stops the answer; **Esc** only closes the launcher.
+- **What the AI did (and undo):** a **O que a IA fez** screen lists what the AI did on your computer (files moved,
+  notes, reminders, snippets, volume, brightness, power mode, windows, commands you approved and external-agent
+  reads) and undoes what can be undone. Moved files go back only if they were not touched since, a volume or
+  brightness change goes back to what it was. Kept for 30 days (`atividade_dias`), summaries never carry file or
+  clipboard content or anything that looks like a secret, and `atividade_registro = false` turns it off.
+- **Copy rules:** `~/.config/clippit/regras.toml` runs after the privacy checks and before an item is saved:
+  skip it, clean tracking parameters from links, trim it, replace text with a regex, or pin it, by app, type,
+  text or regex. **Settings → Regras** edits, orders and tests them (and offers ready-made examples, always off).
+  A rule changes what is **kept in the history**, not what is on the system clipboard. See
+  [docs/rules.md](docs/rules.md).
+- **Global dictation (opt-in):** turn on `ditado_global` and `Ctrl+Alt+V` (`atalho_ditado_global`) records from the
+  microphone in any app; press it again and the speech is transcribed on this computer and pasted into the focused
+  field (Esc cancels). **Ditar para a IA** (`atalho_ditar_ia`, no key until you set one) sends what you say to the AI
+  chat as the question instead, and `ditado_modo = ia` makes the main key do the same. The recording lives for the
+  seconds it takes in a folder only you can read and is deleted right after (also when cancelled, when the recorder
+  stops answering, or when the extension is turned off). `ditado_limpar` asks the chat model to fix punctuation
+  before pasting: with a cloud model that text goes to the provider, under the usual cloud consent and limits. The
+  pasted text goes through the clipboard like any paste, so the history can keep it under the normal privacy rules.
+  GNOME extension only.
+- **OCR by region (opt-in):** with `ocr_regiao` on, `Ctrl+Alt+R` (`atalho_ocr_regiao`; the key is only reserved
+  while the switch is on) lets you drag a rectangle over the screen, and the text in it is read locally with
+  Tesseract and copied (Esc cancels). The screenshot is written to a folder only you can read, used once and deleted
+  right away, also on error; the languages come from `[ocr] languages` in `config.toml` (default `por+eng`). The
+  copied text can enter the history under the normal privacy rules. GNOME extension only.
+- **Developer toolbox:** type `>` in the launcher (or pick **Ferramentas de desenvolvedor**) for JSON format and
+  minify, Base64, URL encode and decode, SHA-256, SHA-1 and MD5, UUID v4, timestamp and date conversion, JWT decode
+  (read-only, no signature check) and camelCase, snake_case, kebab-case and upper/lower case, plus character, word
+  and line counts. Everything runs locally; turn it off with `devtools`. GNOME extension only.
+- **Browser bookmarks and history in the launcher search (opt-in):** `navegador_busca` shows matching bookmarks from
+  Firefox, Chrome, Chromium, Brave, Edge and Vivaldi in the root search, and `navegador_historico` adds the browsing
+  history. Read-only and local; nothing is added to the clipboard history or the semantic index, the browser's
+  database is read from a private temporary copy that is deleted right after, and URLs that carry credentials or
+  sensitive query parameters are dropped. GNOME extension only.
+- **History vault (Cofre):** an encrypted file (`~/.local/share/clippit/cofre.bin`) for API keys, passwords and
+  other secret *texts*, kept out of the clipboard history. XChaCha20-Poly1305 with a key derived from your passphrase
+  (Argon2id, 64 MiB), written atomically and padded; the passphrase is never stored and **cannot be recovered**.
+  Open it from the launcher (command **Cofre**, optional shortcut `atalho_cofre`) or from **Settings → Cofre**:
+  create, unlock, copy or paste (the copy is marked as a secret, so the daemon never records it, and the clipboard
+  is cleared after `cofre_limpar_copia_s` if it still holds the secret), reveal for 10 s, rename, delete, change the
+  passphrase, export and import a backup file protected by its own passphrase. **Mover para o cofre** (from the
+  history, from pinned items, or from a list of clips that look like secrets) stores the text first and then erases
+  *every* text copy, the pinned ones and every history row with the same text (differences in spaces and line
+  breaks at the ends do not matter; a sentence that merely contains it is kept, and so are screenshots that show
+  it), using SQLite `secure_delete` and a WAL checkpoint (best effort on SSDs and copy-on-write filesystems). The vault locks by itself after
+  `[vault] auto_lock_minutes` (default 5), when the screen locks, on suspend and when the extension is turned off.
+  What you type in the vault screen is never used as a search query and is not remembered when the launcher closes.
+  On purpose, it is **not** encryption of the whole history, it holds text only (500 items, 128 KiB each), and while
+  it is unlocked another program running as you can still ask the daemon for its contents. GNOME extension and
+  Settings only; Quickshell has no vault screen yet.
 
 ### Changed
+- **GNOME headless test harness** (`scripts/tests/gnome-headless.sh`): runs inside a systemd user scope with memory
+  (no swap), task and CPU limits and a time limit, never touches the real GPU (software Mesa; inside `bwrap` when the
+  machine has a GPU), uses its own empty system bus, and its `PATH` and `clippit-busca` are fakes so no installed tool
+  or database is reached. `test-gnome-smoke-regression.sh` now only passes a case when the extension was really broken,
+  the Shell came up, and the smoke failed for the expected reason (the previous version always passed). The GNOME
+  47–50 canaries now run every smoke section even when one fails and list the ones that did
+  (`GNOME_HEADLESS_SMOKE_CONTINUAR=1`), and the OCR drag prints where the Shell delivered the click when the region
+  comes out wrong.
+- **Derived data follows the history:** the vector cache and the document index are erased when you clear the
+  history (all, last hour, clear on exit) or switch the feature off, and the vectors of items removed by
+  `auto_delete_days`, the history size limit or **Apagar** in the launcher are pruned (at once for a manual
+  delete, within the hour otherwise) instead of staying on disk.
+- `clippit-correct --semantica-historico` and `--documentos-*` now talk to the long-running local server (the one
+  that owns the embedding model) instead of loading a model in a short-lived process. `CLIPPIT_PORT`,
+  `CLIPPIT_EMBED_PORT` and `CLIPPIT_LLAMA_PORT` (environment variables, for tests) move its ports.
+- Pinned items remember the id of the entry they came from and its source (`origem_id`, `origem`); existing
+  pins keep working.
+- **Esc in the GNOME chat** closes the launcher and leaves the answer running in the background; **Shift+Esc**
+  (`atalho_parar`) or the **Parar** button stops it. The Quickshell interface keeps the old behaviour (the first
+  Esc stops the answer).
+- `clippit-busca historico` understands `--` (everything after it is search text, even when it starts with `-`).
 - **`idle_seconds`:** `0` now means the model **never** unloads for idleness (it stays until you unload or change
   the setting). Before, `0` unloaded the model right after use.
 - **`nuvem` off:** no user content goes to cloud providers in any chat mode (including terminal); automatic
@@ -110,6 +214,10 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   defaults.
 
 ### Fixed
+- Clipboard daemon: with a copy rule that changes the text (trim, clean a link), the original text went through the
+  privacy checks and the rules again on every 80 ms poll for as long as it stayed on the clipboard.
+- **The launcher did not open when the AI (or the chat) was turned off:** the start screen built the "Perguntar à
+  IA" suggestion from a command that is hidden in that case, got an item without a title and failed while drawing.
 - Codex: events other than commands, files and web searches were ignored, so while it generated an image (or
   looked at one, waited or compacted its context) the chat showed nothing at all. A failed image generation (for
   example the usage limit, with the time it resets) now says why.
@@ -133,6 +241,13 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 - Codex: the "Reconnecting…" notices (it keeps trying on its own) were treated as a failure, and its error
   message was lost ("{}"). Claude Code: the subscription meter event (`rate_limit_event`, also sent when
   everything is fine) made every answer fail; only a rejected request now counts as a usage limit.
+
+### Security
+- **Daemon socket:** the clipboard daemon listens on an abstract Unix socket, which has no file permissions, so any
+  user of the machine could connect and ask for the history (text, images, searches). Every connection now has its
+  user checked (`SO_PEERCRED`) and anyone but the daemon's owner is refused before anything is read. Requests are
+  capped at 4 MiB with a 10 s deadline per client, the daemon's journal no longer logs what was searched or the
+  word being typed (only the number of results), and copies of requests and responses are wiped from memory.
 
 ### Removed
 - Old autocomplete (IBus, tooltip, Qt bridge), outdated docs and duplicate build scripts.

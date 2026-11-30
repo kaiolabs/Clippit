@@ -30,6 +30,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {getLoginManager} from 'resource:///org/gnome/shell/misc/loginManager.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
@@ -133,14 +134,24 @@ function confValue(key, fallback) {
 // @shortcuts:begin (o scripts/test-shortcuts.mjs testa este trecho)
 const SHORTCUTS = {
     lancador: '<Alt>space', ia: '<Alt>i', acoes: '<Alt>a', assistente: '<Alt>k', modo_jogo: '<Control><Shift>e',
+    ocr_regiao: '<Control><Alt>r',
     sugestoes: '<Alt>o', aplicar: '<Alt>s', ajuste: '<Alt>f', emoji: '<Alt>e', snippets: '<Alt>semicolon',
+    fila_modo: '<Alt>q', fila_proximo: '<Alt>n',
+    ditado_global: '<Control><Alt>v', ditar_ia: 'desligado',
+    cofre: 'desligado',
 };
 // Atalhos de dentro do lançador (só valem com ele aberto). Mesmo arquivo, mesma troca no painel.
 // Formato do GTK; "desligado" tira o atalho. Em `copiar` só os modificadores contam (Enter + eles).
 const INNER_SHORTCUTS = {
-    fechar: 'Escape', ditado: '<Alt>v', lado: '<Alt>c', nova_conversa: '<Control>n', conversas: '<Control>h',
+    fechar: 'Escape', parar: '<Shift>Escape', ditado: '<Alt>v', lado: '<Alt>c', nova_conversa: '<Control>n', conversas: '<Control>h',
     transformar: 'Tab', fixar: '<Control>p', apagar: '<Control>Delete', ampliar: '<Control>space',
     copiar: '<Control>Return', voltar: 'BackSpace', categoria: 'Tab',
+    colar_texto: '<Control><Shift>t', colar_html: '<Control><Shift>h',
+    cor_hex: '<Control>1', cor_rgb: '<Control>2', cor_hsl: '<Control>3',
+    copiar_caminhos: '<Control><Shift>c', fila_adicionar: '<Control><Shift>q',
+    colecao_ant: '<Control>bracketleft', colecao_prox: '<Control>bracketright',
+    fila_subir: '<Alt>Up', fila_descer: '<Alt>Down', fila_limpar: '<Control><Shift>Delete',
+    fila_colar_todos: '<Control><Shift>Return', menu_acoes: '<Control>k',
 };
 const DEFAULT_KEYS = {...INNER_SHORTCUTS, ...SHORTCUTS};
 const _MOD_BITS = {control: 1, primary: 1, ctrl: 1, alt: 2, mod1: 2, shift: 4, super: 8, mod4: 8, meta: 8};
@@ -684,6 +695,235 @@ function iconButton(iconName, normal, hover, onClick) {
 }
 
 const esc = s => GLib.markup_escape_text(s, -1);
+
+// @sugestoes:begin
+// Sugestões da tela inicial do lançador: só as que existem agora. Com a IA desligada o comando da IA some da lista de
+// comandos; antes um id ausente virava um item sem título e o lançador quebrava ao desenhar (nem abria).
+function sugestoesDeComandos(cmds, ids) {
+    return ids.map(id => cmds.find(c => c.id === id)).filter(Boolean)
+        .map(c => ({...c, section: 'Sugestões', score: 0}));
+}
+// @sugestoes:end
+
+// @atividade:begin
+function formatAtividadeQuando(tsMs) {
+    if (!tsMs)
+        return '';
+    const min = Math.round((Date.now() - tsMs) / 60000);
+    if (min < 1)
+        return 'agora';
+    if (min < 60)
+        return `há ${min} min`;
+    if (min < 1440)
+        return `há ${Math.round(min / 60)} h`;
+    return new Date(tsMs).toLocaleString(undefined, {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
+}
+
+function atividadeEstadoLabel(ent) {
+    if (ent.desfeito)
+        return 'Desfeito';
+    if (ent.ok === false)
+        return 'Falhou';
+    return 'Feito';
+}
+
+function atividadePodeDesfazer(ent) {
+    return !!(ent.desfazer && !ent.desfeito && ent.ok !== false);
+}
+
+function atividadeIcone(acao) {
+    const m = {
+        mover_arquivos: 'folder-input',
+        criar_nota: 'sticky-note',
+        criar_lembrete: 'bell',
+        criar_snippet: 'text-cursor-input',
+        volume: 'volume-2',
+        brilho: 'sun',
+        modo_energia: 'battery-charging',
+        janela: 'app-window',
+        abrir_app: 'external-link',
+        comando: 'terminal',
+        encerrar_programa: 'x-circle',
+        tarefa_longa: 'timer',
+    };
+    return m[acao] || 'sparkles';
+}
+
+// O servidor acrescenta ao comando uma linha "# clippit-auditoria:<token>" para ligar o "Rodar" ao registro de
+// atividade; ela volta junto na confirmação, mas não é para a pessoa ler no cartão.
+function comandoVisivel(cmd) {
+    return String(cmd ?? '').split('\n').filter(l => !l.startsWith('# clippit-auditoria:')).join('\n').trimEnd();
+}
+// @atividade:end
+
+const COFRE_CMD = clippitTool('clippit-cofre');
+
+// @cofre:begin (scripts/test-cofre.mjs)
+const COFRE_SENHA_MIN = 8;
+
+function cofreValidarCriacao(s1, s2) {
+    if (!s1 || s1.length < COFRE_SENHA_MIN)
+        return {ok: false, codigo: 'weak_passphrase', mensagem: `A senha precisa ter pelo menos ${COFRE_SENHA_MIN} caracteres.`};
+    if (s1 !== s2)
+        return {ok: false, codigo: 'mismatch', mensagem: 'As senhas não coincidem.'};
+    return {ok: true};
+}
+
+function cofreFaseDoEstado(est) {
+    if (!est?.existe)
+        return 'sem';
+    if (!est.destravado)
+        return 'travado';
+    return 'aberto';
+}
+
+function cofreFormatarQuando(ms) {
+    if (!ms)
+        return '';
+    try {
+        return new Date(ms).toLocaleString(undefined, {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
+    } catch (_e) {
+        return '';
+    }
+}
+
+function cofreRotuloOrigem(o) {
+    const m = {manual: 'Digitado', historico: 'Histórico', fixado: 'Fixado', importado: 'Importado'};
+    return m[o] ?? (o || '');
+}
+
+function cofreFiltrarItens(itens, q) {
+    const f = String(q ?? '').trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    if (!f)
+        return itens ?? [];
+    return (itens ?? []).filter(i => {
+        const r = String(i.rotulo ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+        return r.includes(f);
+    });
+}
+
+// Limpa só se a área de transferência ainda tem exatamente o segredo (se a pessoa copiou outra coisa, fica).
+// Não olha o relógio: um timer atrasado pela suspensão tem que limpar do mesmo jeito.
+function cofreDeveLimparClipboard(atual, esperado, prazoS) {
+    if (!prazoS || prazoS <= 0 || !esperado)
+        return false;
+    return String(atual ?? '') === String(esperado);
+}
+
+function cofreParseRespostaCli(linha) {
+    try {
+        const j = JSON.parse(String(linha ?? '').trim());
+        if (j?.erro)
+            return {codigo: j.erro.codigo ?? 'io', mensagem: j.erro.mensagem ?? 'Falhou.', id: j.erro.id};
+        return null;
+    } catch (_e) {
+        return {codigo: 'io', mensagem: 'Resposta inválida.'};
+    }
+}
+
+function cofreParseJsonResposta(linha) {
+    const bruto = String(linha ?? '').trim();
+    if (!bruto)
+        throw Object.assign(new Error('Resposta vazia.'), {codigo: 'io', cofreCli: true});
+    let j;
+    try {
+        j = JSON.parse(bruto);
+    } catch (_e) {
+        throw Object.assign(new Error('Resposta inválida.'), {codigo: 'io', cofreCli: true});
+    }
+    if (j?.erro) {
+        const err = Object.assign(new Error(j.erro.mensagem ?? 'Falhou.'), {
+            codigo: j.erro.codigo ?? 'io',
+            cofreCli: true,
+            cofreId: j.erro.id,
+        });
+        throw err;
+    }
+    return j;
+}
+
+function cofreInterpretarResposta(linha) {
+    try {
+        return {ok: true, dados: cofreParseJsonResposta(linha)};
+    } catch (e) {
+        return {ok: false, codigo: e.codigo ?? 'io', mensagem: e.message ?? 'Falhou.', id: e.cofreId};
+    }
+}
+
+function cofreMensagemErro(err) {
+    if (!err)
+        return '';
+    return err.mensagem || err.message || 'Não foi possível.';
+}
+
+function cofreRotuloPadraoManual(agoraMs = Date.now()) {
+    const d = new Date(agoraMs);
+    const pad = n => String(n).padStart(2, '0');
+    return `Segredo ${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function cofreRotuloPadraoHistorico(agoraMs = Date.now()) {
+    const d = new Date(agoraMs);
+    const pad = n => String(n).padStart(2, '0');
+    return `Do histórico ${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// Campos mascarados: senhas e o próprio texto secreto que está sendo guardado.
+const COFRE_MODOS_SENHA = new Set(['criar1', 'criar2', 'desbloquear', 'trocar1', 'trocar2', 'trocar3', 'exportar-senha',
+    'importar-senha', 'novo-texto']);
+
+function cofreModoSenha(modo) {
+    return COFRE_MODOS_SENHA.has(modo);
+}
+
+function cofreModoTextoClaro(modo) {
+    return ['novo-rotulo', 'renomear', 'mover-rotulo', 'exportar-path', 'importar-path'].includes(modo);
+}
+
+function cofreModoConfirmacao(modo) {
+    return modo === 'apagar-confirm' || modo === 'mover-confirm';
+}
+
+function cofreProximoModoCriar(atual) {
+    if (atual === 'criar1')
+        return 'criar2';
+    return 'lista';
+}
+
+// Uma ação do cofre por vez: um segundo Enter (ou Enter e depois o clique no item) enquanto o daemon ainda responde
+// não repete o pedido (destravar, guardar, importar, apagar, mover). `trava` é um objeto `{ocupado}` que a tela guarda.
+// Devolve o que a ação devolver, ou `undefined` sem rodar nada se já havia outra em andamento.
+async function cofreExclusivo(trava, acao) {
+    if (trava.ocupado)
+        return undefined;
+    trava.ocupado = true;
+    try {
+        return await acao();
+    } finally {
+        trava.ocupado = false;
+    }
+}
+
+// O id de um fixado já é "p<número>" (o que o clippit-busca grava e o daemon devolve nos candidatos);
+// a linha do histórico é só o número, e a referência dela é "h<número>".
+function cofreRefHistorico(h) {
+    if (h?.fixado)
+        return String(h.id);
+    return `h${h.id}`;
+}
+// @cofre:end
+
+function cofreSugerirExportPath() {
+    const d = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    return `${GLib.get_home_dir()}/clippit-cofre-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.cofre`;
+}
+
+async function cofreCli(argv, stdin = null, timeoutS = 20) {
+    const saida = (await runProcess([COFRE_CMD, ...argv], stdin, timeoutS)).trim();
+    return cofreParseJsonResposta(saida);
+}
+
 
 // ---- Texto --------------------------------------------------------------
 // Todas as posições são em code points (o mesmo que o Shell usa no cursor).
@@ -1280,6 +1520,36 @@ function runProcess(argv, input = null, timeoutS = 120) {
         });
     });
 }
+
+// @documentos:begin
+function semanticaBuscarHistorico(q) {
+    return runProcess([CORRECTOR_CMD, '--semantica-historico'],
+        JSON.stringify({q: String(q ?? ''), limite: 20}), 90)
+        .then(t => {
+            const r = JSON.parse(t);
+            return {
+                pronto: Boolean(r.pronto),
+                motivo: r.motivo ?? null,
+                ids: (r.itens ?? []).map(i => i.id),
+                indexados: r.indexados ?? 0,
+                total: r.total ?? 0,
+                indexando: Boolean(r.indexando),
+            };
+        });
+}
+
+function docsAtivo() {
+    const v = (confValue('docs_ativo', 'false') ?? '').toLowerCase();
+    return ['true', '1', 'sim', 'ligado', 'on', 'yes'].includes(v);
+}
+
+function _docsIconeArquivo(caminho) {
+    const nome = (caminho ?? '').split('/').pop() ?? '';
+    const ext = nome.includes('.') ? nome.split('.').pop().toLowerCase() : '';
+    const porExt = {md: 'file-text', txt: 'file-text', docx: 'file-text', pdf: 'file', py: 'terminal', json: 'braces'};
+    return porExt[ext] ?? 'file';
+}
+// @documentos:end
 
 // "clippit-correct: [IA] a chave foi recusada…" → "a chave foi recusada…": o motivo que a IA (nuvem ou modelo
 // local) deu para não atender, ou '' se o erro foi outro.
@@ -2458,12 +2728,17 @@ class Assistente {
 // janela, faz contas e conversões, busca no histórico do Clippit e em
 // arquivos, roda comandos do sistema, pesquisa na web e pergunta à IA local.
 
-const BUSCA_CMD = clippitTool('clippit-busca');
+const BUSCA_CMD = (() => {
+    const env = GLib.getenv('CLIPPIT_BUSCA');
+    if (env && GLib.file_test(env, GLib.FileTest.IS_EXECUTABLE))
+        return env;
+    return clippitTool('clippit-busca');
+})();
 const LAUNCH_WIDTH = 760;
 const LAUNCH_HEIGHT = 470;
 const LAUNCH_ROWS = 40;
 // Mesmo tamanho em todas as telas (início, histórico e IA): a janela não pula.
-const VIEW_SIZE = {root: [1040, 640], historico: [1040, 640], ia: [1040, 640]};
+const VIEW_SIZE = {root: [1040, 640], historico: [1040, 640], fila: [1040, 640], ia: [1040, 640]};
 const KEEP_TEXT_SECONDS = 300; // fechou sem querer? reabrindo em até 5 min, o texto volta
 const USAGE_FILE = GLib.build_filenamev([GLib.get_user_data_dir(), 'clippit', 'lancador.json']);
 const QUICKLINKS_FILE = GLib.build_filenamev([GLib.get_home_dir(), '.config', 'clippit', 'atalhos-web.json']);
@@ -2565,9 +2840,616 @@ const LSTYLE = {
 const KIND = {
     'Apps': 'Aplicativo', 'Mais usados': 'Aplicativo', 'Janelas abertas': 'Janela', 'Comandos': 'Comando',
     'Calculadora': 'Calculadora', 'Web': 'Web', 'Arquivos': 'Arquivo', 'Histórico do Clippit': 'Histórico',
-    'Atalhos': 'Atalho', 'Sugestões': 'Comando',
+    'Atalhos': 'Atalho', 'Sugestões': 'Comando', 'Navegador': 'Navegador', 'Ferramentas dev': 'Ferramenta',
 };
 const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+// @devtools:begin (scripts/test-devtools.mjs)
+const DEVTOOLS_MAX_BYTES = 1024 * 1024;
+
+function devtoolsLimitInput(text) {
+    const s = String(text ?? '');
+    const bytes = new TextEncoder().encode(s).length;
+    if (bytes > DEVTOOLS_MAX_BYTES)
+        return {ok: false, erro: `Texto grande demais (${bytes} bytes; limite ${DEVTOOLS_MAX_BYTES}).`};
+    return {ok: true, text: s};
+}
+
+function devtoolsB64UrlPad(part) {
+    let p = String(part ?? '').replace(/-/g, '+').replace(/_/g, '/');
+    const pad = p.length % 4;
+    if (pad)
+        p += '='.repeat(4 - pad);
+    return p;
+}
+
+function devtoolsJsonFormat(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    try {
+        return {ok: true, resultado: JSON.stringify(JSON.parse(lim.text), null, 2)};
+    } catch (_e) {
+        return {ok: false, erro: 'JSON inválido: não consegui interpretar o texto.'};
+    }
+}
+
+function devtoolsJsonMinify(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    try {
+        return {ok: true, resultado: JSON.stringify(JSON.parse(lim.text))};
+    } catch (_e) {
+        return {ok: false, erro: 'JSON inválido: não consegui interpretar o texto.'};
+    }
+}
+
+// Base64 feito à mão: o Shell 46 (GJS 1.80) não tem `btoa` nem `atob`, e a ferramenta falhava sem aviso.
+const DEVTOOLS_B64_ALFABETO = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const DEVTOOLS_B64_INDICE = (() => {
+    const t = new Uint8Array(128);
+    for (let i = 0; i < DEVTOOLS_B64_ALFABETO.length; i++)
+        t[DEVTOOLS_B64_ALFABETO.charCodeAt(i)] = i;
+    return t;
+})();
+
+function devtoolsBytesParaBase64(bytes) {
+    const partes = [];
+    for (let i = 0; i < bytes.length; i += 3) {
+        const b0 = bytes[i];
+        const tem1 = i + 1 < bytes.length;
+        const tem2 = i + 2 < bytes.length;
+        const b1 = tem1 ? bytes[i + 1] : 0;
+        const b2 = tem2 ? bytes[i + 2] : 0;
+        partes.push(
+            DEVTOOLS_B64_ALFABETO[b0 >> 2],
+            DEVTOOLS_B64_ALFABETO[((b0 & 3) << 4) | (b1 >> 4)],
+            tem1 ? DEVTOOLS_B64_ALFABETO[((b1 & 15) << 2) | (b2 >> 6)] : '=',
+            tem2 ? DEVTOOLS_B64_ALFABETO[b2 & 63] : '=');
+    }
+    return partes.join('');
+}
+
+// Mesmas regras do `atob` (forgiving-base64): espaços são ignorados, o preenchimento `=` é opcional
+// e sobrar 1 caractere ou ter caractere fora do alfabeto é erro. Devolve null quando é inválido.
+function devtoolsBase64ParaBytes(texto) {
+    let s = String(texto ?? '').replace(/[\t\n\f\r ]+/g, '');
+    if (s.length % 4 === 0)
+        s = s.replace(/={1,2}$/, '');
+    if (s.length % 4 === 1 || /[^A-Za-z0-9+/]/.test(s))
+        return null;
+    const out = new Uint8Array(Math.floor(s.length * 3 / 4));
+    let acc = 0;
+    let bits = 0;
+    let n = 0;
+    for (let i = 0; i < s.length; i++) {
+        acc = (acc << 6) | DEVTOOLS_B64_INDICE[s.charCodeAt(i)];
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out[n++] = (acc >> bits) & 0xff;
+            acc &= (1 << bits) - 1;
+        }
+    }
+    return out;
+}
+
+function devtoolsBase64Encode(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    try {
+        return {ok: true, resultado: devtoolsBytesParaBase64(new TextEncoder().encode(lim.text))};
+    } catch (_e) {
+        return {ok: false, erro: 'Não consegui codificar em Base64.'};
+    }
+}
+
+function devtoolsBase64Decode(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    const bytes = devtoolsBase64ParaBytes(lim.text);
+    if (!bytes)
+        return {ok: false, erro: 'Base64 inválido.'};
+    try {
+        return {ok: true, resultado: new TextDecoder().decode(bytes)};
+    } catch (_e) {
+        return {ok: false, erro: 'Base64 inválido.'};
+    }
+}
+
+function devtoolsUrlEncode(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    try {
+        return {ok: true, resultado: encodeURIComponent(lim.text)};
+    } catch (_e) {
+        return {ok: false, erro: 'Não consegui codificar como URL.'};
+    }
+}
+
+function devtoolsUrlDecode(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    try {
+        return {ok: true, resultado: decodeURIComponent(lim.text.replace(/\+/g, ' '))};
+    } catch (_e) {
+        return {ok: false, erro: 'URL codificada inválida.'};
+    }
+}
+
+function devtoolsParseTimestamp(ts) {
+    const raw = String(ts ?? '').trim();
+    if (!/^-?\d+$/.test(raw))
+        return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n))
+        return null;
+    const ms = Math.abs(n) < 1e12 ? n * 1000 : n;
+    return new Date(ms);
+}
+
+function devtoolsTimestampToDate(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    const d = devtoolsParseTimestamp(lim.text.trim());
+    if (!d || Number.isNaN(d.getTime()))
+        return {ok: false, erro: 'Timestamp inválido (use segundos ou milissegundos).'};
+    const utc = d.toISOString();
+    const local = d.toLocaleString();
+    return {ok: true, resultado: `UTC: ${utc}\nLocal: ${local}`};
+}
+
+function devtoolsDateToTimestamp(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    const d = new Date(lim.text.trim());
+    if (Number.isNaN(d.getTime()))
+        return {ok: false, erro: 'Data inválida (ex.: 2024-03-20 14:30 ou ISO 8601).'};
+    const ms = d.getTime();
+    const sec = Math.floor(ms / 1000);
+    return {ok: true, resultado: `Milissegundos: ${ms}\nSegundos: ${sec}`};
+}
+
+function devtoolsCase(text, mode) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    const s = lim.text;
+    if (mode === 'maiusculas')
+        return {ok: true, resultado: s.toLocaleUpperCase('pt-BR')};
+    if (mode === 'minusculas')
+        return {ok: true, resultado: s.toLocaleLowerCase('pt-BR')};
+    if (mode === 'camel') {
+        const parts = s.replace(/[^A-Za-z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+        if (!parts.length)
+            return {ok: false, erro: 'Nada para converter.'};
+        const out = parts.map((w, i) => {
+            const low = w.toLowerCase();
+            return i === 0 ? low : low[0].toUpperCase() + low.slice(1);
+        }).join('');
+        return {ok: true, resultado: out};
+    }
+    if (mode === 'snake') {
+        const out = s.trim().replace(/([a-z])([A-Z])/g, '$1_$2')
+            .replace(/[^A-Za-z0-9]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').toLowerCase();
+        return out ? {ok: true, resultado: out} : {ok: false, erro: 'Nada para converter.'};
+    }
+    if (mode === 'kebab') {
+        const out = s.trim().replace(/([a-z])([A-Z])/g, '$1-$2')
+            .replace(/[^A-Za-z0-9]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').toLowerCase();
+        return out ? {ok: true, resultado: out} : {ok: false, erro: 'Nada para converter.'};
+    }
+    return {ok: false, erro: 'Modo desconhecido.'};
+}
+
+function devtoolsJwtDecode(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    const parts = lim.text.trim().split('.');
+    if (parts.length < 2)
+        return {ok: false, erro: 'JWT malformado: esperava cabeçalho.carga…'};
+    try {
+        const dec = p => {
+            const bytes = devtoolsBase64ParaBytes(devtoolsB64UrlPad(p));
+            if (!bytes)
+                throw new Error('base64 inválido');
+            // UTF-8 de verdade: `atob` devolvia só Latin-1 e estragava os acentos da carga.
+            return JSON.parse(new TextDecoder().decode(bytes));
+        };
+        const head = dec(parts[0]);
+        const body = dec(parts[1]);
+        return {ok: true, resultado: `${JSON.stringify(head, null, 2)}\n---\n${JSON.stringify(body, null, 2)}\n\n(Só leitura local; assinatura não verificada.)`};
+    } catch (_e) {
+        return {ok: false, erro: 'JWT malformado: cabeçalho ou carga não são JSON Base64 válidos.'};
+    }
+}
+
+function devtoolsContar(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    const s = lim.text;
+    const linhas = s.length ? s.split(/\n/).length : 0;
+    const palavras = (s.trim().match(/\S+/g) ?? []).length;
+    const chars = [...s].length;
+    return {ok: true, resultado: `Caracteres: ${chars}\nPalavras: ${palavras}\nLinhas: ${linhas}`};
+}
+
+function devtoolsRotuloAvisoJwt() {
+    return 'Só mostra cabeçalho e corpo; não valida assinatura.';
+}
+
+const DEVTOOLS_PUROS = {
+    json_format: devtoolsJsonFormat,
+    json_minify: devtoolsJsonMinify,
+    b64_enc: devtoolsBase64Encode,
+    b64_dec: devtoolsBase64Decode,
+    url_enc: devtoolsUrlEncode,
+    url_dec: devtoolsUrlDecode,
+    ts_data: devtoolsTimestampToDate,
+    data_ts: devtoolsDateToTimestamp,
+    maiusculas: t => devtoolsCase(t, 'maiusculas'),
+    minusculas: t => devtoolsCase(t, 'minusculas'),
+    camel: t => devtoolsCase(t, 'camel'),
+    snake: t => devtoolsCase(t, 'snake'),
+    kebab: t => devtoolsCase(t, 'kebab'),
+    jwt: devtoolsJwtDecode,
+    contar: devtoolsContar,
+};
+// @devtools:end
+
+function devtoolsOn() {
+    return confOn('devtools', true);
+}
+
+function devtoolsDigestHex(algo, text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    const map = {md5: GLib.ChecksumType.MD5, sha1: GLib.ChecksumType.SHA1, sha256: GLib.ChecksumType.SHA256};
+    const tipo = map[String(algo ?? '').toLowerCase()];
+    if (tipo === undefined)
+        return {ok: false, erro: 'Algoritmo inválido (use sha256, sha1 ou md5).'};
+    try {
+        const cs = new GLib.Checksum(tipo);
+        cs.update(lim.text);
+        return {ok: true, resultado: cs.get_string()};
+    } catch (_e) {
+        return {ok: false, erro: 'Não consegui calcular o hash.'};
+    }
+}
+
+function devtoolsExecutar(id, texto) {
+    if (id === 'uuid') // do gerador do sistema (/dev/urandom), não de Math.random
+        return {ok: true, resultado: GLib.uuid_string_random()};
+    if (id === 'sha256')
+        return devtoolsDigestHex('sha256', texto);
+    if (id === 'sha1')
+        return devtoolsDigestHex('sha1', texto);
+    if (id === 'md5')
+        return devtoolsDigestHex('md5', texto);
+    const fn = DEVTOOLS_PUROS[id];
+    return fn ? fn(texto) : {ok: false, erro: 'Ferramenta desconhecida.'};
+}
+
+const DEVTOOLS_ITENS = [
+    {id: 'json_format', title: 'JSON: formatar', words: ['json', 'formatar'], icon: 'braces'},
+    {id: 'json_minify', title: 'JSON: minificar', words: ['json', 'minificar'], icon: 'braces'},
+    {id: 'b64_enc', title: 'Base64: codificar', words: ['base64', 'encode'], icon: 'binary'},
+    {id: 'b64_dec', title: 'Base64: decodificar', words: ['base64', 'decode'], icon: 'binary'},
+    {id: 'url_enc', title: 'URL: codificar', words: ['url', 'encode'], icon: 'link'},
+    {id: 'url_dec', title: 'URL: decodificar', words: ['url', 'decode'], icon: 'link'},
+    {id: 'sha256', title: 'Hash SHA-256', words: ['hash', 'sha256'], icon: 'fingerprint'},
+    {id: 'sha1', title: 'Hash SHA-1', words: ['hash', 'sha1'], icon: 'fingerprint'},
+    {id: 'md5', title: 'Hash MD5', words: ['hash', 'md5'], icon: 'fingerprint'},
+    {id: 'uuid', title: 'Gerar UUID v4', words: ['uuid', 'guid'], icon: 'hash'},
+    {id: 'ts_data', title: 'Timestamp para data', words: ['timestamp', 'data'], icon: 'calendar'},
+    {id: 'data_ts', title: 'Data para timestamp', words: ['data', 'timestamp'], icon: 'calendar'},
+    {id: 'maiusculas', title: 'MAIÚSCULAS', words: ['maiuscula'], icon: 'case-upper'},
+    {id: 'minusculas', title: 'minúsculas', words: ['minuscula'], icon: 'case-lower'},
+    {id: 'camel', title: 'camelCase', words: ['camel'], icon: 'case-sensitive'},
+    {id: 'snake', title: 'snake_case', words: ['snake'], icon: 'case-sensitive'},
+    {id: 'kebab', title: 'kebab-case', words: ['kebab'], icon: 'case-sensitive'},
+    {id: 'jwt', title: 'JWT: decodificar (só leitura)', words: ['jwt', 'token'], icon: 'shield-alert'},
+    {id: 'contar', title: 'Contar caracteres, palavras e linhas', words: ['contar', 'palavras'], icon: 'list-ordered'},
+];
+
+function navegadorBuscaOn() {
+    return confOn('navegador_busca', false);
+}
+
+// @navegador:begin (scripts/test-navegador.mjs)
+const _NAVEGADOR_PARAMS = /^(token|access_token|api_key|apikey|password|passwd|code|key|secret|session|auth|credential)$/i;
+
+// O Shell 46 (GJS 1.80) não tem `URL` nem `URLSearchParams`: com eles o filtro recusava toda página, então
+// a URL é lida à mão. Quando a forma da URL foge do comum, a resposta é "não".
+function navegadorUrlPermitida(url) {
+    const u = String(url ?? '').trim();
+    if (!u)
+        return false;
+    // Espaço, caractere de controle e barra invertida: cada programa lê a URL de um jeito.
+    if (/[\s\u0000-\u001f\u007f\\]/.test(u))
+        return false;
+    // Só páginas da web: favoritos podem ser bookmarklets (javascript:), arquivos locais, chrome://, data:…
+    const m = /^https?:\/\/([^/?#]*)([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/i.exec(u);
+    if (!m)
+        return false;
+    const [, autoridade, , consulta = '', fragmento = ''] = m;
+    // Usuário e senha na URL (https://usuario:senha@host/): qualquer `@` antes do caminho já recusa.
+    if (!autoridade || autoridade.includes('@'))
+        return false;
+    const h = /^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._~-]+)(?::(\d*))?$/.exec(autoridade);
+    if (!h || (h[2] && Number(h[2]) > 65535))
+        return false;
+    try {
+        if (/(?:^|&)(access_token|token|api_key)=/i.test(decodeURIComponent(fragmento)))
+            return false;
+    } catch (_e) {
+        return false;
+    }
+    for (const par of consulta.split('&')) {
+        let nome = par.split('=')[0].replace(/\+/g, ' ');
+        try {
+            nome = decodeURIComponent(nome);
+        } catch (_e) {
+            // sequência % inválida: o nome fica como veio e não combina com nenhuma chave
+        }
+        if (_NAVEGADOR_PARAMS.test(nome.trim()))
+            return false;
+    }
+    return true;
+}
+// @navegador:end
+
+// @historico-rico:begin (scripts/test-historico-rico.mjs)
+const HIST_RE_COR = /^(#[0-9a-f]{3,8}|rgb\(|rgba\(|hsl\(|hsla\()/i;
+
+function histParseHex(hex) {
+    let h = String(hex ?? '').replace(/^#/, '').toLowerCase();
+    if (h.length === 3)
+        h = h.split('').map(c => c + c).join('');
+    if (h.length === 8)
+        h = h.slice(0, 6);
+    if (h.length !== 6 || !/^[0-9a-f]+$/.test(h))
+        return null;
+    return {r: parseInt(h.slice(0, 2), 16), g: parseInt(h.slice(2, 4), 16), b: parseInt(h.slice(4, 6), 16)};
+}
+
+function histCorParaHex(cor) {
+    const c = String(cor ?? '').trim();
+    if (HEX_COLOR.test(c))
+        return c.length === 4 ? `#${c[1]}${c[1]}${c[2]}${c[2]}${c[3]}${c[3]}`.toLowerCase() : c.toLowerCase();
+    const rgb = c.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+    if (rgb) {
+        const p = n => Math.min(255, Math.max(0, parseInt(n, 10))).toString(16).padStart(2, '0');
+        return `#${p(rgb[1])}${p(rgb[2])}${p(rgb[3])}`;
+    }
+    return c.startsWith('#') ? c : null;
+}
+
+function histCorParaRgb(cor) {
+    const hex = histCorParaHex(cor);
+    if (hex)
+        return histParseHex(hex);
+    const m = String(cor ?? '').match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+    return m ? {r: +m[1], g: +m[2], b: +m[3]} : null;
+}
+
+function histCorParaHsl(cor) {
+    const rgb = histCorParaRgb(cor);
+    if (!rgb)
+        return null;
+    const r = rgb.r / 255, g = rgb.g / 255, b = rgb.b / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    const l = (max + min) / 2;
+    let h = 0, s = 0;
+    if (max !== min) {
+        const d = max - min;
+        s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+        switch (max) {
+        case r: h = (g - b) / d + (g < b ? 6 : 0); break;
+        case g: h = (b - r) / d + 2; break;
+        default: h = (r - g) / d + 4;
+        }
+        h /= 6;
+    }
+    return {h: Math.round(h * 360), s: Math.round(s * 100), l: Math.round(l * 100)};
+}
+
+function histDominioUrl(texto) {
+    const t = String(texto ?? '').trim();
+    const m = t.match(/^https?:\/\/([^/?#]+)/i) || t.match(/^www\.([^/?#\s]+)/i);
+    return m ? (m[1] || '').toLowerCase() : '';
+}
+
+function histResumoArquivos(lista) {
+    if (!lista?.length)
+        return '';
+    if (lista.length === 1) {
+        const p = lista[0];
+        const nome = p.split('/').pop() || p;
+        const pasta = p.includes('/') ? p.slice(0, p.lastIndexOf('/')).split('/').pop() : '';
+        return pasta ? `${nome} · ${pasta}` : nome;
+    }
+    return `${lista.length} arquivos`;
+}
+
+const HIST_ICONE_FORMATO = {
+    texto: 'type', url: 'link', email: 'type', cor: 'map-pin', arquivos: 'folder',
+    caminho: 'file', codigo: 'terminal', json: 'braces', imagem: 'image',
+};
+
+function histIconePara(h) {
+    if (h?.fixado)
+        return ['pin', 'acc'];
+    const fmt = h?.formato || (h?.tipo === 'image' ? 'imagem' : 'texto');
+    return [HIST_ICONE_FORMATO[fmt] || 'type', 'g'];
+}
+
+function histFormatoDe(h) {
+    if (h?.formato)
+        return h.formato;
+    if (h?.tipo === 'image')
+        return 'imagem';
+    const t = String(h?.texto ?? '').trim();
+    if (/^https?:\/\//i.test(t) || /^www\./i.test(t))
+        return 'url';
+    if (HEX_COLOR.test(t))
+        return 'cor';
+    return 'texto';
+}
+
+function histTituloLinha(h) {
+    const fmt = histFormatoDe(h);
+    const text = String(h?.texto ?? '').replace(/\s+/g, ' ').trim();
+    switch (fmt) {
+    case 'url': return histDominioUrl(text) || text.slice(0, 80);
+    case 'email': return text;
+    case 'cor': return histCorParaHex(h?.cor || text) || text;
+    case 'arquivos': return (histResumoArquivos(h?.arquivos).split(' · ')[0]) || text;
+    case 'caminho': return text.split('/').pop() || text;
+    case 'codigo': return (text.split('\n')[0] || '').slice(0, 70);
+    case 'json': {
+        try {
+            const j = JSON.parse(h?.texto ?? '');
+            if (Array.isArray(j))
+                return `[${j.length} itens]`;
+            const keys = Object.keys(j);
+            return keys.length ? keys.slice(0, 3).join(', ') : '{}';
+        } catch (_e) {
+            return text.slice(0, 70);
+        }
+    }
+    case 'imagem': return h?.ocr ? `Imagem · ${String(h.ocr).replace(/\s+/g, ' ').slice(0, 50)}` : 'Imagem';
+    default:
+        if (h?.tipo === 'image')
+            return h?.ocr ? `Imagem · ${String(h.ocr).replace(/\s+/g, ' ').slice(0, 50)}` : 'Imagem';
+        return text.slice(0, 90) || '(vazio)';
+    }
+}
+
+function histSubtituloLinha(h) {
+    const orig = h?.origem;
+    const partes = [];
+    if (orig?.app)
+        partes.push(orig.app);
+    if (orig?.titulo)
+        partes.push(String(orig.titulo).slice(0, 40));
+    if (partes.length)
+        return partes.join(' · ');
+    const fmt = histFormatoDe(h);
+    const nomes = {texto: 'Texto', url: 'Link', email: 'E-mail', cor: 'Cor', arquivos: 'Arquivos',
+        caminho: 'Caminho', codigo: 'Código', json: 'JSON', imagem: 'Imagem'};
+    return nomes[fmt] || fmt;
+}
+
+function histChips(h) {
+    const chips = [];
+    if (h?.tem_html)
+        chips.push('HTML');
+    const fmt = histFormatoDe(h);
+    if (fmt !== 'texto' && fmt !== 'imagem')
+        chips.push({arquivos: 'Arquivos', codigo: 'Código', json: 'JSON'}[fmt] || fmt.toUpperCase());
+    else if (fmt === 'imagem')
+        chips.push('Imagem');
+    return chips;
+}
+
+function histJsonPreview(texto, max = 800) {
+    try {
+        return JSON.stringify(JSON.parse(texto ?? ''), null, 2).slice(0, max);
+    } catch (_e) {
+        return String(texto ?? '').slice(0, max);
+    }
+}
+
+const FILA_MAX = 50;
+
+function filaEmpurrar(fila, item, max = FILA_MAX) {
+    const out = [...(fila || []), item];
+    while (out.length > max)
+        out.shift();
+    return out;
+}
+
+function filaRemover(fila, idx) {
+    const out = [...(fila || [])];
+    if (idx >= 0 && idx < out.length)
+        out.splice(idx, 1);
+    return out;
+}
+
+function filaMover(fila, idx, delta) {
+    const out = [...(fila || [])];
+    const j = idx + delta;
+    if (idx < 0 || idx >= out.length || j < 0 || j >= out.length)
+        return out;
+    [out[idx], out[j]] = [out[j], out[idx]];
+    return out;
+}
+
+function filaRotulo(item) {
+    return histTituloLinha(item);
+}
+
+const FILA_COLETA_MAX = 20000;
+
+function comMarcaPropriaAntes(marcar, acao) {
+    marcar();
+    return acao();
+}
+
+async function comMarcaPropriaAntesAsync(marcar, acao) {
+    marcar();
+    return await acao();
+}
+
+function filaColetaDoTexto(fila, texto, ultimoTexto, maxLen = FILA_COLETA_MAX) {
+    const t = String(texto ?? '').slice(0, maxLen);
+    if (!t || t === ultimoTexto)
+        return {fila, ultimo: ultimoTexto};
+    const item = {id: null, tipo: 'text', texto: t, formato: 'texto', coletado: true};
+    return {fila: filaEmpurrar(fila, item), ultimo: t};
+}
+
+function filaItemEhTexto(item) {
+    if (!item)
+        return false;
+    if (item.tipo === 'image' || histFormatoDe(item) === 'imagem')
+        return false;
+    return Boolean(item.coletado || item.id != null || item.texto || item.ocr);
+}
+
+async function filaTextoCompleto(item, buscarPorId) {
+    if (item?.coletado || item?.id == null)
+        return String(item?.texto ?? '').trim();
+    const t = await buscarPorId(item.id);
+    return (t || String(item?.texto ?? '')).trim();
+}
+
+async function filaJuntarTextos(itens, buscarPorId) {
+    const partes = [];
+    let pulados = 0;
+    for (const h of itens ?? []) {
+        if (!filaItemEhTexto(h)) {
+            pulados++;
+            continue;
+        }
+        const t = await filaTextoCompleto(h, buscarPorId);
+        if (t)
+            partes.push(t);
+    }
+    return {texto: partes.join('\n'), pulados};
+}
+// @historico-rico:end
 
 // ---- Busca aproximada ----------------------------------------------------
 
@@ -2791,9 +3673,27 @@ const WEB = [
 // roda de uma cópia em /run, então o caminho é o da extensão instalada.
 const ICON_DIR = GLib.build_filenamev([GLib.get_user_data_dir(), 'gnome-shell', 'extensions', 'clippit-corretor@clippit', 'icons']);
 
+const _lucideCache = new Map();
 function lucide(name, color = 'g') {
-    const path = GLib.build_filenamev([ICON_DIR, `${name}-${color}.svg`]);
-    return GLib.file_test(path, GLib.FileTest.EXISTS) ? new Gio.FileIcon({file: Gio.File.new_for_path(path)}) : null;
+    const chave = `${name}-${color}`;
+    if (_lucideCache.has(chave))
+        return _lucideCache.get(chave);
+    const path = GLib.build_filenamev([ICON_DIR, `${chave}.svg`]);
+    let icone = GLib.file_test(path, GLib.FileTest.EXISTS) ? new Gio.FileIcon({file: Gio.File.new_for_path(path)}) : null;
+    if (!icone && color === 'acc') {
+        // Poucos ícones têm a versão azul pronta: os outros ganham a cor de destaque no lugar do cinza.
+        try {
+            const [ok, bytes] = GLib.file_get_contents(GLib.build_filenamev([ICON_DIR, `${name}-g.svg`]));
+            if (ok) {
+                const svg = new TextDecoder().decode(bytes).replace(/#a1a1aa/gi, C.accent);
+                icone = new Gio.BytesIcon({bytes: GLib.Bytes.new(new TextEncoder().encode(svg))});
+            }
+        } catch (_e) {
+            icone = null;
+        }
+    }
+    _lucideCache.set(chave, icone);
+    return icone;
 }
 
 // Ícone do tema (nome antigo) → [ícone Lucide, cor do quadradinho].
@@ -2946,20 +3846,111 @@ async function expandSnippet(text) {
 // 1,5 s): uma cópia de verdade do usuário logo depois não é marcada. Só as colagens (`pasteViaClipboard`,
 // `_pasteAll`) marcam: copiar uma resposta, um emoji ou um resultado de conta continua indo para o histórico.
 let _copiaPropriaAte = 0;
+let _copiaSegredoAte = 0;
+let _ultimoSegredoClipboard = null;
+let _limparSegredoId = 0;
+
 function marcarCopiaPropria() {
     _copiaPropriaAte = Date.now() + 1500;
 }
+function marcarCopiaSegredo() {
+    _copiaPropriaAte = Date.now() + 1500;
+    _copiaSegredoAte = Date.now() + 1500;
+}
+
+function consumirMarcasCopia(agora = Date.now()) {
+    const proprio = agora < _copiaPropriaAte;
+    const segredo = agora < _copiaSegredoAte;
+    _copiaPropriaAte = 0;
+    _copiaSegredoAte = 0;
+    return {proprio, segredo};
+}
+
+function agendarLimparSegredoClipboard(texto, prazoS = null) {
+    const prazo = prazoS ?? Number(confValue('cofre_limpar_copia_s', 30));
+    if (!prazo || prazo <= 0 || !texto)
+        return;
+    if (_limparSegredoId) {
+        GLib.source_remove(_limparSegredoId);
+        _limparSegredoId = 0;
+    }
+    _ultimoSegredoClipboard = texto;
+    _limparSegredoId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, prazo, () => {
+        _limparSegredoId = 0;
+        St.Clipboard.get_default().get_text(St.ClipboardType.CLIPBOARD, (_c, atual) => {
+            if (cofreDeveLimparClipboard(atual, _ultimoSegredoClipboard, prazo)) {
+                marcarCopiaPropria();
+                St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, '');
+            }
+            _ultimoSegredoClipboard = null;
+        });
+        return GLib.SOURCE_REMOVE;
+    });
+}
+
 function copiaEhPropria(agora = Date.now()) {
     const propria = agora < _copiaPropriaAte;
     _copiaPropriaAte = 0;
     return propria;
 }
 
+// Fila de colagem (só na memória; não vai para o disco).
+const FilaColagem = {items: [], coleta: false, _ultimoTexto: ''};
+
+function filaAlternarModo() {
+    FilaColagem.coleta = !FilaColagem.coleta;
+    Main.notify('Clippit', FilaColagem.coleta ? 'Modo coleta ligado — cada cópia entra na fila'
+        : 'Modo coleta desligado');
+}
+
+async function filaColarProximo(lancador) {
+    const h = FilaColagem.items[0];
+    if (!h) {
+        Main.notify('Clippit', 'Fila vazia');
+        return;
+    }
+    try {
+        if (h.coletado || h.id == null)
+            await pasteViaClipboard(h.texto);
+        else {
+            marcarCopiaPropria();
+            await runProcess([BUSCA_CMD, 'copiar', String(h.id)], null, 5);
+        }
+    } catch (e) {
+        Main.notify('Clippit', `Não consegui copiar: ${e.message}`);
+        return;
+    }
+    if (lancador?._panel) {
+        lancador._consumed = true;
+        lancador._close();
+    }
+    const win = lancador?._prevWin ?? global.display.focus_window;
+    if (win && global.display.focus_window !== win)
+        win.activate(global.get_current_time());
+    if (!h.coletado && h.id != null) {
+        await sleep(250);
+        _vkb ??= Clutter.get_default_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+        const key = (kv, down) => _vkb.notify_keyval(GLib.get_monotonic_time(), kv,
+            down ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED);
+        key(Clutter.KEY_Control_L, true);
+        key(Clutter.KEY_v, true);
+        key(Clutter.KEY_v, false);
+        key(Clutter.KEY_Control_L, false);
+    }
+    FilaColagem.items = filaRemover(FilaColagem.items, 0);
+    const n = FilaColagem.items.length;
+    Main.notify('Clippit', n ? `Colado. Faltam ${n} na fila` : 'Colado. Fila vazia');
+    if (lancador?._panel && lancador._view === 'fila')
+        lancador._refresh();
+}
+
 // Cola um texto onde está o cursor, como Ctrl+V (e devolve o que estava copiado).
 let _vkb = null;
-async function pasteViaClipboard(text, restore = true) {
+async function pasteViaClipboard(text, restore = true, opts = null) {
+    const segredo = !!opts?.segredo;
+    const marcar = () => (segredo ? marcarCopiaSegredo() : marcarCopiaPropria());
     const old = restore ? await clipboardText() : null;
-    marcarCopiaPropria();
+    marcar();
     St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
     await sleep(60);
     _vkb ??= Clutter.get_default_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
@@ -2969,10 +3960,271 @@ async function pasteViaClipboard(text, restore = true) {
     key(Clutter.KEY_v, true);
     key(Clutter.KEY_v, false);
     key(Clutter.KEY_Control_L, false);
-    if (old) {
+    if (old != null && restore) {
         await sleep(900);
-        marcarCopiaPropria();
+        marcar();
         St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, old);
+    }
+}
+
+// @ditado:begin (scripts/test-ditado.mjs)
+const DITADO_MAX_S = 90;
+
+function ditadoDirAnexos() {
+    return GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit-corretor', 'anexos']);
+}
+
+function ditadoCaminhoNovo() {
+    const dir = ditadoDirAnexos();
+    GLib.mkdir_with_parents(dir, 0o700);
+    return GLib.build_filenamev([dir, `voz-${Date.now()}.wav`]);
+}
+
+function ditadoProtegerArquivo(caminho) {
+    try {
+        Gio.File.new_for_path(caminho).set_attribute_uint32('unix::mode', 0o600,
+            Gio.FileQueryInfoFlags.NONE, null);
+    } catch (_e) {}
+}
+
+// Para o pw-record sem deixar o ditado preso: SIGINT fecha o arquivo direito e, se o gravador não sair em
+// `esperaMs`, é encerrado à força (e a espera depois disso também tem prazo).
+async function ditadoPararGravador(proc, esperaMs = 3000) {
+    try {
+        proc.send_signal(2);
+        const saiu = await Promise.race([
+            new Promise(r => proc.wait_async(null, () => r(true))),
+            sleep(esperaMs).then(() => false),
+        ]);
+        if (!saiu) {
+            console.log(`${TAG} ditado: o gravador não obedeceu ao SIGINT; encerrado à força`);
+            proc.force_exit();
+            await Promise.race([
+                new Promise(r => proc.wait_async(null, () => r())),
+                sleep(Math.min(esperaMs, 1000)),
+            ]);
+        }
+    } catch (_e) {}
+}
+
+function ditadoAtivoGlobal() {
+    return confOn('ditado_global', false);
+}
+
+function ditadoModoResolvido(forcarIa) {
+    if (forcarIa)
+        return 'ia';
+    const m = String(confValue('ditado_modo', 'texto')).trim().toLowerCase();
+    return m === 'ia' ? 'ia' : 'texto';
+}
+
+function ditadoLimparAtivo() {
+    return confOn('ditado_limpar', false);
+}
+
+function ditadoEspacoAntes(texto, pos) {
+    return pos > 0 && !/\s$/.test(texto.slice(0, pos)) ? ' ' : '';
+}
+
+function ditadoRotuloAtalho(id) {
+    const accel = keyOf(id);
+    return accel === 'desligado' ? '—' : keyLabel(id, '+');
+}
+// @ditado:end
+
+// Ditado global (atalho de sistema): grava, transcreve e cola ou manda para o chat.
+class DitadoGlobal {
+    constructor(corretor, lancador) {
+        this._c = corretor;
+        this._l = lancador;
+        this._grabs = new Map();
+        this._rec = null;
+        this._busy = false;
+        this._desligado = false;
+        this._watchIds = [];
+    }
+
+    enable() {
+        const cur = {}, warned = {};
+        const atalhos = () => {
+            const list = [['ditado_global', false]];
+            if (ditadoAtivoGlobal() && keyOf('ditar_ia') !== 'desligado')
+                list.push(['ditar_ia', true]);
+            return list;
+        };
+        const apply = () => {
+            if (!this._c._im)
+                return GLib.SOURCE_REMOVE;
+            if (!ditadoAtivoGlobal() && this._rec)
+                void this._cancelar(true);
+            for (const [id, forcaIa] of atalhos()) {
+                const want = ditadoAtivoGlobal() ? keyOf(id) : 'desligado';
+                if (cur[id] === want)
+                    continue;
+                if (cur[id] && cur[id] !== 'desligado')
+                    this._setKey(cur[id], false, undefined, id);
+                const fn = () => this._onAtalho(forcaIa ? 'ia' : undefined, id);
+                if (want !== 'desligado' && !this._setKey(want, true, fn, id, warned[id] === want)) {
+                    warned[id] = want;
+                    cur[id] = undefined;
+                    continue;
+                }
+                cur[id] = want;
+            }
+            for (const id of Object.keys(cur)) {
+                if (atalhos().some(([a]) => a === id))
+                    continue;
+                if (cur[id] && cur[id] !== 'desligado')
+                    this._setKey(cur[id], false, undefined, id);
+                delete cur[id];
+            }
+            return GLib.SOURCE_CONTINUE;
+        };
+        apply();
+        this._watchIds.push(GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, apply));
+    }
+
+    disable() {
+        this._desligado = true; // quem ainda estiver esperando (gravador, transcrição) para por aqui
+        for (const id of this._watchIds)
+            GLib.source_remove(id);
+        this._watchIds = [];
+        void this._cancelar(true);
+        for (const accel of [...this._grabs.keys()])
+            this._setKey(accel, false);
+        if (this._accelId) {
+            global.display.disconnect(this._accelId);
+            this._accelId = 0;
+        }
+    }
+
+    _setKey(accel, want, fn, id = null, quiet = false) {
+        return setGrab(this, '_grabs', accel, want, fn, id, 'ditado: ', quiet);
+    }
+
+    _grabEsc(want) {
+        this._setKey('Escape', want, () => this._cancelar(false), 'ditado-esc');
+    }
+
+    async _onAtalho(forcaModo, atalhoId = 'ditado_global') {
+        if (this._busy)
+            return;
+        if (this._rec)
+            return this._parar(true, forcaModo);
+        return this._iniciar(atalhoId);
+    }
+
+    async _iniciar(atalhoId) {
+        if (this._rec)
+            return;
+        const path = ditadoCaminhoNovo();
+        let proc;
+        try {
+            proc = Gio.Subprocess.new(['pw-record', '--rate', '16000', '--channels', '1', '--format', 's16', path],
+                Gio.SubprocessFlags.STDERR_SILENCE);
+        } catch (e) {
+            Main.notify('Clippit', `Ditado: não consegui usar o microfone (${e.message}).`);
+            return;
+        }
+        ditadoProtegerArquivo(path);
+        const rec = this._rec = {proc, path, t0: GLib.get_monotonic_time(), atalhoId};
+        Indicador?.definir?.('ditando', true);
+        this._grabEsc(true);
+        Main.notify('Clippit',
+            `Ouvindo… fale e aperte ${ditadoRotuloAtalho(atalhoId)} para terminar ou Esc para cancelar.`);
+        rec.tick = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
+            if (this._rec !== rec)
+                return GLib.SOURCE_REMOVE;
+            const secs = Math.floor((GLib.get_monotonic_time() - rec.t0) / 1e6);
+            if (secs >= DITADO_MAX_S) {
+                this._parar(true);
+                return GLib.SOURCE_REMOVE;
+            }
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    async _cancelar(silencioso) {
+        await this._parar(false, undefined, silencioso);
+    }
+
+    async _parar(transcrever, forcaModo, silencioso = false) {
+        const rec = this._rec;
+        if (!rec)
+            return;
+        this._rec = null;
+        Indicador?.definir?.('ditando', false);
+        this._grabEsc(false);
+        if (rec.tick)
+            GLib.source_remove(rec.tick);
+        await ditadoPararGravador(rec.proc);
+        ditadoProtegerArquivo(rec.path);
+        if (!transcrever || this._desligado) {
+            GLib.unlink(rec.path);
+            console.log(`${TAG} ditado: cancelado`);
+            if (!silencioso && !this._desligado)
+                Main.notify('Clippit', 'Ditado cancelado.');
+            return;
+        }
+        if (this._busy) {
+            GLib.unlink(rec.path);
+            return;
+        }
+        this._busy = true;
+        if (!silencioso)
+            Main.notify('Clippit', 'Transcrevendo…');
+        let text;
+        try {
+            text = (await runProcess([CORRECTOR_CMD, '--transcrever', rec.path], null, 180)).trim();
+        } catch (e) {
+            Main.notify('Clippit', `Ditado: ${e.message.replace(/^.*?:\s*/, '')}`);
+            return;
+        } finally {
+            GLib.unlink(rec.path);
+            this._busy = false;
+        }
+        if (this._desligado)
+            return;
+        if (!text) {
+            Main.notify('Clippit', `Não entendi nada. Tente de novo (${ditadoRotuloAtalho(rec.atalhoId)}).`);
+            return;
+        }
+        if (ditadoLimparAtivo()) {
+            try {
+                const limpo = (await runProcess([CORRECTOR_CMD, '--limpar-ditado'], text, 35)).trim();
+                if (limpo)
+                    text = limpo;
+            } catch (_e) {}
+            if (this._desligado)
+                return;
+        }
+        const modo = ditadoModoResolvido(forcaModo === 'ia');
+        if (modo === 'ia') {
+            if (!aiOn('chat')) {
+                aiOffNotice('O chat com a IA');
+                return;
+            }
+            // Com o chat já aberto, toggleView fecharia o lançador: só abre quando preciso.
+            if (!(this._l._panel && this._l._grab && this._l._view === 'ia'))
+                this._l.toggleView('ia');
+            await sleep(300);
+            if (this._desligado || !this._l._panel) {
+                if (!this._desligado)
+                    Main.notify('Clippit', 'Não consegui abrir o chat da IA.');
+                return;
+            }
+            console.log(`${TAG} ditado: enviado para a IA (${text.length} caracteres)`);
+            await this._l._send(text);
+            return;
+        }
+        try {
+            await pasteViaClipboard(text);
+            console.log(`${TAG} ditado: texto colado (${text.length} caracteres)`);
+            if (!silencioso)
+                Main.notify('Clippit', 'Texto ditado colado.');
+        } catch (e) {
+            Main.notify('Clippit', `Não consegui colar: ${e.message}`);
+        }
     }
 }
 
@@ -3038,6 +4290,9 @@ class Lancador {
         this._c = corretor;
         this._grabs = new Map();
         this._usage = this._loadUsage();
+        // Vale para o lançador inteiro, não para cada abertura: uma ação do cofre ainda em andamento ao fechar e
+        // reabrir continua ocupando a trava.
+        this._cofreTrava = {ocupado: false};
     }
 
     enable() {
@@ -3071,7 +4326,7 @@ class Lancador {
             <method name="AreaHash"><arg type="s" direction="out" name="sha256"/></method>
         </interface></node>`;
         this._dbus = Gio.DBusExportedObject.wrapJSObject(iface, {
-            Abrir: tela => this.toggleView(['historico', 'ia'].includes(tela) ? tela : 'root'),
+            Abrir: tela => this.toggleView(['historico', 'ia', 'fila'].includes(tela) ? tela : 'root'),
             Janelas: () => JSON.stringify(this._listWindows()),
             Janela: (acao, alvo) => JSON.stringify(this._aiWindowOp(acao, alvo)),
             // Doutor do Clippit: só a impressão digital do que está copiado (nunca o texto),
@@ -3095,7 +4350,10 @@ class Lancador {
         }
         // Alt+I: abre direto na tela da IA (aperte de novo para fechar).
         bindShortcuts(this, [['ia', () => this.toggleView('ia')], ['emoji', () => this.toggleView('emoji')],
-            ['snippets', () => this.toggleSnippets()]]);
+            ['snippets', () => this.toggleSnippets()],
+            ['fila_modo', () => filaAlternarModo()],
+            ['fila_proximo', () => filaColarProximo(this)],
+            ['cofre', () => { if (confOn('cofre', true)) this.toggleView('cofre'); }]]);
         // Foto do lançador (só para conferir o visual): tela inicial e histórico.
         const probe6 = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit-corretor', 'selftest-foto']);
         if (GLib.file_test(probe6, GLib.FileTest.EXISTS)) {
@@ -3483,7 +4741,12 @@ class Lancador {
         this._zoom = false;
         this._consumed = false;
         this._wasHistory = undefined;
-        this._async = {files: [], history: []};
+        this._async = {files: [], history: [], semanticItems: [], navegador: []};
+        this._devSrc = '';
+        this._devOut = null;
+        this._cofreAoFechar?.();
+        this._semGen = 0;
+        this._semInfo = null;
         this._btState = undefined;
         this._answer = null;
         this._apps = Shell.AppSystem.get_default().get_installed().filter(a => a.should_show());
@@ -3537,6 +4800,20 @@ class Lancador {
         // Categorias do seletor de emoji (só aparece nessa tela).
         this._emojiBar = new St.BoxLayout({style: LSTYLE.emojiBar, visible: false});
         panel.add_child(this._emojiBar);
+        // Coleções do histórico (chips sob a busca).
+        this._colecoesBar = new St.ScrollView({
+            hscrollbar_policy: St.PolicyType.AUTOMATIC, vscrollbar_policy: St.PolicyType.NEVER,
+            overlay_scrollbars: true, visible: false, style: 'padding: 0 10px 4px 10px;',
+        });
+        this._colecoesBox = new St.BoxLayout({style: 'spacing: 6px;'});
+        if (this._colecoesBar.set_child)
+            this._colecoesBar.set_child(this._colecoesBox);
+        else
+            this._colecoesBar.add_actor(this._colecoesBox);
+        smoothScroll(this._colecoesBar, () => this._colecoesBox?.hadjustment); // a roda do mouse anda de lado
+        panel.add_child(this._colecoesBar);
+        this._colecaoSel = 0;
+        this._colecaoId = '';
 
         // Corpo: lista (e, no histórico, a prévia ao lado).
         const body = new St.BoxLayout({x_expand: true, y_expand: true});
@@ -3588,7 +4865,10 @@ class Lancador {
         this._chatEmpty = new St.Bin({x_expand: true, y_expand: true, visible: false,
             x_align: Clutter.ActorAlign.FILL, y_align: Clutter.ActorAlign.FILL});
         body.add_child(this._chatEmpty);
-        panel.add_child(body);
+        // O corpo fica numa caixa de sobreposição: o menu de ações (Ctrl+K) flutua sobre a lista, sem empurrá-la.
+        this._bodyHost = new St.Widget({layout_manager: new Clutter.BinLayout(), x_expand: true, y_expand: true});
+        this._bodyHost.add_child(body);
+        panel.add_child(this._bodyHost);
 
         // Barra de ações (padrão): onde você está e o que cada tecla faz.
         this._foot = makeFooter();
@@ -3712,7 +4992,8 @@ class Lancador {
     _applySize() {
         if (!this._panel)
             return;
-        const [w, h] = VIEW_SIZE[this._isHistory() ? 'historico' : this._view] ?? VIEW_SIZE.root;
+        const viewKey = this._isHistory() ? 'historico' : this._isFila() ? 'fila' : this._view;
+        const [w, h] = VIEW_SIZE[viewKey] ?? VIEW_SIZE.root;
         const mon = this._mon ?? Main.layoutManager.primaryMonitor;
         const W = Math.min(w, mon.width - 40), H = Math.min(h, mon.height - 60);
         this._panel.set_size(W, H);
@@ -3728,9 +5009,18 @@ class Lancador {
         return this._view === 'historico' || /^cb(\s|$)/i.test(q);
     }
 
+    _isFila(q = this._entry?.text?.trim() ?? '') {
+        return this._view === 'fila' || /^fila(\s|$)/i.test(q);
+    }
+
     // Seta de voltar (e Backspace no campo vazio): um passo para trás.
     _goBack() {
-        if (this._view === 'texto' && this._tx) {
+        if (this._view === 'devtools' && this._devOut) {
+            this._devOut = null;
+            this._render();
+        } else if (this._view === 'devtools') {
+            this._enterView('root');
+        } else if (this._view === 'texto' && this._tx) {
             this._tx = null; // resultado → lista de ações
             this._render();
         } else if (this._cbTx) {
@@ -3743,6 +5033,9 @@ class Lancador {
     }
 
     _enterView(view) {
+        // Saindo do cofre: senha, segredo e a máscara do campo não passam para outra tela.
+        if (this._view === 'cofre' && view !== 'cofre')
+            this._cofreAoFechar?.();
         this._view = view;
         if (this._back)
             this._back.visible = view !== 'root';
@@ -3756,16 +5049,150 @@ class Lancador {
         this._entry.hint_text = {
             root: 'Buscar apps, comandos e mais…',
             historico: 'Filtrar o que você copiou…',
+            fila: 'Procurar na fila de colagem…',
             ia: `Pergunte algo… (@ anexa app, arquivo ou print · ${keyLabel('ditado', '+')} fala)`,
             conversas: 'Procurar nas conversas…',
+            atividade: 'Filtrar o que a IA fez…',
             texto: 'O que fazer com o texto? Escolha abaixo ou escreva…',
             emoji: 'Buscar emoji e símbolos…',
+            docs: 'Pergunte aos seus documentos…',
+            devtools: 'Filtrar ferramentas (JSON, Base64, hash…)…',
+            cofre: 'Filtrar por rótulo…',
         }[view];
+        if (view === 'devtools') {
+            this._devOut = null;
+            if (!this._devSrc?.trim())
+                this._carregarDevFonte();
+        }
+        if (view === 'historico') {
+            this._colecoesCache = null;
+            this._loadColecoes();
+        }
+        this._colecoesBar.visible = view === 'historico';
+        if (view === 'historico')
+            this._colecoesBox.hadjustment?.set_value?.(0);
         this._sel = 0;
+        if (view === 'docs') {
+            this._docsResposta = '';
+            this._docsFontes = [];
+            this._docsBusy = false;
+            this._docsMeta = null;
+            this._docsIndexPedido = false;
+            this._docsSt = null;
+            this._sel = 0;
+            this._refreshDocsStatus();
+        }
+        if (view === 'historico') {
+            this._colecaoSel = 0;
+            this._colecaoId = '';
+        }
+        if (view === 'atividade') {
+            this._atividade = null;
+            this._loadAtividade();
+        }
+        if (view === 'cofre') {
+            this._cofreEstado = null;
+            this._cofreItens = [];
+            this._cofreCandidatos = null;
+            this._cofreModo = null;
+            this._cofreErro = '';
+            this._cofreTmp = {};
+            this._cofreMoverPendente = null;
+            this._cofreMoverRef = null;
+            this._cofreAlvo = null;
+            this._cofreEsconderRevelacao();
+            this._loadCofre(true);
+        }
         if (this._entry.text)
             this._entry.text = ''; // dispara a busca de novo
         else
             this._onQuery();
+    }
+
+    async _loadColecoes() {
+        if (this._colecoesCache)
+            return;
+        try {
+            this._colecoesCache = JSON.parse(await runProcess([BUSCA_CMD, 'colecoes'], null, 5));
+        } catch (_e) {
+            this._colecoesCache = [];
+        }
+        // O lançador pode ter fechado enquanto o processo rodava: os widgets já foram destruídos.
+        if (!this._panel || !this._colecoesBox)
+            return;
+        this._paintColecoes();
+    }
+
+    _paintColecoes() {
+        this._colecoesBox?.destroy_all_children();
+        if (!this._colecoesBox)
+            return;
+        const todos = [{id: '', nome: 'Todas', icone: 'list', contagem: null}, ...(this._colecoesCache ?? [])];
+        todos.forEach((c, i) => {
+            const on = i === this._colecaoSel;
+            const btn = new St.Button({
+                style: `${TX.tiny} padding: 4px 10px; border-radius: 6px;`
+                    + `background-color: ${on ? 'rgba(76,157,255,0.2)' : 'rgba(255,255,255,0.06)'}; color: ${on ? C.accent : T.text2};`,
+                reactive: true, can_focus: false, track_hover: true,
+            });
+            const row = new St.BoxLayout({style: 'spacing: 4px;'});
+            row.add_child(new St.Icon({gicon: lucide(c.icone || 'list', on ? 'acc' : 'g'), icon_size: 12,
+                y_align: Clutter.ActorAlign.CENTER}));
+            let label = c.nome;
+            if (c.contagem != null)
+                label += ` (${c.contagem})`;
+            // Sem reticências: o chip mantém o tamanho do texto e a barra rola de lado quando não cabe tudo.
+            const lbl = new St.Label({text: label, y_align: Clutter.ActorAlign.CENTER});
+            lbl.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+            row.add_child(lbl);
+            btn.set_child(row);
+            btn.connect('clicked', () => {
+                this._colecaoSel = i;
+                this._colecaoId = c.id;
+                this._paintColecoes();
+                this._searchAsync(this._entry.text.trim());
+            });
+            this._colecoesBox.add_child(btn);
+            if (on)
+                this._colecaoBtnAtivo = btn;
+        });
+        this._revelarColecaoAtiva();
+    }
+
+    // Leva o chip da coleção escolhida para dentro da área visível da barra (que rola de lado).
+    _revelarColecaoAtiva() {
+        if (this._colecaoRevelaId)
+            GLib.source_remove(this._colecaoRevelaId);
+        this._colecaoRevelaId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 40, () => {
+            this._colecaoRevelaId = 0;
+            const btn = this._colecaoBtnAtivo;
+            const adj = this._colecoesBox?.hadjustment;
+            if (!btn || !adj || !btn.get_parent())
+                return GLib.SOURCE_REMOVE;
+            const margem = 12;
+            let alvo = adj.value;
+            if (btn.x < alvo)
+                alvo = btn.x - margem;
+            else if (btn.x + btn.width > alvo + adj.page_size)
+                alvo = btn.x + btn.width - adj.page_size + margem;
+            alvo = Math.max(adj.lower, Math.min(Math.max(adj.lower, adj.upper - adj.page_size), alvo));
+            if (Math.abs(alvo - adj.value) > 1) {
+                adj.remove_transition?.('value');
+                adj.ease(alvo, {duration: 160, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+            }
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _moverColecao(d) {
+        const n = 1 + (this._colecoesCache?.length ?? 0);
+        if (n <= 1)
+            return;
+        this._colecaoSel = Math.max(0, Math.min(n - 1, this._colecaoSel + d));
+        const todos = [{id: ''}, ...(this._colecoesCache ?? [])];
+        this._colecaoId = todos[this._colecaoSel]?.id ?? '';
+        this._paintColecoes();
+        this._searchAsync(this._entry.text.trim());
     }
 
     async _selfTestNew() {
@@ -3880,9 +5307,7 @@ class Lancador {
             await this._stopDictation(true);
             return;
         }
-        const dir = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit-corretor', 'anexos']);
-        GLib.mkdir_with_parents(dir, 0o700);
-        const path = GLib.build_filenamev([dir, `voz-${Date.now()}.wav`]);
+        const path = ditadoCaminhoNovo();
         let proc;
         try {
             proc = Gio.Subprocess.new(['pw-record', '--rate', '16000', '--channels', '1', '--format', 's16', path],
@@ -3891,7 +5316,9 @@ class Lancador {
             this._setFixState('error', `Não consegui usar o microfone: ${e.message}`);
             return;
         }
+        ditadoProtegerArquivo(path);
         const rec = this._rec = {proc, path, t0: GLib.get_monotonic_time()};
+        Indicador?.definir?.('ditando', true);
         this._setFixState('rec', `Ouvindo… fale e aperte ${keyLabel('ditado', '+')} para terminar`);
         rec.tick = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
             if (this._rec !== rec)
@@ -3899,7 +5326,7 @@ class Lancador {
             const secs = Math.floor((GLib.get_monotonic_time() - rec.t0) / 1e6);
             if (this._fixLabel)
                 this._fixLabel.text = `Ouvindo… ${secs} s · ${keyLabel('ditado', '+')} para terminar`;
-            if (secs >= 90) { // limite de segurança
+            if (secs >= DITADO_MAX_S) { // limite de segurança
                 this._stopDictation(true);
                 return GLib.SOURCE_REMOVE;
             }
@@ -3912,26 +5339,44 @@ class Lancador {
         if (!rec)
             return;
         this._rec = null;
+        Indicador?.definir?.('ditando', false);
         if (rec.tick)
             GLib.source_remove(rec.tick);
-        try {
-            rec.proc.send_signal(2); // SIGINT: o pw-record fecha o arquivo direito
-            await new Promise(r => rec.proc.wait_async(null, () => r()));
-        } catch (_e) {}
+        await ditadoPararGravador(rec.proc);
+        ditadoProtegerArquivo(rec.path);
         if (!transcribe || !this._panel) {
             GLib.unlink(rec.path);
             return;
         }
         this._setFixState('checking', 'Transcrevendo…');
+        let text;
         try {
-            const text = (await runProcess([CORRECTOR_CMD, '--transcrever', rec.path], null, 180)).trim();
+            text = (await runProcess([CORRECTOR_CMD, '--transcrever', rec.path], null, 180)).trim();
+        } catch (e) {
+            if (this._panel)
+                this._setFixState('error', `Ditado: ${e.message.replace(/^.*?:\s*/, '')}`);
+            GLib.unlink(rec.path);
+            return;
+        } finally {
+            GLib.unlink(rec.path);
+        }
+        if (!this._panel)
+            return;
+        if (ditadoLimparAtivo() && text) {
+            try {
+                const limpo = (await runProcess([CORRECTOR_CMD, '--limpar-ditado'], text, 35)).trim();
+                if (limpo)
+                    text = limpo;
+            } catch (_e) {}
             if (!this._panel)
                 return;
+        }
+        try {
             if (text) {
                 const ct = this._entry.clutter_text;
                 const cur = this._entry.text;
                 const pos = ct.get_cursor_position() < 0 ? cur.length : ct.get_cursor_position();
-                const piece = (pos > 0 && !/\s$/.test(cur.slice(0, pos)) ? ' ' : '') + text;
+                const piece = ditadoEspacoAntes(cur, pos) + text;
                 ct.insert_text(piece, pos);
                 this._setFixState(null);
             } else {
@@ -3940,8 +5385,6 @@ class Lancador {
         } catch (e) {
             if (this._panel)
                 this._setFixState('error', `Ditado: ${e.message.replace(/^.*?:\s*/, '')}`);
-        } finally {
-            GLib.unlink(rec.path);
         }
     }
 
@@ -3990,6 +5433,7 @@ class Lancador {
             return;
         }
         if (copyOnly) {
+            marcarCopiaPropria();
             St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, out);
             this._consumed = true;
             this._close();
@@ -4014,8 +5458,8 @@ class Lancador {
         if (this._panel && this._isHistory()) {
             const q = this._entry.text.trim();
             try {
-                this._async.history = JSON.parse(await runProcess([BUSCA_CMD, 'historico',
-                    this._view === 'historico' ? q : q.replace(/^cb\s*/i, '')], null, 5));
+                const hq = this._view === 'historico' ? q : q.replace(/^cb\s*/i, '');
+                this._async.history = JSON.parse(await runProcess(this._argsHistorico(hq), null, 5));
             } catch (_e) {}
             this._refresh();
         }
@@ -4068,8 +5512,82 @@ class Lancador {
 
     // Comandos de IA somem do lançador quando a função está desligada.
     _aiFilter(items) {
-        const need = {'cmd:ia': 'chat', 'cmd:conversas': 'chat', 'cmd:acoes': 'acoes'};
-        return items.filter(it => !need[it.id] || aiOn(need[it.id]));
+        const need = {'cmd:ia': 'chat', 'cmd:conversas': 'chat', 'cmd:acoes': 'acoes', 'cmd:atividade': 'chat'};
+        return items.filter(it => {
+            if (it.id === 'cmd:cofre' && !confOn('cofre', true))
+                return false;
+            if (it.id === 'cmd:devtools' && !devtoolsOn())
+                return false;
+            return !need[it.id] || aiOn(need[it.id]);
+        });
+    }
+
+    async _carregarDevFonte() {
+        const gen = ++this._gen;
+        let texto = (await clipboardText()).trim();
+        if (!texto) {
+            try {
+                const out = await runProcess([BUSCA_CMD, 'historico', '', '--limite', '1'], null, 4);
+                const lista = JSON.parse(out);
+                texto = String(lista[0]?.texto ?? '').trim();
+            } catch (_e) {}
+        }
+        if (gen !== this._gen || !this._panel)
+            return;
+        this._devSrc = texto;
+        if (this._view === 'devtools')
+            this._refresh();
+    }
+
+    _devtoolsItems(q) {
+        if (this._devOut)
+            return [];
+        const preview = (this._devSrc ?? '').replace(/\s+/g, ' ').slice(0, 80);
+        const section = preview
+            ? `Entrada: “${preview}${(this._devSrc?.length ?? 0) > 80 ? '…' : ''}”`
+            : 'Sem texto — cole ou copie algo antes';
+        return DEVTOOLS_ITENS
+            .map((a, i) => ({a, s: q ? Math.max(matchScore(q, a.title), ...a.words.map(w => matchScore(q, w) * 0.85)) : 100 - i}))
+            .filter(x => x.s >= 35)
+            .map(({a, s}) => ({
+                id: `dev:${a.id}`, section, icon: 'utilities-terminal-symbolic', score: s, title: a.title,
+                subtitle: a.id === 'jwt' ? devtoolsRotuloAvisoJwt() : 'Enter gera o resultado',
+                hint: 'Aplicar', keepOpen: true,
+                run: () => this._executarDev(a.id, a.title),
+            }));
+    }
+
+    _executarDev(id, title) {
+        const r = id === 'uuid' ? devtoolsExecutar(id, '') : devtoolsExecutar(id, this._devSrc ?? '');
+        this._devOut = {title, ...(r.ok ? {text: r.resultado} : {error: r.erro})};
+        this._entry.text = '';
+        this._renderDev();
+    }
+
+    _renderDev() {
+        const out = this._devOut;
+        if (!out || !this._panel)
+            return;
+        this._scroll.hide();
+        this._detailScroll.hide();
+        this._vsep.hide();
+        this._answerScroll.show();
+        this._chatEmpty.hide();
+        this._back.visible = true;
+        this._modeLabel.text = 'Ferramentas dev';
+        this._chatBox.destroy_all_children();
+        const head = new St.Label({text: out.title, style: LSTYLE.stepTitle});
+        head.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        this._chatBox.add_child(head);
+        const body = new St.Label({style: LSTYLE.aiText});
+        body.clutter_text.line_wrap = true;
+        body.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        body.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        const shown = out.error ? `Erro: ${out.error}` : out.text ?? '';
+        body.clutter_text.set_markup(out.error ? esc(shown) : esc(shown));
+        this._chatBox.add_child(body);
+        this._setFooter('Ferramentas dev', 'tools-symbolic',
+            [{label: 'Copiar', key: '↵'}, {label: 'Colar', key: keyLabel('copiar')}, {label: 'Voltar', key: '⌫'}]);
     }
 
     _textActionItems(q) {
@@ -4877,6 +6395,48 @@ class Lancador {
         return GLib.build_filenamev([GLib.get_user_data_dir(), 'clippit', 'conversas']);
     }
 
+    _agentesSessoesPath() {
+        return GLib.build_filenamev([GLib.get_user_data_dir(), 'clippit', 'agentes', 'sessoes.json']);
+    }
+
+    _lerSessoesAgente() {
+        try {
+            const path = this._agentesSessoesPath();
+            if (!GLib.file_test(path, GLib.FileTest.EXISTS))
+                return [];
+            const [, raw] = GLib.file_get_contents(path);
+            const doc = JSON.parse(new TextDecoder().decode(raw));
+            return Array.isArray(doc?.sessoes) ? doc.sessoes : [];
+        } catch (_e) {
+            return [];
+        }
+    }
+
+    _removerSessaoAgente(conversaId) {
+        try {
+            const path = this._agentesSessoesPath();
+            if (!GLib.file_test(path, GLib.FileTest.EXISTS))
+                return;
+            const [, raw] = GLib.file_get_contents(path);
+            const doc = JSON.parse(new TextDecoder().decode(raw));
+            const lista = Array.isArray(doc?.sessoes) ? doc.sessoes : [];
+            const nova = lista.filter(s => String(s?.conversa) !== String(conversaId));
+            if (nova.length === lista.length)
+                return;
+            doc.sessoes = nova;
+            GLib.mkdir_with_parents(GLib.path_get_dirname(path), 0o700);
+            const tmp = `${path}.tmp-${Date.now()}`;
+            GLib.file_set_contents(tmp, JSON.stringify(doc));
+            try {
+                Gio.File.new_for_path(tmp).set_attribute_uint32('unix::mode', 0o600,
+                    Gio.FileQueryInfoFlags.NONE, null);
+            } catch (_e) {}
+            GLib.rename(tmp, path);
+        } catch (e) {
+            console.log(`${TAG} agentes/sessoes remover: ${e.message}`);
+        }
+    }
+
     // Diagnóstico que o doutor do Clippit deixou para você ver (e rodar a
     // correção proposta com o Rodar de sempre).
     _doctorInbox() {
@@ -4899,15 +6459,15 @@ class Lancador {
         }
     }
 
-    _saveChat() {
+    _saveChat(chat = this._chat, conversaId = this._chatId) {
         if (this._selfTesting)
             return; // autoteste não vai para o seu histórico
-        const msgs = (this._chat ?? []).filter(m => !m.pending && (m.text || m.role === 'user'));
+        const msgs = (chat ?? []).filter(m => !m.pending && (m.text || m.role === 'user'));
         if (!msgs.some(m => m.role === 'user'))
             return;
-        this._chatId ??= String(Date.now());
+        const id = conversaId ?? String(Date.now());
         const data = {
-            id: this._chatId, titulo: msgs.find(m => m.role === 'user').text.slice(0, 90), atualizado: Date.now(),
+            id, titulo: msgs.find(m => m.role === 'user').text.slice(0, 90), atualizado: Date.now(),
             mensagens: msgs.map(m => ({role: m.role, text: m.text, steps: m.steps, sources: m.sources,
                 outputs: m.outputs, attachments: m.attachments, confirm: m.confirm, choice: m.choice,
                 choiceAnswered: m.choice ? (m.choiceAnswered ?? 'texto') : undefined, confirmState: m.confirmState ?? (m.confirm ? 'no' : undefined),
@@ -4915,7 +6475,7 @@ class Lancador {
         };
         try {
             GLib.mkdir_with_parents(this._convDir(), 0o700);
-            GLib.file_set_contents(GLib.build_filenamev([this._convDir(), `${this._chatId}.json`]), JSON.stringify(data));
+            GLib.file_set_contents(GLib.build_filenamev([this._convDir(), `${id}.json`]), JSON.stringify(data));
         } catch (e) {
             console.log(`${TAG} lançador: não salvei a conversa (${e.message})`);
         }
@@ -4941,6 +6501,7 @@ class Lancador {
 
     _convItems(q) {
         this._convs ??= this._loadConvs();
+        const sessoes = Object.fromEntries(this._lerSessoesAgente().map(s => [String(s.conversa), s]));
         const when = t => {
             const min = Math.round((Date.now() - t) / 60000);
             if (min < 60)
@@ -4952,17 +6513,21 @@ class Lancador {
         const items = this._convs
             .map(c => ({c, s: q ? Math.max(matchScore(q, c.titulo), ...c.mensagens.map(m => matchScore(q, m.text ?? '') * 0.8)) : 1}))
             .filter(x => x.s > 0)
-            .map(({c}) => ({
-                id: `conv:${c.id}`, section: 'Conversas', icon: 'user-available-symbolic', score: c.atualizado,
-                title: c.titulo, subtitle: `${when(c.atualizado)} · ${(n => `${n} ${n === 1 ? 'pergunta' : 'perguntas'}`)(c.mensagens.filter(m => m.role === 'user').length)}`,
-                hint: 'Abrir', keepOpen: true, data: {conv: c},
-                run: () => {
-                    this._chat = c.mensagens.map(m => convMsgAprovacao({...m}));
-                    this._chatId = c.id;
-                    this._chatTime = GLib.get_monotonic_time();
-                    this._enterView('ia');
-                },
-            }));
+            .map(({c}) => {
+                const st = sessoes[String(c.id)];
+                const extra = st ? ` · ${rotuloEstadoSessaoAgente(st.estado)} (${st.agente})` : '';
+                return {
+                    id: `conv:${c.id}`, section: 'Conversas', icon: 'user-available-symbolic', score: c.atualizado,
+                    title: c.titulo, subtitle: `${when(c.atualizado)} · ${(n => `${n} ${n === 1 ? 'pergunta' : 'perguntas'}`)(c.mensagens.filter(m => m.role === 'user').length)}${extra}`,
+                    hint: 'Abrir', keepOpen: true, data: {conv: c},
+                    run: () => {
+                        this._chat = c.mensagens.map(m => convMsgAprovacao({...m}));
+                        this._chatId = c.id;
+                        this._chatTime = GLib.get_monotonic_time();
+                        this._enterView('ia');
+                    },
+                };
+            });
         if (!items.length)
             items.push({id: 'conv-vazio', title: q ? 'Nenhuma conversa com esse texto' : 'Nenhuma conversa salva ainda',
                 subtitle: '', icon: 'user-available-symbolic', score: 0, run: () => {}, keepOpen: true});
@@ -4976,6 +6541,7 @@ class Lancador {
         try {
             Gio.File.new_for_path(GLib.build_filenamev([this._convDir(), `${c.id}.json`])).delete(null);
         } catch (_e) {}
+        this._removerSessaoAgente(c.id);
         this._convs = this._convs.filter(x => x.id !== c.id);
         if (this._chatId === c.id) {
             this._chat = [];
@@ -4983,6 +6549,738 @@ class Lancador {
         }
         this._refresh();
     }
+
+    async _loadAtividade() {
+        if (this._atividade)
+            return;
+        try {
+            this._atividade = JSON.parse(await runProcess([BUSCA_CMD, 'atividade', '--limite', '80'], null, 8));
+        } catch (_e) {
+            this._atividade = [];
+        }
+        if (!this._panel)
+            return;
+        this._refresh();
+    }
+
+    _atividadeItems(q) {
+        const lista = (this._atividade ?? []).filter(e => !q
+            || fold(String(e.resumo ?? '')).includes(fold(q))
+            || fold(String(e.acao ?? '')).includes(fold(q))
+            || fold(String(e.alvo ?? '')).includes(fold(q)));
+        const items = lista.map((e, i) => {
+            const pode = atividadePodeDesfazer(e);
+            const st = atividadeEstadoLabel(e);
+            return {
+                id: `ativ:${e.id}`,
+                section: 'O que a IA fez',
+                icon: atividadeIcone(e.acao),
+                score: 900 - i,
+                title: e.resumo || e.acao || 'Ação',
+                subtitle: `${formatAtividadeQuando(e.ts_ms)} · ${st}${e.alvo ? ` · ${e.alvo}` : ''}`,
+                hint: pode ? 'Desfazer' : st,
+                data: {ent: e, confirm: false},
+                keepOpen: true,
+                run: () => this._pedirDesfazer(e),
+            };
+        });
+        if (!this._atividade)
+            this._loadAtividade();
+        if (!items.length)
+            items.push({id: 'ativ-vazio', title: this._atividade ? 'Nada registrado ainda' : 'Carregando…',
+                subtitle: 'As ações da IA que mexem no computador aparecem aqui',
+                icon: 'view-list-symbolic', score: 0, keepOpen: true, run: () => {}});
+        items.push({id: 'ativ-limpar', section: 'Registro', icon: 'trash-2',
+            title: 'Limpar registro', subtitle: 'Apaga todo o histórico de atividade',
+            score: -10, hint: 'Limpar', keepOpen: true,
+            data: {confirm: false},
+            run: () => this._pedirLimparAtividade()});
+        return items;
+    }
+
+    // Apagar o registro não tem volta: o primeiro Enter só pede confirmação, como em "Desfazer".
+    _pedirLimparAtividade() {
+        const it = this._shown?.find(x => x.id === 'ativ-limpar');
+        if (!it)
+            return;
+        if (!it.data?.confirm) {
+            it.data = {...(it.data ?? {}), confirm: true};
+            it.title = 'Apagar todo o registro? Enter confirma';
+            it.hint = 'Confirmar';
+            this._render();
+            return;
+        }
+        this._limparAtividade();
+    }
+
+    _pedirDesfazer(ent) {
+        if (!atividadePodeDesfazer(ent))
+            return;
+        const it = this._shown?.find(x => x.id === `ativ:${ent.id}`);
+        if (!it)
+            return;
+        if (!it.data?.confirm) {
+            it.data.confirm = true;
+            it.title = `Desfazer: ${ent.resumo}? Enter confirma`;
+            it.hint = 'Confirmar';
+            this._render();
+            return;
+        }
+        this._desfazerAtividade(ent);
+    }
+
+    async _desfazerAtividade(ent) {
+        try {
+            const out = JSON.parse(await runProcess([BUSCA_CMD, 'desfazer', String(ent.id)], null, 30));
+            if (!this._panel)
+                return;
+            Main.notify('Clippit', out.mensagem || (out.ok ? 'Desfeito.' : 'Não deu para desfazer.'));
+        } catch (e) {
+            if (this._panel)
+                Main.notify('Clippit', `Não consegui desfazer: ${e.message}`);
+        }
+        this._atividade = null;
+        await this._loadAtividade();
+    }
+
+    async _limparAtividade() {
+        let ok = false;
+        try {
+            ok = JSON.parse(await runProcess([BUSCA_CMD, 'limpar-atividade'], null, 15))?.ok === true;
+        } catch (_e) {}
+        if (!this._panel)
+            return;
+        if (!ok) {
+            Main.notify('Clippit', 'Não consegui limpar o registro de atividade.');
+            this._refresh();
+            return;
+        }
+        this._atividade = [];
+        this._refresh();
+        Main.notify('Clippit', 'Registro de atividade limpo.');
+    }
+
+
+    _cofreAtivo() {
+        return confOn('cofre', true);
+    }
+
+    _cofreEsconderRevelacao() {
+        this._cofreRevelText = '';
+        this._cofreRevelando = null;
+        if (this._cofreRevelarId) {
+            GLib.source_remove(this._cofreRevelarId);
+            this._cofreRevelarId = 0;
+        }
+    }
+
+    _cofreResetSenhaCampo() {
+        if (!this._panel || !this._entry)
+            return;
+        this._entry.clutter_text.password_char = 0;
+        this._entry.text = '';
+    }
+
+    _cofrePrepSenhaCampo() {
+        if (!this._panel || !this._entry)
+            return;
+        this._entry.clutter_text.password_char = 0x2022;
+        this._entry.text = '';
+    }
+
+    _cofreAplicarEntradaModo() {
+        if (!this._entry)
+            return;
+        const m = this._cofreModo;
+        if (cofreModoSenha(m))
+            this._cofrePrepSenhaCampo();
+        else
+            this._cofreResetSenhaCampo();
+        const hints = {
+            criar1: 'Nova senha do cofre…', criar2: 'Repita a senha…', desbloquear: 'Senha do cofre…',
+            'novo-texto': 'Texto secreto…', 'novo-rotulo': 'Rótulo do segredo…', renomear: 'Novo rótulo…',
+            'mover-rotulo': 'Rótulo no cofre…', 'exportar-path': 'Caminho do arquivo .cofre…',
+            'importar-path': 'Caminho do arquivo .cofre…', 'exportar-senha': 'Senha do arquivo exportado…',
+            'importar-senha': 'Senha do arquivo importado…', trocar1: 'Senha atual…', trocar2: 'Nova senha…',
+            trocar3: 'Repita a nova senha…', lista: 'Filtrar por rótulo…',
+        };
+        this._entry.hint_text = hints[m] ?? 'Filtrar por rótulo…';
+    }
+
+    _cofreMostrarErro(e) {
+        const msg = e?.message ?? String(e);
+        const cod = e?.codigo ?? '';
+        this._cofreErro = msg;
+        if (cod === 'rate_limited')
+            Main.notify('Clippit', msg);
+        this._refresh();
+    }
+
+    async _cofreAtualizarEstado() {
+        if (!this._cofreAtivo())
+            return {existe: false, destravado: false};
+        return await cofreCli(['estado'], null, 8);
+    }
+
+    async _loadCofre(force = false) {
+        if (this._cofreEstado && !force && !this._cofreModo)
+            return;
+        const gen = this._gen;
+        this._cofreErro = '';
+        let est;
+        try {
+            est = await this._cofreAtualizarEstado();
+        } catch (e) {
+            if (!this._panel || gen !== this._gen)
+                return;
+            this._cofreErro = e.message ?? 'Falha ao ler o cofre.';
+            est = null;
+        }
+        if (!this._panel || this._view !== 'cofre' || gen !== this._gen)
+            return;
+        this._cofreEstado = est;
+        const fase = cofreFaseDoEstado(est ?? {existe: false});
+        const m = this._cofreModo;
+        const emFluxo = m && (m === 'candidatos' || cofreModoSenha(m) || cofreModoTextoClaro(m) || cofreModoConfirmacao(m));
+        if ((!m || (force && !emFluxo)))
+            this._cofreModo = fase === 'sem' ? 'intro' : fase === 'travado' ? 'desbloquear' : 'lista';
+        this._cofreAplicarEntradaModo();
+        if (fase === 'aberto' && this._cofreModo === 'lista') {
+            try {
+                this._cofreItens = await cofreCli(['listar'], null, 8);
+            } catch (e) {
+                if (!this._panel || gen !== this._gen)
+                    return;
+                this._cofreItens = [];
+                this._cofreErro = e.message ?? 'Falha ao listar.';
+            }
+        } else if (fase !== 'aberto')
+            this._cofreItens = [];
+        if (!this._panel || this._view !== 'cofre' || gen !== this._gen)
+            return;
+        this._refresh();
+    }
+
+    async _loadCofreCandidatos() {
+        const gen = this._gen;
+        let lista;
+        let erro = null;
+        try {
+            lista = await cofreCli(['candidatos'], null, 8);
+        } catch (e) {
+            lista = [];
+            erro = e.message ?? '';
+        }
+        // Se o lançador foi fechado (ou reaberto) enquanto a lista vinha, a resposta é de uma tela que já não existe.
+        if (!this._panel || gen !== this._gen || this._view !== 'cofre')
+            return;
+        this._cofreCandidatos = lista;
+        if (erro !== null)
+            this._cofreErro = erro;
+        this._refresh();
+    }
+
+    _cofreExtrasLista() {
+        return [
+            {id: 'cofre-novo', section: 'Cofre', icon: 'plus', score: -3, title: 'Guardar texto novo',
+                subtitle: 'Dois passos: texto mascarado e rótulo', keepOpen: true, run: () => this._cofreIrModo('novo-texto')},
+            {id: 'cofre-candidatos', section: 'Cofre', icon: 'list', score: -4, title: 'Mover do histórico',
+                subtitle: 'Candidatos com prévia mascarada', keepOpen: true, run: () => void this._cofreAbrirCandidatos()},
+            {id: 'cofre-trocar', section: 'Cofre', icon: 'key', score: -6, title: 'Trocar senha do cofre', keepOpen: true,
+                run: () => this._cofreIrModo('trocar1')},
+            {id: 'cofre-export', section: 'Cofre', icon: 'download', score: -7, title: 'Exportar cofre', keepOpen: true,
+                run: () => this._cofreIniciarExportar()},
+            {id: 'cofre-import', section: 'Cofre', icon: 'upload', score: -8, title: 'Importar cofre', keepOpen: true,
+                run: () => this._cofreIrModo('importar-path')},
+            {id: 'cofre-travar', section: 'Cofre', icon: 'lock', score: -10, title: 'Travar agora', keepOpen: true,
+                run: () => void this._cofreTravar()},
+        ];
+    }
+
+    _cofreItems(q) {
+        const est = this._cofreEstado;
+        if (!est && !this._cofreErro)
+            return [{id: 'cofre-carreg', title: 'Carregando…', icon: 'key', score: 0, keepOpen: true, run: () => {}}];
+        const fase = cofreFaseDoEstado(est ?? {existe: false});
+        if (this._cofreModo === 'candidatos') {
+            const lista = (this._cofreCandidatos ?? []).map((c, i) => ({
+                id: `cand:${c.ref}`, section: 'Do histórico', icon: 'history', score: 700 - i,
+                title: c.previa || c.ref, subtitle: `${c.motivo ?? ''} · ${c.caracteres ?? 0} caracteres`,
+                data: {candidato: c}, keepOpen: true,
+                run: () => this._cofrePrepararMover(c),
+            }));
+            if (!lista.length)
+                lista.push({id: 'cand-vazio', title: 'Nenhum candidato', subtitle: '', icon: 'history', score: 0, keepOpen: true, run: () => {}});
+            lista.push({id: 'cand-voltar', title: 'Voltar', icon: 'arrow-left', score: -1, keepOpen: true,
+                run: () => { this._cofreModo = 'lista'; this._cofreAplicarEntradaModo(); this._refresh(); }});
+            return lista;
+        }
+        if (this._cofreErro && this._cofreModo === 'intro')
+            return [{id: 'cofre-erro', title: this._cofreErro, icon: 'alert-circle', score: 900, keepOpen: true, run: () => {}}];
+        if (this._cofreModo === 'intro' || fase === 'sem') {
+            return [
+                {id: 'cofre-info', section: 'Cofre', icon: 'shield', score: 900,
+                    title: 'Cofre de segredos',
+                    subtitle: 'Textos cifrados no disco. Não protege com o cofre aberto.',
+                    keepOpen: true, run: () => {}},
+                {id: 'cofre-criar', section: 'Cofre', icon: 'plus', score: 800, title: 'Criar cofre', hint: 'Começar',
+                    subtitle: 'Senha ≥ 8 caracteres', keepOpen: true, run: () => this._cofreIrModo('criar1')},
+            ];
+        }
+        if (this._cofreModo === 'criar1' || this._cofreModo === 'criar2' || cofreModoSenha(this._cofreModo)
+            || cofreModoTextoClaro(this._cofreModo) || cofreModoConfirmacao(this._cofreModo)) {
+            const titulos = {
+                criar1: 'Digite a senha', criar2: 'Repita a senha', desbloquear: 'Senha do cofre',
+                'novo-texto': 'Texto secreto', 'novo-rotulo': 'Rótulo', renomear: 'Renomear item',
+                'mover-rotulo': 'Rótulo no cofre', 'mover-confirm': 'Confirma mover? Apaga do histórico.',
+                'apagar-confirm': 'Confirma apagar o item?', 'exportar-path': 'Caminho do export',
+                'exportar-senha': 'Senha do arquivo', 'importar-path': 'Arquivo para importar',
+                'importar-senha': 'Senha do arquivo', trocar1: 'Senha atual', trocar2: 'Nova senha', trocar3: 'Repita a nova senha',
+            };
+            const sub = this._cofreErro || 'Enter confirma · Esc cancela';
+            return [{id: 'cofre-passo', title: titulos[this._cofreModo] ?? 'Cofre', subtitle: sub,
+                icon: 'key', score: 0, keepOpen: true, run: () => this._cofreConfirmarEntrada()}];
+        }
+        if (fase === 'travado' || this._cofreModo === 'desbloquear') {
+            return [{id: 'cofre-senha', title: 'Senha do cofre', subtitle: this._cofreErro || 'Enter destrava',
+                icon: 'lock', score: 0, keepOpen: true, run: () => this._cofreConfirmarEntrada()}];
+        }
+        const filtrados = cofreFiltrarItens(this._cofreItens, q);
+        const items = filtrados.map((it, i) => ({
+            id: `cofre:${it.id}`, section: 'Cofre', icon: 'key', score: 800 - i,
+            title: it.rotulo || '(sem rótulo)',
+            subtitle: `${cofreRotuloOrigem(it.origem)} · ${cofreFormatarQuando(it.criado_ms)} · ${it.caracteres} caracteres`,
+            hint: 'Colar', data: {cofre: it}, keepOpen: true,
+            run: () => void this._cofreUsarItem(it.id, true),
+        }));
+        if (!items.length)
+            items.push({id: 'cofre-vazio', title: 'Nenhum segredo ainda', subtitle: 'Guarde um texto novo',
+                icon: 'key', score: 0, keepOpen: true, run: () => {}});
+        if (this._cofreErro)
+            items.unshift({id: 'cofre-erro', title: this._cofreErro, subtitle: '', icon: 'alert-circle', score: 999, keepOpen: true, run: () => {}});
+        return [...items, ...this._cofreExtrasLista()];
+    }
+
+    _cofreIrModo(modo) {
+        this._cofreModo = modo;
+        this._cofreErro = '';
+        const manterTmp = modo.startsWith('trocar') || modo === 'criar2'
+            || ['novo-rotulo', 'exportar-senha', 'importar-senha', 'mover-rotulo'].includes(modo);
+        if (!manterTmp)
+            this._cofreTmp = {};
+        this._cofreAplicarEntradaModo();
+        if (modo === 'novo-rotulo')
+            this._entry.text = cofreRotuloPadraoManual();
+        if (modo === 'mover-rotulo')
+            this._entry.text = cofreRotuloPadraoHistorico();
+        if (modo === 'exportar-path')
+            this._entry.text = cofreSugerirExportPath();
+        this._refresh();
+    }
+
+    _cofreIniciarExportar() {
+        this._cofreIrModo('exportar-path');
+    }
+
+    async _cofreAbrirCandidatos() {
+        this._cofreModo = 'candidatos';
+        await this._loadCofreCandidatos();
+    }
+
+    _cofrePrepararMover(c) {
+        this._cofreMoverRef = c.ref;
+        this._cofreTmp = {candidato: c};
+        this._cofreIrModo('mover-rotulo');
+    }
+
+    _cofreCancelarModo() {
+        if (this._cofreModo === 'mover-confirm' || this._cofreModo === 'apagar-confirm') {
+            this._cofreModo = 'lista';
+            this._refresh();
+            return true;
+        }
+        if (this._cofreModo === 'candidatos') {
+            this._cofreModo = 'lista';
+            this._cofreAplicarEntradaModo();
+            this._refresh();
+            return true;
+        }
+        if (this._cofreModo !== 'lista' && this._cofreModo !== 'intro' && this._cofreModo !== 'desbloquear') {
+            const voltar = ['novo-rotulo', 'exportar-senha', 'importar-senha', 'mover-rotulo'];
+            if (voltar.includes(this._cofreModo)) {
+                const prev = { 'novo-rotulo': 'novo-texto', 'exportar-senha': 'exportar-path', 'importar-senha': 'importar-path',
+                    'mover-rotulo': 'candidatos'}[this._cofreModo];
+                this._cofreModo = prev ?? 'lista';
+            } else
+                this._cofreModo = cofreFaseDoEstado(this._cofreEstado ?? {}) === 'sem' ? 'intro' : 'lista';
+            this._cofreErro = '';
+            this._cofreAplicarEntradaModo();
+            this._refresh();
+            return true;
+        }
+        return false;
+    }
+
+    async _cofreContinuarPendentes() {
+        if (!this._cofreMoverPendente)
+            return;
+        const p = this._cofreMoverPendente;
+        this._cofreMoverPendente = null;
+        this._cofreMoverRef = p.ref;
+        this._cofreTmp = {rotulo: p.rotulo ?? cofreRotuloPadraoHistorico()};
+        this._cofreModo = 'mover-confirm';
+        if (this._panel)
+            this._refresh();
+    }
+
+    _cofreConfirmarEntrada() {
+        return cofreExclusivo(this._cofreTrava, () => this._cofreConfirmarEntradaAgora());
+    }
+
+    async _cofreConfirmarEntradaAgora() {
+        if (!this._panel)
+            return;
+        const texto = this._entry?.text ?? '';
+        const m = this._cofreModo;
+        try {
+            if (m === 'criar1') {
+                const v = cofreValidarCriacao(texto, texto);
+                if (!v.ok && v.codigo === 'weak_passphrase') {
+                    this._cofreErro = v.mensagem;
+                    this._entry.text = '';
+                    this._refresh();
+                    return;
+                }
+                this._cofreTmp = {s1: texto};
+                this._cofreIrModo('criar2');
+                return;
+            }
+            if (m === 'criar2') {
+                const v = cofreValidarCriacao(this._cofreTmp?.s1 ?? '', texto);
+                if (!v.ok) {
+                    this._cofreErro = v.mensagem;
+                    this._cofreIrModo('criar1');
+                    return;
+                }
+                await cofreCli(['criar'], texto, 45);
+                this._cofreTmp = {};
+                if (!this._panel)
+                    return;
+                this._cofreEstado = null;
+                this._cofreModo = null;
+                await this._loadCofre(true);
+                Main.notify('Clippit', 'Cofre criado.');
+                return;
+            }
+            if (m === 'desbloquear') {
+                await cofreCli(['destravar'], texto, 45);
+                if (!this._panel)
+                    return;
+                this._cofreEstado = null;
+                this._cofreModo = 'lista';
+                this._cofreErro = '';
+                await this._loadCofre(true);
+                await this._cofreContinuarPendentes();
+                return;
+            }
+            if (m === 'novo-texto') {
+                if (!texto.trim()) {
+                    this._cofreErro = 'Digite o texto a guardar.';
+                    this._refresh();
+                    return;
+                }
+                this._cofreTmp = {texto};
+                this._cofreIrModo('novo-rotulo');
+                return;
+            }
+            if (m === 'novo-rotulo') {
+                const segredo = this._cofreTmp?.texto ?? '';
+                const rotulo = texto.trim() || cofreRotuloPadraoManual();
+                await cofreCli(['adicionar', '--rotulo', rotulo, '--origem', 'manual'], segredo, 15);
+                if (!this._panel)
+                    return;
+                this._cofreModo = 'lista';
+                this._cofreTmp = {};
+                this._cofreEstado = null;
+                await this._loadCofre(true);
+                Main.notify('Clippit', 'Guardado no cofre.');
+                return;
+            }
+            if (m === 'renomear') {
+                await cofreCli(['renomear', this._cofreAlvo, texto.trim() || 'Sem rótulo'], null, 8);
+                this._cofreModo = 'lista';
+                this._cofreEstado = null;
+                await this._loadCofre(true);
+                return;
+            }
+            if (m === 'trocar1') {
+                this._cofreTmp = {atual: texto};
+                this._cofreIrModo('trocar2');
+                return;
+            }
+            if (m === 'trocar2') {
+                if (texto.length < COFRE_SENHA_MIN) {
+                    this._cofreErro = `A senha precisa ter pelo menos ${COFRE_SENHA_MIN} caracteres.`;
+                    this._refresh();
+                    return;
+                }
+                this._cofreTmp.nova = texto;
+                this._cofreIrModo('trocar3');
+                return;
+            }
+            if (m === 'trocar3') {
+                if (texto !== this._cofreTmp.nova) {
+                    this._cofreErro = 'As senhas não coincidem.';
+                    this._cofreIrModo('trocar2');
+                    return;
+                }
+                const stdin = `${this._cofreTmp.atual}\n${texto}`;
+                await cofreCli(['trocar-senha'], stdin, 45);
+                this._cofreTmp = {};
+                this._cofreModo = 'lista';
+                Main.notify('Clippit', 'Senha do cofre alterada.');
+                return;
+            }
+            if (m === 'exportar-path') {
+                this._cofreTmp = {path: texto.trim()};
+                this._cofreIrModo('exportar-senha');
+                return;
+            }
+            if (m === 'exportar-senha') {
+                await cofreCli(['exportar', this._cofreTmp.path], texto, 20);
+                this._cofreModo = 'lista';
+                Main.notify('Clippit', 'Cofre exportado.');
+                return;
+            }
+            if (m === 'importar-path') {
+                this._cofreTmp = {path: texto.trim()};
+                this._cofreIrModo('importar-senha');
+                return;
+            }
+            if (m === 'importar-senha') {
+                const r = await cofreCli(['importar', this._cofreTmp.path], texto, 20);
+                this._cofreModo = 'lista';
+                this._cofreEstado = null;
+                await this._loadCofre(true);
+                Main.notify('Clippit', `${r.adicionados ?? 0} adicionados, ${r.ignorados ?? 0} ignorados.`);
+                return;
+            }
+            if (m === 'mover-rotulo') {
+                this._cofreTmp.rotulo = texto.trim() || cofreRotuloPadraoHistorico();
+                this._cofreModo = 'mover-confirm';
+                this._refresh();
+                return;
+            }
+            if (m === 'mover-confirm') {
+                await this._cofreExecutarMover(this._cofreMoverRef, this._cofreTmp?.rotulo, true);
+                return;
+            }
+            if (m === 'apagar-confirm') {
+                await cofreCli(['remover', this._cofreAlvo], null, 8);
+                this._cofreModo = 'lista';
+                this._cofreEstado = null;
+                await this._loadCofre(true);
+                Main.notify('Clippit', 'Item apagado do cofre.');
+            }
+        } catch (e) {
+            if (!this._panel)
+                return;
+            if (e.codigo === 'wrong_passphrase' || e.codigo === 'rate_limited') {
+                this._entry.text = '';
+                if (m === 'trocar3') {
+                    // A senha atual estava errada: recomeça por ela, sem reaproveitar o que foi digitado.
+                    this._cofreTmp = {};
+                    this._cofreIrModo('trocar1');
+                }
+                this._cofreMostrarErro(e);
+                return;
+            }
+            if (e.codigo === 'source_not_removed') {
+                Main.notify('Clippit', `${e.message}${e.cofreId ? ` (item ${e.cofreId})` : ''}`);
+                return;
+            }
+            this._cofreMostrarErro(e);
+        }
+    }
+
+    async _cofreExecutarMover(ref, rotulo, confirmado) {
+        if (!confirmado) {
+            this._cofreMoverRef = ref;
+            this._cofreTmp = {rotulo};
+            this._cofreModo = 'mover-confirm';
+            this._refresh();
+            return;
+        }
+        try {
+            const args = ['mover', ref, '--rotulo', rotulo ?? cofreRotuloPadraoHistorico()];
+            await cofreCli(args, null, 20);
+            this._cofreModo = 'lista';
+            this._cofreMoverRef = null;
+            this._cofreEstado = null;
+            await this._loadCofre(true);
+            Main.notify('Clippit', 'Movido para o cofre (apagado do histórico).');
+        } catch (e) {
+            if (e.codigo === 'source_not_removed') {
+                Main.notify('Clippit', e.message ?? 'Guardei no cofre, mas não consegui apagar do histórico.');
+                this._cofreEstado = null;
+                await this._loadCofre(true);
+                return;
+            }
+            this._cofreMostrarErro(e);
+        }
+    }
+
+    async _cofreTravar() {
+        try {
+            await cofreCli(['travar'], null, 4);
+        } catch (e) {
+            // Não finge que travou: o daemon pode continuar com o cofre aberto, e a tela mostra o que ele disser.
+            Main.notify('Clippit', `Não consegui travar o cofre: ${cofreMensagemErro(e)}`);
+        }
+        if (!this._panel)
+            return;
+        this._cofreEsconderRevelacao();
+        this._cofreEstado = null;
+        // Sem modo fixo: `_loadCofre` escolhe pelo estado de verdade (travado pede a senha; aberto segue na lista).
+        this._cofreModo = null;
+        await this._loadCofre(true);
+    }
+
+    async _cofreUsarItem(id, colar) {
+        try {
+            const item = await cofreCli(['obter', id], null, 8);
+            if (!this._panel)
+                return;
+            const texto = String(item.texto ?? '');
+            if (colar) {
+                this._consumed = true;
+                this._close();
+                const win = this._prevWin ?? global.display.focus_window;
+                if (win)
+                    win.activate(global.get_current_time());
+                await sleep(80);
+                await pasteViaClipboard(texto, true, {segredo: true});
+                agendarLimparSegredoClipboard(texto);
+            } else {
+                marcarCopiaSegredo();
+                St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, texto);
+                agendarLimparSegredoClipboard(texto);
+                Main.notify('Clippit', 'Copiado (segredo — não vai para o histórico).');
+            }
+        } catch (e) {
+            Main.notify('Clippit', `Cofre: ${e.message ?? e}`);
+        }
+    }
+
+    async _cofreCopiarSelecionado(colar) {
+        const it = this._shown?.[this._sel];
+        const id = it?.data?.cofre?.id;
+        if (!id)
+            return;
+        await this._cofreUsarItem(id, colar);
+    }
+
+    async _cofreRevelarSelecionado() {
+        const it = this._shown?.[this._sel];
+        const id = it?.data?.cofre?.id;
+        if (!id)
+            return;
+        try {
+            const item = await cofreCli(['obter', id], null, 8);
+            if (!this._panel)
+                return;
+            this._cofreEsconderRevelacao();
+            this._cofreRevelando = id;
+            this._cofreRevelText = String(item.texto ?? '');
+            this._cofreRevelarId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 10, () => {
+                this._cofreRevelarId = 0;
+                if (this._panel && this._view === 'cofre') {
+                    this._cofreEsconderRevelacao();
+                    this._refresh();
+                }
+                return GLib.SOURCE_REMOVE;
+            });
+            this._refresh();
+        } catch (e) {
+            Main.notify('Clippit', e.message ?? 'Falha ao revelar.');
+        }
+    }
+
+    _cofrePaintDetail() {
+        if (this._view !== 'cofre' || !this._detailScroll)
+            return;
+        this._detail?.destroy_all_children();
+        if (!this._cofreRevelText) {
+            this._detailScroll.hide();
+            this._vsep?.hide();
+            return;
+        }
+        this._detailScroll.show();
+        this._vsep?.show();
+        const lbl = new St.Label({
+            text: this._cofreRevelText,
+            style: `${TX.mono} color: ${T.text}; padding: 8px;`,
+        });
+        lbl.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        lbl.clutter_text.line_wrap = true;
+        this._detail?.add_child(lbl);
+    }
+
+    _acoesDoCofre(it) {
+        const c = it?.data?.cofre;
+        if (!c)
+            return [];
+        return [
+            {id: 'colar', label: 'Colar', key: '↵', run: () => void this._cofreUsarItem(c.id, true)},
+            {id: 'copiar', label: 'Copiar', key: keyLabel('copiar'), run: () => void this._cofreUsarItem(c.id, false)},
+            {id: 'revelar', label: 'Revelar', key: keyLabel('ampliar'), run: () => void this._cofreRevelarSelecionado()},
+            {id: 'renomear', label: 'Renomear', key: '', run: () => { this._cofreAlvo = c.id; this._cofreIrModo('renomear'); }},
+            {id: 'apagar', label: 'Apagar', key: keyLabel('apagar'), run: () => {
+                this._cofreAlvo = c.id; this._cofreModo = 'apagar-confirm'; this._refresh();
+            }},
+        ];
+    }
+
+    async _moverParaCofre(h) {
+        if (!this._cofreAtivo() || !h?.texto || h.tipo === 'image') {
+            Main.notify('Clippit', 'Só dá para mover texto para o cofre.');
+            return;
+        }
+        let est = this._cofreEstado;
+        if (!est)
+            try { est = await this._cofreAtualizarEstado(); } catch (_e) { est = null; }
+        const ref = cofreRefHistorico(h);
+        if (!est?.destravado) {
+            this._cofreMoverPendente = {ref, rotulo: cofreRotuloPadraoHistorico(), confirmar: false};
+            if (!this._panel)
+                this.open('cofre');
+            else
+                this._enterView('cofre');
+            this._cofreModo = 'desbloquear';
+            this._cofreAplicarEntradaModo();
+            this._refresh();
+            return;
+        }
+        this._fecharPainelAcoes?.();
+        this._cofreMoverRef = ref;
+        this._cofreTmp = {rotulo: cofreRotuloPadraoHistorico()};
+        this._cofreModo = 'mover-confirm';
+        if (this._view !== 'cofre')
+            this._enterView('cofre');
+        else
+            this._refresh();
+    }
+
+    _cofreAoFechar() {
+        this._cofreEsconderRevelacao();
+        this._cofreSenhaTmp = '';
+        this._cofreTmp = {};
+        this._cofreMoverPendente = null;
+        this._cofreMoverRef = null;
+        this._cofreAlvo = null;
+        this._cofreResetSenhaCampo();
+    }
+
 
     // ---- @: anexar app ou arquivo à pergunta -------------------------------
 
@@ -5330,6 +7628,7 @@ class Lancador {
         const text = h.tipo === 'image' ? (h.ocr || '').trim() : h.texto;
         if (copy || !text) {
             try {
+                marcarCopiaPropria();
                 await runProcess([BUSCA_CMD, 'copiar', String(h.id)], null, 5);
                 if (this._sideFoot)
                     this._sideFoot.text = h.tipo === 'image' ? 'Imagem copiada ✓' : 'Copiado ✓';
@@ -5521,7 +7820,10 @@ class Lancador {
             if (pendingAp)
                 this._cancelApprovalOnServer(pendingAp);
         }
-        if (this._panel && !this._consumed && (this._entry.text || (this._view === 'ia' && this._chat?.length))) {
+        // No cofre o que se digita (senha, segredo, caminho) nunca é lembrado para quando o lançador reabrir.
+        if (this._view === 'cofre') {
+            this._saved = null;
+        } else if (this._panel && !this._consumed && (this._entry.text || (this._view === 'ia' && this._chat?.length))) {
             this._saved = {time: GLib.get_monotonic_time(), view: this._view, text: this._entry.text};
         } else if (this._consumed) {
             this._saved = null;
@@ -5538,6 +7840,16 @@ class Lancador {
             GLib.source_remove(this._debounceId);
             this._debounceId = 0;
         }
+        if (this._semDebounceId) {
+            GLib.source_remove(this._semDebounceId);
+            this._semDebounceId = 0;
+        }
+        if (this._colecaoRevelaId) {
+            GLib.source_remove(this._colecaoRevelaId);
+            this._colecaoRevelaId = 0;
+        }
+        this._colecaoBtnAtivo = null;
+        this._fecharPainelAcoes();
         if (this._fixId) {
             GLib.source_remove(this._fixId);
             this._fixId = 0;
@@ -5555,13 +7867,42 @@ class Lancador {
             this._panel = null;
             this._c.setSuspended?.(false);
         }
+        // Os filhos do painel morreram com ele: quem ainda chamar `_paintColecoes` depois não pode tocar neles.
+        this._colecoesBox = null;
+        this._colecoesBar = null;
         this._fix = null;
+        this._devSrc = '';
+        this._devOut = null;
+        this._cofreAoFechar?.();
         this._gen = (this._gen ?? 0) + 1;
-        this._askGen = (this._askGen ?? 0) + 1;
     }
 
     _onKey(ev) {
         const sym = ev.get_key_symbol();
+        if (this._acoesPainel) {
+            if (sym === Clutter.KEY_Escape) {
+                this._fecharPainelAcoes();
+                return Clutter.EVENT_STOP;
+            }
+            if (sym === Clutter.KEY_Down || sym === Clutter.KEY_Up) {
+                const step = sym === Clutter.KEY_Down ? 1 : -1;
+                this._acoesSel = Math.max(0, Math.min((this._acoesList?.length ?? 1) - 1, this._acoesSel + step));
+                this._pintarPainelAcoes();
+                return Clutter.EVENT_STOP;
+            }
+            if ([Clutter.KEY_Return, Clutter.KEY_KP_Enter, Clutter.KEY_ISO_Enter].includes(sym)) {
+                this._executarAcaoMenu(this._acoesSel);
+                return Clutter.EVENT_STOP;
+            }
+        }
+        if (keyIs(ev, 'menu_acoes') && (this._isHistory() || this._isFila() || (this._view === 'cofre' && this._cofreModo === 'lista'))
+            && !this._cbTx) {
+            if (this._acoesPainel)
+                this._fecharPainelAcoes();
+            else
+                this._abrirPainelAcoes();
+            return Clutter.EVENT_STOP;
+        }
         const copy = modIs(ev, 'copiar');
         // Ditado (fala a pergunta).
         if (keyIs(ev, 'ditado')) {
@@ -5638,6 +7979,37 @@ class Lancador {
             this._refresh();
             return Clutter.EVENT_STOP;
         }
+        if (this._view === 'cofre' && sym === Clutter.KEY_Escape) {
+            if (this._cofreCancelarModo())
+                return Clutter.EVENT_STOP;
+        }
+        if (this._view === 'cofre' && keyIs(ev, 'apagar') && this._cofreModo === 'lista') {
+            const c = this._shown?.[this._sel]?.data?.cofre;
+            if (c) {
+                this._cofreAlvo = c.id;
+                this._cofreModo = 'apagar-confirm';
+                this._refresh();
+                return Clutter.EVENT_STOP;
+            }
+        }
+        if (this._view === 'cofre' && keyIs(ev, 'ampliar') && this._cofreModo === 'lista') {
+            void this._cofreRevelarSelecionado();
+            return Clutter.EVENT_STOP;
+        }
+        if (this._view === 'cofre' && (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter)) {
+            if (cofreModoSenha(this._cofreModo) || cofreModoTextoClaro(this._cofreModo) || cofreModoConfirmacao(this._cofreModo))
+                void this._cofreConfirmarEntrada();
+            else if (this._shown?.[this._sel]?.data?.cofre)
+                void this._cofreCopiarSelecionado(true);
+            else if (this._shown?.[this._sel])
+                void this._activate(this._shown[this._sel], false);
+            return Clutter.EVENT_STOP;
+        }
+        if (this._view === 'cofre' && copy) {
+            if (this._shown?.[this._sel]?.data?.cofre)
+                void this._cofreCopiarSelecionado(false);
+            return Clutter.EVENT_STOP;
+        }
         if (this._isHistory() && keyIs(ev, 'fixar')) {
             const h = this._cbTx ?? this._shown?.[this._sel]?.data;
             if (h?.tipo)
@@ -5651,6 +8023,89 @@ class Lancador {
         if (this._isHistory() && keyIs(ev, 'ampliar')) {
             this._toggleZoom();
             return Clutter.EVENT_STOP;
+        }
+        if (this._isHistory() && keyIs(ev, 'colecao_ant')) {
+            this._moverColecao(-1);
+            return Clutter.EVENT_STOP;
+        }
+        if (this._isHistory() && keyIs(ev, 'colecao_prox')) {
+            this._moverColecao(1);
+            return Clutter.EVENT_STOP;
+        }
+        if (this._isHistory() && !this._cbTx) {
+            const h = this._shown?.[this._sel]?.data;
+            if (h?.id) {
+                if (keyIs(ev, 'colar_texto')) {
+                    this._colarHistoricoFormato(h, 'texto', true);
+                    return Clutter.EVENT_STOP;
+                }
+                if (keyIs(ev, 'colar_html') && h.tem_html) {
+                    this._colarHistoricoFormato(h, 'html', true);
+                    return Clutter.EVENT_STOP;
+                }
+                if (keyIs(ev, 'cor_hex') && histFormatoDe(h) === 'cor') {
+                    this._copiarCor(h, 'hex');
+                    return Clutter.EVENT_STOP;
+                }
+                if (keyIs(ev, 'cor_rgb') && histFormatoDe(h) === 'cor') {
+                    this._copiarCor(h, 'rgb');
+                    return Clutter.EVENT_STOP;
+                }
+                if (keyIs(ev, 'cor_hsl') && histFormatoDe(h) === 'cor') {
+                    this._copiarCor(h, 'hsl');
+                    return Clutter.EVENT_STOP;
+                }
+                if (keyIs(ev, 'copiar_caminhos') && (histFormatoDe(h) === 'arquivos' || h.arquivos?.length)) {
+                    this._copiarCaminhosArquivos(h);
+                    return Clutter.EVENT_STOP;
+                }
+                if (keyIs(ev, 'fila_adicionar')) {
+                    this._adicionarFila(h);
+                    return Clutter.EVENT_STOP;
+                }
+            }
+        }
+        if (this._isFila()) {
+            if (keyIs(ev, 'fila_subir') && !this._entry.text.trim()) {
+                const idx = this._shown?.[this._sel]?.filaIdx;
+                if (idx != null) {
+                    FilaColagem.items = filaMover(FilaColagem.items, idx, -1);
+                    this._refresh(true);
+                }
+                return Clutter.EVENT_STOP;
+            }
+            if (keyIs(ev, 'fila_descer') && !this._entry.text.trim()) {
+                const idx = this._shown?.[this._sel]?.filaIdx;
+                if (idx != null) {
+                    FilaColagem.items = filaMover(FilaColagem.items, idx, 1);
+                    this._refresh(true);
+                }
+                return Clutter.EVENT_STOP;
+            }
+            if (sym === Clutter.KEY_Delete && !hasMods('apagar')) {
+                const idx = this._shown?.[this._sel]?.filaIdx;
+                if (idx != null) {
+                    FilaColagem.items = filaRemover(FilaColagem.items, idx);
+                    this._refresh();
+                }
+                return Clutter.EVENT_STOP;
+            }
+            if (keyIs(ev, 'fila_limpar')) {
+                FilaColagem.items = [];
+                this._refresh();
+                Main.notify('Clippit', 'Fila limpa');
+                return Clutter.EVENT_STOP;
+            }
+            if (modIs(ev, 'fila_colar_todos')) {
+                this._colarTodosFila();
+                return Clutter.EVENT_STOP;
+            }
+            if (keyIs(ev, 'fila_adicionar')) {
+                const h = this._shown?.[this._sel]?.data;
+                if (h)
+                    this._adicionarFila(h);
+                return Clutter.EVENT_STOP;
+            }
         }
         if (this._view === 'texto' && this._tx) {
             if ([Clutter.KEY_Return, Clutter.KEY_KP_Enter, Clutter.KEY_ISO_Enter].includes(sym)) {
@@ -5691,12 +8146,12 @@ class Lancador {
             this._render();
             return Clutter.EVENT_STOP;
         }
+        // Shift+Esc para a resposta da IA (o Esc só fecha o lançador e deixa a IA trabalhando em segundo plano).
+        if (this._view === 'ia' && keyIs(ev, 'parar') && this._chat?.some(m => m.pending)) {
+            this._stopAsk();
+            return Clutter.EVENT_STOP;
+        }
         if (keyIs(ev, 'fechar')) {
-            // IA respondendo: o primeiro Esc só para a resposta.
-            if (this._view === 'ia' && this._chat?.some(m => m.pending)) {
-                this._stopAsk();
-                return Clutter.EVENT_STOP;
-            }
             if (this._view === 'ia') {
                 const pendingAp = this._pendingApprove();
                 if (pendingAp && approveOpcaoNegar(pendingAp)) {
@@ -5716,18 +8171,56 @@ class Lancador {
             this._moveChoice(this._pendingChoice(), sym === Clutter.KEY_Down ? 1 : -1);
             return Clutter.EVENT_STOP;
         }
+        if (this._view === 'docs' && !this._entry.text.trim()) {
+            const nFontes = this._docsFontes?.length ?? 0;
+            if (nFontes && (sym === Clutter.KEY_Down || sym === Clutter.KEY_Up)) {
+                const step = sym === Clutter.KEY_Down ? 1 : -1;
+                this._sel = Math.max(0, Math.min(nFontes - 1, this._sel + step));
+                this._renderDocs();
+                return Clutter.EVENT_STOP;
+            }
+        }
         if (sym === Clutter.KEY_Down || sym === Clutter.KEY_Up || sym === Clutter.KEY_Page_Down || sym === Clutter.KEY_Page_Up) {
             const step = sym === Clutter.KEY_Down ? 1 : sym === Clutter.KEY_Up ? -1 : sym === Clutter.KEY_Page_Down ? 5 : -5;
             const n = this._shown?.length ?? 0;
-            if (n)
-                this._sel = Math.max(0, Math.min(n - 1, this._sel + step));
+            if (n) {
+                // Pula os cabeçalhos de seção; sem item de verdade adiante, fica onde está.
+                const dir = step > 0 ? 1 : -1;
+                let alvo = Math.max(0, Math.min(n - 1, this._sel + step));
+                while (alvo >= 0 && alvo < n && this._shown[alvo]?.sectionHeader)
+                    alvo += dir;
+                this._sel = alvo >= 0 && alvo < n ? alvo : this._sel;
+            }
             this._paint();
             return Clutter.EVENT_STOP;
         }
         if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter || sym === Clutter.KEY_ISO_Enter) {
+            const selItem = this._shown?.[this._sel];
+            if (selItem?.sectionHeader)
+                return Clutter.EVENT_STOP;
             if (this._view === 'ia' && !this._entry.text.trim() && this._pendingChoice()) {
                 const m = this._pendingChoice();
                 this._answerChoice(m, m.choiceSel);
+                return Clutter.EVENT_STOP;
+            }
+            if (this._view === 'docs') {
+                const q = this._entry.text.trim();
+                if (q) {
+                    this._perguntarDocs();
+                } else {
+                    const desligado = !docsAtivo() || !((this._docsSt?.pastas ?? []).filter(Boolean).length);
+                    if (desligado) {
+                        try {
+                            Gio.Subprocess.new([clippitTool('clippit-dashboard')], Gio.SubprocessFlags.NONE);
+                        } catch (e) {
+                            console.log(`${TAG} dashboard: ${e.message}`);
+                        }
+                    } else if (this._docsFontes?.[this._sel]) {
+                        const f = this._docsFontes[this._sel];
+                        Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(f.arquivo).get_uri(),
+                            global.create_app_launch_context(0, -1));
+                    }
+                }
                 return Clutter.EVENT_STOP;
             }
             if (this._view === 'ia') {
@@ -5756,6 +8249,21 @@ class Lancador {
                     St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, last.text);
                     this._close();
                     Main.notify('Clippit', 'Resposta copiada.');
+                }
+                return Clutter.EVENT_STOP;
+            }
+            if (this._view === 'devtools' && this._devOut) {
+                const txt = this._devOut.error ? '' : (this._devOut.text ?? '');
+                if (!txt) {
+                    Main.notify('Clippit', this._devOut.error || 'Nada para copiar.');
+                    return Clutter.EVENT_STOP;
+                }
+                if (copy)
+                    this._pasteExternal(txt);
+                else {
+                    marcarCopiaPropria();
+                    St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, txt);
+                    Main.notify('Clippit', 'Resultado copiado.');
                 }
                 return Clutter.EVENT_STOP;
             }
@@ -5795,6 +8303,17 @@ class Lancador {
     _onQuery() {
         // ":" na busca inicial abre o seletor de emoji (o resto vira o filtro).
         const raw = this._entry?.text ?? '';
+        if (devtoolsOn() && this._view === 'root' && raw.startsWith('>')) {
+            const rest = raw.slice(1);
+            this._devOut = null;
+            this._devSrc = rest;
+            this._enterView('devtools');
+            if (rest.trim())
+                this._entry.text = '';
+            else
+                this._carregarDevFonte();
+            return;
+        }
         if (this._view === 'root' && (raw.startsWith(':') || /^emoji\s/i.test(raw))) {
             const rest = raw.startsWith(':') ? raw.slice(1) : raw.replace(/^emoji\s+/i, '');
             this._enterView('emoji');
@@ -5808,6 +8327,19 @@ class Lancador {
         this._sel = 0;
         this._emojiSel = 0;
         this._refresh();
+        // Cofre: o campo guarda senha, segredo ou caminho. Nada disso vira argumento de busca (de histórico, de
+        // arquivos, semântica): argv de subprocesso aparece em /proc e em registros de auditoria.
+        if (this._view === 'cofre') {
+            if (this._debounceId) {
+                GLib.source_remove(this._debounceId);
+                this._debounceId = 0;
+            }
+            if (this._semDebounceId) {
+                GLib.source_remove(this._semDebounceId);
+                this._semDebounceId = 0;
+            }
+            return;
+        }
         // Buscas mais lentas (arquivos, histórico) esperam a digitação parar.
         if (this._debounceId)
             GLib.source_remove(this._debounceId);
@@ -5816,19 +8348,42 @@ class Lancador {
             this._searchAsync(this._entry.text.trim());
             return GLib.SOURCE_REMOVE;
         });
+        if (this._semDebounceId)
+            GLib.source_remove(this._semDebounceId);
+        const hqSem = this._view === 'historico' ? raw.trim() : raw.trim().replace(/^cb\s*/i, '');
+        if (this._view === 'historico' && hqSem.length >= 3 && !this._colecaoId) {
+            this._semDebounceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 400, () => {
+                this._semDebounceId = 0;
+                this._buscarSemanticaHistorico(hqSem);
+                return GLib.SOURCE_REMOVE;
+            });
+        } else {
+            this._semDebounceId = 0;
+            this._async.semanticItems = [];
+            this._semInfo = null;
+        }
+    }
+
+    _argsHistorico(q) {
+        const args = [BUSCA_CMD, 'historico', q];
+        if (this._colecaoId)
+            args.push('--colecao', this._colecaoId);
+        return args;
     }
 
     async _searchAsync(q) {
-        if (this._view === 'ia' || this._view === 'emoji')
+        if (this._view === 'ia' || this._view === 'emoji' || this._view === 'cofre')
             return;
         const gen = ++this._gen;
         const cbMode = this._isHistory(q);
         const hq = this._view === 'historico' ? q : q.replace(/^cb\s*/i, '');
         const jobs = [];
         if (cbMode || hq.length >= 3)
-            jobs.push(runProcess([BUSCA_CMD, 'historico', hq], null, 5).then(o => ['history', JSON.parse(o)]));
+            jobs.push(runProcess(this._argsHistorico(hq), null, 5).then(o => ['history', JSON.parse(o)]));
         if (!cbMode && this._view === 'root' && q.length >= 3 && !q.startsWith('?'))
             jobs.push(runProcess([BUSCA_CMD, 'arquivos', q], null, 6).then(o => ['files', JSON.parse(o)]));
+        if (!cbMode && this._view === 'root' && navegadorBuscaOn() && q.length >= 2 && !q.startsWith('?'))
+            jobs.push(runProcess([BUSCA_CMD, 'navegador', q, '--limite', '12'], null, 4).then(o => ['navegador', JSON.parse(o)]));
         for (const job of jobs) {
             try {
                 const [kind, data] = await job;
@@ -5839,6 +8394,30 @@ class Lancador {
             } catch (e) {
                 console.log(`${TAG} lançador: busca falhou: ${e.message}`);
             }
+        }
+    }
+
+    async _buscarSemanticaHistorico(q) {
+        const gen = ++this._semGen;
+        try {
+            const r = await semanticaBuscarHistorico(q);
+            if (gen !== this._semGen || !this._panel)
+                return;
+            this._semInfo = r;
+            this._async.semanticItems = [];
+            if (r.pronto) {
+                const literais = new Set((this._async.history ?? []).map(h => h.id));
+                const faltam = (r.ids ?? []).filter(id => !literais.has(id));
+                if (faltam.length) {
+                    const out = await runProcess([BUSCA_CMD, 'historico', '', '--ids', faltam.join(',')], null, 8);
+                    if (gen !== this._semGen || !this._panel)
+                        return;
+                    this._async.semanticItems = JSON.parse(out);
+                }
+            }
+            this._refresh(true);
+        } catch (e) {
+            console.log(`${TAG} semântica no histórico: ${e.message}`);
         }
     }
 
@@ -5853,6 +8432,18 @@ class Lancador {
             this._sel = i >= 0 ? i : 0;
         }
         this._sel = Math.min(this._sel, Math.max(0, this._shown.length - 1));
+        // Cabeçalho de seção ("Por significado") não é item: a seleção cai no primeiro item de verdade.
+        if (this._shown[this._sel]?.sectionHeader) {
+            let i = this._sel;
+            while (i < this._shown.length && this._shown[i].sectionHeader)
+                i++;
+            if (i >= this._shown.length) {
+                i = this._sel;
+                while (i > 0 && this._shown[i].sectionHeader)
+                    i--;
+            }
+            this._sel = i;
+        }
         this._render();
     }
 
@@ -5883,20 +8474,54 @@ class Lancador {
 
         if (this._view === 'conversas')
             return this._convItems(q);
+        if (this._view === 'atividade')
+            return this._atividadeItems(q);
+        if (this._view === 'cofre')
+            return this._cofreItems(q);
         if (this._view === 'emoji')
             return []; // a grade se desenha sozinha
         if (this._view === 'texto')
             return this._textActionItems(q);
+        if (this._view === 'devtools')
+            return this._devtoolsItems(q);
         // ;gatilho → snippets
         if (q.startsWith(';'))
             return this._snippetItems(q);
 
         // Histórico do Clippit: tela própria (ou "cb texto", atalho escondido)
+        if (this._isFila(q)) {
+            const filtro = fold(q.replace(/^fila\s*/i, ''));
+            const lista = FilaColagem.items.filter(h => !filtro || fold(histTituloLinha(h)).includes(filtro)
+                || fold(h?.texto ?? '').includes(filtro) || fold(h?.ocr ?? '').includes(filtro));
+            for (let i = 0; i < lista.length; i++) {
+                const h = lista[i];
+                items.push({
+                    id: `fila:${i}`, data: h, filaIdx: i, section: 'Fila de colagem',
+                    icon: 'edit-paste-symbolic', score: 500 - i,
+                    title: filaRotulo(h), subtitle: histSubtituloLinha(h),
+                    hint: 'Colar', keepOpen: true,
+                    run: () => this._colarDaFila(i, true),
+                    alt: () => this._colarDaFila(i, false),
+                });
+            }
+            if (!items.length)
+                items.push({id: 'fila-vazio', title: 'A fila está vazia',
+                    subtitle: `${keyLabel('fila_modo', '+')} liga o modo coleta · ${keyLabel('fila_adicionar', '+')} adiciona do histórico`,
+                    icon: 'edit-paste-symbolic', score: 0, keepOpen: true, run: () => {}});
+            return items;
+        }
         if (this._isHistory(q) && this._cbTx)
             return this._cbTxItems(q);
         if (this._isHistory(q)) {
-            for (const h of this._async.history)
+            for (const h of this._async.history ?? [])
                 items.push(this._historyItem(h, 500));
+            const idsLit = new Set((this._async.history ?? []).map(h => h.id));
+            const extras = (this._async.semanticItems ?? []).filter(h => h && !idsLit.has(h.id));
+            if (extras.length) {
+                items.push({id: 'sem-cab', sectionHeader: 'Por significado'});
+                for (const h of extras)
+                    items.push(this._historyItem(h, 450));
+            }
             if (!items.length)
                 items.push({id: 'cb-vazio', title: 'Nada no histórico com esse texto', subtitle: '', icon: 'edit-paste-symbolic', score: 0, run: () => {}});
             return items;
@@ -5909,9 +8534,8 @@ class Lancador {
                 .filter(x => x.n > 0).sort((x, y) => y.n - x.n).slice(0, 5);
             for (const {a} of used)
                 items.push(this._appItem(a, 100, 'Mais usados'));
-            const cmds = this._commands();
-            for (const id of ['cmd:historico', 'cmd:ia', 'cmd:game', 'cmd:clippit', 'cmd:lock'])
-                items.push({...cmds.find(c => c.id === id), section: 'Sugestões', score: 0});
+            items.push(...sugestoesDeComandos(this._commands(),
+                ['cmd:historico', 'cmd:ia', 'cmd:game', 'cmd:clippit', 'cmd:lock']));
             return items;
         }
 
@@ -5978,6 +8602,23 @@ class Lancador {
         // Histórico (quando combina) e arquivos (chegam um pouco depois)
         for (const h of this._async.history.slice(0, 3))
             items.push(this._historyItem(h, 120));
+        for (const [i, nav] of (this._async.navegador ?? []).slice(0, 8).entries()) {
+            const titulo = String(nav.titulo ?? 'Página');
+            const url = String(nav.url ?? '');
+            if (!navegadorUrlPermitida(url))
+                continue;
+            const fonte = String(nav.fonte ?? '');
+            const tipo = nav.tipo === 'historico' ? 'Histórico' : 'Favorito';
+            items.push({
+                id: `nav:${i}:${url}`, section: 'Navegador', icon: 'web-browser-symbolic', score: 130 - i,
+                title: titulo, subtitle: `${fonte} · ${tipo} · ${url.replace(/^https?:\/\//, '').slice(0, 60)}`,
+                hint: 'Abrir',
+                run: () => {
+                    if (url)
+                        Gio.AppInfo.launch_default_for_uri(url, global.create_app_launch_context(0, -1));
+                },
+            });
+        }
         for (const f of this._async.files.slice(0, 5)) {
             const s = matchScore(q, f.nome);
             items.push({
@@ -6036,16 +8677,148 @@ class Lancador {
     }
 
     _historyItem(h, score) {
-        const img = h.tipo === 'image';
-        const ocr = (h.ocr || '').replace(/\s+/g, ' ').trim();
-        const text = img ? `Imagem${ocr ? ` · ${ocr.slice(0, 70)}` : ''}` : h.texto.replace(/\s+/g, ' ');
+        const [ico] = histIconePara(h);
         return {
-            id: `cb:${h.id}`, data: h, section: 'Histórico do Clippit', icon: h.fixado ? 'view-pin-symbolic' : img ? 'image-x-generic-symbolic' : /^https?:\/\//.test(h.texto) ? 'web-browser-symbolic' : 'edit-paste-symbolic',
-            score, title: text.slice(0, 90) || '(vazio)', subtitle: 'Histórico',
+            id: `cb:${h.id}`, data: h, section: 'Histórico do Clippit',
+            histIcon: ico, score, title: histTituloLinha(h), subtitle: histSubtituloLinha(h),
             hint: 'Colar',
             run: () => this._pasteHistory(h.id, true),
             alt: () => this._pasteHistory(h.id, false),
         };
+    }
+
+    _adicionarFila(h) {
+        if (!h)
+            return;
+        FilaColagem.items = filaEmpurrar(FilaColagem.items, h);
+        Main.notify('Clippit', `Adicionado à fila (${FilaColagem.items.length})`);
+    }
+
+    _filaDefinir(itens) {
+        FilaColagem.items = [...(itens ?? [])];
+    }
+
+    async _copiarHistoricoId(id, formato) {
+        marcarCopiaPropria();
+        const args = [BUSCA_CMD, 'copiar', String(id)];
+        if (formato)
+            args.push('--formato', formato);
+        await runProcess(args, null, 5);
+    }
+
+    async _colarHistoricoFormato(h, formato, paste) {
+        if (!h?.id)
+            return;
+        try {
+            await this._copiarHistoricoId(h.id, formato);
+        } catch (e) {
+            Main.notify('Clippit', `Não consegui copiar: ${e.message}`);
+            return;
+        }
+        if (!paste) {
+            Main.notify('Clippit', 'Copiado.');
+            return;
+        }
+        await this._colarClipboardCopiado();
+    }
+
+    async _colarClipboardCopiado() {
+        const win = this._prevWin;
+        if (this._panel)
+            this._close();
+        if (win && global.display.focus_window !== win)
+            win.activate(global.get_current_time());
+        await sleep(250);
+        this._vk ??= Clutter.get_default_backend().get_default_seat()
+            .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+        const key = (kv, down) => this._vk.notify_keyval(GLib.get_monotonic_time(), kv,
+            down ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED);
+        key(Clutter.KEY_Control_L, true);
+        key(Clutter.KEY_v, true);
+        key(Clutter.KEY_v, false);
+        key(Clutter.KEY_Control_L, false);
+    }
+
+    _copiarCor(h, modo) {
+        const cor = h?.cor || h?.texto || '';
+        let texto;
+        if (modo === 'hex')
+            texto = histCorParaHex(cor) || cor;
+        else if (modo === 'rgb') {
+            const rgb = histCorParaRgb(cor);
+            texto = rgb ? `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})` : cor;
+        } else {
+            const hsl = histCorParaHsl(cor);
+            texto = hsl ? `hsl(${hsl.h}, ${hsl.s}%, ${hsl.l}%)` : cor;
+        }
+        marcarCopiaPropria();
+        St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, texto);
+        Main.notify('Clippit', 'Cor copiada.');
+    }
+
+    _copiarCaminhosArquivos(h) {
+        const lista = h?.arquivos?.length ? h.arquivos : [h?.texto].filter(Boolean);
+        marcarCopiaPropria();
+        St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, lista.join('\n'));
+        Main.notify('Clippit', 'Caminhos copiados.');
+    }
+
+    async _colarDaFila(idx, paste) {
+        const h = FilaColagem.items[idx];
+        if (!h)
+            return;
+        try {
+            if (h.coletado || h.id == null) {
+                if (!paste) {
+                    marcarCopiaPropria();
+                    St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, h.texto ?? '');
+                } else
+                    await pasteViaClipboard(h.texto ?? '');
+            } else
+                await this._copiarHistoricoId(h.id, null);
+        } catch (e) {
+            Main.notify('Clippit', `Não consegui copiar: ${e.message}`);
+            return;
+        }
+        FilaColagem.items = filaRemover(FilaColagem.items, idx);
+        if (!paste) {
+            Main.notify('Clippit', 'Copiado.');
+            this._refresh();
+            return;
+        }
+        if (h.id != null && !h.coletado)
+            await this._colarClipboardCopiado();
+        else if (paste) {
+            this._consumed = true;
+            this._close();
+        }
+        this._refresh();
+    }
+
+    async _colarTodosFila() {
+        if (!FilaColagem.items.length) {
+            Main.notify('Clippit', 'Fila vazia');
+            return;
+        }
+        const buscar = async id => {
+            try {
+                const out = await runProcess([BUSCA_CMD, 'texto', String(id)], null, 5);
+                return JSON.parse(out).texto ?? '';
+            } catch (_e) {
+                return '';
+            }
+        };
+        const {texto, pulados} = await filaJuntarTextos(FilaColagem.items, buscar);
+        if (!texto) {
+            Main.notify('Clippit', 'Nada para colar (só texto entra em “Colar todos”)');
+            return;
+        }
+        if (pulados)
+            Main.notify('Clippit', `${pulados} item(ns) ignorado(s) — não são texto`);
+        FilaColagem.items = [];
+        await this._pasteText(texto);
+        Main.notify('Clippit', 'Fila colada de uma vez');
+        this._refresh();
     }
 
     async _deleteHistory(item) {
@@ -6093,17 +8866,36 @@ class Lancador {
             {id: 'cmd:historico', key: 'cmd:historico', icon: 'edit-paste-symbolic', title: 'Histórico da área de transferência',
                 subtitle: 'Tudo o que você copiou, com prévia', words: ['historico', 'clipboard', 'copiados', 'area de transferencia', 'cb'],
                 hint: 'Abrir', keepOpen: true, run: () => this._enterView('historico')},
+            {id: 'cmd:fila', key: 'cmd:fila', icon: 'edit-paste-symbolic', title: 'Fila de colagem',
+                subtitle: `Juntar cópias e colar em ordem · ${keyLabel('fila_modo', '+')} coleta · ${FilaColagem.items.length} na fila`,
+                words: ['fila', 'colagem', 'sequencia', 'fila colagem'],
+                hint: 'Abrir', keepOpen: true, run: () => this._enterView('fila')},
             {id: 'cmd:ia', key: 'cmd:ia', icon: 'starred-symbolic', title: 'Perguntar à IA',
                 subtitle: `Vê o sistema, pesquisa, cotações, clima · ${keyLabel('ia', '+')}`, words: ['ia', 'ai', 'chat', 'pergunta', 'assistente'],
                 hint: 'Abrir', keepOpen: true, run: () => this._enterView('ia')},
+            {id: 'cmd:docs', key: 'cmd:docs', icon: 'x-office-document-symbolic', title: 'Perguntar aos documentos',
+                subtitle: 'Busca nas pastas em docs_pastas (local, opt-in)', words: ['documentos', 'rag', 'arquivos', 'notas', 'pdf'],
+                hint: 'Abrir', keepOpen: true, run: () => this._enterView('docs')},
             {id: 'cmd:conversas', key: 'cmd:conversas', icon: 'user-available-symbolic', title: 'Conversas anteriores com a IA',
                 subtitle: `Retomar uma conversa · ${keyLabel('conversas', '+')} na IA`, words: ['conversas', 'historico ia', 'chats'],
                 hint: 'Abrir', keepOpen: true, run: () => {
                     this._convs = null;
                     this._enterView('conversas');
                 }},
+            {id: 'cmd:cofre', key: 'cmd:cofre', icon: 'security-high-symbolic', title: 'Cofre',
+                subtitle: 'Segredos cifrados fora do histórico', words: ['cofre', 'senha', 'segredo', 'vault'],
+                hint: 'Abrir', keepOpen: true, run: () => this._enterView('cofre')},
+            {id: 'cmd:atividade', key: 'cmd:atividade', icon: 'view-list-symbolic', title: 'O que a IA fez',
+                subtitle: 'Ações da IA no computador e desfazer o que for seguro', words: ['atividade', 'desfazer', 'registro', 'ia fez'],
+                hint: 'Abrir', keepOpen: true, run: () => {
+                    this._atividade = null;
+                    this._enterView('atividade');
+                }},
             ...this._controlCommands(),
             ...this._windowCommands(),
+            {id: 'cmd:devtools', key: 'cmd:devtools', icon: 'tools-symbolic', title: 'Ferramentas de desenvolvedor',
+                subtitle: 'JSON, Base64, hash, JWT… 100% local', words: ['devtools', 'ferramentas', 'json', 'base64', 'hash'],
+                run: () => { this._devSrc = ''; this._enterView('devtools'); }},
             {id: 'cmd:snippets', key: 'cmd:snippets', icon: 'insert-text-symbolic', title: 'Snippets (textos prontos)',
                 subtitle: 'Digite ; para ver · ;gatilho = texto cria um', words: ['snippet', 'texto pronto', 'atalho de texto'],
                 hint: 'Abrir', keepOpen: true, run: () => {
@@ -6153,9 +8945,9 @@ class Lancador {
 
     // ---- Ações -------------------------------------------------------------
 
-    async _pasteHistory(id, paste) {
+    async _pasteHistory(id, paste, formato = null) {
         try {
-            await runProcess([BUSCA_CMD, 'copiar', String(id)], null, 5);
+            await this._copiarHistoricoId(id, formato);
         } catch (e) {
             Main.notify('Clippit', `Não consegui copiar: ${e.message}`);
             return;
@@ -6164,19 +8956,7 @@ class Lancador {
             Main.notify('Clippit', 'Copiado para a área de transferência.');
             return;
         }
-        // Volta para a janela de antes e cola.
-        const win = this._prevWin;
-        if (win && global.display.focus_window !== win)
-            win.activate(global.get_current_time());
-        await sleep(250);
-        this._vk ??= Clutter.get_default_backend().get_default_seat()
-            .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
-        const key = (kv, down) => this._vk.notify_keyval(GLib.get_monotonic_time(), kv,
-            down ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED);
-        key(Clutter.KEY_Control_L, true);
-        key(Clutter.KEY_v, true);
-        key(Clutter.KEY_v, false);
-        key(Clutter.KEY_Control_L, false);
+        await this._colarClipboardCopiado();
     }
 
     _showInFolder(uri) {
@@ -6188,6 +8968,8 @@ class Lancador {
     // ---- Chat com a IA -----------------------------------------------------
 
     _renderChat() {
+        if (!this._panel)
+            return;
         this._scroll.hide();
         this._detailScroll.hide();
         this._vsep.hide();
@@ -6304,7 +9086,7 @@ class Lancador {
                 return row;
             })()
             : null;
-        this._setFooter(this._iaRodapeChat() ?? 'IA', 'starred-symbolic', busy ? [{label: 'Parar', key: keyLabel('fechar'), run: () => this._stopAsk()}]
+        this._setFooter(this._iaRodapeChat() ?? 'IA', 'starred-symbolic', busy ? [{label: 'Parar', key: keyLabel('parar'), run: () => this._stopAsk()}, {label: 'Segundo plano', key: keyLabel('fechar')}]
             : footApprove ? footApprove
                 : asking ? [{label: 'Rodar', key: '↵'}, {label: 'Cancelar', key: keyLabel('fechar')}]
                 : [{label: 'Enviar', key: '↵'}, last?.sources?.length && {label: 'Abrir fonte', key: keyLabel('copiar')},
@@ -6393,7 +9175,7 @@ class Lancador {
     _confirmBox(m) {
         const wrap = compat.box({vertical: true, style: 'spacing: 6px;'});
         const box = compat.box({vertical: true, style: LSTYLE.outBox});
-        const cmd = new St.Label({text: `$ ${m.confirm}`, style: LSTYLE.outCmd});
+        const cmd = new St.Label({text: `$ ${comandoVisivel(m.confirm)}`, style: LSTYLE.outCmd});
         cmd.clutter_text.line_wrap = true;
         cmd.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
         box.add_child(cmd);
@@ -6568,7 +9350,14 @@ class Lancador {
             this._entry.text = ''; // a pergunta vai para a conversa
         this._renderChat();
 
-        const gen = this._askGen = (this._askGen ?? 0) + 1;
+        if (!continua)
+            this._chatId ??= String(Date.now());
+        const conversaId = String(this._chatId ?? '');
+        const chatDoTurno = this._chat;
+        const tituloTurno = continua ? (asked?.text ?? question) : question;
+        const turno = conversaId ? AgentesFundo.registrarTurno({
+            conversaId, titulo: tituloTurno, reply, chat: chatDoTurno, lancador: this,
+        }) : null;
         const statusFile = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit-correct', 'agente-status']);
         try {
             GLib.file_set_contents(statusFile, '');
@@ -6576,7 +9365,7 @@ class Lancador {
         const started = GLib.get_monotonic_time();
         let pollAlive = true; // remover uma fonte que já saiu sozinha gera aviso do GLib
         const pollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
-            if (gen !== this._askGen || !reply.pending) {
+            if (!reply.pending || (turno && turno.geracao.n !== 0)) {
                 pollAlive = false;
                 return GLib.SOURCE_REMOVE;
             }
@@ -6586,7 +9375,11 @@ class Lancador {
                     reply.live = JSON.parse(raw);
             } catch (_e) {}
             reply.elapsed = (GLib.get_monotonic_time() - started) / 1e6;
-            if (this._panel && this._view === 'ia' && this._stepsBox) {
+            if (!this._panel || this._view !== 'ia' || String(this._chatId ?? '') !== conversaId)
+                return GLib.SOURCE_CONTINUE;
+            if (!this._stepsBox)
+                return GLib.SOURCE_CONTINUE;
+            try {
                 const before = this._stepsBox.get_n_children();
                 const live = reply.live ?? {};
                 this._renderSteps({...live, pensando: live.pensando !== false && !live.texto}, reply.elapsed, false, reply._vistos);
@@ -6609,18 +9402,17 @@ class Lancador {
                 }
                 if (grew)
                     this._scrollChatToEnd();
-            }
+            } catch (_e) {}
             return GLib.SOURCE_CONTINUE;
         });
-        if (!continua)
-            this._chatId ??= String(Date.now());
-        const conversa = this._chatId ? String(this._chatId) : '';
         try {
             const raw = (await runProcess([CORRECTOR_CMD, '--perguntar'],
                 JSON.stringify(bodyPerguntar({pergunta: question, historico: history, confirmado: opts.confirmed ?? null,
-                    anexos: attachments, aprovacao: opts.aprovacao ?? null, conversa: conversa || null})), CHAT_PERGUNTAR_TIMEOUT)).trim();
+                    anexos: attachments, aprovacao: opts.aprovacao ?? null, conversa: conversaId || null})), CHAT_PERGUNTAR_TIMEOUT)).trim();
             if (reply.stopped)
                 return; // você apertou Parar: a resposta que chegou depois não vale
+            if (opts.aprovacao)
+                AgentesFundo.resolverPrecisa(conversaId);
             let data = {resposta: raw, passos: [], fontes: []};
             try {
                 data = JSON.parse(raw);
@@ -6633,8 +9425,13 @@ class Lancador {
                 outputs: data.saidas ?? [], confirm: data.confirmar ?? null, approve: parseAprovar(data.aprovar),
                 choice: data.escolha ?? null, choiceSel: 0, answeredAt: Date.now(),
                 duracao: (GLib.get_monotonic_time() - started) / 1e6, extrasNovos: true});
-            this._saveChat();
-            if (data.acoes?.length && this._runActions(data.acoes)) {
+            this._saveChat(chatDoTurno, conversaId);
+            const precisa = !!(reply.approve && !reply.approveState);
+            const agRotulo = agenteRotuloNotificacao(data);
+            AgentesFundo.finalizarTurno(turno, {precisa, agente: agRotulo, erro: false});
+            if (String(this._chatId ?? '') === conversaId && this._chat === chatDoTurno)
+                this._renderChat();
+            if (data.acoes?.length && conversaVisivelNoLancador(this, conversaId) && this._runActions(data.acoes)) {
                 // Abriu um app/site: sai da frente para ele ganhar o foco
                 // (a conversa continua aqui na próxima vez).
                 this._chatTime = GLib.get_monotonic_time();
@@ -6646,14 +9443,15 @@ class Lancador {
             if (reply.stopped)
                 return;
             Object.assign(reply, {pending: false, text: `A IA não respondeu: ${iaReason(e) || e.message}`, steps: []});
-            this._saveChat();
+            this._saveChat(chatDoTurno, conversaId);
+            AgentesFundo.finalizarTurno(turno, {precisa: false, agente: 'Agente', erro: true});
+            if (String(this._chatId ?? '') === conversaId && this._chat === chatDoTurno)
+                this._renderChat();
         } finally {
             if (pollAlive)
                 GLib.source_remove(pollId);
         }
         this._chatTime = GLib.get_monotonic_time();
-        if (this._panel && this._view === 'ia')
-            this._renderChat();
     }
 
     // Parar: avisa o servidor (ele para no próximo pedaço: resposta,
@@ -6669,12 +9467,15 @@ class Lancador {
         } catch (e) {
             console.log(`${TAG} lançador: não consegui pedir para parar: ${e.message}`);
         }
-        this._askGen = (this._askGen ?? 0) + 1; // o acompanhamento ao vivo para aqui
+        AgentesFundo.pararTurno(reply);
+        const turno = AgentesFundo.turnoPorReply(reply);
+        const conversaId = turno?.conversaId ?? String(this._chatId ?? '');
+        const chatSalvar = turno?.chat ?? this._chat;
         const done = (reply.live?.passos ?? []).map(p => (p.estado === 'rodando' ? {...p, estado: 'erro', resumo: 'parado'} : p));
         Object.assign(reply, {pending: false, stopped: true, text: reply.live?.texto ? `${reply.live.texto}\n\n*Parado.*` : '*Parado.*',
             steps: done});
-        this._saveChat();
-        if (this._panel && this._view === 'ia')
+        this._saveChat(chatSalvar, conversaId);
+        if (String(this._chatId ?? '') === conversaId && this._chat === chatSalvar && this._panel && this._view === 'ia')
             this._renderChat();
     }
 
@@ -6878,6 +9679,130 @@ class Lancador {
         this._foot?.set(where, icon, actions, limites);
     }
 
+    _fecharPainelAcoes() {
+        if (!this._acoesPainel)
+            return;
+        this._acoesPainel.destroy();
+        this._acoesPainel = null;
+        this._acoesList = null;
+        this._acoesRows = null;
+    }
+
+    _acoesDoHistorico(h) {
+        if (!h?.id && !h?.tipo)
+            return [];
+        const out = [{id: 'colar', label: 'Colar', key: '↵', run: () => this._pasteHistory(h.id, true)},
+            {id: 'copiar', label: 'Copiar', key: keyLabel('copiar'), run: () => this._pasteHistory(h.id, false)},
+            {id: 'fixar', label: h.fixado ? 'Desafixar' : 'Fixar', key: keyLabel('fixar'),
+                run: () => this._togglePin(h)},
+            {id: 'apagar', label: 'Apagar', key: keyLabel('apagar'), run: () => this._deleteHistory(this._shown?.[this._sel])},
+            {id: 'ampliar', label: 'Ampliar', key: keyLabel('ampliar'), run: () => this._toggleZoom()},
+            {id: 'fila', label: 'Adicionar à fila', key: keyLabel('fila_adicionar', '+'), run: () => this._adicionarFila(h)}];
+        if (confOn('cofre', true) && h.tipo !== 'image' && h.texto)
+            out.push({id: 'cofre-mover', label: 'Mover para o cofre', key: '',
+                run: () => { this._fecharPainelAcoes(); this._moverParaCofre(h); }});
+        if (h.tipo !== 'image' && h.texto)
+            out.push({id: 'transformar', label: 'Transformar', key: keyLabel('transformar'),
+                run: () => { this._cbTx = h; this._sel = 0; this._refresh(); }});
+        out.push({id: 'colar_txt', label: 'Colar só texto', key: keyLabel('colar_texto', '+'),
+            run: () => this._colarHistoricoFormato(h, 'texto', true)});
+        if (h.tem_html)
+            out.push({id: 'colar_html', label: 'Colar com formatação', key: keyLabel('colar_html', '+'),
+                run: () => this._colarHistoricoFormato(h, 'html', true)});
+        if (histFormatoDe(h) === 'cor') {
+            out.push({id: 'hex', label: 'Copiar HEX', key: keyLabel('cor_hex', '+'), run: () => this._copiarCor(h, 'hex')});
+            out.push({id: 'rgb', label: 'Copiar RGB', key: keyLabel('cor_rgb', '+'), run: () => this._copiarCor(h, 'rgb')});
+            out.push({id: 'hsl', label: 'Copiar HSL', key: keyLabel('cor_hsl', '+'), run: () => this._copiarCor(h, 'hsl')});
+        }
+        if (histFormatoDe(h) === 'arquivos' || h.arquivos?.length)
+            out.push({id: 'paths', label: 'Copiar caminhos', key: keyLabel('copiar_caminhos', '+'),
+                run: () => this._copiarCaminhosArquivos(h)});
+        if (this._colecoes?.length > 1) {
+            out.push({id: 'col_ant', label: 'Coleção anterior', key: keyLabel('colecao_ant', '+'), run: () => this._moverColecao(-1)});
+            out.push({id: 'col_prox', label: 'Coleção próxima', key: keyLabel('colecao_prox', '+'), run: () => this._moverColecao(1)});
+        }
+        return out;
+    }
+
+    _acoesDaFila(idx, h) {
+        if (!h)
+            return [];
+        return [
+            {id: 'colar', label: 'Colar', key: '↵', run: () => this._colarDaFila(idx, true)},
+            {id: 'copiar', label: 'Copiar', key: keyLabel('copiar'), run: () => this._colarDaFila(idx, false)},
+            {id: 'subir', label: 'Subir', key: keyLabel('fila_subir', '+'), run: () => { FilaColagem.items = filaMover(FilaColagem.items, idx, -1); this._fecharPainelAcoes(); this._refresh(true); }},
+            {id: 'descer', label: 'Descer', key: keyLabel('fila_descer', '+'), run: () => { FilaColagem.items = filaMover(FilaColagem.items, idx, 1); this._fecharPainelAcoes(); this._refresh(true); }},
+            {id: 'remover', label: 'Remover', key: 'Del', run: () => { FilaColagem.items = filaRemover(FilaColagem.items, idx); this._fecharPainelAcoes(); this._refresh(); }},
+            {id: 'limpar', label: 'Limpar a fila', key: keyLabel('fila_limpar', '+'), run: () => { FilaColagem.items = []; this._fecharPainelAcoes(); this._refresh(); Main.notify('Clippit', 'Fila limpa'); }},
+            {id: 'todos', label: 'Colar todos', key: keyLabel('fila_colar_todos', '+'), run: () => this._colarTodosFila()},
+        ];
+    }
+
+    _acoesContextoLista() {
+        const it = this._shown?.[this._sel];
+        if (this._view === 'cofre' && this._cofreModo === 'lista')
+            return this._acoesDoCofre(it);
+        if (this._isFila())
+            return this._acoesDaFila(it?.filaIdx, it?.data);
+        if (this._isHistory() && !this._cbTx)
+            return this._acoesDoHistorico(it?.data);
+        return [];
+    }
+
+    _abrirPainelAcoes() {
+        const acoes = this._acoesContextoLista();
+        if (!acoes.length)
+            return;
+        this._fecharPainelAcoes();
+        this._acoesList = acoes;
+        this._acoesSel = 0;
+        // Fundo opaco (o do painel é vidro): o que está atrás não pode aparecer através do menu.
+        const pop = compat.box({vertical: true, style: `${FONT} background-color: #25252a; border: 1px solid ${T.glassBorder};
+            border-radius: ${T.r3}; padding: 4px; min-width: 240px; box-shadow: 0 8px 24px rgba(0,0,0,0.5);`});
+        this._acoesRows = [];
+        acoes.forEach((a, i) => {
+            const row = new St.BoxLayout({style: UI.row, reactive: true, track_hover: true});
+            const lbl = new St.Label({text: a.label, style: TX.small, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+            lbl.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+            row.add_child(lbl);
+            if (a.key)
+                row.add_child(keycap(a.key));
+            row.connect('button-release-event', () => {
+                this._executarAcaoMenu(i);
+                return Clutter.EVENT_STOP;
+            });
+            pop.add_child(row);
+            this._acoesRows.push(row);
+        });
+        // Sobre o corpo (canto inferior direito, logo acima da barra de ações), sem mexer no resto do layout.
+        this._acoesPainel = compat.box({vertical: true, x_expand: true, y_expand: true,
+            x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.END,
+            style: `padding: 0 ${T.pad}px 8px ${T.pad}px;`});
+        this._acoesPainel.add_child(pop);
+        this._bodyHost.add_child(this._acoesPainel);
+        this._pintarPainelAcoes();
+    }
+
+    _pintarPainelAcoes() {
+        (this._acoesRows ?? []).forEach((row, i) => {
+            row.style = i === this._acoesSel ? UI.rowOn : UI.row;
+        });
+    }
+
+    _executarAcaoMenu(idx) {
+        const a = this._acoesList?.[idx];
+        if (!a)
+            return;
+        this._fecharPainelAcoes();
+        try {
+            a.run();
+        } catch (e) {
+            console.log(`${TAG} ação: ${e.message}`);
+            Main.notify('Clippit', `Não consegui: ${e.message}`);
+        }
+    }
+
+
     // Quem responde a tarefa de IA ("Codex · gpt-6-luna · esforço Baixo"; `tipo`: 'curto' ou 'completo'), ou null
     // enquanto o nome não chegou (a tela se redesenha sozinha quando chega). Nunca um "IA local" chutado.
     _iaNome(tarefa, tipo = 'curto') {
@@ -6908,9 +9833,202 @@ class Lancador {
         this._saveChat();
     }
 
+    async _refreshDocsStatus() {
+        if (!docsAtivo()) {
+            this._docsSt = {ativo: false, pastas: [], arquivos: 0, trechos: 0, indexando: false, ultima: null};
+            this._renderDocs();
+            return;
+        }
+        try {
+            const st = JSON.parse(await runProcess([CORRECTOR_CMD, '--documentos-status'], '{}', 30));
+            this._docsSt = st;
+            const pastas = (st.pastas ?? []).filter(p => String(p ?? '').trim());
+            const nunca = st.ativo !== false && pastas.length && !st.ultima && !st.indexando && !this._docsIndexPedido;
+            if (nunca) {
+                this._docsIndexPedido = true;
+                runProcess([CORRECTOR_CMD, '--documentos-indexar'], '{}', 15).catch(() => {});
+            }
+        } catch (e) {
+            this._docsSt = {erro: e.message, arquivos: 0, trechos: 0, indexando: false};
+        }
+        if (this._panel && this._view === 'docs')
+            this._renderDocs();
+    }
+
+    async _perguntarDocs() {
+        const q = this._entry?.text?.trim() ?? '';
+        if (!q || this._docsBusy)
+            return;
+        if (!docsAtivo())
+            return;
+        const pastas = (this._docsSt?.pastas ?? []).filter(p => String(p ?? '').trim());
+        if (!pastas.length)
+            return;
+        this._docsBusy = true;
+        this._docsResposta = '';
+        this._docsFontes = [];
+        this._docsMeta = null;
+        this._sel = 0;
+        this._renderDocs();
+        this._entry.text = '';
+        try {
+            const out = JSON.parse(await runProcess([CORRECTOR_CMD, '--documentos-perguntar'],
+                JSON.stringify({pergunta: q}), 300));
+            this._docsResposta = out.resposta ?? 'Sem resposta.';
+            this._docsFontes = out.fontes ?? [];
+            this._docsMeta = {modelo: out.modelo ?? 'IA local', nuvem: !!out.nuvem};
+        } catch (e) {
+            this._docsResposta = iaReason(e) || e.message || 'Falha ao perguntar.';
+        } finally {
+            this._docsBusy = false;
+            // Se o lançador fechou durante a pergunta, a resposta fica guardada, mas não há o que desenhar.
+            if (this._panel && this._view === 'docs')
+                this._renderDocs();
+        }
+    }
+
+    _renderDocs() {
+        this._scroll.hide();
+        this._detailScroll.hide();
+        this._vsep.hide();
+        this._chatEmpty.hide();
+        this._answerScroll.show();
+        this._back.visible = true;
+        this._modeLabel.text = 'Documentos';
+        this._chatBox?.destroy_all_children();
+        const box = this._chatBox ?? compat.box({vertical: true, style: LSTYLE.chat});
+        const ativo = docsAtivo();
+        const st = this._docsSt ?? {};
+        const pastas = (st.pastas ?? []).filter(p => String(p ?? '').trim());
+        const footActs = [];
+
+        if (!ativo) {
+            box.add_child(emptyState('file-text', '#6b7280', 'Documentos desligados',
+                'Escolha as pastas em Configurações → Documentos. Tudo fica no seu computador.'));
+            footActs.push({label: 'Abrir configurações', key: 'Return'});
+            footActs.push({label: 'fechar', key: 'Escape'});
+            this._foot.set('Documentos', 'file-text', footActs);
+            return;
+        }
+        if (!pastas.length) {
+            box.add_child(emptyState('folder', '#6b7280', 'Nenhuma pasta configurada',
+                'Escolha as pastas em Configurações → Documentos. Tudo fica no seu computador.'));
+            footActs.push({label: 'Abrir configurações', key: 'Return'});
+            footActs.push({label: 'fechar', key: 'Escape'});
+            this._foot.set('Documentos', 'file-text', footActs);
+            return;
+        }
+        if (st.erro) {
+            box.add_child(new St.Label({
+                text: `Erro ao ler o índice: ${st.erro}`,
+                style: `${TX.small} color: ${T.text2}; padding: 4px 0;`,
+            }));
+        } else if (st.indexando) {
+            const n = st.arquivos ?? 0;
+            box.add_child(new St.Label({
+                text: `Indexando… ${n} arquivo${n === 1 ? '' : 's'}`,
+                style: `${TX.body} color: ${T.text}; padding: 12px 0;`,
+            }));
+        } else if (!this._docsBusy && !(this._docsResposta ?? '').trim()) {
+            box.add_child(new St.Label({
+                text: 'Pergunte aos seus documentos no campo acima.',
+                style: `${TX.small} color: ${T.text2}; padding: 8px 0 4px;`,
+            }));
+            const arq = st.arquivos ?? 0;
+            const tre = st.trechos ?? 0;
+            box.add_child(new St.Label({
+                text: `${arq} arquivo${arq === 1 ? '' : 's'} · ${tre} trecho${tre === 1 ? '' : 's'}`,
+                style: `${TX.small} color: ${T.text2}; padding: 0 0 8px;`,
+            }));
+        }
+
+        if (this._docsBusy) {
+            box.add_child(new St.Label({
+                text: 'Pensando…',
+                style: `${TX.body} color: ${T.text}; font-style: italic; padding: 12px 0;`,
+            }));
+        } else if ((this._docsResposta ?? '').trim()) {
+            box.add_child(new St.Label({text: 'Resposta', style: `${TX.label} padding: 4px 0 6px;`}));
+            const respWrap = compat.box({vertical: true, style: ASTYLE.reply, x_expand: true});
+            const resp = new St.Label({style: `${TX.body} color: ${T.text};`});
+            resp.clutter_text.set_line_wrap(true);
+            resp.clutter_text.set_text(this._docsResposta ?? '');
+            respWrap.add_child(resp);
+            box.add_child(respWrap);
+            const meta = this._docsMeta;
+            if (meta?.modelo) {
+                const aviso = meta.nuvem
+                    ? `Trechos enviados para ${meta.modelo}`
+                    : `Respondido por ${meta.modelo} (no seu computador)`;
+                box.add_child(new St.Label({
+                    text: aviso,
+                    style: `${TX.small} color: ${T.text2}; padding: 6px 0 4px;`,
+                }));
+            }
+            const fontes = this._docsFontes ?? [];
+            if (fontes.length)
+                box.add_child(new St.Label({text: 'Fontes', style: `${TX.label} padding: 10px 0 6px;`}));
+            fontes.forEach((f, i) => {
+                const on = i === this._sel;
+                const row = compat.box({
+                    style: on ? LSTYLE.rowOn : LSTYLE.row,
+                    reactive: true,
+                    track_hover: true,
+                    vertical: true,
+                });
+                const linha = new St.BoxLayout({style: 'spacing: 8px;'});
+                linha.add_child(new St.Icon({
+                    gicon: lucide(_docsIconeArquivo(f.arquivo), on ? 'acc' : 'g'),
+                    icon_size: 16,
+                    y_align: Clutter.ActorAlign.CENTER,
+                }));
+                const nome = f.arquivo?.split('/').pop() ?? f.arquivo ?? '';
+                const pasta = f.arquivo ? GLib.path_get_dirname(f.arquivo) : '';
+                const col = compat.box({vertical: true, x_expand: true});
+                const tLbl = new St.Label({text: nome, style: on ? `${TX.bodyStrong} color: ${C.accent};` : LSTYLE.title});
+                tLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+                col.add_child(tLbl);
+                if (pasta) {
+                    const pLbl = new St.Label({text: pasta, style: `${TX.tiny} color: ${T.text3};`});
+                    pLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+                    col.add_child(pLbl);
+                }
+                linha.add_child(col);
+                row.add_child(linha);
+                const prev = (f.trecho ?? '').replace(/\s+/g, ' ').slice(0, 120);
+                if (prev) {
+                    const pLbl = new St.Label({
+                        text: prev,
+                        style: `${TX.small} color: ${T.text2}; padding: 2px 0 4px 24px;`,
+                    });
+                    pLbl.clutter_text.set_line_wrap(true);
+                    pLbl.clutter_text.set_max_length(160);
+                    row.add_child(pLbl);
+                }
+                row.connect('button-release-event', () => {
+                    this._sel = i;
+                    Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(f.arquivo).get_uri(),
+                        global.create_app_launch_context(0, -1));
+                    return Clutter.EVENT_STOP;
+                });
+                box.add_child(row);
+            });
+        }
+
+        footActs.push({label: 'pergunta', key: 'Return'});
+        if ((this._docsFontes?.length ?? 0) > 0 && !this._docsBusy)
+            footActs.push({label: 'fontes', key: '↑↓'}, {label: 'abre', key: 'Return'});
+        footActs.push({label: 'fecha', key: 'Escape'});
+        this._foot.set('Documentos', 'file-text', footActs);
+    }
+
     _render() {
         if (!this._panel)
             return;
+        if (this._view === 'docs') {
+            this._renderDocs();
+            return;
+        }
         if (this._view === 'ia') {
             this._renderChat();
             return;
@@ -6923,10 +10041,15 @@ class Lancador {
             this._renderEmoji();
             return;
         }
+        if (this._view === 'devtools' && this._devOut) {
+            this._renderDev();
+            return;
+        }
         this._answerScroll.hide();
         this._chatEmpty.hide();
         this._scroll.show();
         const cbMode = this._isHistory();
+        const filaMode = this._isFila();
         // Histórico: duas colunas com prévia, como o Clipboard History do Raycast.
         if (cbMode !== this._wasHistory) {
             this._wasHistory = cbMode;
@@ -6938,8 +10061,10 @@ class Lancador {
         // Ampliado: a prévia ocupa a janela toda.
         this._scroll.visible = !(cbMode && this._zoom);
         this._detailScroll.set_width(cbMode && this._zoom ? W : Math.round(W * 0.6));
-        this._back.visible = this._view !== 'root' || cbMode;
-        this._modeLabel.text = cbMode ? 'Histórico' : {ia: 'IA', conversas: 'Conversas', texto: 'Texto selecionado'}[this._view] ?? '';
+        this._back.visible = this._view !== 'root' || cbMode || filaMode;
+        this._modeLabel.text = cbMode ? 'Histórico' : filaMode ? 'Fila'
+            : {ia: 'IA', conversas: 'Conversas', atividade: 'O que a IA fez', cofre: 'Cofre', texto: 'Texto selecionado', devtools: 'Ferramentas dev'}[this._view] ?? '';
+        this._modeLabel.visible = cbMode || filaMode || ['ia', 'conversas', 'atividade', 'cofre', 'texto', 'devtools'].includes(this._view);
         this._list.destroy_all_children();
         this._rows = [];
         if (!this._shown.length) {
@@ -6949,38 +10074,58 @@ class Lancador {
         }
         let lastSection = null;
         this._shown.forEach((it, i) => {
+            if (it.sectionHeader) {
+                this._list.add_child(new St.Label({text: it.sectionHeader, style: LSTYLE.section}));
+                return;
+            }
             if (it.section && it.section !== lastSection && !cbMode) {
                 this._list.add_child(new St.Label({text: it.section, style: LSTYLE.section}));
                 lastSection = it.section;
             }
             const row = new St.BoxLayout({style: LSTYLE.row, reactive: true, track_hover: true});
             let icon;
-            const color = it.data && HEX_COLOR.test(it.data.texto?.trim() ?? '') ? it.data.texto.trim() : null;
+            const hData = it.data;
+            const corLinha = hData && histFormatoDe(hData) === 'cor' ? histCorParaHex(hData.cor || hData.texto) : null;
+            const color = corLinha || (it.data && HEX_COLOR.test(it.data.texto?.trim() ?? '') ? it.data.texto.trim() : null);
             if (color) {
                 icon = new St.Widget({style: `${LSTYLE.swatch} background-color: ${color};`});
             } else if (it.emoji) {
                 icon = new St.Label({text: it.emoji, style: 'font-size: 15pt; min-width: 22px;'});
             } else if (it.gicon) {
                 icon = new St.Icon({gicon: it.gicon, icon_size: 22});
-            } else if (cbMode && it.data?.tipo) {
-                // Histórico: ícone fino e cinza (texto, link, imagem, fixado).
+            } else if ((cbMode || filaMode) && it.data) {
                 const h = it.data;
-                const [n, c] = h.fixado ? ['pin', 'acc'] : h.tipo === 'image' ? ['image', 'g']
-                    : /^https?:\/\//.test(h.texto ?? '') ? ['link', 'g'] : ['type', 'g'];
-                icon = new St.Icon({gicon: lucide(n, c), icon_size: 16});
+                const app = h.origem?.app_id ? Shell.AppSystem.get_default().lookup_app(h.origem.app_id) : null;
+                if (app?.get_icon())
+                    icon = new St.Icon({gicon: app.get_icon(), icon_size: 16, y_align: Clutter.ActorAlign.CENTER});
+                else {
+                    const [n, c] = histIconePara(h);
+                    icon = new St.Icon({gicon: lucide(n, c), icon_size: 16});
+                }
             } else {
                 const [n, c] = ICON_BY_ID[it.id] ?? ICON_MAP[it.icon] ?? ['app-window', '#6b7280'];
                 icon = iconTile(n, c);
             }
             icon.y_align = Clutter.ActorAlign.CENTER;
             row.add_child(icon);
-            // Título e subtítulo na mesma linha, o subtítulo apagado.
-            const line = new St.Label({x_expand: true, y_align: Clutter.ActorAlign.CENTER});
-            line.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-            const sub = !cbMode && it.subtitle ? `   <span foreground="${C.muted}" size="9728">${esc(it.subtitle)}</span>` : '';
-            line.clutter_text.set_markup(`<span foreground="${C.text}">${esc(it.title)}</span>${sub}`);
-            line.style = LSTYLE.title;
-            row.add_child(line);
+            if ((cbMode || filaMode) && it.subtitle) {
+                const col = compat.box({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+                const title = new St.Label({text: it.title, style: LSTYLE.title});
+                title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+                col.add_child(title);
+                const sub = new St.Label({text: it.subtitle, style: LSTYLE.sideSub});
+                sub.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+                col.add_child(sub);
+                row.add_child(col);
+            } else {
+                // Título e subtítulo na mesma linha, o subtítulo apagado.
+                const line = new St.Label({x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+                line.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+                const sub = !cbMode && it.subtitle ? `   <span foreground="${C.muted}" size="9728">${esc(it.subtitle)}</span>` : '';
+                line.clutter_text.set_markup(`<span foreground="${C.text}">${esc(it.title)}</span>${sub}`);
+                line.style = LSTYLE.title;
+                row.add_child(line);
+            }
             if (!cbMode)
                 row.add_child(new St.Label({text: it.kind ?? KIND[it.section] ?? '', style: LSTYLE.kind, y_align: Clutter.ActorAlign.CENTER}));
             row.connect('motion-event', () => {
@@ -6995,26 +10140,74 @@ class Lancador {
                 return Clutter.EVENT_STOP;
             });
             this._list.add_child(row);
-            this._rows.push(row);
+            this._rows.push({row, idx: i});
         });
+        if (cbMode && this._semInfo?.motivo === 'sem_modelo') {
+            const aviso = new St.Label({
+                text: 'Busca por significado indisponível: falta o modelo de busca',
+                style: `${TX.small} color: ${T.text3}; padding: 10px ${T.pad}px 4px;`,
+            });
+            aviso.clutter_text.line_wrap = true;
+            aviso.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+            this._list.add_child(aviso);
+        } else if (cbMode && this._semInfo?.indexando && (this._semInfo.indexados ?? 0) < (this._semInfo.total ?? 0)) {
+            const nota = new St.Label({
+                text: `Indexando o histórico… ${this._semInfo.indexados}/${this._semInfo.total}`,
+                style: `${TX.small} color: ${T.text3}; padding: 10px ${T.pad}px 4px;`,
+            });
+            this._list.add_child(nota);
+        }
         this._paint();
     }
 
     _paint(scroll = true) {
-        (this._rows ?? []).forEach((row, i) => {
-            row.style = i === this._sel ? LSTYLE.rowOn : LSTYLE.row;
+        (this._rows ?? []).forEach(r => {
+            r.row.style = r.idx === this._sel ? LSTYLE.rowOn : LSTYLE.row;
         });
         const it = this._shown?.[this._sel];
         const cbMode = this._isHistory();
+        const filaMode = this._isFila();
+        const h = it?.data;
         if (cbMode && this._cbTx)
             this._setFooter('Transformar', 'edit-paste-symbolic', [{label: 'Colar', key: '↵'}, {label: 'Copiar', key: keyLabel('copiar')},
                 {label: 'Voltar', key: keyLabel('transformar')}]);
-        else if (cbMode)
-            this._setFooter('Histórico', 'edit-paste-symbolic', [{label: 'Colar', key: '↵'}, {label: 'Copiar', key: keyLabel('copiar')},
-                {label: 'Transformar', key: keyLabel('transformar')}, {label: 'Fixar', key: keyLabel('fixar')}, {label: 'Apagar', key: keyLabel('apagar')},
-                {label: 'Ampliar', key: keyLabel('ampliar')}]);
+        else if (cbMode) {
+            const acts = [{label: 'Colar', key: '↵'}, {label: 'Copiar', key: keyLabel('copiar')},
+                {label: h?.fixado ? 'Desafixar' : 'Fixar', key: keyLabel('fixar')},
+                {label: 'Apagar', key: keyLabel('apagar')}, {label: 'Ações', key: keyLabel('menu_acoes', '+')}];
+            this._setFooter('Histórico', 'edit-paste-symbolic', acts);
+        } else if (filaMode)
+            this._setFooter('Fila', 'edit-paste-symbolic', [{label: 'Colar', key: '↵'}, {label: 'Copiar', key: keyLabel('copiar')},
+                {label: 'Remover', key: 'Del'}, {label: 'Colar todos', key: keyLabel('fila_colar_todos', '+')},
+                {label: 'Ações', key: keyLabel('menu_acoes', '+')}]);
         else if (this._view === 'conversas')
             this._setFooter('Conversas', 'user-available-symbolic', it ? [{label: 'Abrir', key: '↵'}, {label: 'Apagar', key: keyLabel('apagar')}] : []);
+        else if (this._view === 'cofre') {
+            const cof = it?.data?.cofre;
+            let acts;
+            if (cofreModoConfirmacao(this._cofreModo))
+                acts = [{label: 'Confirmar', key: '↵'}, {label: 'Cancelar', key: keyLabel('fechar')}];
+            else if (cofreModoSenha(this._cofreModo) || cofreModoTextoClaro(this._cofreModo))
+                acts = [{label: 'Confirmar', key: '↵'}, {label: 'Cancelar', key: 'Escape'}];
+            else if (cof)
+                acts = [{label: 'Colar', key: '↵'}, {label: 'Copiar', key: keyLabel('copiar')},
+                    {label: 'Revelar', key: keyLabel('ampliar')}, {label: 'Ações', key: keyLabel('menu_acoes', '+')}];
+            else
+                acts = [{label: 'Abrir', key: '↵'}];
+            if (this._cofreModo === 'lista' && !cof)
+                acts.push({label: 'Travar', key: keyLabel('fechar', '+')});
+            this._setFooter('Cofre', 'security-high-symbolic', acts);
+        }
+        else if (this._view === 'atividade') {
+            const pode = it?.data?.ent && atividadePodeDesfazer(it.data.ent);
+            const conf = it?.data?.confirm;
+            const acts = pode
+                ? conf ? [{label: 'Confirmar desfazer', key: '↵'}, {label: 'Cancelar', key: keyLabel('fechar')}]
+                    : [{label: 'Desfazer', key: '↵'}]
+                : (it?.id === 'ativ-limpar' ? [{label: 'Limpar', key: '↵'}] : [{label: 'Detalhes', key: '↵'}]);
+            acts.push({label: 'Limpar registro', key: keyLabel('apagar', '+')});
+            this._setFooter('O que a IA fez', 'view-list-symbolic', acts);
+        }
         else if (it)
             this._setFooter(this._view === 'texto' ? 'Texto selecionado' : 'Clippit',
                 this._view === 'texto' ? 'edit-select-all-symbolic' : 'edit-find-symbolic',
@@ -7024,8 +10217,10 @@ class Lancador {
             this._setFooter('Clippit', 'edit-find-symbolic', []);
         if (cbMode)
             this._showDetail(it);
+        else if (this._view === 'cofre')
+            this._cofrePaintDetail();
         // Mantém a linha escolhida à vista.
-        const row = this._rows?.[this._sel];
+        const row = this._rows?.find(r => r.idx === this._sel)?.row;
         if (scroll && row) {
             // A caixa dentro da rolagem é quem tem o ajuste vertical.
             const adj = this._list.vadjustment;
@@ -7050,15 +10245,39 @@ class Lancador {
         const h = it?.data;
         if (!h)
             return;
-        const text = h.texto?.trim() ?? '';
-        const color = HEX_COLOR.test(text) ? text : null;
-        if (color) {
+        const fmt = histFormatoDe(h);
+        const text = String(h.texto ?? '').trim();
+        const chips = histChips(h);
+        if (chips.length) {
+            const chipRow = new St.BoxLayout({style: 'spacing: 4px; padding: 0 0 6px 0;'});
+            for (const c of chips) {
+                chipRow.add_child(new St.Label({text: c, style: `${TX.tiny} color: ${C.accent};`
+                    + ` background-color: rgba(76,157,255,0.12); border-radius: 4px; padding: 2px 6px;`}));
+            }
+            this._detail.add_child(chipRow);
+        }
+        if (h.origem) {
+            const orig = new St.Label({
+                text: `${h.origem.app ?? h.origem.wm_class ?? 'App'}${h.origem.titulo ? ` · ${h.origem.titulo.slice(0, 60)}` : ''}`,
+                style: `${TX.small} color: ${T.text3}; padding: 0 0 6px 0;`,
+            });
+            orig.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            this._detail.add_child(orig);
+        }
+        if (fmt === 'cor') {
+            const hex = histCorParaHex(h.cor || text);
+            const rgb = histCorParaRgb(h.cor || text);
+            const hsl = histCorParaHsl(h.cor || text);
             const card = compat.box({vertical: true, x_align: Clutter.ActorAlign.CENTER,
-                style: 'background-color: #ffffff; border-radius: 10px; padding: 6px; spacing: 6px;'});
-            card.add_child(new St.Widget({style: `background-color: ${color}; border-radius: 6px; width: 180px; height: 120px;`}));
-            card.add_child(new St.Label({text: color.toUpperCase(), style: `${TX.label} color: #333333;`}));
+                style: 'background-color: rgba(255,255,255,0.04); border-radius: 10px; padding: 8px; spacing: 6px;'});
+            card.add_child(new St.Widget({style: `background-color: ${hex || text}; border-radius: 6px; width: 180px; height: 120px;`}));
+            card.add_child(new St.Label({text: hex?.toUpperCase() ?? text, style: TX.label}));
+            if (rgb)
+                card.add_child(new St.Label({text: `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`, style: TX.small}));
+            if (hsl)
+                card.add_child(new St.Label({text: `hsl(${hsl.h}, ${hsl.s}%, ${hsl.l}%)`, style: TX.small}));
             this._detail.add_child(card);
-        } else if (h.tipo === 'image' && h.imagem) {
+        } else if ((fmt === 'imagem' || h.tipo === 'image') && h.imagem) {
             const img = new St.Widget({
                 style: `background-image: url("file://${h.imagem}"); background-size: contain;
                     background-position: center; border-radius: 8px;`,
@@ -7071,6 +10290,40 @@ class Lancador {
                 o.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
                 this._detail.add_child(o);
             }
+        } else if (fmt === 'arquivos' && h.arquivos?.length) {
+            for (const p of h.arquivos.slice(0, this._zoom ? 40 : 12)) {
+                const row = new St.BoxLayout({style: LSTYLE.infoRow});
+                const nome = p.split('/').pop() || p;
+                const tipo = Gio.content_type_guess(nome, null)[0];
+                row.add_child(new St.Icon({gicon: Gio.content_type_get_icon(tipo), icon_size: 16,
+                    y_align: Clutter.ActorAlign.CENTER}));
+                const col = compat.box({vertical: true, x_expand: true});
+                col.add_child(new St.Label({text: nome, style: LSTYLE.sideText}));
+                col.add_child(new St.Label({text: p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '', style: LSTYLE.sideSub}));
+                row.add_child(col);
+                this._detail.add_child(row);
+            }
+            if (h.arquivos.length > 12 && !this._zoom)
+                this._detail.add_child(new St.Label({text: `+${h.arquivos.length - 12} arquivos`, style: TX.tiny}));
+        } else if (fmt === 'json') {
+            const label = new St.Label({text: histJsonPreview(text, this._zoom ? 3000 : 900),
+                style: `${LSTYLE.preview} font-family: monospace;`});
+            label.clutter_text.line_wrap = true;
+            label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+            this._detail.add_child(label);
+        } else if (fmt === 'codigo') {
+            const label = new St.Label({text: text.slice(0, this._zoom ? 2500 : 1200),
+                style: `${LSTYLE.preview} font-family: monospace;`});
+            label.clutter_text.line_wrap = true;
+            label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+            this._detail.add_child(label);
+        } else if (fmt === 'url') {
+            const label = new St.Label({text: text, style: LSTYLE.preview});
+            label.clutter_text.line_wrap = true;
+            label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+            this._detail.add_child(label);
+            if (histDominioUrl(text))
+                this._detail.add_child(new St.Label({text: histDominioUrl(text), style: `${TX.label} color: ${C.accent};`}));
         } else {
             const label = new St.Label({text: text.slice(0, this._zoom ? 2000 : 1200), style: LSTYLE.preview, y_expand: true});
             label.clutter_text.line_wrap = true;
@@ -7081,12 +10334,15 @@ class Lancador {
         if (this._zoom)
             return; // ampliado: só a prévia
         this._detail.add_child(new St.Label({text: 'Informações', style: LSTYLE.infoTitle}));
-        const kind = color ? 'Cor' : h.tipo === 'image' ? 'Imagem' : /^https?:\/\//.test(text) ? 'Link' : 'Texto';
-        const info = [['Tipo', kind], ['Copiado', (h.quando ?? '').replace('T', ' ').slice(0, 16)]];
-        if (kind === 'Texto')
+        const nomes = {texto: 'Texto', url: 'Link', email: 'E-mail', cor: 'Cor', arquivos: 'Arquivos',
+            caminho: 'Caminho', codigo: 'Código', json: 'JSON', imagem: 'Imagem'};
+        const info = [['Tipo', nomes[fmt] ?? fmt], ['Copiado', (h.quando ?? '').replace('T', ' ').slice(0, 16)]];
+        if (fmt === 'texto' || fmt === 'email' || fmt === 'caminho')
             info.push(['Caracteres', String([...text].length)]);
-        if (h.tipo === 'image' && h.ocr)
+        if ((fmt === 'imagem' || h.tipo === 'image') && h.ocr)
             info.push(['Texto na imagem', `${[...h.ocr].length} caracteres`]);
+        if (h.formatos?.length)
+            info.push(['Formatos', h.formatos.slice(0, 4).join(', ')]);
         for (const [k, v] of info) {
             const r = new St.BoxLayout({style: LSTYLE.infoRow});
             r.add_child(new St.Label({text: k, style: LSTYLE.infoKey, x_expand: true}));
@@ -7134,6 +10390,128 @@ function mostrarIndicadorBarra() {
     return confOn('mostrar_indicador', true);
 }
 
+// @agentes:begin (scripts/test-agentes.mjs)
+const AgentesFundo = {
+    _porId: new Map(),
+    _proxId: 1,
+    registrarTurno({conversaId, titulo, reply, chat, lancador}) {
+        const id = this._proxId++;
+        const geracao = {n: 0};
+        const turno = {
+            id,
+            conversaId: String(conversaId),
+            titulo: tituloCurtoAgente(titulo),
+            reply,
+            chat,
+            lancador,
+            geracao,
+            trabalhando: true,
+            precisa: false,
+        };
+        this._porId.set(id, turno);
+        reply._turnoId = id;
+        this._atualizarIndicador();
+        return turno;
+    },
+    turnoPorReply(reply) {
+        for (const t of this._porId.values()) {
+            if (t.reply === reply)
+                return t;
+        }
+        return null;
+    },
+    pararTurno(reply) {
+        const t = this.turnoPorReply(reply);
+        if (t)
+            t.geracao.n += 1;
+        this._porId.delete(t?.id);
+        this._atualizarIndicador();
+    },
+    finalizarTurno(turno, {precisa = false, agente = 'Agente', erro = false} = {}) {
+        if (!turno)
+            return;
+        turno.trabalhando = false;
+        turno.precisa = !!precisa;
+        const visivel = conversaVisivelNoLancador(turno.lancador, turno.conversaId);
+        if (!visivel) {
+            let tipo = null;
+            if (precisa)
+                tipo = 'precisa';
+            else if (erro)
+                tipo = 'falhou';
+            else if (!turno.reply?.stopped)
+                tipo = 'terminou';
+            if (tipo) {
+                // O log só diz o tipo do aviso: o texto da conversa não vai para o diário do sistema.
+                console.log(`${TAG} agentes: aviso ${tipo}`);
+                const frase = {
+                    precisa: `${agente} precisa da sua aprovação: ${turno.titulo}`,
+                    falhou: `${agente} falhou: ${turno.titulo}`,
+                    terminou: `${agente} terminou: ${turno.titulo}`,
+                }[tipo];
+                Main.notify('Clippit', frase);
+            }
+        }
+        if (precisa)
+            this._atualizarIndicador();
+        else {
+            this._porId.delete(turno.id);
+            this._atualizarIndicador();
+        }
+    },
+    resolverPrecisa(conversaId) {
+        for (const [id, t] of this._porId) {
+            if (t.conversaId === String(conversaId) && t.precisa)
+                this._porId.delete(id);
+        }
+        this._atualizarIndicador();
+    },
+    contagens() {
+        let agentes = 0;
+        let precisa = 0;
+        for (const t of this._porId.values()) {
+            if (t.trabalhando)
+                agentes += 1;
+            else if (t.precisa)
+                precisa += 1;
+        }
+        return {agentes, precisa};
+    },
+    _atualizarIndicador() {
+        const {agentes, precisa} = this.contagens();
+        Indicador?.definir?.('agentes', agentes);
+        Indicador?.definir?.('precisa', precisa);
+    },
+};
+
+function tituloCurtoAgente(texto, max = 60) {
+    const t = String(texto ?? '').replace(/\s+/g, ' ').trim();
+    if (!t)
+        return 'Conversa';
+    return t.length <= max ? t : `${t.slice(0, max - 1)}…`;
+}
+
+function conversaVisivelNoLancador(lancador, conversaId) {
+    if (!lancador?._panel || lancador._view !== 'ia')
+        return false;
+    return String(lancador._chatId ?? '') === String(conversaId ?? '');
+}
+
+function agenteRotuloNotificacao(data) {
+    const p = `${data?.provedor ?? ''}${data?.agente ?? ''}${data?.modelo ?? ''}`.toLowerCase();
+    if (p.includes('codex'))
+        return 'Codex';
+    if (p.includes('claude'))
+        return 'Claude Code';
+    return 'Agente';
+}
+
+function rotuloEstadoSessaoAgente(estado) {
+    const mapa = {trabalhando: 'trabalhando…', aguardando: 'aguardando você', pronta: 'pronta', erro: 'falhou'};
+    return mapa[estado] ?? '';
+}
+// @agentes:end
+
 // @indicador:begin (scripts/test-indicador.mjs)
 function truncarTituloJanela(titulo, max = 120) {
     const t = String(titulo ?? '');
@@ -7144,7 +10522,7 @@ function clipSensivel(tipos) {
     return (tipos ?? []).some(m => String(m).split(';')[0].trim() === 'x-kde-passwordManagerHint');
 }
 
-function montarFonteCopiaJson({seq, sessao, ts_ms, tipos, app_id, wm_class, titulo, proprio}) {
+function montarFonteCopiaJson({seq, sessao, ts_ms, tipos, app_id, wm_class, titulo, proprio, segredo}) {
     const tiposLista = [...(tipos ?? [])];
     return {
         seq,
@@ -7156,6 +10534,7 @@ function montarFonteCopiaJson({seq, sessao, ts_ms, tipos, app_id, wm_class, titu
         wm_class: wm_class ?? '',
         titulo: truncarTituloJanela(titulo),
         proprio: !!proprio,
+        segredo: !!segredo,
     };
 }
 
@@ -7206,6 +10585,297 @@ function indicadorIconeModo(estado) {
     return 'normal';
 }
 // @indicador:end
+
+// @ocrregiao:begin (scripts/test-ocrregiao.mjs)
+const OCR_REGIAO_MIN = 8;
+
+function ocrRegiaoNormalizar(x0, y0, x1, y1) {
+    const x = Math.min(x0, x1);
+    const y = Math.min(y0, y1);
+    return {x, y, width: Math.abs(x1 - x0), height: Math.abs(y1 - y0)};
+}
+
+function ocrRegiaoMonitorEm(x, y, monitors) {
+    const lista = monitors ?? [];
+    for (const m of lista) {
+        if (x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + m.height)
+            return m;
+    }
+    return lista[0] ?? null;
+}
+
+function ocrRegiaoLimitar(rect, mon) {
+    if (!mon)
+        return rect;
+    const x1 = Math.max(mon.x, rect.x);
+    const y1 = Math.max(mon.y, rect.y);
+    const x2 = Math.min(mon.x + mon.width, rect.x + rect.width);
+    const y2 = Math.min(mon.y + mon.height, rect.y + rect.height);
+    return {x: x1, y: y1, width: Math.max(0, x2 - x1), height: Math.max(0, y2 - y1)};
+}
+
+function ocrRegiaoPequena(rect, min = OCR_REGIAO_MIN) {
+    return !rect || rect.width < min || rect.height < min;
+}
+
+function ocrRegiaoNotificacaoPreview(texto, maxPalavras = 8) {
+    const t = String(texto ?? '').trim().replace(/\s+/g, ' ');
+    if (!t)
+        return '';
+    const parts = t.split(' ');
+    const prev = parts.slice(0, maxPalavras).join(' ');
+    return parts.length > maxPalavras ? `${prev}…` : prev;
+}
+// @ocrregiao:end
+
+class OcrRegiao {
+    constructor(corretor) {
+        this._c = corretor;
+        this._grabs = new Map();
+        this._watchIds = [];
+        this._ativo = false;
+        this._desligado = false;
+    }
+
+    // O atalho global só é reservado com o recurso ligado: com o OCR por região desligado a tecla
+    // continua livre para os outros programas. Liga e desliga na hora (confere a cada 2 s).
+    enable() {
+        let atual;
+        let avisouDe;
+        const aplicar = () => {
+            const quer = confOn('ocr_regiao', false) ? keyOf('ocr_regiao') : 'desligado';
+            if (quer === atual)
+                return GLib.SOURCE_CONTINUE;
+            if (atual && atual !== 'desligado')
+                this._setKey(atual, false, undefined, 'ocr_regiao');
+            atual = undefined;
+            if (quer !== 'desligado' && !this._setKey(quer, true, () => this._abrirOverlay(), 'ocr_regiao', avisouDe === quer)) {
+                avisouDe = quer; // o GNOME não deixou reservar; tenta de novo na próxima conferida, sem repetir o aviso
+                return GLib.SOURCE_CONTINUE;
+            }
+            avisouDe = undefined;
+            atual = quer;
+            return GLib.SOURCE_CONTINUE;
+        };
+        aplicar();
+        this._watchIds.push(GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, aplicar));
+    }
+
+    disable() {
+        this._desligado = true;
+        for (const id of this._watchIds)
+            GLib.source_remove(id);
+        this._watchIds = [];
+        this._destruirOverlay();
+        for (const accel of [...this._grabs.keys()])
+            this._setKey(accel, false);
+        if (this._accelId) {
+            global.display.disconnect(this._accelId);
+            this._accelId = 0;
+        }
+    }
+
+    _setKey(accel, want, fn, id = null, quiet = false) {
+        return setGrab(this, '_grabs', accel, want, fn, id, 'ocr: ', quiet);
+    }
+
+    _abrirOverlay() {
+        if (!confOn('ocr_regiao', false)) {
+            Main.notify('Clippit',
+                'OCR por região está desligado. Ligue em Configurações do Clippit → Geral → Imagens.');
+            return;
+        }
+        if (this._ativo)
+            return;
+        this._ativo = true;
+        this._layers = [];
+        this._monAtual = null;
+        this._arrastando = false;
+        this._origem = null;
+        // Um só ator cobre todos os monitores: o modal fica nele e o arrasto vale em qualquer tela
+        // (com um modal em cada camada, só a primeira receberia os cliques).
+        const raiz = new St.Widget({name: 'clippit-ocr-regiao', reactive: true, can_focus: true, track_hover: false});
+        raiz.set_position(0, 0);
+        raiz.set_size(global.stage.width, global.stage.height);
+        for (const m of Main.layoutManager.monitors) {
+            const layer = new St.Widget({
+                reactive: true, track_hover: false,
+                style: 'background-color: rgba(0, 0, 0, 0.35);',
+            });
+            layer.set_position(m.x, m.y);
+            layer.set_size(m.width, m.height);
+            const sel = new St.Widget({
+                visible: false, reactive: false,
+                style: 'border: 2px solid #4c9dff; background-color: rgba(76, 157, 255, 0.15);',
+            });
+            layer.add_child(sel);
+            layer._clippitSel = sel;
+            layer._clippitMon = m;
+            layer.connect('button-press-event', (_a, ev) => this._press(ev, layer));
+            layer.connect('button-release-event', (_a, ev) => this._release(ev));
+            layer.connect('motion-event', (_a, ev) => this._motion(ev));
+            raiz.add_child(layer);
+            this._layers.push(layer);
+        }
+        raiz.connect('key-press-event', (_a, ev) => this._key(ev));
+        Main.layoutManager.addTopChrome(raiz);
+        this._raiz = raiz;
+        this._grab = Main.pushModal(raiz, {actionMode: Shell.ActionMode.POPUP});
+        if (!this._grab) {
+            this._destruirOverlay();
+            Main.notify('Clippit — OCR', 'Não consegui ler a tela agora (outra janela está segurando o teclado).');
+            return;
+        }
+        raiz.grab_key_focus();
+    }
+
+    _press(ev, layer) {
+        if (ev.get_button() !== 1)
+            return Clutter.EVENT_PROPAGATE;
+        const [gx, gy] = ev.get_coords();
+        this._arrastando = true;
+        this._origem = {x: gx, y: gy};
+        this._monAtual = layer._clippitMon;
+        this._moverSelecao(gx, gy);
+        return Clutter.EVENT_STOP;
+    }
+
+    _motion(ev) {
+        if (!this._arrastando || !this._origem)
+            return Clutter.EVENT_PROPAGATE;
+        const [gx, gy] = ev.get_coords();
+        this._moverSelecao(gx, gy);
+        return Clutter.EVENT_STOP;
+    }
+
+    _moverSelecao(x1, y1) {
+        if (!this._ativo || !this._layers?.length || !this._monAtual)
+            return;
+        let rect = ocrRegiaoNormalizar(this._origem.x, this._origem.y, x1, y1);
+        rect = ocrRegiaoLimitar(rect, this._monAtual);
+        const layer = this._layers.find(l => l._clippitMon === this._monAtual);
+        const sel = layer?._clippitSel;
+        if (!sel)
+            return;
+        sel.visible = rect.width > 0 && rect.height > 0;
+        sel.set_position(rect.x - this._monAtual.x, rect.y - this._monAtual.y);
+        sel.set_size(rect.width, rect.height);
+        this._retangulo = rect;
+    }
+
+    _release(ev) {
+        if (ev.get_button() !== 1)
+            return Clutter.EVENT_PROPAGATE;
+        if (!this._arrastando) {
+            this._destruirOverlay();
+            return Clutter.EVENT_STOP;
+        }
+        const rect = this._retangulo;
+        this._destruirOverlay();
+        if (!rect || ocrRegiaoPequena(rect)) {
+            console.log(`${TAG} ocr região: cancelado (região pequena demais ou sem arrastar)`);
+            return Clutter.EVENT_STOP;
+        }
+        this._processar(rect).catch(e => console.log(`${TAG} ocr região: ${e.message}`));
+        return Clutter.EVENT_STOP;
+    }
+
+    _key(ev) {
+        if (ev.get_key_symbol() === Clutter.KEY_Escape) {
+            this._destruirOverlay();
+            return Clutter.EVENT_STOP;
+        }
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    _destruirOverlay() {
+        if (this._grab) {
+            Main.popModal(this._grab);
+            this._grab = null;
+        }
+        if (this._raiz) {
+            try {
+                Main.layoutManager.removeChrome(this._raiz);
+                this._raiz.destroy();
+            } catch (_e) {}
+            this._raiz = null;
+        }
+        this._layers = [];
+        this._ativo = false;
+        this._arrastando = false;
+        this._origem = null;
+        this._retangulo = null;
+        this._monAtual = null;
+    }
+
+    _caminhoPng() {
+        const dir = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit-corretor']);
+        GLib.mkdir_with_parents(dir, 0o700);
+        return GLib.build_filenamev([dir, `ocr-regiao-${Date.now()}.png`]);
+    }
+
+    _screenshotArea(rect, path) {
+        return new Promise((resolve, reject) => {
+            const stream = Gio.File.new_for_path(path).replace(null, false, Gio.FileCreateFlags.NONE, null);
+            new Shell.Screenshot().screenshot_area(rect.x, rect.y, rect.width, rect.height, stream, (o, res) => {
+                try {
+                    o.screenshot_area_finish(res);
+                    stream.close(null);
+                    try {
+                        Gio.File.new_for_path(path).set_attribute_uint32('unix::mode', 0o600,
+                            Gio.FileQueryInfoFlags.NONE, null);
+                    } catch (_e) {}
+                    resolve();
+                } catch (e) {
+                    try {
+                        stream.close(null);
+                    } catch (_e2) {}
+                    reject(e);
+                }
+            });
+        });
+    }
+
+    // A imagem fica só em $XDG_RUNTIME_DIR (0600) e é apagada aqui mesmo, com sucesso ou erro.
+    async _processar(rect) {
+        const path = this._caminhoPng();
+        try {
+            await sleep(120); // deixa o GNOME redesenhar sem o escurecimento antes de fotografar
+            await this._screenshotArea(rect, path);
+            let texto = '';
+            try {
+                texto = (await runProcess([CORRECTOR_CMD, '--ocr-texto', path], null, 90)).trim();
+            } catch (e) {
+                if (this._desligado)
+                    return;
+                const msg = String(e.message ?? e);
+                if (msg.includes('Tesseract') || msg.includes('tesseract'))
+                    Main.notify('Clippit — OCR', msg);
+                else
+                    Main.notify('Clippit — OCR', `Não consegui ler a região: ${msg}`);
+                return;
+            }
+            if (this._desligado)
+                return;
+            if (!texto) {
+                Main.notify('Clippit — OCR', 'Não achei texto nessa região.');
+                return;
+            }
+            marcarCopiaPropria();
+            St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, texto);
+            const prev = ocrRegiaoNotificacaoPreview(texto);
+            Main.notify('Clippit — OCR', prev ? `Copiado: ${prev}` : 'Texto copiado.');
+            console.log(`${TAG} ocr região: ${texto.length} caracteres copiados `
+                + `(${rect.width}x${rect.height}+${rect.x}+${rect.y})`);
+            this._ultimoTextoOcr = texto;
+        } finally {
+            try {
+                if (GLib.file_test(path, GLib.FileTest.EXISTS))
+                    GLib.unlink(path);
+            } catch (_e) {}
+        }
+    }
+}
 
 function clippitRunGarantir() {
     GLib.mkdir_with_parents(CLIPPIT_RUN, 0o700);
@@ -7299,8 +10969,22 @@ class FonteCopiaRastreador {
         // A troca de dono acabou de chegar: o evento precisa estar no arquivo antes de o daemon ler o
         // conteúdo novo (ele consulta de 80 em 80 ms), então tudo aqui é síncrono. `proprio` é consumido
         // na hora (vale para uma troca só), mesmo que a gravação falhe.
-        const proprio = copiaEhPropria();
-        this._gravar(this._tiposClipboard(), proprio);
+        const {proprio, segredo} = consumirMarcasCopia();
+        const tipos = this._tiposClipboard();
+        this._gravar(tipos, proprio, segredo);
+        if (!proprio && !segredo && FilaColagem.coleta && !clipSensivel(tipos) && !capturaPausadaLerArquivo().pausado)
+            this._coletarTextoFila();
+    }
+
+    _coletarTextoFila() {
+        St.Clipboard.get_default().get_text(St.ClipboardType.CLIPBOARD, (_c, texto) => {
+            const r = filaColetaDoTexto(FilaColagem.items, texto, FilaColagem._ultimoTexto);
+            if (r.fila === FilaColagem.items)
+                return;
+            FilaColagem._ultimoTexto = r.ultimo;
+            FilaColagem.items = r.fila;
+            Main.notify('Clippit', `Fila: ${FilaColagem.items.length} item${FilaColagem.items.length === 1 ? '' : 's'}`);
+        });
     }
 
     // Lista os MIME types oferecidos agora. No GNOME 46 `St.Clipboard.get_mimetypes` é síncrono. Se não der
@@ -7314,7 +10998,7 @@ class FonteCopiaRastreador {
         return ['text/plain;charset=utf-8'];
     }
 
-    _gravar(tipos, proprio) {
+    _gravar(tipos, proprio, segredo = false) {
         try {
             const win = global.display.focus_window;
             let wm_class = '';
@@ -7336,6 +11020,7 @@ class FonteCopiaRastreador {
                 wm_class,
                 titulo,
                 proprio,
+                segredo,
             });
             clippitEscritaAtomica(FONTE_COPIA_PATH, JSON.stringify(doc));
         } catch (e) {
@@ -7426,6 +11111,18 @@ class ClippitIndicadorButton extends PanelMenu.Button {
         this._precisaItem.visible = false;
         this._precisaItem.label.style = 'font-size: 9pt;';
         this.menu.addMenuItem(this._precisaItem);
+        this._conversasItem = new PopupMenu.PopupMenuItem('Abrir conversas');
+        this._conversasItem.visible = false;
+        this._conversasItem.connect('activate', () => {
+            const l = this._corretor?._lancador;
+            if (!l)
+                return;
+            if (!l._panel)
+                l.open('ia');
+            l._convs = null;
+            l._enterView('conversas');
+        });
+        this.menu.addMenuItem(this._conversasItem);
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this.menu.addAction('Ocultar este ícone', () => {
@@ -7535,6 +11232,7 @@ class ClippitIndicadorButton extends PanelMenu.Button {
             this._agentesItem.label.text = `${ag} agente${ag === 1 ? '' : 's'} trabalhando`;
         if (pr > 0)
             this._precisaItem.label.text = `${pr} precisam de você`;
+        this._conversasItem.visible = ag > 0 || pr > 0;
         this._pintarIcone();
     }
 
@@ -7579,6 +11277,66 @@ function indicadorRemover(inst, fonte) {
             delete Main.panel.statusArea['clippit-indicador'];
         }
     } catch (_e) {}
+}
+
+
+class CofreAutoTrava {
+    constructor() {
+        this._ids = [];
+        this._shieldId = 0;
+        this._desligado = false;
+        this._loginManager = null;
+    }
+
+    enable() {
+        if (!confOn('cofre', true))
+            return;
+        try {
+            if (Main.screenShield?.connect) {
+                this._shieldId = Main.screenShield.connect('locked-changed', (_o, locked) => {
+                    if (locked)
+                        this._travar();
+                });
+            }
+        } catch (_e) {}
+        try {
+            const lm = getLoginManager();
+            this._loginManager = lm;
+            const id = lm.connect('prepare-for-sleep', (_s, sleeping) => {
+                if (sleeping)
+                    this._travar();
+            });
+            this._ids.push({obj: lm, id});
+        } catch (_e) {}
+    }
+
+    disable() {
+        if (this._shieldId && Main.screenShield?.disconnect) {
+            try {
+                Main.screenShield.disconnect(this._shieldId);
+            } catch (_e) {}
+            this._shieldId = 0;
+        }
+        for (const h of this._ids) {
+            try {
+                h.obj.disconnect(h.id);
+            } catch (_e) {}
+        }
+        this._ids = [];
+        this._loginManager = null;
+        void cofreCli(['travar'], null, 3).catch(() => {});
+        this._desligado = true;
+    }
+
+    travarAgora() {
+        return this._travar();
+    }
+
+    _travar() {
+        if (this._desligado)
+            return Promise.resolve();
+        return cofreCli(['travar'], null, 3).catch(() => {});
+    }
 }
 
 export class Corretor {
@@ -7659,9 +11417,15 @@ export class Corretor {
         this._assistente.enable();
         this._lancador = new Lancador(this);
         this._lancador.enable();
+        this._ditadoGlobal = new DitadoGlobal(this, this._lancador);
+        this._ditadoGlobal.enable();
         global.display.connectObject('notify::focus-window', () => this._reset(), this);
         this._fonteCopia = new FonteCopiaRastreador();
         this._fonteCopia.enable();
+        this._ocrRegiao = new OcrRegiao(this);
+        this._ocrRegiao.enable();
+        this._cofreAutoTrava = new CofreAutoTrava();
+        this._cofreAutoTrava.enable();
         this._indicadorBtn = indicadorInstalar(this);
         console.log(`${TAG} habilitada`);
         // Foto do painel do corretor com sugestões de exemplo (só para conferir o visual).
@@ -7706,10 +11470,16 @@ export class Corretor {
         indicadorRemover(this._indicadorBtn, this._fonteCopia);
         this._indicadorBtn = null;
         this._fonteCopia = null;
+        this._ditadoGlobal?.disable();
+        this._ditadoGlobal = null;
         this._lancador?.disable();
         this._lancador = null;
         this._assistente?.disable();
         this._assistente = null;
+        this._ocrRegiao?.disable();
+        this._ocrRegiao = null;
+        this._cofreAutoTrava?.disable();
+        this._cofreAutoTrava = null;
         this._closePanel();
         this._ungrabKeys();
         this._clearTimers();

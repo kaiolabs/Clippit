@@ -10,11 +10,15 @@ use tracing::{error, info, warn};
 
 use clippit_core::privacy::{captura_pausada_ativa, FonteCopiaLeitor};
 
+use crate::clipboard_meta::gravar_meta_entrada;
 use crate::config_cache::ConfigCache;
 use crate::image_seen::{fingerprint, ImageSeen};
 use crate::ocr_processor;
-use crate::privacy_gate::PrivacyGate;
+use crate::privacy_gate::{
+    aplicar_regras, registrar_ignorado_por_regra, registrar_regras, PrivacyGate,
+};
 use crate::retry::{RetryGate, SAVE_RETRY_DELAY};
+use crate::rules_cache::RulesCache;
 use crate::x11_selection::LiveSelectionTargets;
 
 /// Abstração do histórico para permitir injetar falhas de armazenamento nos testes.
@@ -32,8 +36,23 @@ impl EntrySink for HistoryManager {
 #[derive(Default)]
 struct TextState {
     last: Option<String>,
+    /// Último texto BRUTO da área de transferência que já foi avaliado (privacidade + regras). `last` guarda o que
+    /// foi para o histórico, e uma regra pode mudá-lo (aparar, limpar URL…): sem esta marca, o texto original
+    /// seria avaliado de novo a cada volta do monitor enquanto continuasse copiado.
+    bruto_tratado: Option<String>,
+    last_files_key: Option<String>,
     retry: RetryGate<String>,
+    last_no_text_probe: Option<Instant>,
 }
+
+impl TextState {
+    /// O texto bruto lido da área de transferência já foi tratado (salvo, descartado ou ignorado por regra)?
+    fn bruto_ja_tratado(&self, bruto: &str) -> bool {
+        self.last.as_deref() == Some(bruto) || self.bruto_tratado.as_deref() == Some(bruto)
+    }
+}
+
+const NO_TEXT_PROBE_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, PartialEq, Eq)]
 enum TextOutcome {
@@ -46,6 +65,47 @@ enum TextOutcome {
 }
 
 /// Processa um novo texto da área de transferência (sem depender de arboard).
+fn deve_sondar_sem_texto(state: &TextState, now: Instant) -> bool {
+    match state.last_no_text_probe {
+        None => true,
+        Some(t) => now.duration_since(t) >= NO_TEXT_PROBE_INTERVAL,
+    }
+}
+
+fn try_save_uri_list<S: EntrySink>(
+    history: &Mutex<S>,
+    state: &mut TextState,
+    targets: &LiveSelectionTargets,
+    gate: &mut PrivacyGate<'_>,
+    now: Instant,
+) -> Option<i64> {
+    state.last_no_text_probe = Some(now);
+    let files = targets.fetch_files_only();
+    if files.is_empty() {
+        return None;
+    }
+    let extras_files = files;
+    let key = extras_files.join("\n");
+    if state.last_files_key.as_deref() == Some(key.as_str()) {
+        return None;
+    }
+    if gate.descartar_novo_texto(&key).is_some() {
+        state.last_files_key = Some(key);
+        return None;
+    }
+    match handle_clipboard_text(history, state, key.clone(), now) {
+        TextOutcome::Saved(id) => {
+            state.last_files_key = Some(key);
+            Some(id)
+        }
+        TextOutcome::Duplicate => {
+            state.last_files_key = Some(key);
+            None
+        }
+        _ => None,
+    }
+}
+
 fn handle_clipboard_text<S: EntrySink>(
     history: &Mutex<S>,
     state: &mut TextState,
@@ -97,6 +157,22 @@ fn handle_clipboard_text<S: EntrySink>(
     }
 }
 
+/// Grava o texto que saiu das regras e, se o caso não vai precisar de nova tentativa, marca o texto bruto como
+/// tratado (ver `TextState::bruto_tratado`).
+fn salvar_texto_das_regras<S: EntrySink>(
+    history: &Mutex<S>,
+    state: &mut TextState,
+    bruto: &str,
+    salvar: String,
+    now: Instant,
+) -> TextOutcome {
+    let resultado = handle_clipboard_text(history, state, salvar, now);
+    if !matches!(resultado, TextOutcome::Waiting | TextOutcome::Failed) {
+        state.bruto_tratado = Some(bruto.to_string());
+    }
+    resultado
+}
+
 pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Result<()> {
     info!("Starting clipboard monitor (Wayland-native with arboard)...");
 
@@ -143,12 +219,14 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
     let mut bad_reads: u32 = 0;
     let mut opened_at = std::time::Instant::now();
     let mut config_cache = ConfigCache::new();
+    let mut rules_cache = RulesCache::new();
     let mut fonte_leitor = FonteCopiaLeitor::default();
     let targets = LiveSelectionTargets::new();
 
     loop {
         // Respeita mudanças em tempo de execução com um único stat por poll.
         let config = config_cache.get();
+        let rules = rules_cache.motor();
 
         if bad_reads >= 12 || opened_at.elapsed() >= Duration::from_secs(300) {
             if bad_reads >= 12 {
@@ -174,45 +252,85 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
             Err(_) => bad_reads += 1,
         }
         fonte_leitor.nova_rodada();
+        targets.invalidate_round();
         let pausado = captura_pausada_ativa();
+        let mut clipboard_tem_imagem = false;
 
         match text_read {
-            Ok(text) => {
+            Ok(ref text) => {
                 let now = Instant::now();
-                if text_state.last.as_ref() != Some(&text) {
+                if text.is_empty() {
+                    // Lista de arquivos sem texto: sondagem limitada no fim do ciclo.
+                } else if !text_state.bruto_ja_tratado(text) {
                     if pausado {
-                        text_state.last = Some(text);
+                        text_state.last = Some(text.clone());
                     } else {
                         let mut gate = PrivacyGate {
                             config: &config.privacy,
                             fonte: &mut fonte_leitor,
                             targets: &targets,
                         };
-                        if let Some(motivo) = gate.descartar_novo_texto(&text) {
+                        if let Some(motivo) = gate.descartar_novo_texto(text) {
                             crate::privacy_gate::PrivacyGate::registrar_descarte(motivo);
-                            text_state.last = Some(text);
+                            text_state.last = Some(text.clone());
                         } else {
-                            match handle_clipboard_text(
-                                history_manager.as_ref(),
-                                &mut text_state,
-                                text,
-                                now,
-                            ) {
-                                TextOutcome::Unchanged
-                                | TextOutcome::Waiting
-                                | TextOutcome::Duplicate
-                                | TextOutcome::Rejected
-                                | TextOutcome::Failed => {}
-                                TextOutcome::Saved(id) => {
-                                    info!("Saved text entry with id {}", id);
+                            let ev = fonte_leitor.ler_recente();
+                            let app_id = ev.as_ref().map(|e| e.app_id.as_str()).unwrap_or("");
+                            let wm_class = ev.as_ref().map(|e| e.wm_class.as_str()).unwrap_or("");
+                            let reg = aplicar_regras(rules, text, app_id, wm_class);
+                            if reg.ignorar {
+                                registrar_ignorado_por_regra(&reg.nomes);
+                                text_state.last = Some(text.clone());
+                            } else {
+                                let salvar = reg.texto;
+                                match salvar_texto_das_regras(
+                                    history_manager.as_ref(),
+                                    &mut text_state,
+                                    text,
+                                    salvar.clone(),
+                                    now,
+                                ) {
+                                    TextOutcome::Unchanged
+                                    | TextOutcome::Waiting
+                                    | TextOutcome::Duplicate
+                                    | TextOutcome::Rejected
+                                    | TextOutcome::Failed => {}
+                                    TextOutcome::Saved(id) => {
+                                        info!("Saved text entry with id {}", id);
+                                        registrar_regras(&reg.nomes);
+                                        text_state.last_files_key = None;
+                                        if reg.fixar {
+                                            let ts =
+                                                chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.6fZ");
+                                            if let Err(e) =
+                                                clippit_core::privacy::fixar_texto_do_historico(
+                                                    id,
+                                                    &salvar,
+                                                    &ts.to_string(),
+                                                )
+                                            {
+                                                warn!("Não consegui fixar pelo histórico: {e}");
+                                            }
+                                        }
+                                        gravar_meta_entrada(
+                                            history_manager.as_ref(),
+                                            id,
+                                            &mut fonte_leitor,
+                                            &targets,
+                                            &config.history,
+                                        );
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+            Err(arboard::Error::ContentNotAvailable) => {
+                // Lista de arquivos sem texto: sondagem limitada no fim do ciclo.
+            }
             Err(_) => {
-                // No text in clipboard or error reading - this is normal
+                // Outro erro na leitura de texto — normal em imagem/arquivo puro
             }
         }
 
@@ -224,6 +342,7 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
         if config.privacy.enable_image_capture {
             let now = std::time::Instant::now();
             let image = clipboard.get_image().ok().and_then(|img_data| {
+                clipboard_tem_imagem = true;
                 let fp = fingerprint(&img_data);
                 (!image_seen.should_skip(&fp, now)).then_some((img_data, fp))
             });
@@ -286,15 +405,27 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                                         ClipboardEntry::new_image_with_dimensions(
                                                             image_path, thumbnail, width, height,
                                                         );
-                                                        let mut manager =
-                                                            history_manager.lock().unwrap();
+                                                        // O cadeado do histórico vale só para gravar a
+                                                        // entrada: a leitura X11 dos metadados (abaixo) pode
+                                                        // demorar e o IPC usa o mesmo cadeado.
+                                                        let salvou = history_manager
+                                                            .lock()
+                                                            .unwrap()
+                                                            .add_entry(entry);
 
-                                                        match manager.add_entry(entry) {
+                                                        match salvou {
                                                             Ok(Some(id)) => {
                                                                 info!("✅ Saved image entry with id {} (with thumbnail)", id);
                                                                 last_image_hash =
                                                                     Some(current_hash.clone());
                                                                 image_seen.remember(fp);
+                                                                gravar_meta_entrada(
+                                                                    history_manager.as_ref(),
+                                                                    id,
+                                                                    &mut fonte_leitor,
+                                                                    &targets,
+                                                                    &config.history,
+                                                                );
 
                                                                 // Disparar OCR em background se habilitado
                                                                 if config.features.enable_ocr {
@@ -304,6 +435,9 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                                                         .ocr
                                                                         .languages
                                                                         .clone();
+                                                                    let detectar_segredos = config
+                                                                        .privacy
+                                                                        .detect_secrets;
                                                                     let db_path = dirs::data_local_dir(
                                                                 )
                                                                 .expect(
@@ -323,6 +457,7 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                                                         path_clone,
                                                                         languages,
                                                                         db_path,
+                                                                        detectar_segredos,
                                                                     )
                                                                     .await;
                                                                     });
@@ -384,6 +519,37 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                 None => {
                     // Sem imagem, ou a mesma de antes (ou em pausa de nova tentativa): nada a fazer
                 }
+            }
+        }
+
+        let sem_texto_util = matches!(&text_read, Ok(t) if t.is_empty())
+            || matches!(&text_read, Err(arboard::Error::ContentNotAvailable));
+        if !pausado
+            && sem_texto_util
+            && !clipboard_tem_imagem
+            && deve_sondar_sem_texto(&text_state, Instant::now())
+        {
+            let now = Instant::now();
+            let mut gate = PrivacyGate {
+                config: &config.privacy,
+                fonte: &mut fonte_leitor,
+                targets: &targets,
+            };
+            if let Some(id) = try_save_uri_list(
+                history_manager.as_ref(),
+                &mut text_state,
+                &targets,
+                &mut gate,
+                now,
+            ) {
+                info!("Saved file list entry with id {}", id);
+                gravar_meta_entrada(
+                    history_manager.as_ref(),
+                    id,
+                    &mut fonte_leitor,
+                    &targets,
+                    &config.history,
+                );
             }
         }
 
@@ -659,7 +825,7 @@ mod tests {
 
         let mut state = TextState {
             last: Some("igual".to_string()),
-            retry: RetryGate::default(),
+            ..TextState::default()
         };
         let t0 = Instant::now();
         assert_eq!(
@@ -667,10 +833,7 @@ mod tests {
             TextOutcome::Unchanged
         );
 
-        let mut waiting_state = TextState {
-            last: None,
-            retry: RetryGate::default(),
-        };
+        let mut waiting_state = TextState::default();
         waiting_state
             .retry
             .failed("falhou".to_string(), t0, SAVE_RETRY_DELAY);
@@ -683,6 +846,48 @@ mod tests {
             ),
             TextOutcome::Waiting
         );
+    }
+
+    /// Uma regra que mexe no texto (aparar, limpar URL…) faz o texto salvo diferir do que está copiado. O texto
+    /// original não pode voltar a ser avaliado a cada volta do monitor só por ser diferente de `last`.
+    #[test]
+    fn texto_reescrito_por_regra_nao_e_reavaliado() {
+        let manager = Mutex::new(HistoryManager::new_in_memory(100).unwrap());
+        let mut state = TextState::default();
+        let t0 = Instant::now();
+        let bruto = "  https://a.com/?id=1&utm_source=x  ";
+        let salvo = "https://a.com/?id=1".to_string();
+
+        assert!(!state.bruto_ja_tratado(bruto));
+        let outcome = salvar_texto_das_regras(&manager, &mut state, bruto, salvo.clone(), t0);
+        assert!(matches!(outcome, TextOutcome::Saved(_)));
+        assert_eq!(state.last, Some(salvo));
+        // a próxima volta vê o mesmo texto bruto na área de transferência e o pula
+        assert!(state.bruto_ja_tratado(bruto));
+        // copiar outra coisa volta a ser avaliado
+        assert!(!state.bruto_ja_tratado("outra coisa"));
+    }
+
+    #[test]
+    fn falha_ao_gravar_nao_marca_o_bruto_como_tratado() {
+        let sink = Mutex::new(ScriptedSink::new([Err(anyhow::anyhow!("disco cheio"))]));
+        let mut state = TextState::default();
+        let t0 = Instant::now();
+
+        let outcome = salvar_texto_das_regras(&sink, &mut state, "  oi  ", "oi".to_string(), t0);
+        assert_eq!(outcome, TextOutcome::Failed);
+        // falhou por motivo passageiro: tem que tentar de novo, não dar o texto por tratado
+        assert!(!state.bruto_ja_tratado("  oi  "));
+    }
+
+    #[test]
+    fn bruto_igual_ao_ultimo_salvo_conta_como_tratado() {
+        let state = TextState {
+            last: Some("igual".to_string()),
+            ..TextState::default()
+        };
+        assert!(state.bruto_ja_tratado("igual"));
+        assert!(!state.bruto_ja_tratado("diferente"));
     }
 
     #[test]

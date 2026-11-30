@@ -35,6 +35,12 @@ pub const SHORTCUTS: &[(&str, &str, &str, &str)] = &[
         "Tira a IA da placa de vídeo",
     ),
     (
+        "ocr_regiao",
+        "<Control><Alt>r",
+        "Ler texto da tela (região)",
+        "Arraste um retângulo; o texto vai para a área de transferência",
+    ),
+    (
         "sugestoes",
         "<Alt>o",
         "Abrir as sugestões do corretor",
@@ -64,6 +70,36 @@ pub const SHORTCUTS: &[(&str, &str, &str, &str)] = &[
         "Abrir os snippets",
         "Direto na lista de textos prontos (é o mesmo que digitar ;)",
     ),
+    (
+        "fila_modo",
+        "<Alt>q",
+        "Modo coleta da fila",
+        "Cada cópia nova entra na fila de colagem",
+    ),
+    (
+        "fila_proximo",
+        "<Alt>n",
+        "Colar o próximo da fila",
+        "Cola o item do topo da fila e remove",
+    ),
+    (
+        "ditado_global",
+        "<Control><Alt>v",
+        "Ditado global",
+        "Fala em qualquer app; aperte de novo para terminar ou Esc para cancelar",
+    ),
+    (
+        "ditar_ia",
+        "desligado",
+        "Ditar para a IA",
+        "Atalho extra: a fala vira pergunta no chat (só se estiver ligado)",
+    ),
+    (
+        "cofre",
+        "desligado",
+        "Abrir o cofre",
+        "Segredos cifrados fora do histórico (desligado até você escolher uma tecla)",
+    ),
 ];
 
 /// Atalhos de dentro do lançador (só valem com ele aberto): mesma troca, mesmo arquivo.
@@ -72,8 +108,14 @@ pub const INNER: &[(&str, &str, &str, &str)] = &[
     (
         "fechar",
         "Escape",
-        "Fechar / parar a IA",
-        "O primeiro aperto para a resposta da IA; o segundo fecha",
+        "Fechar o lançador",
+        "No GNOME, uma resposta da IA em andamento segue em segundo plano; no Quickshell o primeiro aperto a para",
+    ),
+    (
+        "parar",
+        "<Shift>Escape",
+        "Parar a resposta da IA",
+        "No chat da IA (extensão do GNOME)",
     ),
     (
         "lado",
@@ -136,6 +178,132 @@ pub const INNER: &[(&str, &str, &str, &str)] = &[
         "Ampliar a prévia",
         "No histórico",
     ),
+    (
+        "colar_texto",
+        "<Control><Shift>t",
+        "Colar só texto",
+        "No histórico: cola sem HTML",
+    ),
+    (
+        "colar_html",
+        "<Control><Shift>h",
+        "Colar com formatação",
+        "No histórico: cola o HTML guardado",
+    ),
+    (
+        "cor_hex",
+        "<Control>1",
+        "Copiar cor (hex)",
+        "No histórico, em itens de cor",
+    ),
+    (
+        "cor_rgb",
+        "<Control>2",
+        "Copiar cor (RGB)",
+        "No histórico, em itens de cor",
+    ),
+    (
+        "cor_hsl",
+        "<Control>3",
+        "Copiar cor (HSL)",
+        "No histórico, em itens de cor",
+    ),
+    (
+        "copiar_caminhos",
+        "<Control><Shift>c",
+        "Copiar caminhos",
+        "No histórico, em itens de arquivos",
+    ),
+    (
+        "fila_adicionar",
+        "<Control><Shift>q",
+        "Adicionar à fila",
+        "No histórico",
+    ),
+    (
+        "colecao_ant",
+        "<Control>bracketleft",
+        "Coleção anterior",
+        "No histórico: chip de coleção",
+    ),
+    (
+        "colecao_prox",
+        "<Control>bracketright",
+        "Coleção seguinte",
+        "No histórico: chip de coleção",
+    ),
+    (
+        "fila_subir",
+        "<Alt>Up",
+        "Subir na fila",
+        "Na fila, com o campo vazio",
+    ),
+    (
+        "fila_descer",
+        "<Alt>Down",
+        "Descer na fila",
+        "Na fila, com o campo vazio",
+    ),
+    (
+        "fila_limpar",
+        "<Control><Shift>Delete",
+        "Limpar a fila",
+        "Na fila",
+    ),
+    (
+        "fila_colar_todos",
+        "<Control><Shift>Return",
+        "Colar todos",
+        "Na fila: junta os textos e cola uma vez",
+    ),
+    (
+        "menu_acoes",
+        "<Control>k",
+        "Painel de ações",
+        "No histórico e na fila: lista todas as ações do item",
+    ),
+];
+
+/// Como os atalhos de dentro do lançador aparecem na tela Atalhos: (título do grupo, ids na ordem).
+/// Todo id de `INNER` precisa estar em exatamente um grupo, senão o atalho existe mas não dá para
+/// trocar pela tela (o teste `todo_atalho_interno_aparece_em_um_grupo` confere).
+pub const INNER_GROUPS: &[(&str, &[&str])] = &[
+    (
+        "Dentro do lançador",
+        &["fechar", "voltar", "lado", "copiar", "menu_acoes"],
+    ),
+    (
+        "No chat da IA",
+        &["parar", "ditado", "nova_conversa", "conversas"],
+    ),
+    (
+        "No histórico",
+        &[
+            "transformar",
+            "fixar",
+            "apagar",
+            "ampliar",
+            "colar_texto",
+            "colar_html",
+            "cor_hex",
+            "cor_rgb",
+            "cor_hsl",
+            "copiar_caminhos",
+            "fila_adicionar",
+            "colecao_ant",
+            "colecao_prox",
+        ],
+    ),
+    (
+        "Na fila de colagem",
+        &[
+            "fila_subir",
+            "fila_descer",
+            "fila_limpar",
+            "fila_colar_todos",
+        ],
+    ),
+    ("Nos emojis", &["categoria"]),
 ];
 
 /// Todos os atalhos que dá para trocar: os globais e os de dentro do lançador.
@@ -188,6 +356,8 @@ pub fn pretty(accel: &str) -> String {
             "colon" => ":".into(),
             "period" => ".".into(),
             "comma" => ",".into(),
+            "bracketleft" => "[".into(),
+            "bracketright" => "]".into(),
             "Delete" => "Del".into(),
             n if n.chars().count() == 1 => n.to_uppercase(),
             n => n.to_string(),
@@ -390,4 +560,66 @@ pub fn editable_row(id: &'static str, title: &'static str, subtitle: &str) -> ad
     bx.append(&btn);
     row.add_suffix(&bx);
     row
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn todo_atalho_interno_aparece_em_um_grupo() {
+        for (id, ..) in INNER {
+            let n = INNER_GROUPS
+                .iter()
+                .filter(|(_, ids)| ids.contains(id))
+                .count();
+            assert_eq!(
+                n, 1,
+                "o atalho \"{id}\" precisa estar em exatamente um grupo de INNER_GROUPS (está em {n})"
+            );
+        }
+    }
+
+    #[test]
+    fn grupos_so_citam_atalhos_que_existem() {
+        for (titulo, ids) in INNER_GROUPS {
+            for id in *ids {
+                assert!(
+                    INNER.iter().any(|s| s.0 == *id),
+                    "o grupo \"{titulo}\" cita \"{id}\", que não está em INNER"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ids_de_atalho_nao_se_repetem() {
+        let mut vistos = std::collections::HashSet::new();
+        for (id, ..) in all() {
+            assert!(
+                vistos.insert(*id),
+                "o id de atalho \"{id}\" aparece duas vezes"
+            );
+        }
+    }
+
+    #[test]
+    fn padroes_sao_aceleradores_validos() {
+        // Os padrões são lidos pela extensão como accelerator do GTK; um erro de digitação
+        // aqui deixaria o atalho morto sem aviso. Só confere o formato (sem iniciar o GTK).
+        for (id, def, ..) in all() {
+            assert!(!def.is_empty(), "o atalho \"{id}\" está sem padrão");
+            let abre = def.matches('<').count();
+            let fecha = def.matches('>').count();
+            assert_eq!(
+                abre, fecha,
+                "o padrão \"{def}\" de \"{id}\" tem <> desbalanceado"
+            );
+            let tecla = def.rsplit('>').next().unwrap_or("");
+            assert!(
+                !tecla.is_empty(),
+                "o padrão \"{def}\" de \"{id}\" não tem tecla"
+            );
+        }
+    }
 }

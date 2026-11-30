@@ -36,8 +36,13 @@ pub struct FonteCopia {
     pub app_id: String,
     #[serde(default)]
     pub wm_class: String,
+    #[serde(default)]
+    pub titulo: String,
     #[serde(default, rename = "proprio")]
     pub proprio: bool,
+    /// A cópia saiu do cofre do histórico (a extensão copiou um segredo guardado): o daemon nunca grava.
+    #[serde(default)]
+    pub segredo: bool,
 }
 
 fn agora_ms() -> u64 {
@@ -67,6 +72,15 @@ pub struct FonteCopiaLeitor {
 }
 
 impl FonteCopiaLeitor {
+    /// Leitor com a rodada já preenchida por `evento`, sem ler o arquivo (testes de outras crates).
+    #[doc(hidden)]
+    pub fn com_evento(evento: Option<FonteCopia>) -> Self {
+        Self {
+            ultimo_consumido: None,
+            rodada: Some(evento),
+        }
+    }
+
     /// Começa uma nova rodada de leitura do clipboard: a próxima `ler_recente` consulta o arquivo de novo.
     pub fn nova_rodada(&mut self) {
         self.rodada = None;
@@ -115,11 +129,30 @@ pub fn ler_fonte_recente() -> Option<FonteCopia> {
 mod tests {
     use super::*;
     use std::fs;
-    fn test_runtime() -> PathBuf {
+    /// Pasta de teste que some quando o teste termina (cada `cargo test` deixava uma em /tmp). Fica depois da trava
+    /// do ambiente nas declarações, então é apagada ainda com a trava na mão.
+    struct Pasta(PathBuf);
+    impl Drop for Pasta {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    impl std::ops::Deref for Pasta {
+        type Target = PathBuf;
+        fn deref(&self) -> &PathBuf {
+            &self.0
+        }
+    }
+    impl AsRef<std::ffi::OsStr> for Pasta {
+        fn as_ref(&self) -> &std::ffi::OsStr {
+            self.0.as_os_str()
+        }
+    }
+    fn test_runtime() -> Pasta {
         let p = std::env::temp_dir().join(format!("a1-fonte-copia-{}", std::process::id()));
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(p.join("clippit")).unwrap();
-        p
+        Pasta(p)
     }
 
     #[test]
@@ -170,6 +203,26 @@ mod tests {
         // próxima rodada: o evento já foi consumido, não vale para outra cópia
         leitor.nova_rodada();
         assert!(leitor.ler_recente().is_none());
+    }
+
+    #[test]
+    fn campo_segredo_vem_do_json_e_o_padrao_e_falso() {
+        let com: FonteCopia =
+            serde_json::from_str(r#"{"seq":1,"sessao":"s","ts_ms":1,"segredo":true}"#).unwrap();
+        assert!(com.segredo);
+        // Evento de uma extensão antiga (sem o campo): não é segredo.
+        let sem: FonteCopia = serde_json::from_str(r#"{"seq":1,"sessao":"s","ts_ms":1}"#).unwrap();
+        assert!(!sem.segredo);
+    }
+
+    #[test]
+    fn leitor_pre_carregado_entrega_o_evento_sem_ler_arquivo() {
+        let ev: FonteCopia =
+            serde_json::from_str(r#"{"seq":3,"sessao":"x","ts_ms":1,"segredo":true}"#).unwrap();
+        let mut leitor = FonteCopiaLeitor::com_evento(Some(ev.clone()));
+        assert_eq!(leitor.ler_recente(), Some(ev));
+        let mut vazio = FonteCopiaLeitor::com_evento(None);
+        assert!(vazio.ler_recente().is_none());
     }
 
     #[test]

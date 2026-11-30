@@ -56,6 +56,14 @@ const jsonS = montarFonteCopiaJson({
 assert.equal(jsonS.sensivel, true);
 assert.equal(jsonS.proprio, true);
 
+assert.equal(montarFonteCopiaJson({
+    seq: 1, sessao: '1', ts_ms: agora, tipos: ['text/plain'], app_id: '', wm_class: '', titulo: '', proprio: false,
+}).segredo, false);
+assert.equal(montarFonteCopiaJson({
+    seq: 2, sessao: '1', ts_ms: agora, tipos: ['text/plain'], app_id: '', wm_class: '', titulo: '', proprio: true,
+    segredo: true,
+}).segredo, true);
+
 assert.equal(capturaPausadaParse(null).pausado, false);
 assert.equal(capturaPausadaParse('').pausado, true);
 assert.equal(capturaPausadaParse('  \n').pausado, true);

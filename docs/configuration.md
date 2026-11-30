@@ -283,10 +283,16 @@ name is the `id`). Point `auth.arquivo` at a secret path — the key itself stay
 | `selo_posicao` | `abaixo` | Badge placement on GNOME: `abaixo` (default, below/to the right of the cursor) or `acima`. Ignored on Hyprland/Sway (see `selo_tamanho`). |
 | `selo_some_ok` | `0` | Seconds after showing “no errors” before hiding the badge (`0` = never hide; up to `60`). |
 | `aprender` | `true` | Learn from accepted fixes and sent replies (stored locally). |
+| `historico_semantico` | `true` | Semantic search in clipboard history (launcher / HTTP `/semantica/historico`). Requires AI on and the embedding model. Toggle in **Settings → Documentos → Histórico** (no effect while AI is off in **Geral**). The vector cache stores only hashes and embeddings (never clipboard text), file mode `0600`; turning this off, turning AI off, clearing the whole history, or `clear_on_exit` deletes it. Items removed by `auto_delete_days`, by the history size limit, or by deleting them in the launcher are pruned from it within the hour (immediately for a manual delete). |
+| `docs_ativo` | `false` | Opt-in local RAG over your files (`/documentos/*` routes and launcher “Perguntar aos documentos”). Toggle in **Settings → Documentos**. Accepts `true`, `1`, `yes`, `on`, `sim`, `ligado` (case-insensitive). |
+| `docs_pastas` | — | Colon-separated folders to index (e.g. `~/Documentos:~/notas`), managed in **Settings → Documentos → Pastas**; **Indexar agora** refreshes the local index (`clippit-correct --documentos-indexar`). Hidden dirs, `.git`, `node_modules`, credential-like filenames (`.env*`, `.pem`, `id_rsa`, names with `senha`/`password`/`token`/`secret`…), symlinks that leave the folder and paths matching `SECRET_PATH` are skipped, and any line that looks like a secret is dropped (never masked) before indexing. Turning `docs_ativo` off deletes the index. `/documentos/perguntar` also returns `modelo` (short label) and `nuvem` (whether document chunks were sent to a remote chat provider). |
 | `nomes` | — | How you appear in chats, comma-separated (`Maria Silva, Maria`), so the assistant knows which messages are yours. |
 | `pastas_projetos` | — | Extra folders (comma-separated) where the AI looks for your git projects; your home folder is always searched. |
 | `voz_modelo` | `small` | faster-whisper model for dictation (`tiny`, `base`, `small`, `medium`…). |
 | `voz_idioma` | `pt` | Dictation language. |
+| `ditado_global` | `false` | Opt-in global dictation: system shortcut records locally and pastes in the focused field (or sends to the AI chat when `ditado_modo=ia` or when using `atalho_ditar_ia`). Microphone only while active; audio lives only under `$XDG_RUNTIME_DIR/clippit-corretor/` (`0600`) and is deleted after use or cancel. |
+| `ditado_modo` | `texto` | Default action for `atalho_ditado_global`: `texto` = paste in the focused app; `ia` = open the AI chat and send the transcription as the question. |
+| `ditado_limpar` | `false` | Before pasting/sending, run a short local AI pass (punctuation, remove hesitations; no inventing). On failure, the raw transcription is used. With a **cloud** chat provider, the transcribed text is sent to that provider for cleanup. |
 | `brave_api_key` | — | Optional Brave Search key for fuller web results (otherwise DuckDuckGo). Store here or in the app, **not** in `programs.clippit.settings` on Nix. |
 
 ### Shortcuts
@@ -301,10 +307,16 @@ format; `desligado` disables a shortcut. Easier: **Settings → Atalhos → Troc
 | `atalho_acoes` | `<Alt>a` | Actions on the selected text |
 | `atalho_assistente` | `<Alt>k` | Reply assistant |
 | `atalho_modo_jogo` | `<Control><Shift>e` | Toggle game mode |
+| `atalho_ocr_regiao` | `<Control><Alt>r` | Select a screen region and copy its text (OCR). Off unless `ocr_regiao=true`. |
+| `ocr_regiao` | `false` | Read text from a screen region you drag. **Opt-in:** captures part of the screen locally; the PNG lives only in `$XDG_RUNTIME_DIR/clippit-corretor/` (mode `0600`) and is deleted right after use. Only the copied text can enter clipboard history (normal privacy rules). **Settings → General → Images.** |
 | `atalho_sugestoes` | `<Alt>o` | Open the spell-check suggestions |
 | `atalho_aplicar` | `<Alt>s` | Apply all corrections |
 | `atalho_ajuste` | `<Alt>f` | Type an adjustment in the reply assistant |
 | `atalho_emoji` | `<Alt>e` | Open the emoji picker |
+| `atalho_fila_modo` | `<Alt>q` | Toggle collect mode: each new copy goes to the paste queue |
+| `atalho_fila_proximo` | `<Alt>n` | Paste the next item from the queue |
+| `atalho_ditado_global` | `<Control><Alt>v` | Global dictation (only when `ditado_global=true`). Press again to transcribe; Esc cancels and deletes the recording (90 s max). |
+| `atalho_ditar_ia` | `desligado` | Optional extra shortcut: always sends the transcription to the AI chat (only when `ditado_global=true`). |
 | `atalho_snippets` | `<Alt>semicolon` | Open the snippets list |
 | `atalho_historico` | `<Alt>c` | Open the clipboard history (read by the Quickshell interface; GNOME uses its own custom shortcut) |
 | `atalhos_globais` | `true` | Quickshell interface only: `false` leaves the always-on shortcuts (launcher, AI, actions, history, assistant, game mode) to the compositor config, which calls `clippit-shell <function>` |
@@ -316,7 +328,8 @@ know (`<Hyper>`, `<Mod2>`) disables the shortcut. Two shortcuts can share a key:
 
 | Key | Default | Action |
 |---|---|---|
-| `atalho_fechar` | `Escape` | Stop the AI answer; a second press closes the launcher |
+| `atalho_fechar` | `Escape` | Close the launcher. On GNOME an AI answer in progress keeps running in the background (a notification says when it is done); in the Quickshell interface the first press still stops the answer |
+| `atalho_parar` | `<Shift>Escape` | Stop the AI answer in progress (GNOME extension) |
 | `atalho_lado` | `<Alt>c` | Open or close the clipboard list beside the launcher |
 | `atalho_copiar` | `<Control>Return` | Enter with these modifiers copies instead of pasting. It must use Enter and at least one modifier; anything else falls back to the default |
 | `atalho_voltar` | `BackSpace` | Back to the start (only with an empty field when it has no modifier) |
@@ -328,6 +341,20 @@ know (`<Hyper>`, `<Mod2>`) disables the shortcut. Two shortcuts can share a key:
 | `atalho_categoria` | `Tab` | Next emoji category (Shift goes back) |
 | `atalho_apagar` | `<Control>Delete` | Delete (history and conversations) |
 | `atalho_ampliar` | `<Control>space` | Enlarge the preview |
+| `atalho_colar_texto` | `<Control><Shift>t` | Paste history item as plain text |
+| `atalho_colar_html` | `<Control><Shift>h` | Paste with HTML formatting (when stored) |
+| `atalho_cor_hex` | `<Control>1` | Copy a color item as hex |
+| `atalho_cor_rgb` | `<Control>2` | Copy a color item as `rgb(...)` |
+| `atalho_cor_hsl` | `<Control>3` | Copy a color item as `hsl(...)` |
+| `atalho_copiar_caminhos` | `<Control><Shift>c` | Copy file paths as text |
+| `atalho_fila_adicionar` | `<Control><Shift>q` | Add the selected history item to the queue |
+| `atalho_colecao_ant` | `<Control>bracketleft` | Previous collection chip in history |
+| `atalho_colecao_prox` | `<Control>bracketright` | Next collection chip in history |
+| `atalho_fila_subir` | `<Alt>Up` | Move queue item up (queue view, empty field) |
+| `atalho_fila_descer` | `<Alt>Down` | Move queue item down (queue view, empty field) |
+| `atalho_fila_limpar` | `<Control><Shift>Delete` | Clear the paste queue |
+| `atalho_fila_colar_todos` | `<Control><Shift>Return` | Paste all queued items in order |
+| `atalho_menu_acoes` | `<Control>k` | Open the full action list for the selected history or queue item |
 
 Alt+C (history) is a GNOME custom shortcut; change it in **Settings → Atalhos** or in GNOME Settings →
 Keyboard.
@@ -342,6 +369,40 @@ nomes = Maria Silva, Maria
 pastas_projetos = ~/dev
 atalho_ia = <Super>i
 ```
+
+### External agents (MCP)
+
+Read-only stdio MCP server (`clippit-mcp`) for **your own** Claude Code, Cursor, or Codex — not the agent launched from Clippit chat. Off by default.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `mcp_externo` | `false` | Master switch. While `false`, `tools/list` is empty and `tools/call` is refused. **Settings → Agentes externos.** |
+| `mcp_externo_historico` | `true` | Allow clipboard history tools (`historico_buscar`, `historico_item`) when `mcp_externo` is on. |
+| `mcp_externo_documentos` | `true` | Allow `documentos_buscar` when `mcp_externo` is on (also requires `docs_ativo=true`). |
+
+See [mcp.md](mcp.md) for tools, client setup, and limits. Test locally with `clippit-mcp --testar`. For automated tests only: `CLIPPIT_BUSCA_CMD`, `CLIPPIT_CORRECT_CMD` override script paths; both programs respect `CLIPPIT_DATA_DIR` and `XDG_*`.
+
+### Launcher extras
+
+Two small additions to the launcher search. Both run locally; nothing here sends data anywhere.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `devtools` | `true` | Developer toolbox in the launcher (`>` or command **Ferramentas de desenvolvedor**): JSON, Base64, URL, hashes (SHA-256/SHA-1/MD5 via `GLib.Checksum`), UUID v4 (from the system random generator), timestamps, case transforms, JWT decode (read-only, no signature check), counts. Purely local JS; entries over ~1 MiB are rejected. Turn off in **Settings → Funcionalidades**. |
+| `cofre` | `true` | Vault UI in the GNOME launcher: encrypted file for secrets (text only); **not** full-history encryption. Open via command **Cofre** or `atalho_cofre` when set. |
+| `cofre_limpar_copia_s` | `30` | After copying a vault secret to the clipboard, clear the clipboard after this many seconds **only if** the text is still unchanged (`0` = never). |
+| `atalho_cofre` | `desligado` | Global shortcut to open the vault in the launcher (only when `cofre=true`). |
+| `navegador_busca` | `false` | Opt-in: show matching browser bookmarks (and optional history) in the root launcher search (`clippit-busca navegador`, read-only, no network). Does **not** add results to clipboard history or the semantic index. Firefox's `places.sqlite` and Chromium's `History` are read from a temporary copy (the browser keeps the original locked) made in a private `0700` folder under `$XDG_RUNTIME_DIR` (the system temp folder if that is missing) and deleted right after the query. URLs with credentials or sensitive query/fragment parameters are dropped. |
+| `navegador_historico` | `false` | Also search browser **history** (Chromium `History`, Firefox `moz_places`) when `navegador_busca=true`. Off by default; enable only if you accept the extra privacy exposure. |
+
+For automated tests only: `CLIPPIT_NAVEGADOR_RAIZ` points the browser search at fake browser profiles.
+
+### AI activity log
+
+| Key | Default | Meaning |
+|---|---|---|
+| `atividade_registro` | `true` | Record what the AI changes on the computer (notes, moves, volume…). When `false`, nothing is written to `~/.local/share/clippit/atividade/registro.jsonl`. |
+| `atividade_dias` | `30` | How many days of activity entries to keep (older lines are dropped on the next write). Set `0` to keep everything until you clear the log. |
 
 ## `config.toml` — history (daemon and popup)
 
@@ -360,8 +421,11 @@ start: restart it after editing by hand (`systemctl --user restart clippit`).
 | `privacy.auto_delete_days` | `0` | Delete items older than N days on start and every hour (`0` = off). Pinned entries kept. |
 | `privacy.enable_image_capture` | `true` | Save copied images and screenshots. |
 | `privacy.max_image_size_mb` | `10` | Larger images are not saved. |
+| `history.store_source_title` | `true` | Save the focused window title with each new item (contrato C1 `titulo`, ≤ 120 chars). |
+| `history.store_html` | `true` | When the clipboard offers `text/html`, store it in `clipboard_meta` for paste-with-formatting. |
 | `features.enable_ocr` | `true` | Read the text in images so you can search for it. |
 | `ocr.languages` | `por+eng` | Tesseract languages. |
+| `vault.auto_lock_minutes` | `5` | Minutes without use until the vault locks itself (`0` = only when you lock it or the screen locks). |
 | `ui.language` | `en` | Language of the settings app and popup (`pt`, `en`). |
 | `ui.show_notifications` | `true` | Notify on each copy (popup only). |
 | `hotkeys.show_history_modifier` / `show_history_key` | `alt` / `c` | The history shortcut. |
@@ -371,3 +435,14 @@ start: restart it after editing by hand (`systemctl --user restart clippit`).
 - **`x-kde-passwordManagerHint`**: On Xwayland, GNOME exposes Wayland “secret” MIME types as X11 TARGETS. The daemon reads TARGETS when **new** clipboard content appears; if that atom is present, nothing is stored (advisory only — apps may omit it).
 - **C1** `$XDG_RUNTIME_DIR/clippit/fonte-copia.json`: recent events (≤ 3 s) supply `sensivel`, `proprio`, and source app for the same rules.
 - **C2** `$XDG_RUNTIME_DIR/clippit/captura-pausada`: while the file exists (empty = indefinite, or `{"ate_ms":…}` until time), no new items are saved.
+
+### Search by meaning and documents
+
+- **Derived data is history too.** The vector cache of *Search by meaning* and the document index are built from what you copied or wrote. The cache is erased when you clear the whole history, on clear on exit, or when you turn the feature off; items removed by `auto_delete_days`, the history size limit, or deleting them in the launcher are pruned from it within the hour (immediately for a manual delete). Clipboard text is never written to the vector cache; the document index keeps only the text of the files you chose, in `0600` files inside a `0700` folder.
+- **Local only.** Embeddings and answers come from the local models. The only way document text leaves the machine is a cloud model chosen for the chat (`nuvem` on): the retrieved passages go to that provider and the answer says so (`nuvem: true`).
+- **Quality.** Search by meaning uses a small embedding model (Qwen3-Embedding-0.6B). Results are best-effort: they come *after* the literal matches under **Por significado**, the model works best with sentences, and a single word in another language or a very short technical term may miss. With fewer than 16 indexed items the ranking is plain similarity; from 16 items on the average vector of your history is subtracted first, which removes the "everything looks similar to short generic items" effect (measured on 178 synthetic items: precision 0.47 → 0.60, recall 0.41 → 0.46).
+- **Test knobs.** `CLIPPIT_PORT`, `CLIPPIT_EMBED_PORT` and `CLIPPIT_LLAMA_PORT` move the local server, the embedding server and the chat model server away from `18088`, `18087` and `18089`, so tests never touch a running Clippit. They are environment variables, not `corretor.conf` keys.
+
+### Copy rules
+
+Rules live in **`$XDG_CONFIG_HOME/clippit/regras.toml`** (not in `config.toml`). Edit them in **Settings → Regras** (list with summaries, live regex validation, reorder, suggestions, and a test dialog) or by hand. The daemon applies them after privacy checks and before writing to history; it reloads the file when its modification time changes (at most one check every 2 seconds). Rules change what is saved in history only; the clipboard contents stay as copied. See [rules.md](rules.md) for the schema, actions, limits, and invalid-file handling. The optional **`reescrever`** field is not applied by the daemon yet.

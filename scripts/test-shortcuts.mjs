@@ -40,6 +40,10 @@ assert(keyIs(ev('p', MASK.ctrl), 'fixar'));
 assert(keyIs(ev('P', MASK.ctrl), 'fixar'), 'letra maiúscula (Caps Lock) também vale');
 assert(!keyIs(ev('p'), 'fixar'), 'sem Ctrl não é o atalho');
 assert(keyIs(ev('Escape'), 'fechar'));
+// Esc só fecha o lançador (a IA segue em segundo plano); Shift+Esc é quem para a resposta
+assert(keyIs(ev('Escape', MASK.shift), 'parar'));
+assert(!keyIs(ev('Escape'), 'parar'));
+assert(!keyIs(ev('Escape', MASK.shift), 'fechar'));
 assert(keyIs(ev('Delete', MASK.ctrl), 'apagar'));
 assert(keyIs(ev('space', MASK.ctrl), 'ampliar'));
 assert(keyIs(ev('BackSpace'), 'voltar') && !hasMods('voltar'));

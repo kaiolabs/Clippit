@@ -8,6 +8,7 @@ Uso:
     clippit-correct --modo-jogo [on|off]        → tira o modelo da placa de vídeo até desligar
     clippit-correct --status
     clippit-correct --ocr imagem.png            → texto lido da imagem (Tesseract)
+    clippit-correct --ocr-texto imagem.png      → só o texto plano da região (OCR por região)
     clippit-correct --learned                   → resumo do que foi aprendido
     clippit-correct --prova                     → nota do corretor num conjunto de frases
     clippit-correct --exportar-treino           → junta o aprendido para ajuste fino (LoRA)
@@ -117,6 +118,15 @@ from clippit_ia.agente import conversa as agente_conversa  # noqa: E402
 from clippit_ia.agente import acesso as agente_acesso, limites as agente_limites  # noqa: E402
 from clippit_ia.agente import utilitario as agente_utilitario  # noqa: E402
 from clippit_ia import projetos as ia_projetos  # noqa: E402
+from clippit_ia import documentos as ia_documentos  # noqa: E402
+from clippit_ia import semantica as ia_semantica  # noqa: E402
+from clippit_ia.redacao_documentos import remover_linhas_com_segredo  # noqa: E402
+from clippit_ia import vetores_util  # noqa: E402
+try:
+    from clippit_ia import auditoria as ia_auditoria  # noqa: E402
+except ImportError:
+    ia_auditoria = None
+from clippit_ia import agente_sessoes  # noqa: E402
 
 HOME = os.path.expanduser("~")
 DATA = os.path.join(HOME, ".local/share/clippit")
@@ -129,9 +139,21 @@ RUN_DIR = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "clippit-corre
 PID_FILE = os.path.join(RUN_DIR, "server.pid")
 READY_FILE = os.path.join(RUN_DIR, "ready")
 LAST_USE = os.path.join(RUN_DIR, "last-use")
-LLAMA_PORT = 18089
-PIPE_PORT = 18088
-EMBED_PORT = 18087
+def _porta_env(nome: str, padrao: int) -> int:
+    """CLIPPIT_PORT / CLIPPIT_EMBED_PORT / CLIPPIT_LLAMA_PORT para testes isolados."""
+    raw = os.environ.get(nome)
+    if not raw:
+        return padrao
+    try:
+        p = int(raw)
+    except (TypeError, ValueError):
+        return padrao
+    return p if 1 <= p <= 65535 else padrao
+
+
+PIPE_PORT = _porta_env("CLIPPIT_PORT", 18088)
+EMBED_PORT = _porta_env("CLIPPIT_EMBED_PORT", 18087)
+LLAMA_PORT = _porta_env("CLIPPIT_LLAMA_PORT", 18089)
 EMBED_URL = f"http://127.0.0.1:{EMBED_PORT}"
 LLAMA_URL = f"http://127.0.0.1:{LLAMA_PORT}"
 PIPE_URL = f"http://127.0.0.1:{PIPE_PORT}"
@@ -527,6 +549,215 @@ TOOL_LOCK = threading.Lock()
 MCP_TOKEN_FILE = os.path.join(RUN_DIR, "mcp-token")
 _MCP_TOKEN = None  # só em memória no processo do servidor; também gravado em MCP_TOKEN_FILE
 CORRETOR_AVISO = os.path.join(RUN_DIR, "corretor-aviso")
+
+_AUDITORIA_CTX = threading.local()
+
+
+def _dados_auditoria():
+    return os.environ.get("CLIPPIT_DATA_DIR") or DATA
+
+
+def _auditoria_origem(padrao="chat"):
+    return getattr(_AUDITORIA_CTX, "origem", None) or padrao
+
+
+def _auditoria_com_origem(origem):
+    class _O:
+        def __enter__(self):
+            _AUDITORIA_CTX.origem = origem
+            return self
+
+        def __exit__(self, *exc):
+            _AUDITORIA_CTX.origem = None
+            return False
+
+    return _O()
+
+
+def _auditoria_muda(nome, args):
+    if nome == "executar_comando":
+        return True
+    c = ferramentas_clippit.classe(nome)
+    if c == ferramentas_clippit.LEITURA:
+        return False
+    if c is None:
+        return False
+    acao = _plain((args or {}).get("acao") or "")
+    if nome == "janelas":
+        return acao not in ("", "listar")
+    if nome == "controles":
+        return acao not in ("", "estado")
+    if nome == "tarefas":
+        return acao not in ("", "listar", "ver")
+    if nome == "notas":
+        return acao not in ("", "listar", "buscar", "procurar")
+    if nome == "lembretes":
+        return bool(str((args or {}).get("cancelar") or "").strip())
+    if nome == "modo_de_energia":
+        return acao not in ("", "estado", "ver")
+    if nome == "perguntar_usuario":
+        return False
+    return True
+
+
+def _auditoria_pendente(cmd, acao, resumo, desfazer=None, alvo=""):
+    if ia_auditoria is None:
+        return cmd
+    token = secrets.token_hex(4)
+    try:
+        ia_auditoria.guardar_pendente(token, {
+            "origem": _auditoria_origem(),
+            "acao": acao,
+            "resumo": resumo,
+            "alvo": alvo,
+            "desfazer": desfazer,
+        }, dados_dir=_dados_auditoria())
+    except Exception:
+        return cmd
+    return ia_auditoria.anexar_token_comando(cmd, token)
+
+
+def _auditoria_registrar_pendente(cmd, ok):
+    if ia_auditoria is None:
+        return
+    try:
+        _, token = ia_auditoria.extrair_token_comando(cmd)
+        meta = ia_auditoria.consumir_pendente(token, dados_dir=_dados_auditoria()) if token else None
+        if not meta:
+            ia_auditoria.registrar(
+                _auditoria_origem(), "comando", f"Comando executado (código {ok})",
+                ok=ok == 0, desfazer=None, dados_dir=_dados_auditoria(),
+            )
+            return
+        ia_auditoria.registrar(
+            meta.get("origem") or _auditoria_origem(),
+            meta.get("acao") or "comando",
+            meta.get("resumo") or "Comando confirmado",
+            alvo=meta.get("alvo") or "",
+            ok=ok == 0,
+            desfazer=None if ok != 0 else meta.get("desfazer"),
+            dados_dir=_dados_auditoria(),
+        )
+    except Exception:
+        pass
+
+
+def _auditoria_captura_antes(nome, args):
+    if ia_auditoria is None:
+        return None
+    try:
+        if nome == "controles":
+            acao = _plain((args or {}).get("acao") or "")
+            if acao == "volume":
+                return {"tipo": "volume", "valor": _wpctl_volume()}
+            if acao == "brilho":
+                b = _brilho()
+                return {"tipo": "brilho", "valor": int(b) if str(b).isdigit() else b}
+            if acao == "modo_de_energia" or nome == "modo_de_energia":
+                pass
+        if nome == "modo_de_energia":
+            acao = _plain((args or {}).get("modo") or "")
+            if acao not in ("", "estado", "ver"):
+                cur = _run(["powerprofilesctl", "get"], timeout=5) or "balanced"
+                return {"tipo": "energia", "perfil": cur.strip() or "balanced"}
+    except Exception:
+        pass
+    return None
+
+
+def _auditoria_resumo_de(nome, args, resultado):
+    args = args or {}
+    res = str(resultado or "")
+    if nome == "notas" and _plain(args.get("acao") or "") in ("anotar", "criar", "salvar", "adicionar"):
+        m = re.search(r"nota (\d+)", res)
+        tit = (args.get("texto") or "")[:40]
+        return "criar_nota", f"Criou a nota '{tit}'", f"nota {m.group(1)}" if m else tit
+    if nome == "lembrete":
+        return "criar_lembrete", f"Lembrete: {(args.get('texto') or 'Lembrete')[:50]}", ""
+    if nome == "criar_snippet":
+        gat = (args.get("gatilho") or ";snippet").strip()
+        return "criar_snippet", f"Snippet {gat}", gat
+    if nome == "controles":
+        acao = _plain(args.get("acao") or "estado")
+        if acao == "volume" and "agora" in res.lower():
+            return "volume", res.replace("Volume agora: ", "Volume ")[:120], ""
+        if acao == "brilho":
+            return "brilho", res[:120], ""
+        return acao or "controles", res[:120], ""
+    if nome == "modo_de_energia":
+        return "modo_energia", res[:120], ""
+    if nome == "janelas":
+        acao = (args.get("acao") or "listar").strip()
+        alvo = (args.get("alvo") or "")[:80]
+        return "janela", f"Janela: {acao}" + (f" em {alvo}" if alvo else ""), alvo
+    if nome == "abrir":
+        return "abrir_app", f"Abriu {args.get('alvo') or args.get('nome') or 'app'}"[:120], str(args.get("alvo") or "")[:80]
+    if nome == "encerrar_programa":
+        return "encerrar_programa", f"Encerrar {args.get('nome') or 'programa'}"[:120], ""
+    if nome == "executar_comando":
+        return "comando", "Comando na fila de confirmação", ""
+    if nome == "organizar_arquivos":
+        return "mover_arquivos", "Organizar arquivos (aguardando confirmação)", ""
+    if nome == "escrever_no_campo":
+        return "escrever_campo", "Colou texto no campo ativo", ""
+    if nome == "historico_copiados":
+        return "historico", "Consultou o histórico de cópias", ""
+    labels = dict(TOOLS)
+    rot = labels.get(nome, (None, nome, "", {}))[1] if nome in TOOLS else nome
+    return nome, (res[:120] if res and not res.startswith("AGUARDANDO") else rot)[:120], ""
+
+
+def _auditoria_desfazer_de(nome, args, resultado, antes):
+    args = args or {}
+    res = str(resultado or "")
+    if res in ("AGUARDANDO_CONFIRMACAO", "AGUARDANDO_ESCOLHA") or res.startswith("Erro"):
+        return None
+    if nome == "notas" and _plain(args.get("acao") or "") in ("anotar", "criar", "salvar", "adicionar"):
+        m = re.search(r"nota (\d+)", res)
+        if m:
+            return {"tipo": "nota", "id": m.group(1)}
+    if nome == "lembrete" and "Lembrete marcado" in res:
+        items = _lembretes()
+        if items:
+            return {"tipo": "lembrete", "id": str(items[-1].get("id"))}
+    if nome == "criar_snippet" and "salvo" in res.lower():
+        gat = (args.get("gatilho") or "").strip()
+        if not gat.startswith(";"):
+            gat = ";" + gat
+        gat = re.sub(r"\s+", "", gat)
+        return {"tipo": "snippet", "gatilho": gat}
+    if nome == "controles" and antes:
+        return dict(antes)
+    if nome == "modo_de_energia" and antes:
+        return dict(antes)
+    return None
+
+
+def _auditoria_registrar_ferramenta(nome, args, resultado, antes=None):
+    if ia_auditoria is None or not _auditoria_muda(nome, args):
+        return
+    res = str(resultado or "")
+    if res == "AGUARDANDO_CONFIRMACAO":
+        return
+    acao, resumo, alvo = _auditoria_resumo_de(nome, args, resultado)
+    ok = not res.startswith(("Erro", "Não consegui", "Não achei"))
+    desfazer = _auditoria_desfazer_de(nome, args, resultado, antes)
+    try:
+        ia_auditoria.registrar(
+            _auditoria_origem(), acao, resumo, alvo=alvo, ok=ok, desfazer=desfazer, dados_dir=_dados_auditoria(),
+        )
+    except Exception:
+        pass
+
+
+def _invocar_ferramenta(nome, fn, args):
+    antes = _auditoria_captura_antes(nome, args)
+    try:
+        resultado = fn(args)
+    except Exception as e:
+        resultado = f"Erro na ferramenta: {e}"
+    _auditoria_registrar_ferramenta(nome, args, resultado, antes)
+    return resultado
 
 
 # ---- Dicionário (hunspell via ctypes; carregado uma vez no servidor) --------
@@ -1636,8 +1867,67 @@ ASSIST_SYSTEM = (
 )
 
 
+_OCR_IDIOMAS_OK = re.compile(r"^[A-Za-z0-9_]{2,16}(\+[A-Za-z0-9_]{2,16})*$")
+
+
+def ocr_languages_from_config():
+    """Idiomas do Tesseract em config.toml ([ocr] languages), padrão por+eng.
+
+    Só vale o formato do Tesseract (por+eng): qualquer outra coisa (inclusive um valor que pareça opção, como
+    "--oem") cai no padrão em vez de ir para a linha de comando.
+    """
+    default = "por+eng"
+    path = os.path.join(CONFIG_DIR, "config.toml")
+    in_ocr = False
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                raw = line.split("#", 1)[0].strip()
+                if not raw:
+                    continue
+                if raw.startswith("[") and raw.endswith("]"):
+                    in_ocr = raw[1:-1].strip().lower() == "ocr"
+                    continue
+                if not in_ocr:
+                    continue
+                if raw.lower().startswith("languages"):
+                    _, _, val = raw.partition("=")
+                    val = val.strip().strip('"').strip("'")
+                    return val if _OCR_IDIOMAS_OK.match(val) else default
+    except OSError:
+        pass
+    return default
+
+
+def ocr_texto_plano(path):
+    """Lê texto de um print com o Tesseract (sem formatar conversa)."""
+    langs = ocr_languages_from_config()
+    try:
+        proc = subprocess.run(
+            ["tesseract", path, "stdout", "-l", langs, "--psm", "6"],
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+    except FileNotFoundError:
+        raise RuntimeError(
+            "O Tesseract não está instalado. Instale com: "
+            "sudo apt install tesseract-ocr tesseract-ocr-por tesseract-ocr-eng"
+        ) from None
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip()
+        low = err.lower()
+        if "not found" in low or "could not find" in low or "failed to load" in low:
+            raise RuntimeError(
+                f"Não achei os pacotes de idioma do Tesseract ({langs}). "
+                "Instale tesseract-ocr-por (e tesseract-ocr-eng se precisar de inglês)."
+            )
+        raise RuntimeError(err or "O Tesseract não conseguiu ler a imagem.")
+    return proc.stdout.strip()
+
+
 def ocr_image(path, my_names=()):
-    """Lê a conversa de um print com o Tesseract (português + inglês).
+    """Lê a conversa de um print com o Tesseract (idiomas de `[ocr] languages`, padrão português + inglês).
 
     Usa a posição de cada linha para saber quem falou: em apps de mensagem,
     o que você mandou fica à direita e o que recebeu fica à esquerda.
@@ -1654,7 +1944,7 @@ def ocr_image(path, my_names=()):
         src = prepared
     except Exception:
         pass
-    tsv = subprocess.run(["tesseract", src, "stdout", "-l", "por+eng", "--psm", "4", "tsv"],
+    tsv = subprocess.run(["tesseract", src, "stdout", "-l", ocr_languages_from_config(), "--psm", "4", "tsv"],
                          capture_output=True, text=True, timeout=60).stdout
     if src == prepared:
         os.unlink(prepared)
@@ -2096,6 +2386,208 @@ def tool_data_hora(_args):
     return time.strftime(f"{dias[t.tm_wday]}-feira, %d/%m/%Y %H:%M (fuso %Z)", t).replace("sábado-feira", "sábado").replace("domingo-feira", "domingo")
 
 
+def _data_dir():
+    return os.path.expanduser(os.environ.get("CLIPPIT_DATA_DIR", DATA))
+
+
+def _registro_sessao_agente(conversa_id, ag_uso, titulo, cwd, estado, sessao=None):
+    """Atualiza `<DADOS>/agentes/sessoes.json` (contrato C12). Falha de disco não interrompe o turno."""
+    conversa_id = id_conversa_valido(conversa_id)
+    if not conversa_id or not ag_uso:
+        return
+    try:
+        prov = getattr(getattr(ag_uso, "provedor", None), "id", "") or ""
+        sid = getattr(sessao, "sessao_id", None) if sessao is not None else ""
+        agente_sessoes.atualizar(
+            conversa_id,
+            agente=prov,
+            sessao_id=str(sid or ""),
+            cwd=str(cwd or "")[:512],
+            titulo=str(titulo or "")[:90],
+            estado=str(estado or ""),
+            dados_dir=_data_dir(),
+        )
+    except Exception:
+        pass
+
+
+def _embed_docs_sem():
+    """Embeddings para semântica/documentos: servidor, HTTP, ausente ou falso (só testes)."""
+    if os.environ.get("CLIPPIT_SEMANTICA_FALSO") == "1":
+        return vetores_util.embed_falso
+    if RT is not None and RT.ensure_embedder():
+        return embed
+    url = os.environ.get("CLIPPIT_EMBED_URL", "").strip()
+    if url:
+        return vetores_util.fabrica_embedder(url)
+    # Sem embedder: não inventar vetores; busca cai em palavras-chave.
+    return lambda _textos: None
+
+
+def _modelo_embed_existe():
+    embed = os.path.expanduser(load_config().get("model_embed", "") or "") or EMBED_MODEL
+    return os.path.exists(embed)
+
+
+def _hist_semantico_ligado(cfg):
+    return config_on(cfg, "historico_semantico", default=True)
+
+
+def rota_semantica_historico(d, cfg):
+    fn = _embed_docs_sem()
+    ao = touch if RT is not None else None
+    return ia_semantica.semantica_historico(
+        d.get("q", ""),
+        int(d.get("limite", 20) or 20),
+        data_dir=_data_dir(),
+        aprendizado_dir=LEARN_DIR,
+        embed_fn=fn,
+        ia_ligada=ai_on(),
+        historico_semantico=_hist_semantico_ligado(cfg),
+        modelo_embed_existe=_modelo_embed_existe(),
+        ao_progredir=ao,
+    )
+
+
+def _modo_semantica_falso():
+    return os.environ.get("CLIPPIT_SEMANTICA_FALSO") == "1"
+
+
+def _servidor_pronto():
+    return os.path.exists(READY_FILE) and healthy()
+
+
+def _motivo_erro_servidor(exc: BaseException) -> str:
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code}"
+    if isinstance(exc, RuntimeError):
+        s = str(exc)
+        if s:
+            return s[:240]
+    return type(exc).__name__
+
+
+def _erro_rota_cli(caminho: str, exc: BaseException) -> dict:
+    msg = _motivo_erro_servidor(exc)
+    if caminho == "/semantica/historico":
+        return {"pronto": False, "motivo": "erro", "itens": [], "detalhe": msg}
+    if caminho == "/documentos/status":
+        return {
+            "ativo": False,
+            "pastas": [],
+            "arquivos": 0,
+            "trechos": 0,
+            "indexando": False,
+            "ultima": None,
+            "motivo": "erro",
+            "detalhe": msg,
+        }
+    if caminho == "/documentos/indexar":
+        return {"ok": False, "motivo": "erro", "detalhe": msg}
+    if caminho == "/documentos/buscar":
+        return {"itens": [], "motivo": "erro", "detalhe": msg}
+    if caminho == "/documentos/perguntar":
+        return {
+            "resposta": f"Não consegui falar com a IA: {msg}",
+            "fontes": [],
+            "modelo": "",
+            "nuvem": False,
+        }
+    return {"ok": False, "motivo": "erro", "detalhe": msg}
+
+
+def _rota_cli(caminho, payload, cfg, local_fn, *, usar_servidor=True, timeout=300):
+    """CLI: processo curto fala com o servidor; testes (CLIPPIT_SEMANTICA_FALSO) ficam in-process."""
+    if _modo_semantica_falso() or not usar_servidor:
+        return local_fn(payload, cfg)
+    try:
+        return api_json_post(caminho, payload, cfg, timeout=timeout)
+    except Exception as exc:
+        return _erro_rota_cli(caminho, exc)
+
+
+def _completar_chat_documentos(mensagens):
+    IA.preparar("chat")
+    out = chat_stream({
+        "messages": mensagens,
+        "temperature": 0.2,
+        "max_tokens": 1200,
+        "chat_template_kwargs": {"enable_thinking": False},
+        "id_slot": 1,
+    }, tarefa="chat")
+    return (out.get("content") or "").strip()
+
+
+def _meta_chat_documentos() -> tuple[str, bool]:
+    """Rótulo curto e se trechos saíram para provedor remoto (nuvem ligada)."""
+    r = IA.rotulo("chat")
+    modelo = r.get("curto") or "IA local"
+    try:
+        alvo = IA.alvo("chat")
+        remoto = not alvo.local and bool(alvo.provedor.nuvem)
+    except Exception:
+        remoto = bool(r.get("nuvem"))
+    nuvem = remoto and IA.guarda.nuvem_ligada()
+    if not r.get("valido"):
+        nuvem = False
+    return modelo, nuvem
+
+
+def rota_documentos_status(_d, cfg):
+    return ia_documentos.documentos_status(_data_dir(), cfg, _embed_docs_sem(), SECRET_PATH)
+
+
+def rota_documentos_indexar(_d, cfg):
+    return ia_documentos.documentos_indexar(_data_dir(), cfg, _embed_docs_sem(), SECRET_PATH)
+
+
+def rota_documentos_buscar(d, cfg):
+    return ia_documentos.documentos_buscar(
+        _data_dir(), cfg, d.get("q", ""), int(d.get("limite", 8) or 8), _embed_docs_sem(), SECRET_PATH
+    )
+
+
+def rota_documentos_perguntar(d, cfg):
+    return ia_documentos.documentos_perguntar(
+        _data_dir(),
+        cfg,
+        d.get("pergunta", ""),
+        _embed_docs_sem(),
+        SECRET_PATH,
+        ia_ligada=ai_on("chat"),
+        completar_chat=_completar_chat_documentos,
+        meta_chat=_meta_chat_documentos,
+    )
+
+
+def tool_buscar_documentos(args):
+    cfg = load_config()
+    if not ia_documentos.docs_ativo(cfg):
+        return "Documentos desligados (docs_ativo = false)."
+    limite = int(args.get("limite") or 8)
+    res = ia_documentos.documentos_buscar(
+        _data_dir(), cfg, args.get("consulta") or args.get("pergunta") or "", limite, _embed_docs_sem(), SECRET_PATH
+    )
+    itens = res.get("itens") or []
+    if not itens:
+        return "Nenhum trecho encontrado."
+    linhas = []
+    for it in itens:
+        linhas.append(f"- {it['arquivo']} (score {it.get('score', 0)})\n  {it.get('trecho', '')[:400]}")
+    return "\n".join(linhas)
+
+
+def api_json_post(path, body_dict, cfg, timeout=300):
+    ensure_server(cfg)
+    req = urllib.request.Request(
+        f"{PIPE_URL}{path}",
+        json.dumps(body_dict, ensure_ascii=False).encode(),
+        {"Content-Type": "application/json; charset=utf-8"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode())
+
+
 def tool_buscar_arquivos(args):
     out = _run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "clippit-busca"), "arquivos",
                 args.get("nome", "")])
@@ -2284,7 +2776,8 @@ def tool_abrir(args):
 # Arquivos que a IA não lê (chaves, senhas, tokens).
 SECRET_PATH = re.compile(r"(/\.ssh/|/\.gnupg/|/\.password-store/|/\.aws/|/\.kube/|/\.docker/config|"
                          r"\.env($|\.)|id_rsa|id_ed25519|\.pem$|\.key$|credentials|secrets?\.|tokens?\.(json|txt)$|"
-                         r"/\.mozilla/|/google-chrome/|/\.config/chromium/|keyring|\.kdbx$)", re.I)
+                         r"/\.mozilla/|/google-chrome/|/\.config/chromium/|keyring|\.kdbx$|"
+                         r"cofre\.bin|\.cofre$)", re.I)
 
 
 def tool_ler_arquivo(args):
@@ -2303,7 +2796,7 @@ def tool_ler_arquivo(args):
     if low.endswith(".pdf"):
         text = _run(["pdftotext", "-l", "30", "-layout", path, "-"], timeout=30)
     elif low.endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff")):
-        text = _run(["tesseract", path, "-", "-l", "por+eng"], timeout=40)
+        text = _run(["tesseract", path, "-", "-l", ocr_languages_from_config()], timeout=40)
         text = f"(imagem; texto lido por OCR)\n{text}" if text else "(imagem sem texto legível)"
     elif low.endswith((".docx", ".odt", ".xlsx", ".ods", ".pptx", ".odp")):
         out = os.path.join(RUN_DIR, "ler-arquivo")
@@ -2478,7 +2971,7 @@ def tool_executar_comando(args):
         # Já rodou com a autorização do usuário: não roda de novo.
         return f"(já executado) código de saída {done['codigo']}\n{done['saida'] or '(sem saída)'}"
     if not (command_safe(cmd) or cmd in CONFIRMED):
-        PENDING.append(cmd)
+        PENDING.append(_auditoria_pendente(cmd, "comando", "Comando aguardando confirmação"))
         return "AGUARDANDO_CONFIRMACAO"
     code, out = run_command(cmd)
     return f"código de saída {code}\n{out or '(sem saída)'}"
@@ -2862,10 +3355,15 @@ def tool_historico_copiados(args):
             quando = dt.datetime.fromisoformat(h["quando"][:26].replace("Z", "") + "+00:00").astimezone().strftime("%d/%m %H:%M")
         except (KeyError, ValueError):
             pass
-        texto = (h.get("texto") or "").strip().replace("\n", " ")
+        # O texto vai para o modelo (que pode ser de nuvem): o que parece chave, senha ou cartão fica de fora.
         if h.get("tipo") == "image":
-            texto = "[imagem] " + (h.get("ocr") or "").strip().replace("\n", " ")
-        out.append(f"- id {h['id']}{' (fixado)' if h.get('fixado') else ''} · {quando}: {texto[:300]}")
+            prefixo, bruto = "[imagem] ", (h.get("ocr") or "")
+        else:
+            prefixo, bruto = "", (h.get("texto") or "")
+        limpo, omitidos = remover_linhas_com_segredo(bruto.strip())
+        texto = prefixo + limpo.strip().replace("\n", " ")
+        aviso = f" [{omitidos} trecho(s) omitido(s): pareciam segredos]" if omitidos else ""
+        out.append(f"- id {h['id']}{' (fixado)' if h.get('fixado') else ''} · {quando}: {texto[:300]}{aviso}")
     return f"Itens copiados{f' com {busca!r}' if busca else ' (mais recentes)'}:\n" + "\n".join(out)
 
 
@@ -2891,7 +3389,7 @@ def tool_print_da_tela(args):
     if what.startswith("erro") or not os.path.exists(path):
         return f"Erro: não consegui tirar o print ({what})."
     IMAGES.append(path)
-    text = _run(["tesseract", path, "-", "-l", "por+eng"], timeout=40).strip()
+    text = _run(["tesseract", path, "-", "-l", ocr_languages_from_config()], timeout=40).strip()
     return (f"Print da {'tela inteira' if what == 'tela' else 'janela ' + what}. "
             + f"Texto lido (OCR, pode ter erros):\n{text[:5000] or '(nenhum texto legível)'}")
 
@@ -2933,7 +3431,30 @@ def tool_organizar_arquivos(args):
     if problems:
         return "Erro, nada foi feito:\n" + "\n".join(f"- {p}" for p in problems[:20])
     # Nunca apaga nada; mesmo assim passa pelo "Rodar" do usuário.
-    return tool_executar_comando({"comando": "\n".join(dict.fromkeys(lines))})
+    pares = []
+    destinos = []
+    for op in ops:
+        acao = _plain(op.get("acao") or "")
+        de = os.path.expanduser((op.get("de") or "").strip())
+        para = os.path.expanduser((op.get("para") or "").strip())
+        if acao in ("mover", "renomear", "mv") and os.path.exists(de):
+            dest = os.path.normpath(para if not para.endswith("/") else os.path.join(para, os.path.basename(de)))
+            try:
+                st = os.stat(de)
+                pares.append([dest, de, st.st_size, st.st_mtime])
+                destinos.append(dest)
+            except OSError:
+                pass
+    n = len(pares)
+    pasta = destinos[-1] if destinos else ""
+    if len(destinos) > 1:
+        pasta = os.path.dirname(destinos[0]) or pasta
+    resumo = f"Moveu {n} arquivo{'s' if n != 1 else ''}" + (f" para {pasta.replace(home, '~')}" if pasta else "")
+    script = "\n".join(dict.fromkeys(lines))
+    PENDING.append(_auditoria_pendente(
+        script, "mover_arquivos", resumo, desfazer={"tipo": "mover", "pares": pares}, alvo=pasta.replace(home, "~", 1)[:120],
+    ))
+    return "AGUARDANDO_CONFIRMACAO"
 
 
 def _git_roots():
@@ -3540,7 +4061,7 @@ def tool_tarefa_longa(args):
         pasta = hit[0]
     script = f"{TASK_MARK}{nome}\ncd {shlex.quote(pasta)} && {cmd}"
     # Sempre passa pelo Rodar: build/teste pode mudar arquivos.
-    PENDING.append(script)
+    PENDING.append(_auditoria_pendente(script, "tarefa_longa", f"Tarefa longa: {nome}"))
     return "AGUARDANDO_CONFIRMACAO"
 
 
@@ -3712,7 +4233,8 @@ def tool_encerrar_programa(args):
         return f"Não achei nenhum programa {nome!r} seu aberto (programas do sistema eu não fecho)."
     sig = "-KILL" if forcar else "-TERM"
     names = ", ".join(sorted({c for _, c in procs}))
-    PENDING.append(f"kill {sig} " + " ".join(str(p) for p, _ in procs) + f"  # fecha {label} ({names})")
+    script = f"kill {sig} " + " ".join(str(p) for p, _ in procs) + f"  # fecha {label} ({names})"
+    PENDING.append(_auditoria_pendente(script, "encerrar_programa", f"Encerrar {label}", alvo=label))
     return "AGUARDANDO_CONFIRMACAO"
 
 
@@ -3928,6 +4450,9 @@ TOOLS = {
     "data_hora": (tool_data_hora, "Vendo a data e a hora", "Data, dia da semana e hora agora.", {}),
     "buscar_arquivos": (tool_buscar_arquivos, "Procurando arquivos",
                         "Procura arquivos do usuário pelo nome.", {"nome": {"type": "string"}}),
+    "buscar_documentos": (tool_buscar_documentos, "Procurando nos seus documentos",
+                        "Busca por significado nos arquivos das pastas em docs_pastas (só leitura local).",
+                        {"consulta": {"type": "string"}, "limite": {"type": "number"}}),
     "area_de_transferencia": (tool_area_de_transferencia, "Lendo o que você copiou",
                               "Texto que o usuário copiou por último (área de transferência).", {}),
     "apps_mais_usados": (tool_apps_mais_usados, "Vendo os apps que você mais usa",
@@ -4135,6 +4660,36 @@ def transcribe(path):
     return re.sub(r"\[[^\]]*\]|\([^)]*\)", "", text).strip()  # tira [música], (risos)…
 
 
+def limpar_ditado_texto(text):
+    """Pontuação e hesitações no texto ditado; sem inventar. Falha → texto original."""
+    text = (text or "").strip()
+    if not text:
+        return ""
+    if not ai_on("chat") and not ai_on("acoes"):
+        return text
+    IA.preparar("chat")
+    instr = (
+        "Você recebe uma transcrição de ditado. Corrija pontuação e hesitações "
+        "(tipo, não, éh). Não invente conteúdo nem mude o sentido. "
+        "Responda só com o texto corrigido, no mesmo idioma."
+    )
+    try:
+        out = chat_stream({
+            "messages": [
+                {"role": "system", "content": instr},
+                {"role": "user", "content": text[:8000]},
+            ],
+            "temperature": 0.2,
+            "max_tokens": min(1200, len(text) + 200),
+            "chat_template_kwargs": {"enable_thinking": False},
+            "id_slot": 1,
+        }, lambda _t: None, tarefa="chat", timeout=25)
+        cleaned = (out.get("content") or "").strip()
+        return cleaned or text
+    except Exception:
+        return text
+
+
 TRANSFORMS = {
     "resumir": "Resuma o texto em português do Brasil, em poucos tópicos curtos. Só o resumo.",
     "traduzir": "Traduza o texto. Se estiver em português, para inglês; se estiver em outra língua, para "
@@ -4222,9 +4777,10 @@ def _encerrar_sessao_turno(sessao):
         GERENTE.remover_viva(sessao)
 
 
-def _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso):
+def _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso, *, titulo="", cwd=""):
     if res.fim == "aprovacao" and res.aprovacao:
         GERENTE.guardar(sessao, res.aprovacao, {"alvo": ag_uso, "conversa": conversa_id, "assinatura": assinatura})
+        _registro_sessao_agente(conversa_id, ag_uso, titulo, cwd, "aguardando", sessao=sessao)
         return
     if ag_uso:
         IA.registrar_uso_agente(ag_uso, res.uso)
@@ -4233,6 +4789,7 @@ def _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso):
     if conversa_id and res.fim == "completo":
         if getattr(sessao, "retomou", None) is False:
             QUENTES.esquecer(conversa_id)
+            agente_sessoes.remover(conversa_id, _data_dir())
         sid = res.sessao_id or getattr(sessao, "sessao_id", None)
         if ag_uso:
             prov = ag_uso.provedor.id
@@ -4242,8 +4799,10 @@ def _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso):
             prov = ""
         if sid and prov:
             QUENTES.lembrar(conversa_id, prov, sid)
+        _registro_sessao_agente(conversa_id, ag_uso, titulo, cwd, "pronta", sessao=sessao)
         QUENTES.devolver(conversa_id, assinatura, sessao)
         return
+    _registro_sessao_agente(conversa_id, ag_uso, titulo, cwd, "erro", sessao=sessao)
     _encerrar_sessao_turno(sessao)
 
 
@@ -4314,15 +4873,19 @@ def _json_resultado_agente(res, trecho, passos_prefixo=None):
 
 def _executar_confirmado_agente(confirmed):
     CONFIRMED.add(confirmed)
-    task = confirmed.startswith(TASK_MARK)
+    limpo = confirmed
+    if ia_auditoria is not None:
+        limpo, _tok = ia_auditoria.extrair_token_comando(confirmed)
+    task = limpo.startswith(TASK_MARK)
     if task:
-        tid, nome = _start_task(confirmed)
+        tid, nome = _start_task(limpo)
         code, out = 0, (
             f"A tarefa '{nome}' começou no fundo (id {tid}). O usuário recebe uma notificação "
             "quando terminar; para ver o andamento use a ferramenta tarefas."
         )
     else:
-        code, out = run_command(confirmed)
+        code, out = run_command(limpo)
+    _auditoria_registrar_pendente(confirmed, code)
     saida = (out or "(sem saída)")[:4000]
     nota = (
         "O usuário confirmou na tela e o Clippit executou o comando.\n"
@@ -4368,7 +4931,8 @@ def _responder_post_tool(cabecalhos, texto):
         return _json_resposta(False, "Parado.", 200)
     with TOOL_LOCK:
         try:
-            resultado = fn(args)
+            with _auditoria_com_origem("agente"):
+                resultado = _invocar_ferramenta(nome, fn, args)
         except Cancelled:
             return _json_resposta(False, "Parado.", 200)
         except Exception as e:
@@ -4439,6 +5003,8 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
     ag_uso = None  # de quem contar os tokens no fim (numa retomada vem junto com a sessão parada)
     assinatura = ""
     res = None
+    cwd_registro = ""
+    titulo_registro = str(question or "")[:90]
 
     def publicar(texto_json):
         _status(texto_json)
@@ -4494,6 +5060,7 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
                 passos_prefixo.append(agente_conversa.passo_nivel_indisponivel(ag.nome))
             AGENT["acesso"] = ag.acesso
             pasta_agente = _cwd_do_agente(ag, cwd_proj)
+            cwd_registro = pasta_agente or ""
             instr = agente_conversa.instrucoes(
                 names[0] if names else "",
                 tool_data_hora({}),
@@ -4528,12 +5095,16 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
             if not sessao:
                 if conversa_id:
                     retomar = QUENTES.lembrada(conversa_id, ag.provedor.id)
+                    if not retomar:
+                        retomar = agente_sessoes.sessao_id_para_retomar(conversa_id, ag.provedor.id, _data_dir())
                     if retomar:
                         params.retomar = retomar
                 sessao = criar_sessao(params)
                 assinatura = sessao.assinatura or assinatura
             sessao.manter_viva = bool(conversa_id)
             GERENTE.registrar_viva(sessao)
+            if conversa_id and ag_uso:
+                _registro_sessao_agente(conversa_id, ag_uso, titulo_registro, cwd_registro, "trabalhando", sessao=sessao)
             publicar(json.dumps({"passos": [], "pensando": True, "texto": ""}, ensure_ascii=False))
             try:
                 if executado:
@@ -4583,10 +5154,12 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
             raise RuntimeError("turno do agente sem resultado")
         agente_conversa.publicar_trecho(publicar, trecho, res.passos, False, res.texto or "")
         saida = _json_resultado_agente(res, trecho, passos_prefixo or None)
-        _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso)
+        _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso, titulo=titulo_registro, cwd=cwd_registro)
         _status_flush()
         return saida
     except Cancelled:
+        if conversa_id:
+            _registro_sessao_agente(conversa_id, ag_uso, titulo_registro, cwd_registro, "erro", sessao=sessao)
         if sessao:
             try:
                 sessao.interromper()
@@ -4595,6 +5168,8 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
             _encerrar_sessao_turno(sessao)
         raise  # o Parar não devolve o pedido: a pergunta já saiu
     except Exception as erro:
+        if conversa_id:
+            _registro_sessao_agente(conversa_id, ag_uso, titulo_registro, cwd_registro, "erro", sessao=sessao)
         _encerrar_sessao_turno(sessao)
         if ag and res is None and agente_conversa.pedido_nao_saiu(erro):
             IA.devolver_agente(ag)
@@ -4716,7 +5291,8 @@ def _ask_question(question, history=None, confirmed=None, attachments=None, avis
                 finally:
                     if os.path.exists(small):
                         os.unlink(small)
-        ocr = "\n".join(f"[Texto lido da imagem {i + 1} (OCR)]\n{_run(['tesseract', img, '-', '-l', 'por+eng'], timeout=40)[:4000]}"
+        langs = ocr_languages_from_config()
+        ocr = "\n".join(f"[Texto lido da imagem {i + 1} (OCR)]\n{_run(['tesseract', img, '-', '-l', langs], timeout=40)[:4000]}"
                         for i, img in enumerate(images))
         if seen:
             messages.append({"role": "user", "content": [{"type": "text", "text": content + "\n\n" + ocr}, *seen]})
@@ -4767,7 +5343,7 @@ def _ask_question(question, history=None, confirmed=None, attachments=None, avis
             live.append({"ferramenta": "janelas", "titulo": "Mexendo nas janelas", "detalhe": app, "estado": "rodando"})
             publish(False)
             t0 = time.time()
-            result = tool_janelas({"acao": acao, "alvo": app})
+            result = _invocar_ferramenta("janelas", tool_janelas, {"acao": acao, "alvo": app})
             ok = not result.startswith("Erro")
             live[-1].update({"estado": "feito" if ok else "erro", "segundos": round(time.time() - t0, 1),
                              "resumo": result[:140]})
@@ -4782,18 +5358,22 @@ def _ask_question(question, history=None, confirmed=None, attachments=None, avis
         # O usuário apertou "Rodar": roda o comando e entrega a saída ao modelo
         # como se ele mesmo tivesse chamado a ferramenta.
         CONFIRMED.add(confirmed)
-        task = confirmed.startswith(TASK_MARK)
+        limpo = confirmed
+        if ia_auditoria is not None:
+            limpo, _tok = ia_auditoria.extrair_token_comando(confirmed)
+        task = limpo.startswith(TASK_MARK)
         live.append({"ferramenta": "executar_comando", "titulo": "Começando tarefa" if task else "Rodando comando",
-                     "detalhe": (confirmed.split("\n", 1)[0][len(TASK_MARK):] if task else confirmed)[:120],
+                     "detalhe": (limpo.split("\n", 1)[0][len(TASK_MARK):] if task else limpo)[:120],
                      "estado": "rodando"})
         publish(False)
         t0 = time.time()
         if task:
-            tid, nome = _start_task(confirmed)
+            tid, nome = _start_task(limpo)
             code, out = 0, (f"A tarefa '{nome}' começou no fundo (id {tid}). O usuário recebe uma notificação "
                             "quando terminar; para ver o andamento use a ferramenta tarefas.")
         else:
-            code, out = run_command(confirmed)
+            code, out = run_command(limpo)
+        _auditoria_registrar_pendente(confirmed, code)
         first = next((ln for ln in out.splitlines() if ln.strip()), "(sem saída)")
         live[-1].update({"estado": "feito" if code == 0 else "erro", "segundos": round(time.time() - t0, 1),
                          "resumo": f"código {code} · {first}"[:140]})
@@ -4833,7 +5413,7 @@ def _ask_question(question, history=None, confirmed=None, attachments=None, avis
             if name == "abrir_pagina" and args.get("url"):
                 sources.append(args["url"])
             try:
-                result = fn(args) if fn else f"Ferramenta {name} não existe."
+                result = _invocar_ferramenta(name, fn, args) if fn else f"Ferramenta {name} não existe."
             except Exception as e:
                 result = f"Erro na ferramenta: {e}"
             if name == "pesquisar_web":
@@ -5228,6 +5808,14 @@ def serve(cfg):
             self.end_headers()
             self.wfile.write(corpo)
 
+        def _responder_json(self, codigo, obj):
+            corpo = json.dumps(obj, ensure_ascii=False).encode()
+            self.send_response(codigo)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(corpo)))
+            self.end_headers()
+            self.wfile.write(corpo)
+
         def do_GET(self):
             permitido, motivo, codigo = _pedido_local_permitido(self.headers)
             if not permitido:
@@ -5250,6 +5838,27 @@ def serve(cfg):
             text = self.rfile.read(tam).decode()
             mexer_busy(+1)  # pedido em andamento: não desliga por ociosidade
             try:
+                if self.path in ("/semantica/historico", "/documentos/status", "/documentos/indexar",
+                                 "/documentos/buscar", "/documentos/perguntar"):
+                    touch()
+                    try:
+                        payload = json.loads(text) if text.strip() else {}
+                    except ValueError:
+                        self._responder_json(400, {"ok": False, "erro": "JSON inválido"})
+                        return
+                    if self.path == "/semantica/historico":
+                        result = rota_semantica_historico(payload, cfg)
+                    elif self.path == "/documentos/status":
+                        result = rota_documentos_status(payload, cfg)
+                    elif self.path == "/documentos/indexar":
+                        result = rota_documentos_indexar(payload, cfg)
+                    elif self.path == "/documentos/buscar":
+                        result = rota_documentos_buscar(payload, cfg)
+                    else:
+                        result = rota_documentos_perguntar(payload, cfg)
+                    touch()
+                    self._responder_json(200, result)
+                    return
                 if self.path == "/tool":
                     touch()
                     corpo, codigo = _responder_post_tool(self.headers, text)
@@ -5737,12 +6346,20 @@ def main():
         print(json.dumps(set_game_mode(on), ensure_ascii=False))
     elif arg == "--ocr":
         sys.stdout.write(ocr_image(sys.argv[2], my_names(cfg)))
+    elif arg == "--ocr-texto":
+        try:
+            sys.stdout.write(ocr_texto_plano(sys.argv[2]))
+        except RuntimeError as e:
+            sys.stderr.write(str(e))
+            sys.exit(2)
     elif arg == "--transcrever":
         try:
             sys.stdout.write(transcribe(sys.argv[2]))
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
             sys.stderr.write(str(e))
             sys.exit(2)
+    elif arg == "--limpar-ditado":
+        sys.stdout.write(limpar_ditado_texto(sys.stdin.read()))
     elif arg == "--transformar":
         sys.stdout.write(correct(sys.stdin.read(), cfg, "/transform"))
     elif arg == "--perguntar":
@@ -5751,6 +6368,61 @@ def main():
         sys.stdout.write(correct(sys.stdin.read(), cfg, "/diagnose"))
     elif arg == "--assist":
         sys.stdout.write(correct(sys.stdin.read(), cfg, "/assist"))
+    elif arg == "--semantica-historico":
+        try:
+            payload = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            payload = {}
+        usar_srv = ai_on() and _hist_semantico_ligado(cfg) and _modelo_embed_existe()
+        out = _rota_cli(
+            "/semantica/historico", payload, cfg, rota_semantica_historico,
+            usar_servidor=usar_srv, timeout=90,
+        )
+        print(json.dumps(out, ensure_ascii=False))
+    elif arg == "--documentos-status":
+        try:
+            payload = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            payload = {}
+        pastas = ia_documentos.docs_pastas_de_cfg(cfg)
+        usar_srv = ia_documentos.docs_ativo(cfg) and bool(pastas) and _servidor_pronto()
+        out = _rota_cli(
+            "/documentos/status", payload, cfg, rota_documentos_status, usar_servidor=usar_srv,
+        )
+        print(json.dumps(out, ensure_ascii=False))
+    elif arg == "--documentos-indexar":
+        try:
+            payload = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            payload = {}
+        pastas = ia_documentos.docs_pastas_de_cfg(cfg)
+        usar_srv = ia_documentos.docs_ativo(cfg) and bool(pastas)
+        out = _rota_cli(
+            "/documentos/indexar", payload, cfg, rota_documentos_indexar, usar_servidor=usar_srv,
+        )
+        print(json.dumps(out, ensure_ascii=False))
+    elif arg == "--documentos-buscar":
+        try:
+            payload = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            payload = {}
+        pastas = ia_documentos.docs_pastas_de_cfg(cfg)
+        usar_srv = ia_documentos.docs_ativo(cfg) and bool(pastas)
+        out = _rota_cli(
+            "/documentos/buscar", payload, cfg, rota_documentos_buscar, usar_servidor=usar_srv,
+        )
+        print(json.dumps(out, ensure_ascii=False))
+    elif arg == "--documentos-perguntar":
+        try:
+            payload = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            payload = {}
+        pastas = ia_documentos.docs_pastas_de_cfg(cfg)
+        usar_srv = ia_documentos.docs_ativo(cfg) and bool(pastas)
+        out = _rota_cli(
+            "/documentos/perguntar", payload, cfg, rota_documentos_perguntar, usar_servidor=usar_srv,
+        )
+        print(json.dumps(out, ensure_ascii=False))
     elif arg == "--learn":
         data = json.loads(sys.stdin.read())
         remember(data)
