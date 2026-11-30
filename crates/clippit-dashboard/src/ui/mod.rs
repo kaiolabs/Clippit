@@ -13,6 +13,7 @@ mod ia_ref;
 mod modelos;
 mod privacy;
 mod provedores;
+mod regras;
 pub mod style;
 
 use gtk::prelude::*;
@@ -111,6 +112,7 @@ pub fn create_content() -> gtk::Widget {
             "folder-documents-symbolic",
             documentos::create_page,
         ),
+        ("Regras", "system-run-symbolic", regras::create_page),
         ("Atalhos", "input-keyboard-symbolic", hotkeys::create_page),
     ];
 
