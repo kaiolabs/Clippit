@@ -1,10 +1,26 @@
 //! Leitor do contrato C1: `$XDG_RUNTIME_DIR/clippit/fonte-copia.json`.
 
 use serde::Deserialize;
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MAX_IDADE_MS: u64 = 3_000;
+
+/// Tamanho máximo do `fonte-copia.json`. O evento de verdade tem uns 300 bytes; o limite só existe para que
+/// um arquivo gigante (erro de outro programa, disco cheio de lixo) não seja lido inteiro a cada ~80 ms.
+pub const MAX_BYTES_ARQUIVO: u64 = 64 * 1024;
+
+/// Lê o arquivo do evento recusando o que passa de `MAX_BYTES_ARQUIVO` (sem carregá-lo na memória).
+fn ler_texto_limitado(caminho: &Path) -> Option<String> {
+    let arquivo = std::fs::File::open(caminho).ok()?;
+    let mut texto = String::new();
+    arquivo
+        .take(MAX_BYTES_ARQUIVO + 1)
+        .read_to_string(&mut texto)
+        .ok()?;
+    (texto.len() as u64 <= MAX_BYTES_ARQUIVO).then_some(texto)
+}
 
 /// Evento de fonte da cópia (contrato C1).
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -66,8 +82,7 @@ impl FonteCopiaLeitor {
     }
 
     fn consumir_arquivo(&mut self) -> Option<FonteCopia> {
-        let path = fonte_copia_path();
-        let raw = std::fs::read_to_string(path).ok()?;
+        let raw = ler_texto_limitado(&fonte_copia_path())?;
         let evento: FonteCopia = serde_json::from_str(&raw).ok()?;
         let now = agora_ms();
         if now.saturating_sub(evento.ts_ms) > MAX_IDADE_MS {
@@ -87,8 +102,7 @@ impl FonteCopiaLeitor {
 
 /// Lê o evento mais recente ainda válido, sem marcar como consumido (útil em testes).
 pub fn ler_fonte_recente() -> Option<FonteCopia> {
-    let path = fonte_copia_path();
-    let raw = std::fs::read_to_string(path).ok()?;
+    let raw = ler_texto_limitado(&fonte_copia_path())?;
     let evento: FonteCopia = serde_json::from_str(&raw).ok()?;
     let now = agora_ms();
     if now.saturating_sub(evento.ts_ms) > MAX_IDADE_MS {
@@ -166,5 +180,37 @@ mod tests {
         let json = r#"{"seq":1,"sessao":"s","ts_ms":1000,"proprio":false}"#;
         fs::write(base.join("clippit/fonte-copia.json"), json).unwrap();
         assert!(ler_fonte_recente().is_none());
+    }
+
+    /// Um evento válido e fresco, preenchido com espaços até `tamanho` bytes (o JSON continua válido).
+    fn evento_com_tamanho(tamanho: usize) -> String {
+        let base = format!(
+            r#"{{"seq":3,"sessao":"grande","ts_ms":{},"proprio":false}}"#,
+            agora_ms()
+        );
+        assert!(tamanho >= base.len());
+        format!("{base}{}", " ".repeat(tamanho - base.len()))
+    }
+
+    #[test]
+    fn arquivo_maior_que_o_limite_e_ignorado() {
+        let _g = crate::privacy::travar_env();
+        let base = test_runtime();
+        std::env::set_var("XDG_RUNTIME_DIR", &base);
+        let caminho = base.join("clippit/fonte-copia.json");
+
+        // Exatamente no limite ainda vale…
+        fs::write(&caminho, evento_com_tamanho(MAX_BYTES_ARQUIVO as usize)).unwrap();
+        assert!(ler_fonte_recente().is_some());
+
+        // …um byte a mais e o arquivo é recusado, pelos dois caminhos de leitura.
+        fs::write(&caminho, evento_com_tamanho(MAX_BYTES_ARQUIVO as usize + 1)).unwrap();
+        assert!(ler_fonte_recente().is_none());
+        let mut leitor = FonteCopiaLeitor::default();
+        assert!(leitor.ler_recente().is_none());
+        assert!(
+            leitor.ultimo_consumido.is_none(),
+            "evento recusado não pode ser dado como consumido"
+        );
     }
 }
