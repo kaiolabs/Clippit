@@ -35,6 +35,12 @@ pub const SHORTCUTS: &[(&str, &str, &str, &str)] = &[
         "Tira a IA da placa de vídeo",
     ),
     (
+        "ocr_regiao",
+        "<Control><Shift>r",
+        "Ler texto da tela (região)",
+        "Arraste um retângulo; o texto vai para a área de transferência",
+    ),
+    (
         "sugestoes",
         "<Alt>o",
         "Abrir as sugestões do corretor",

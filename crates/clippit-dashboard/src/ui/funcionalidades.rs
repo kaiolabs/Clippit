@@ -127,6 +127,17 @@ const GRUPOS: &[(&str, &[Feature])] = &[
                 "Liga, desliga e escolhe os idiomas em Geral → Imagens.",
             ],
         },
+        Feature {
+            titulo: "OCR por região",
+            resumo: "Arraste na tela e copie o texto de um pedaço qualquer",
+            teclas: &["{ocr_regiao}"],
+            passos: &[
+                "Desligado por padrão: ligue em Geral → Imagens (lê a tela só quando você pedir).",
+                "{ocr_regiao} abre a sobreposição; arraste o retângulo. Esc cancela.",
+                "O texto vai para a área de transferência; a imagem some na hora.",
+                "Idiomas: os mesmos de Geral → Imagens (config.toml). Precisa do Tesseract instalado.",
+            ],
+        },
     ]),
     ("IA local", &[
         Feature {

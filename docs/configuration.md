@@ -304,6 +304,8 @@ format; `desligado` disables a shortcut. Easier: **Settings → Atalhos → Troc
 | `atalho_acoes` | `<Alt>a` | Actions on the selected text |
 | `atalho_assistente` | `<Alt>k` | Reply assistant |
 | `atalho_modo_jogo` | `<Control><Shift>e` | Toggle game mode |
+| `atalho_ocr_regiao` | `<Control><Shift>r` | Select a screen region and copy its text (OCR). Off unless `ocr_regiao=true`. |
+| `ocr_regiao` | `false` | Read text from a screen region you drag. **Opt-in:** captures part of the screen locally; the PNG lives only in `$XDG_RUNTIME_DIR/clippit-corretor/` (mode `0600`) and is deleted right after use. Only the copied text can enter clipboard history (normal privacy rules). **Settings → General → Images.** |
 | `atalho_sugestoes` | `<Alt>o` | Open the spell-check suggestions |
 | `atalho_aplicar` | `<Alt>s` | Apply all corrections |
 | `atalho_ajuste` | `<Alt>f` | Type an adjustment in the reply assistant |
