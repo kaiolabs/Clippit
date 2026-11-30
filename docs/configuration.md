@@ -381,6 +381,11 @@ start: restart it after editing by hand (`systemctl --user restart clippit`).
 | `privacy.max_image_size_mb` | `10` | Larger images are not saved. |
 | `history.store_source_title` | `true` | Save the focused window title with each new item (contrato C1 `titulo`, ≤ 120 chars). |
 | `history.store_html` | `true` | When the clipboard offers `text/html`, store it in `clipboard_meta` for paste-with-formatting. |
+| `features.enable_ocr` | `true` | Read the text in images so you can search for it. |
+| `ocr.languages` | `por+eng` | Tesseract languages. |
+| `ui.language` | `en` | Language of the settings app and popup (`pt`, `en`). |
+| `ui.show_notifications` | `true` | Notify on each copy (popup only). |
+| `hotkeys.show_history_modifier` / `show_history_key` | `alt` / `c` | The history shortcut. |
 
 ### Privacy and history behaviour
 
@@ -394,8 +399,3 @@ start: restart it after editing by hand (`systemctl --user restart clippit`).
 - **Local only.** Embeddings and answers come from the local models. The only way document text leaves the machine is a cloud model chosen for the chat (`nuvem` on): the retrieved passages go to that provider and the answer says so (`nuvem: true`).
 - **Quality.** Search by meaning uses a small embedding model (Qwen3-Embedding-0.6B). Results are best-effort: they come *after* the literal matches under **Por significado**, the model works best with sentences, and a single word in another language or a very short technical term may miss. With fewer than 16 indexed items the ranking is plain similarity; from 16 items on the average vector of your history is subtracted first, which removes the "everything looks similar to short generic items" effect (measured on 178 synthetic items: precision 0.47 → 0.60, recall 0.41 → 0.46).
 - **Test knobs.** `CLIPPIT_PORT`, `CLIPPIT_EMBED_PORT` and `CLIPPIT_LLAMA_PORT` move the local server, the embedding server and the chat model server away from `18088`, `18087` and `18089`, so tests never touch a running Clippit. They are environment variables, not `corretor.conf` keys.
-| `features.enable_ocr` | `true` | Read the text in images so you can search for it. |
-| `ocr.languages` | `por+eng` | Tesseract languages. |
-| `ui.language` | `en` | Language of the settings app and popup (`pt`, `en`). |
-| `ui.show_notifications` | `true` | Notify on each copy (popup only). |
-| `hotkeys.show_history_modifier` / `show_history_key` | `alt` / `c` | The history shortcut. |
