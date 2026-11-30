@@ -452,7 +452,24 @@ KF
   done
   echo "shell NÃO ficou pronto; fim do log:" >&2
   tail -30 "$BASE/shell.log" >&2
+  _diagnostico_sem_pronto "$BASE" >&2 || true
   return 1
+}
+
+# O Shell subiu mas a extensão não carregou: o que ele diz de si (se ainda responder) e quem está vivo na base.
+_diagnostico_sem_pronto() {
+  local BASE="$1" ev
+  echo "diagnóstico: perguntando ao Shell (20 s no máximo)..."
+  ev="$(timeout 20 bash "$0" eval "$(_ler_js diagnostico-sem-pronto.js)" "$BASE" 2>&1 || true)"
+  echo "diagnóstico: ${ev:-sem resposta: o Shell está travado ou não atende o Eval}"
+  echo "diagnóstico: processos da base:"
+  local p linha
+  for p in $(pgrep -f "$BASE" 2>/dev/null | head -n 15); do
+    # 2>/dev/null ANTES do <: se o processo já morreu, o erro do redirecionamento também some.
+    linha="$(tr '\0' ' ' 2>/dev/null </proc/"$p"/cmdline | cut -c1-140)" || true
+    [ -n "$linha" ] && printf '  %s %s\n' "$p" "$linha"
+  done
+  return 0
 }
 
 _eval() {
