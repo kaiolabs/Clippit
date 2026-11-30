@@ -5628,8 +5628,24 @@ class Lancador {
         items.push({id: 'ativ-limpar', section: 'Registro', icon: 'trash-2',
             title: 'Limpar registro', subtitle: 'Apaga todo o histórico de atividade',
             score: -10, hint: 'Limpar', keepOpen: true,
-            run: () => this._limparAtividade()});
+            data: {confirm: false},
+            run: () => this._pedirLimparAtividade()});
         return items;
+    }
+
+    // Apagar o registro não tem volta: o primeiro Enter só pede confirmação, como em "Desfazer".
+    _pedirLimparAtividade() {
+        const it = this._shown?.find(x => x.id === 'ativ-limpar');
+        if (!it)
+            return;
+        if (!it.data?.confirm) {
+            it.data = {...(it.data ?? {}), confirm: true};
+            it.title = 'Apagar todo o registro? Enter confirma';
+            it.hint = 'Confirmar';
+            this._render();
+            return;
+        }
+        this._limparAtividade();
     }
 
     _pedirDesfazer(ent) {
@@ -5663,11 +5679,17 @@ class Lancador {
     }
 
     async _limparAtividade() {
+        let ok = false;
         try {
-            await runProcess([BUSCA_CMD, 'limpar-atividade'], null, 15);
+            ok = JSON.parse(await runProcess([BUSCA_CMD, 'limpar-atividade'], null, 15))?.ok === true;
         } catch (_e) {}
         if (!this._panel)
             return;
+        if (!ok) {
+            Main.notify('Clippit', 'Não consegui limpar o registro de atividade.');
+            this._refresh();
+            return;
+        }
         this._atividade = [];
         this._refresh();
         Main.notify('Clippit', 'Registro de atividade limpo.');
