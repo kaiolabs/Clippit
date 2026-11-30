@@ -1,0 +1,1288 @@
+{
+  "versao": 1,
+  "itens": [
+    {
+      "id": 1,
+      "assunto": "comida",
+      "texto": "Receita de bolo de cenoura com cobertura de chocolate — forno 180°C, 40 min"
+    },
+    {
+      "id": 2,
+      "assunto": "comida",
+      "texto": "Lista de compras: arroz, feijão, cebola, tomate, frango, leite, café"
+    },
+    {
+      "id": 3,
+      "assunto": "comida",
+      "texto": "Ingredientes: 3 ovos, 2 xícaras de farinha, 1 xícara de açúcar, 200 ml de óleo"
+    },
+    {
+      "id": 4,
+      "assunto": "comida",
+      "texto": "Restaurante japonês na Rua das Flores — pedir combinado salmão"
+    },
+    {
+      "id": 5,
+      "assunto": "comida",
+      "texto": "Substituir manteiga por azeite na receita de quinoa"
+    },
+    {
+      "id": 6,
+      "assunto": "comida",
+      "texto": "Meal prep domingo: frango grelhado, batata doce e brócolis"
+    },
+    {
+      "id": 7,
+      "assunto": "comida",
+      "texto": "How to make sourdough bread: feed starter 12h before baking"
+    },
+    {
+      "id": 8,
+      "assunto": "comida",
+      "texto": "Pizza night — capricciosa, sem azeitona"
+    },
+    {
+      "id": 9,
+      "assunto": "comida",
+      "texto": "Calorias aproximadas: salada Caesar 320 kcal"
+    },
+    {
+      "id": 10,
+      "assunto": "comida",
+      "texto": "Marcar reserva jantar aniversário sábado 20h"
+    },
+    {
+      "id": 11,
+      "assunto": "comida",
+      "texto": "Receita vegan de strogonoff de cogumelos"
+    },
+    {
+      "id": 12,
+      "assunto": "comida",
+      "texto": "Temperos: páprica defumada, cominho, orégano"
+    },
+    {
+      "id": 13,
+      "assunto": "comida",
+      "texto": "Batch cook: sopa de legumes congela bem 3 meses"
+    },
+    {
+      "id": 14,
+      "assunto": "saude",
+      "texto": "Consulta cardiologista dia 15 às 14h — levar exames de sangue"
+    },
+    {
+      "id": 15,
+      "assunto": "saude",
+      "texto": "Lembrete: tomar vitamina D após o café"
+    },
+    {
+      "id": 16,
+      "assunto": "saude",
+      "texto": "Dentista confirmou limpeza semana que vem terça 9h"
+    },
+    {
+      "id": 17,
+      "assunto": "saude",
+      "texto": "Sintomas: dor leve no joelho direito ao subir escada"
+    },
+    {
+      "id": 18,
+      "assunto": "saude",
+      "texto": "Plano de treino: 3x musculação, 2x caminhada 5 km"
+    },
+    {
+      "id": 19,
+      "assunto": "saude",
+      "texto": "Blood pressure log: 120/80 morning average"
+    },
+    {
+      "id": 20,
+      "assunto": "saude",
+      "texto": "Physio appointment — bring insurance card and referral"
+    },
+    {
+      "id": 21,
+      "assunto": "saude",
+      "texto": "Sleep hygiene: no screens after 22h"
+    },
+    {
+      "id": 22,
+      "assunto": "saude",
+      "texto": "Alergia a amendoim — checar rótulo de barras de cereal"
+    },
+    {
+      "id": 23,
+      "assunto": "saude",
+      "texto": "Medicação: 1 comprimido à noite com água"
+    },
+    {
+      "id": 24,
+      "assunto": "saude",
+      "texto": "Telemedicine link for follow-up dermatology"
+    },
+    {
+      "id": 25,
+      "assunto": "saude",
+      "texto": "Vacina influenza posto de saúde zona sul sábado"
+    },
+    {
+      "id": 26,
+      "assunto": "financas",
+      "texto": "Pagar conta de luz vencimento 12/10 — código de barras no app do banco"
+    },
+    {
+      "id": 27,
+      "assunto": "financas",
+      "texto": "Orçamento mensal: aluguel 35%, mercado 20%, lazer 10%"
+    },
+    {
+      "id": 28,
+      "assunto": "financas",
+      "texto": "Investir parcela fixa em fundo conservador todo dia 5"
+    },
+    {
+      "id": 29,
+      "assunto": "financas",
+      "texto": "Invoice #4821 — net 30, send PDF to accounting"
+    },
+    {
+      "id": 30,
+      "assunto": "financas",
+      "texto": "Expense report: hotel 3 nights, meals, taxi airport"
+    },
+    {
+      "id": 31,
+      "assunto": "financas",
+      "texto": "Meta: reserva emergência 6 meses de despesas"
+    },
+    {
+      "id": 32,
+      "assunto": "financas",
+      "texto": "Comparar taxas cartão vs PIX para fornecedor"
+    },
+    {
+      "id": 33,
+      "assunto": "financas",
+      "texto": "Imposto de renda: guardar recibos de consultas e mensalidade escolar"
+    },
+    {
+      "id": 34,
+      "assunto": "financas",
+      "texto": "Budget Q4 — reduce SaaS subscriptions audit"
+    },
+    {
+      "id": 35,
+      "assunto": "financas",
+      "texto": "Boleto condomínio referência apartamento 302"
+    },
+    {
+      "id": 36,
+      "assunto": "financas",
+      "texto": "Câmbio USD/BRL cotação para viagem"
+    },
+    {
+      "id": 37,
+      "assunto": "financas",
+      "texto": "Renegociar plano de internet — concorrente oferece 500 Mbps"
+    },
+    {
+      "id": 38,
+      "assunto": "trabalho",
+      "texto": "Pauta reunião sprint: backlog, impedimentos, demo sexta"
+    },
+    {
+      "id": 39,
+      "assunto": "trabalho",
+      "texto": "Follow up with client about timeline for phase 2"
+    },
+    {
+      "id": 40,
+      "assunto": "trabalho",
+      "texto": "Action items: Kaio — draft spec; Maria — wireframes"
+    },
+    {
+      "id": 41,
+      "assunto": "trabalho",
+      "texto": "Stand-up notes: blocked on API credentials from partner"
+    },
+    {
+      "id": 42,
+      "assunto": "trabalho",
+      "texto": "Slide deck title: Q3 results and roadmap"
+    },
+    {
+      "id": 43,
+      "assunto": "trabalho",
+      "texto": "Contrato freelancer — revisar cláusula de confidencialidade"
+    },
+    {
+      "id": 44,
+      "assunto": "trabalho",
+      "texto": "1:1 manager: career growth and mentorship"
+    },
+    {
+      "id": 45,
+      "assunto": "trabalho",
+      "texto": "Post-mortem incident: root cause DNS misconfiguration"
+    },
+    {
+      "id": 46,
+      "assunto": "trabalho",
+      "texto": "OKRs team: reduce deploy time, improve NPS support"
+    },
+    {
+      "id": 47,
+      "assunto": "trabalho",
+      "texto": "Convite calendário: Workshop design system quarta 15h"
+    },
+    {
+      "id": 48,
+      "assunto": "trabalho",
+      "texto": "Out of office auto-reply draft for vacation week"
+    },
+    {
+      "id": 49,
+      "assunto": "trabalho",
+      "texto": "Hiring: screen CVs for backend Python role"
+    },
+    {
+      "id": 50,
+      "assunto": "codigo",
+      "texto": "SELECT users.id, users.name FROM users JOIN orders ON orders.user_id = users.id WHERE orders.total > 100"
+    },
+    {
+      "id": 51,
+      "assunto": "codigo",
+      "texto": "git commit -m \"fix: handle empty clipboard in daemon\""
+    },
+    {
+      "id": 52,
+      "assunto": "codigo",
+      "texto": "def normalize_word(w: str) -> str: return unicodedata.normalize('NFD', w.lower())"
+    },
+    {
+      "id": 53,
+      "assunto": "codigo",
+      "texto": "docker compose up -d postgres redis"
+    },
+    {
+      "id": 54,
+      "assunto": "codigo",
+      "texto": "npm run build && npm run test -- --watch=false"
+    },
+    {
+      "id": 55,
+      "assunto": "codigo",
+      "texto": "Rust: cargo test -p clippit-core --features default"
+    },
+    {
+      "id": 56,
+      "assunto": "codigo",
+      "texto": "pytest -xvs tests/test_api.py::test_login"
+    },
+    {
+      "id": 57,
+      "assunto": "codigo",
+      "texto": "kubectl get pods -n staging"
+    },
+    {
+      "id": 58,
+      "assunto": "codigo",
+      "texto": "CSS: border-radius 6px; backdrop-filter blur(12px);"
+    },
+    {
+      "id": 59,
+      "assunto": "codigo",
+      "texto": "TypeError: cannot read property 'map' of undefined at line 42"
+    },
+    {
+      "id": 60,
+      "assunto": "codigo",
+      "texto": "RFC: use event sourcing for audit trail"
+    },
+    {
+      "id": 61,
+      "assunto": "codigo",
+      "texto": "Shell: find . -name '*.pyc' -delete"
+    },
+    {
+      "id": 62,
+      "assunto": "viagem",
+      "texto": "Passagem GRU → LIS 14/03 voo noturno — check-in 24h antes"
+    },
+    {
+      "id": 63,
+      "assunto": "viagem",
+      "texto": "Endereço hotel: Av. da Liberdade 123, Lisboa, 1250-096"
+    },
+    {
+      "id": 64,
+      "assunto": "viagem",
+      "texto": "Itinerário: dia 1 Alfama, dia 2 Sintra, dia 3 Cascais"
+    },
+    {
+      "id": 65,
+      "assunto": "viagem",
+      "texto": "Travel insurance policy number TR-998877"
+    },
+    {
+      "id": 66,
+      "assunto": "viagem",
+      "texto": "Packing list: adapter EU, sunscreen, walking shoes"
+    },
+    {
+      "id": 67,
+      "assunto": "viagem",
+      "texto": "Uber estimate airport to downtown 45 BRL"
+    },
+    {
+      "id": 68,
+      "assunto": "viagem",
+      "texto": "Passport renewal appointment consulate Thursday"
+    },
+    {
+      "id": 69,
+      "assunto": "viagem",
+      "texto": "Airbnb check-in code will arrive at 15:00"
+    },
+    {
+      "id": 70,
+      "assunto": "viagem",
+      "texto": "Map link: trail Pico do Jaraguá viewpoint"
+    },
+    {
+      "id": 71,
+      "assunto": "viagem",
+      "texto": "Visa requirements for Schengen — bank statement 3 months"
+    },
+    {
+      "id": 72,
+      "assunto": "viagem",
+      "texto": "Rail Eurail pass activation at Lisbon Oriente"
+    },
+    {
+      "id": 73,
+      "assunto": "viagem",
+      "texto": "Ferry schedule Ilha Grande Friday morning"
+    },
+    {
+      "id": 74,
+      "assunto": "compras",
+      "texto": "Carrinho e-commerce: monitor 27\", teclado mecânico, hub USB-C"
+    },
+    {
+      "id": 75,
+      "assunto": "compras",
+      "texto": "Cupom frete grátis válido até domingo"
+    },
+    {
+      "id": 76,
+      "assunto": "compras",
+      "texto": "Comparar preço notebook mesmo modelo em 3 lojas"
+    },
+    {
+      "id": 77,
+      "assunto": "compras",
+      "texto": "Order #ZX-4412 shipped via carrier — track link"
+    },
+    {
+      "id": 78,
+      "assunto": "compras",
+      "texto": "Return policy 30 days unworn tags attached"
+    },
+    {
+      "id": 79,
+      "assunto": "compras",
+      "texto": "Wishlist presente casamento — lista no site"
+    },
+    {
+      "id": 80,
+      "assunto": "compras",
+      "texto": "Black Friday alert: SSD 2TB target price 450"
+    },
+    {
+      "id": 81,
+      "assunto": "compras",
+      "texto": "Marketplace seller rating 4.8 — read negative reviews"
+    },
+    {
+      "id": 82,
+      "assunto": "compras",
+      "texto": "Assinatura café entrega mensal cancelar antes do dia 25"
+    },
+    {
+      "id": 83,
+      "assunto": "compras",
+      "texto": "Peças reposição torneira modelo XYZ compatível"
+    },
+    {
+      "id": 84,
+      "assunto": "compras",
+      "texto": "Garage sale Saturday 8am — tools and books"
+    },
+    {
+      "id": 85,
+      "assunto": "compras",
+      "texto": "Gift card balance check customer service"
+    },
+    {
+      "id": 86,
+      "assunto": "mensagens",
+      "texto": "Oi mãe, chego umas 19h, pode jantar sem esperar"
+    },
+    {
+      "id": 87,
+      "assunto": "mensagens",
+      "texto": "Thanks for sending the docs — I'll review tonight"
+    },
+    {
+      "id": 88,
+      "assunto": "mensagens",
+      "texto": "Confirmado churrasco domingo na casa do João"
+    },
+    {
+      "id": 89,
+      "assunto": "mensagens",
+      "texto": "Parabéns pelo novo emprego! Muito feliz por você"
+    },
+    {
+      "id": 90,
+      "assunto": "mensagens",
+      "texto": "Sorry running 10 min late to the call"
+    },
+    {
+      "id": 91,
+      "assunto": "mensagens",
+      "texto": "Você viu o episódio novo da série? Sem spoilers"
+    },
+    {
+      "id": 92,
+      "assunto": "mensagens",
+      "texto": "Happy birthday! Hope you have a great day"
+    },
+    {
+      "id": 93,
+      "assunto": "mensagens",
+      "texto": "Resposta automática: estou em viagem com acesso limitado ao e-mail"
+    },
+    {
+      "id": 94,
+      "assunto": "mensagens",
+      "texto": "Grupo família: foto da formatura ficou ótima"
+    },
+    {
+      "id": 95,
+      "assunto": "mensagens",
+      "texto": "Can we reschedule to Thursday same time?"
+    },
+    {
+      "id": 96,
+      "assunto": "mensagens",
+      "texto": "Obrigada pela ajuda ontem no projeto"
+    },
+    {
+      "id": 97,
+      "assunto": "mensagens",
+      "texto": "Mensagem apagada"
+    },
+    {
+      "id": 98,
+      "assunto": "estudo",
+      "texto": "Resumo capítulo 4: regressão linear e regularização L2"
+    },
+    {
+      "id": 99,
+      "assunto": "estudo",
+      "texto": "Flashcards inglês: albeit, notwithstanding, hence"
+    },
+    {
+      "id": 100,
+      "assunto": "estudo",
+      "texto": "Assignment due Sunday 23:59 — submit PDF on portal"
+    },
+    {
+      "id": 101,
+      "assunto": "estudo",
+      "texto": "MOOC week 3 quiz: neural networks backprop"
+    },
+    {
+      "id": 102,
+      "assunto": "estudo",
+      "texto": "Bibliography APA format for journal article"
+    },
+    {
+      "id": 103,
+      "assunto": "estudo",
+      "texto": "Study group Saturday library room 2B calculus"
+    },
+    {
+      "id": 104,
+      "assunto": "estudo",
+      "texto": "Notas aula: teorema de Bayes e exemplos práticos"
+    },
+    {
+      "id": 105,
+      "assunto": "estudo",
+      "texto": "Coursera certificate download link available"
+    },
+    {
+      "id": 106,
+      "assunto": "estudo",
+      "texto": "Thesis outline chapter 1 introduction motivation"
+    },
+    {
+      "id": 107,
+      "assunto": "estudo",
+      "texto": "Language exchange partner prefers Tuesday evenings"
+    },
+    {
+      "id": 108,
+      "assunto": "estudo",
+      "texto": "Pomodoro 25 min — chapter on distributed systems"
+    },
+    {
+      "id": 109,
+      "assunto": "estudo",
+      "texto": "Exam permitted formula sheet one page both sides"
+    },
+    {
+      "id": 110,
+      "assunto": "casa",
+      "texto": "Encanador agendado quinta 10h — vazamento pia cozinha"
+    },
+    {
+      "id": 111,
+      "assunto": "casa",
+      "texto": "Lista manutenção: trocar filtro ar condicionado, testar alarme"
+    },
+    {
+      "id": 112,
+      "assunto": "casa",
+      "texto": "Manual eletrodoméstico lavadora — código erro E4 drenagem"
+    },
+    {
+      "id": 113,
+      "assunto": "casa",
+      "texto": "Paint color swatch: Sage Green 2133-50 living room"
+    },
+    {
+      "id": 114,
+      "assunto": "casa",
+      "texto": "IKEA assembly: missing screw pack contact support"
+    },
+    {
+      "id": 115,
+      "assunto": "casa",
+      "texto": "Regar plantas segunda e quinta — suculentas menos água"
+    },
+    {
+      "id": 116,
+      "assunto": "casa",
+      "texto": "Lease renewal offer 3% increase negotiate"
+    },
+    {
+      "id": 117,
+      "assunto": "casa",
+      "texto": "Smart bulb pairing reset sequence 3x on-off"
+    },
+    {
+      "id": 118,
+      "assunto": "casa",
+      "texto": "Recycling pickup moved to Wednesday city notice"
+    },
+    {
+      "id": 119,
+      "assunto": "casa",
+      "texto": "Measure window for blackout curtains 140x220 cm"
+    },
+    {
+      "id": 120,
+      "assunto": "casa",
+      "texto": "Gutter cleaning before rainy season"
+    },
+    {
+      "id": 121,
+      "assunto": "casa",
+      "texto": "Contractor quote roof inspection after storm"
+    },
+    {
+      "id": 122,
+      "assunto": "midia",
+      "texto": "Playlist Spotify foco instrumental — link compartilhado"
+    },
+    {
+      "id": 123,
+      "assunto": "midia",
+      "texto": "Crítica filme: fotografia excelente, ritmo lento"
+    },
+    {
+      "id": 124,
+      "assunto": "midia",
+      "texto": "Podcast episódio sobre história do Linux recommend"
+    },
+    {
+      "id": 125,
+      "assunto": "midia",
+      "texto": "Steam sale wishlist cyberpunk RPG 40% off"
+    },
+    {
+      "id": 126,
+      "assunto": "midia",
+      "texto": "Book club next title: sci-fi translated from Chinese"
+    },
+    {
+      "id": 127,
+      "assunto": "midia",
+      "texto": "YouTube tutorial thumbnail design tips"
+    },
+    {
+      "id": 128,
+      "assunto": "midia",
+      "texto": "Concert tickets on sale Friday 10am — set reminder"
+    },
+    {
+      "id": 129,
+      "assunto": "midia",
+      "texto": "Netflix profile kids PIN changed"
+    },
+    {
+      "id": 130,
+      "assunto": "midia",
+      "texto": "Subtítulos PT-BR sincronizar delay -200ms"
+    },
+    {
+      "id": 131,
+      "assunto": "midia",
+      "texto": "Photography EXIF: f/2.8 1/200 ISO 400"
+    },
+    {
+      "id": 132,
+      "assunto": "midia",
+      "texto": "Fanfic chapter upload schedule Tuesdays"
+    },
+    {
+      "id": 133,
+      "assunto": "midia",
+      "texto": "Board game night invite — bring Catan expansions"
+    },
+    {
+      "id": 134,
+      "assunto": "ruido",
+      "texto": "contato@exemplo.com.br"
+    },
+    {
+      "id": 135,
+      "assunto": "ruido",
+      "texto": "Texto simples de teste"
+    },
+    {
+      "id": 136,
+      "assunto": "ruido",
+      "texto": "{\"status\": \"ok\", \"code\": 0}"
+    },
+    {
+      "id": 137,
+      "assunto": "ruido",
+      "texto": "ok"
+    },
+    {
+      "id": 138,
+      "assunto": "ruido",
+      "texto": "obrigado"
+    },
+    {
+      "id": 139,
+      "assunto": "ruido",
+      "texto": "thanks"
+    },
+    {
+      "id": 140,
+      "assunto": "ruido",
+      "texto": "12345678901"
+    },
+    {
+      "id": 141,
+      "assunto": "ruido",
+      "texto": "https://example.com"
+    },
+    {
+      "id": 142,
+      "assunto": "ruido",
+      "texto": "-----"
+    },
+    {
+      "id": 143,
+      "assunto": "ruido",
+      "texto": "..."
+    },
+    {
+      "id": 144,
+      "assunto": "ruido",
+      "texto": "lorem ipsum"
+    },
+    {
+      "id": 145,
+      "assunto": "ruido",
+      "texto": "asdf"
+    },
+    {
+      "id": 146,
+      "assunto": "ruido",
+      "texto": "NULL"
+    },
+    {
+      "id": 147,
+      "assunto": "ruido",
+      "texto": "todo"
+    },
+    {
+      "id": 148,
+      "assunto": "ruido",
+      "texto": "draft"
+    },
+    {
+      "id": 149,
+      "assunto": "ruido",
+      "texto": "xxx"
+    },
+    {
+      "id": 150,
+      "assunto": "ruido",
+      "texto": "11111"
+    },
+    {
+      "id": 151,
+      "assunto": "ruido",
+      "texto": "test@test.local"
+    },
+    {
+      "id": 152,
+      "assunto": "ruido",
+      "texto": "{\"a\":1}"
+    },
+    {
+      "id": 153,
+      "assunto": "ruido",
+      "texto": "👍"
+    },
+    {
+      "id": 154,
+      "assunto": "ruido",
+      "texto": "sim"
+    },
+    {
+      "id": 155,
+      "assunto": "ruido",
+      "texto": "não"
+    },
+    {
+      "id": 156,
+      "assunto": "ruido",
+      "texto": "yes"
+    },
+    {
+      "id": 157,
+      "assunto": "ruido",
+      "texto": "no"
+    },
+    {
+      "id": 158,
+      "assunto": "ruido",
+      "texto": "ping"
+    },
+    {
+      "id": 159,
+      "assunto": "ruido",
+      "texto": "done"
+    },
+    {
+      "id": 160,
+      "assunto": "ruido",
+      "texto": "copy"
+    },
+    {
+      "id": 161,
+      "assunto": "ruido",
+      "texto": "paste"
+    },
+    {
+      "id": 162,
+      "assunto": "ruido",
+      "texto": "clip"
+    },
+    {
+      "id": 163,
+      "assunto": "ruido",
+      "texto": "tmp"
+    },
+    {
+      "id": 164,
+      "assunto": "extras_pt_en",
+      "texto": "Agenda: alinhar cronograma de entrega com stakeholders"
+    },
+    {
+      "id": 165,
+      "assunto": "extras_pt_en",
+      "texto": "Kubernetes ingress TLS certificate renewal"
+    },
+    {
+      "id": 166,
+      "assunto": "extras_pt_en",
+      "texto": "Receita médica: repouso 48h e hidratação"
+    },
+    {
+      "id": 167,
+      "assunto": "extras_pt_en",
+      "texto": "Wire transfer SWIFT details requested by supplier"
+    },
+    {
+      "id": 168,
+      "assunto": "extras_pt_en",
+      "texto": "Tabela nutricional: fibras 8g, proteínas 12g por porção"
+    },
+    {
+      "id": 169,
+      "assunto": "extras_pt_en",
+      "texto": "Meeting note: decided to postpone launch one week"
+    },
+    {
+      "id": 170,
+      "assunto": "extras_pt_en",
+      "texto": "Endereço entrega: Rua Beta 456, Bloco C apt 1201"
+    },
+    {
+      "id": 171,
+      "assunto": "extras_pt_en",
+      "texto": "chmod +x deploy.sh && ./deploy.sh staging"
+    },
+    {
+      "id": 172,
+      "assunto": "extras_pt_en",
+      "texto": "Lista convidados festa junina — confirmar até sexta"
+    },
+    {
+      "id": 173,
+      "assunto": "extras_pt_en",
+      "texto": "Documentação API paginação cursor-based"
+    },
+    {
+      "id": 174,
+      "assunto": "extras_pt_en",
+      "texto": "Heart rate zone 2 training 45 minutes"
+    },
+    {
+      "id": 175,
+      "assunto": "extras_pt_en",
+      "texto": "Orçamento reforma banheiro: azulejo, box, louças"
+    },
+    {
+      "id": 176,
+      "assunto": "extras_pt_en",
+      "texto": "Snippet CSS flex center vertically and horizontally"
+    },
+    {
+      "id": 177,
+      "assunto": "extras_pt_en",
+      "texto": "Reminder water plants before trip"
+    },
+    {
+      "id": 178,
+      "assunto": "extras_pt_en",
+      "texto": "Código PIX aleatório só para exemplo de formato"
+    }
+  ],
+  "consultas": [
+    {
+      "texto": "comida e cozinha",
+      "relevantes": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "texto": "marcar consulta médica",
+      "relevantes": [
+        14,
+        15,
+        16
+      ]
+    },
+    {
+      "texto": "finanças pessoais",
+      "relevantes": [
+        26,
+        27,
+        28
+      ]
+    },
+    {
+      "texto": "reunião de equipe",
+      "relevantes": [
+        38,
+        39,
+        40
+      ]
+    },
+    {
+      "texto": "programação e banco de dados",
+      "relevantes": [
+        50,
+        51,
+        52
+      ]
+    },
+    {
+      "texto": "viagem internacional",
+      "relevantes": [
+        62,
+        63,
+        64
+      ]
+    },
+    {
+      "texto": "comprar online",
+      "relevantes": [
+        74,
+        75,
+        76
+      ]
+    },
+    {
+      "texto": "mensagem para família",
+      "relevantes": [
+        86,
+        87,
+        88
+      ]
+    },
+    {
+      "texto": "estudar para prova",
+      "relevantes": [
+        98,
+        99,
+        100
+      ]
+    },
+    {
+      "texto": "consertar coisas em casa",
+      "relevantes": [
+        110,
+        111,
+        112
+      ]
+    },
+    {
+      "texto": "filme série música",
+      "relevantes": [
+        122,
+        123,
+        124
+      ]
+    },
+    {
+      "texto": "receita doce",
+      "relevantes": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "texto": "health and wellness",
+      "relevantes": [
+        14,
+        15,
+        16
+      ]
+    },
+    {
+      "texto": "money and invoices",
+      "relevantes": [
+        26,
+        27,
+        28
+      ]
+    },
+    {
+      "texto": "sprint planning",
+      "relevantes": [
+        38,
+        39,
+        40
+      ]
+    },
+    {
+      "texto": "sql query",
+      "relevantes": [
+        50,
+        51,
+        52
+      ]
+    },
+    {
+      "texto": "hotel address",
+      "relevantes": [
+        62,
+        63,
+        64
+      ]
+    },
+    {
+      "texto": "e-commerce order",
+      "relevantes": [
+        74,
+        75,
+        76
+      ]
+    },
+    {
+      "texto": "birthday wishes",
+      "relevantes": [
+        86,
+        87,
+        88
+      ]
+    },
+    {
+      "texto": "machine learning course",
+      "relevantes": [
+        98,
+        99,
+        100
+      ]
+    },
+    {
+      "texto": "home repair plumber",
+      "relevantes": [
+        110,
+        111,
+        112
+      ]
+    },
+    {
+      "texto": "podcast recommendation",
+      "relevantes": [
+        122,
+        123,
+        124
+      ]
+    },
+    {
+      "texto": "lista supermercado",
+      "relevantes": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "texto": "dentista",
+      "relevantes": [
+        14,
+        15,
+        16
+      ]
+    },
+    {
+      "texto": "pagar boleto",
+      "relevantes": [
+        26,
+        27,
+        28
+      ]
+    },
+    {
+      "texto": "cliente projeto prazo",
+      "relevantes": [
+        38,
+        39,
+        40
+      ]
+    },
+    {
+      "texto": "docker containers",
+      "relevantes": [
+        50,
+        51,
+        52
+      ]
+    },
+    {
+      "texto": "passagem aérea",
+      "relevantes": [
+        62,
+        63,
+        64
+      ]
+    },
+    {
+      "texto": "devolução produto",
+      "relevantes": [
+        74,
+        75,
+        76
+      ]
+    },
+    {
+      "texto": "atrasado na call",
+      "relevantes": [
+        86,
+        87,
+        88
+      ]
+    },
+    {
+      "texto": "tese universidade",
+      "relevantes": [
+        98,
+        99,
+        100
+      ]
+    },
+    {
+      "texto": "pintar parede",
+      "relevantes": [
+        110,
+        111,
+        112
+      ]
+    },
+    {
+      "texto": "ingresso show",
+      "relevantes": [
+        122,
+        123,
+        124
+      ]
+    },
+    {
+      "texto": "bolo cenoura",
+      "relevantes": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "texto": "exame sangue",
+      "relevantes": [
+        14,
+        15,
+        16
+      ]
+    },
+    {
+      "texto": "relatório despesas",
+      "relevantes": [
+        26,
+        27,
+        28
+      ]
+    },
+    {
+      "texto": "design system",
+      "relevantes": [
+        38,
+        39,
+        40
+      ]
+    },
+    {
+      "texto": "erro javascript",
+      "relevantes": [
+        50,
+        51,
+        52
+      ]
+    },
+    {
+      "texto": "passaporte visto",
+      "relevantes": [
+        62,
+        63,
+        64
+      ]
+    },
+    {
+      "texto": "frete grátis",
+      "relevantes": [
+        74,
+        75,
+        76
+      ]
+    },
+    {
+      "texto": "happy birthday message",
+      "relevantes": [
+        86,
+        87,
+        88
+      ]
+    },
+    {
+      "texto": "distributed systems",
+      "relevantes": [
+        98,
+        99,
+        100
+      ]
+    },
+    {
+      "texto": "ar condicionado filtro",
+      "relevantes": [
+        110,
+        111,
+        112
+      ]
+    },
+    {
+      "texto": "steam jogos",
+      "relevantes": [
+        122,
+        123,
+        124
+      ]
+    },
+    {
+      "texto": "meal prep healthy",
+      "relevantes": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "texto": "fisioterapia",
+      "relevantes": [
+        14,
+        15,
+        16
+      ]
+    },
+    {
+      "texto": "orçamento trimestral",
+      "relevantes": [
+        26,
+        27,
+        28
+      ]
+    }
+  ],
+  "consultas_sem_relevante": [
+    "astronomia exoplanetas",
+    "receita de perfume artesanal",
+    "como treinar papagaio",
+    "tabela periódica terras raras",
+    "curso de escultura em gelo",
+    "protocolo zigbee mesh",
+    "história império bizantino",
+    "manutenção helicóptero"
+  ],
+  "tamanhos_acervo": [
+    20,
+    50,
+    178
+  ]
+}
