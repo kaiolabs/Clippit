@@ -51,8 +51,9 @@ jobs:
         run: bash scripts/tests/test-gnome-smoke-regression.sh
 
   smoke-fedora:
-    # GNOME 47+ no Fedora em container: logind mock sobe, mas o Shell trava ou dá segfault antes de
-    # carregar extensões (sem session manager/systemd user completo). Canário — não bloqueia merge.
+    # GNOME 47+ no Fedora em container, com o logind simulado (scripts/tests/gnome/logind-mock.sh).
+    # Fedora 41 = GNOME 47 (o Shell não termina de subir no container), 42 = 48, 43 = 49, 44 = 50.
+    # Canário: o resultado é informação para a extensão declarar mais versões, não bloqueia o merge.
     name: headless canário (${{ matrix.image }})
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -63,6 +64,8 @@ jobs:
         include:
           - image: fedora:41
           - image: fedora:42
+          - image: fedora:43
+          - image: fedora:44
     container:
       image: ${{ matrix.image }}
     steps:
