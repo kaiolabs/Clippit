@@ -88,6 +88,9 @@ jobs:
       - name: Top bar indicator snippets in the extension
         run: node scripts/test-indicador.mjs
 
+      - name: Rich history snippets in the extension
+        run: node scripts/test-historico-rico.mjs
+
       - name: Hunspell and dictionaries for the corrector tests
         run: |
           sudo apt-get update \

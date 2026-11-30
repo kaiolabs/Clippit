@@ -305,6 +305,8 @@ format; `desligado` disables a shortcut. Easier: **Settings → Atalhos → Troc
 | `atalho_aplicar` | `<Alt>s` | Apply all corrections |
 | `atalho_ajuste` | `<Alt>f` | Type an adjustment in the reply assistant |
 | `atalho_emoji` | `<Alt>e` | Open the emoji picker |
+| `atalho_fila_modo` | `<Control><Shift>y` | Toggle collect mode: each new copy goes to the paste queue |
+| `atalho_fila_proximo` | `<Control><Shift>u` | Paste the next item from the queue |
 | `atalho_snippets` | `<Alt>semicolon` | Open the snippets list |
 | `atalho_historico` | `<Alt>c` | Open the clipboard history (read by the Quickshell interface; GNOME uses its own custom shortcut) |
 | `atalhos_globais` | `true` | Quickshell interface only: `false` leaves the always-on shortcuts (launcher, AI, actions, history, assistant, game mode) to the compositor config, which calls `clippit-shell <function>` |
@@ -328,6 +330,19 @@ know (`<Hyper>`, `<Mod2>`) disables the shortcut. Two shortcuts can share a key:
 | `atalho_categoria` | `Tab` | Next emoji category (Shift goes back) |
 | `atalho_apagar` | `<Control>Delete` | Delete (history and conversations) |
 | `atalho_ampliar` | `<Control>space` | Enlarge the preview |
+| `atalho_colar_texto` | `<Control><Shift>t` | Paste history item as plain text |
+| `atalho_colar_html` | `<Control><Shift>h` | Paste with HTML formatting (when stored) |
+| `atalho_cor_hex` | `<Control>1` | Copy a color item as hex |
+| `atalho_cor_rgb` | `<Control>2` | Copy a color item as `rgb(...)` |
+| `atalho_cor_hsl` | `<Control>3` | Copy a color item as `hsl(...)` |
+| `atalho_copiar_caminhos` | `<Control><Shift>c` | Copy file paths as text |
+| `atalho_fila_adicionar` | `<Control><Shift>q` | Add the selected history item to the queue |
+| `atalho_colecao_ant` | `<Control>bracketleft` | Previous collection chip in history |
+| `atalho_colecao_prox` | `<Control>bracketright` | Next collection chip in history |
+| `atalho_fila_subir` | `<Alt>Up` | Move queue item up (queue view, empty field) |
+| `atalho_fila_descer` | `<Alt>Down` | Move queue item down (queue view, empty field) |
+| `atalho_fila_limpar` | `<Control><Shift>Delete` | Clear the paste queue |
+| `atalho_fila_colar_todos` | `<Control><Shift>Return` | Paste all queued items in order |
 
 Alt+C (history) is a GNOME custom shortcut; change it in **Settings → Atalhos** or in GNOME Settings →
 Keyboard.
