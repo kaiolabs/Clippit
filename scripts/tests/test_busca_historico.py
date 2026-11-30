@@ -185,6 +185,61 @@ class TestBuscaHistorico(unittest.TestCase):
         self.assertIn("formato", pins[0])
         self.assertIn("origem", pins[0])
 
+    def test_fixar_item_com_fonte_nao_quebra_historico(self):
+        # "origem" é a fonte da cópia (dict); o id da entrada original fica em "origem_id".
+        with sqlite3.connect(self.db) as c:
+            eid = c.execute(
+                "SELECT id FROM clipboard_history WHERE content_text = 'https://example.com'"
+            ).fetchone()[0]
+        self.assertTrue(self.busca.fixar(eid))
+        pins = self.busca._pins()
+        self.assertEqual(pins[0]["origem_id"], eid)
+        self.assertEqual(pins[0]["origem"]["app_id"], "org.mozilla.firefox")
+        itens = self.busca.historico("", 20)
+        textos = [i["texto"] for i in itens]
+        self.assertEqual(textos.count("https://example.com"), 1, "o original não pode aparecer junto com o fixado")
+        self.assertTrue(itens[0]["fixado"])
+        self.assertEqual(itens[0]["origem"]["app_id"], "org.mozilla.firefox")
+        links = self.busca.historico("", 20, "links")
+        self.assertEqual([i["texto"] for i in links].count("https://example.com"), 1)
+        self.assertEqual(self.busca.historico("", 20, None, "org.mozilla.firefox")[0]["texto"], "https://example.com")
+
+    def test_fixar_de_novo_substitui_o_fixado_da_mesma_entrada(self):
+        with sqlite3.connect(self.db) as c:
+            eid = c.execute("SELECT id FROM clipboard_history LIMIT 1").fetchone()[0]
+        self.assertTrue(self.busca.fixar(eid))
+        time.sleep(0.005)
+        self.assertTrue(self.busca.fixar(eid))
+        self.assertEqual(len(self.busca._pins()), 1)
+
+    def test_fixados_antigos_com_origem_numerica(self):
+        with sqlite3.connect(self.db) as c:
+            eid = c.execute(
+                "SELECT id FROM clipboard_history WHERE content_text = 'https://example.com'"
+            ).fetchone()[0]
+        with open(self.busca.FIXADOS, "w", encoding="utf-8") as f:
+            json.dump(
+                [
+                    {
+                        "id": "p1",
+                        "origem": eid,
+                        "tipo": "text",
+                        "texto": "https://example.com",
+                        "ocr": "",
+                        "imagem": "",
+                        "quando": "2026-01-01T00:00:00+00:00",
+                    },
+                    "lixo",
+                ],
+                f,
+            )
+        pins = self.busca._pins()
+        self.assertEqual(len(pins), 1)
+        self.assertEqual(pins[0]["origem_id"], eid)
+        self.assertNotIn("origem", pins[0])
+        textos = [i["texto"] for i in self.busca.historico("", 20)]
+        self.assertEqual(textos.count("https://example.com"), 1)
+
     def test_parse_quando_frac_longa(self):
         ts = "2026-11-30T05:23:43.172799228+00:00"
         d = self.busca._parse_quando(ts)

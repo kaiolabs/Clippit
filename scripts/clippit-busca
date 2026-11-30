@@ -47,11 +47,28 @@ _COR_FUNC = re.compile(r"^(rgb|rgba|hsl|hsla)\([^)]+\)$", re.I)
 
 
 def _pins():
+    """Itens fixados. "origem_id" é o id da entrada no histórico; "origem" é a fonte da cópia (app, título).
+
+    Versões antigas guardavam o id do histórico em "origem"; ao ler, esse inteiro vira "origem_id" para
+    não colidir com o dicionário de fonte que a lista do lançador usa.
+    """
     try:
         with open(FIXADOS, encoding="utf-8") as f:
-            return json.load(f)
+            dados = json.load(f)
     except (OSError, ValueError):
         return []
+    if not isinstance(dados, list):
+        return []
+    pins = []
+    for p in dados:
+        if not isinstance(p, dict):
+            continue
+        antigo = p.get("origem")
+        if isinstance(antigo, int) and not isinstance(antigo, bool):
+            p = {k: v for k, v in p.items() if k != "origem"}
+            p.setdefault("origem_id", antigo)
+        pins.append(p)
+    return pins
 
 
 def _parse_quando(ts):
@@ -369,7 +386,7 @@ def historico(query="", limit=60, colecao=None, app=None, ids=None):
     fixados = [{**p, "fixado": True} for p in pins]
     if colecao == "fixados":
         return fixados[:limit]
-    pinned_from = {p.get("origem") for p in _pins()}
+    pinned_from = {p.get("origem_id") for p in _pins()} - {None}
     if colecao or app:
         resto = []
         for item in _iter_historico_items(query, only_images=(colecao == "imagens")):
@@ -668,11 +685,11 @@ def fixar(id_):
             return False
         kind, text, img, ocr, ts = row
         meta = _meta_por_id(c, id_)
-    pins = [p for p in _pins() if p.get("origem") != int(id_)]
+    pins = [p for p in _pins() if p.get("origem_id") != int(id_)]
     pid = f"p{int(time.time() * 1000)}"
     item = {
         "id": pid,
-        "origem": int(id_),
+        "origem_id": int(id_),
         "tipo": kind,
         "texto": (text or "")[:20000],
         "ocr": (ocr or "")[:4000],
