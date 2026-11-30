@@ -51,9 +51,24 @@ fn aplicar_modo(_caminho: &Path, _modo: u32) -> io::Result<bool> {
     Ok(false)
 }
 
-/// Cria a pasta (e as de cima, se faltarem) e deixa só o dono entrar nela.
+/// Cria a pasta (e as de cima, se faltarem) e deixa só o dono entrar em todas as que foram criadas.
+///
+/// `create_dir_all` cria as pastas que faltam com a máscara do sistema (0755 ou 0775). Só a última era
+/// fechada, então um `~/.local/share` recém-criado ficava aberto para os outros usuários da máquina.
+/// Pastas que já existiam não são tocadas: elas não são nossas para mudar.
 pub fn criar_pasta_privada(pasta: &Path) -> io::Result<()> {
+    let mut novas: Vec<&Path> = Vec::new();
+    for ancestral in pasta.ancestors() {
+        if ancestral.as_os_str().is_empty() || fs::symlink_metadata(ancestral).is_ok() {
+            break;
+        }
+        novas.push(ancestral);
+    }
     fs::create_dir_all(pasta)?;
+    // Das de cima para a de baixo, para nunca fechar uma pasta antes de entrar nas de dentro.
+    for nova in novas.iter().rev() {
+        aplicar_modo(nova, MODO_PASTA)?;
+    }
     aplicar_modo(pasta, MODO_PASTA)?;
     Ok(())
 }
@@ -256,6 +271,34 @@ mod tests {
         let sub = raiz.join("a/b");
         criar_pasta_privada(&sub).unwrap();
         assert_eq!(modo(&sub), 0o700);
+        let _ = fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
+    fn pastas_de_cima_criadas_agora_tambem_nascem_fechadas() {
+        let raiz = pasta_temporaria("ancestrais");
+        abrir(&raiz, 0o755);
+        let existente = raiz.join("ja-existia");
+        fs::create_dir_all(&existente).unwrap();
+        abrir(&existente, 0o755);
+
+        let fundo = existente.join("a/b/c");
+        criar_pasta_privada(&fundo).unwrap();
+
+        for nova in [
+            existente.join("a"),
+            existente.join("a/b"),
+            existente.join("a/b/c"),
+        ] {
+            assert_eq!(modo(&nova), 0o700, "{nova:?}");
+        }
+        // O que já existia não é nosso para mudar.
+        assert_eq!(modo(&existente), 0o755);
+        assert_eq!(modo(&raiz), 0o755);
+
+        // Repetir não muda nada nem falha.
+        criar_pasta_privada(&fundo).unwrap();
+        assert_eq!(modo(&fundo), 0o700);
         let _ = fs::remove_dir_all(&raiz);
     }
 
