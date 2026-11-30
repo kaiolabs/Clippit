@@ -140,6 +140,11 @@ def _com_trava(base: Optional[str], fn):
             fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
 
 
+def _ler_json(path: str):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def _ler_entradas(path: str) -> list[dict]:
     if not os.path.exists(path):
         return []
@@ -320,7 +325,7 @@ def _desfazer_nota(meta: dict, base: Optional[str]) -> tuple[bool, str]:
         return False, "Sem id da nota"
     notas = os.path.join(dados_dir(base), "notas.json")
     try:
-        items = json.load(open(notas, encoding="utf-8"))
+        items = _ler_json(notas)
     except (OSError, ValueError):
         return False, "Não achei as notas"
     keep = [n for n in items if str(n.get("id")) != nid]
@@ -338,10 +343,9 @@ def _desfazer_lembrete(meta: dict, base: Optional[str]) -> tuple[bool, str]:
     lid = str(meta.get("id") or "")
     path = os.path.join(dados_dir(base), "lembretes.json")
     try:
-        items = json.load(open(path, encoding="utf-8"))
+        items = _ler_json(path)
     except (OSError, ValueError):
         return False, "Não achei os lembretes"
-    keep = [x for x in items if str(x.get("id")) != lid and not x.get("feito")]
     novo = [x for x in items if x.get("feito") or str(x.get("id")) != lid]
     if len(novo) == len(items):
         return False, "Lembrete já cancelado"
@@ -360,7 +364,7 @@ def _desfazer_snippet(meta: dict, base: Optional[str]) -> tuple[bool, str]:
     conf = os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config"))
     path = os.path.join(conf, "clippit", "snippets.json")
     try:
-        items = json.load(open(path, encoding="utf-8"))
+        items = _ler_json(path)
     except (OSError, ValueError):
         return False, "Não achei os snippets"
     keep = [x for x in items if x.get("gatilho") != gat]
@@ -391,6 +395,8 @@ def _wpctl_set_volume(valor: str) -> None:
 def _desfazer_controle(meta: dict) -> tuple[bool, str]:
     tipo = str(meta.get("tipo") or "")
     if tipo == "volume":
+        if str(meta.get("valor") or "").strip() in ("", "?"):
+            return False, "Não sei qual era o volume antes"
         try:
             _wpctl_set_volume(str(meta.get("valor") or ""))
         except Exception as e:
@@ -499,7 +505,7 @@ def guardar_pendente(
 
         def gravar():
             try:
-                dados = json.load(open(path, encoding="utf-8"))
+                dados = _ler_json(path)
             except (OSError, ValueError):
                 dados = {}
             if not isinstance(dados, dict):
@@ -528,7 +534,7 @@ def consumir_pendente(token: str, *, dados_dir: Optional[str] = None) -> Optiona
 
         def ler():
             try:
-                dados = json.load(open(path, encoding="utf-8"))
+                dados = _ler_json(path)
             except (OSError, ValueError):
                 return None
             meta = dados.pop(str(token), None)

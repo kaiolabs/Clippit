@@ -218,7 +218,45 @@ class AuditoriaTest(unittest.TestCase):
             json.dump([{"id": 7, "quando": 1, "texto": "x"}], f)
         eid = auditoria.registrar("chat", "nota", "n", desfazer={"tipo": "nota", "id": "7"}, dados_dir=self.tmp)
         self.assertTrue(auditoria.desfazer(eid, dados_dir=self.tmp)["ok"])
-        self.assertEqual(json.load(open(notas, encoding="utf-8")), [])
+        with open(notas, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), [])
+
+    def _comandos_do_desfazer(self, meta):
+        """Roda o desfazer com o subprocess trocado e devolve (resposta, comandos chamados)."""
+        eid = auditoria.registrar("chat", meta["tipo"], "x", desfazer=meta, dados_dir=self.tmp)
+        with mock.patch("subprocess.run") as run:
+            r = auditoria.desfazer(eid, dados_dir=self.tmp)
+        return eid, r, [c.args[0] for c in run.call_args_list]
+
+    def test_desfazer_volume_restaura_o_valor_anterior(self):
+        eid, r, cmds = self._comandos_do_desfazer({"tipo": "volume", "valor": "40%"})
+        self.assertTrue(r["ok"])
+        self.assertIn(["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "40%"], cmds)
+        self.assertIn(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"], cmds)
+        # depois de desfeito, não roda de novo
+        with mock.patch("subprocess.run") as run:
+            self.assertTrue(auditoria.desfazer(eid, dados_dir=self.tmp)["ok"])
+        run.assert_not_called()
+
+    def test_desfazer_volume_que_estava_mudo_so_muta(self):
+        _, r, cmds = self._comandos_do_desfazer({"tipo": "volume", "valor": "30% (mudo)"})
+        self.assertTrue(r["ok"])
+        self.assertEqual(cmds, [["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1"]])
+
+    def test_desfazer_volume_desconhecido_nao_finge_que_desfez(self):
+        eid, r, cmds = self._comandos_do_desfazer({"tipo": "volume", "valor": "?"})
+        self.assertFalse(r["ok"])
+        self.assertEqual(cmds, [])
+        # continua desfazível: a entrada não foi marcada como desfeita
+        self.assertFalse(auditoria.listar(dados_dir=self.tmp)[0]["desfeito"])
+
+    def test_desfazer_brilho_e_energia(self):
+        _, r, cmds = self._comandos_do_desfazer({"tipo": "brilho", "valor": 70})
+        self.assertTrue(r["ok"])
+        self.assertEqual(cmds, [["brightnessctl", "set", "70%"]])
+        _, r, cmds = self._comandos_do_desfazer({"tipo": "energia", "perfil": "power-saver"})
+        self.assertTrue(r["ok"])
+        self.assertEqual(cmds, [["powerprofilesctl", "set", "power-saver"]])
 
     def test_registrar_nunca_levanta(self):
         with mock.patch("clippit_ia.auditoria._com_trava", side_effect=OSError("falhou")):
