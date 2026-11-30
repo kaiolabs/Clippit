@@ -234,6 +234,45 @@ pub const INNER: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
+/// Como os atalhos de dentro do lançador aparecem na tela Atalhos: (título do grupo, ids na ordem).
+/// Todo id de `INNER` precisa estar em exatamente um grupo, senão o atalho existe mas não dá para
+/// trocar pela tela (o teste `todo_atalho_interno_aparece_em_um_grupo` confere).
+pub const INNER_GROUPS: &[(&str, &[&str])] = &[
+    (
+        "Dentro do lançador",
+        &["fechar", "voltar", "lado", "copiar", "menu_acoes"],
+    ),
+    ("No chat da IA", &["ditado", "nova_conversa", "conversas"]),
+    (
+        "No histórico",
+        &[
+            "transformar",
+            "fixar",
+            "apagar",
+            "ampliar",
+            "colar_texto",
+            "colar_html",
+            "cor_hex",
+            "cor_rgb",
+            "cor_hsl",
+            "copiar_caminhos",
+            "fila_adicionar",
+            "colecao_ant",
+            "colecao_prox",
+        ],
+    ),
+    (
+        "Na fila de colagem",
+        &[
+            "fila_subir",
+            "fila_descer",
+            "fila_limpar",
+            "fila_colar_todos",
+        ],
+    ),
+    ("Nos emojis", &["categoria"]),
+];
+
 /// Todos os atalhos que dá para trocar: os globais e os de dentro do lançador.
 pub fn all(
 ) -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str, &'static str)> {
@@ -284,6 +323,8 @@ pub fn pretty(accel: &str) -> String {
             "colon" => ":".into(),
             "period" => ".".into(),
             "comma" => ",".into(),
+            "bracketleft" => "[".into(),
+            "bracketright" => "]".into(),
             "Delete" => "Del".into(),
             n if n.chars().count() == 1 => n.to_uppercase(),
             n => n.to_string(),
@@ -486,4 +527,66 @@ pub fn editable_row(id: &'static str, title: &'static str, subtitle: &str) -> ad
     bx.append(&btn);
     row.add_suffix(&bx);
     row
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn todo_atalho_interno_aparece_em_um_grupo() {
+        for (id, ..) in INNER {
+            let n = INNER_GROUPS
+                .iter()
+                .filter(|(_, ids)| ids.contains(id))
+                .count();
+            assert_eq!(
+                n, 1,
+                "o atalho \"{id}\" precisa estar em exatamente um grupo de INNER_GROUPS (está em {n})"
+            );
+        }
+    }
+
+    #[test]
+    fn grupos_so_citam_atalhos_que_existem() {
+        for (titulo, ids) in INNER_GROUPS {
+            for id in *ids {
+                assert!(
+                    INNER.iter().any(|s| s.0 == *id),
+                    "o grupo \"{titulo}\" cita \"{id}\", que não está em INNER"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ids_de_atalho_nao_se_repetem() {
+        let mut vistos = std::collections::HashSet::new();
+        for (id, ..) in all() {
+            assert!(
+                vistos.insert(*id),
+                "o id de atalho \"{id}\" aparece duas vezes"
+            );
+        }
+    }
+
+    #[test]
+    fn padroes_sao_aceleradores_validos() {
+        // Os padrões são lidos pela extensão como accelerator do GTK; um erro de digitação
+        // aqui deixaria o atalho morto sem aviso. Só confere o formato (sem iniciar o GTK).
+        for (id, def, ..) in all() {
+            assert!(!def.is_empty(), "o atalho \"{id}\" está sem padrão");
+            let abre = def.matches('<').count();
+            let fecha = def.matches('>').count();
+            assert_eq!(
+                abre, fecha,
+                "o padrão \"{def}\" de \"{id}\" tem <> desbalanceado"
+            );
+            let tecla = def.rsplit('>').next().unwrap_or("");
+            assert!(
+                !tecla.is_empty(),
+                "o padrão \"{def}\" de \"{id}\" não tem tecla"
+            );
+        }
+    }
 }
