@@ -4,13 +4,17 @@ use interprocess::local_socket::traits::Stream;
 use interprocess::local_socket::{GenericNamespaced, ToNsName};
 use std::io::{BufRead, BufReader, Write};
 
-use crate::protocol::{IpcMessage, IpcResponse, SOCKET_PATH};
+use crate::protocol::{socket_path, IpcMessage, IpcResponse};
 
 pub struct IpcClient;
 
 impl IpcClient {
     pub fn send_message(message: IpcMessage) -> Result<IpcResponse> {
-        let name = SOCKET_PATH.to_ns_name::<GenericNamespaced>()?;
+        let path = socket_path();
+        let name = path
+            .as_str()
+            .to_ns_name::<GenericNamespaced>()
+            .context("socket path inválido para IPC")?;
         let mut stream = LocalSocketStream::connect(name)
             .context("Failed to connect to daemon. Is clippit-daemon running?")?;
 

@@ -132,17 +132,27 @@ pub struct PrivacyConfig {
     #[serde(default = "default_true")]
     pub ignore_sensitive_apps: bool,
 
-    #[serde(default)]
+    #[serde(default = "default_ignored_apps_list")]
     pub ignored_apps: Vec<String>,
+
+    #[serde(default = "default_true")]
+    pub detect_secrets: bool,
 
     #[serde(default = "default_false")]
     pub clear_on_exit: bool,
+
+    #[serde(default)]
+    pub auto_delete_days: u32,
 
     #[serde(default = "default_enable_image_capture")]
     pub enable_image_capture: bool,
 
     #[serde(default = "default_max_image_size_mb")]
     pub max_image_size_mb: u32,
+}
+
+fn default_ignored_apps_list() -> Vec<String> {
+    crate::privacy::default_ignored_apps()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -402,12 +412,10 @@ impl Default for Config {
             },
             privacy: PrivacyConfig {
                 ignore_sensitive_apps: true,
-                ignored_apps: vec![
-                    "keepassxc".to_string(),
-                    "bitwarden".to_string(),
-                    "1password".to_string(),
-                ],
+                ignored_apps: default_ignored_apps_list(),
+                detect_secrets: true,
                 clear_on_exit: false,
+                auto_delete_days: 0,
                 enable_image_capture: default_enable_image_capture(),
                 max_image_size_mb: default_max_image_size_mb(),
             },
@@ -598,6 +606,19 @@ mod tests {
         assert_eq!(config.general.max_history_items, 42);
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn privacy_legacy_toml_keeps_new_defaults() {
+        let cfg = Config::parse(
+            "[privacy]\nignore_sensitive_apps = false\nenable_image_capture = true\n",
+        )
+        .unwrap();
+        assert!(!cfg.privacy.ignore_sensitive_apps);
+        assert!(cfg.privacy.detect_secrets);
+        assert!(!cfg.privacy.clear_on_exit);
+        assert_eq!(cfg.privacy.auto_delete_days, 0);
+        assert!(!cfg.privacy.ignored_apps.is_empty());
     }
 
     #[test]

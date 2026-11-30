@@ -1,11 +1,12 @@
 pub mod config;
 pub mod history;
+pub mod privacy;
 pub mod storage;
 pub mod tools;
 pub mod types;
 pub mod validator;
 
-pub use config::Config;
+pub use config::{Config, PrivacyConfig};
 pub use history::HistoryManager;
 pub use types::{ClipboardEntry, ContentType};
 pub use validator::ContentValidator;

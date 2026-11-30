@@ -3,6 +3,11 @@ use serde::{Deserialize, Serialize};
 
 pub const SOCKET_PATH: &str = "/tmp/clippit.sock";
 
+/// Caminho do socket IPC (sobrescrevível com `CLIPPIT_IPC_PATH` em testes).
+pub fn socket_path() -> String {
+    std::env::var("CLIPPIT_IPC_PATH").unwrap_or_else(|_| SOCKET_PATH.to_string())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ContentType {
     Text,

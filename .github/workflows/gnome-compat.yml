@@ -1,0 +1,89 @@
+name: GNOME extension compat
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'gnome-extension/**'
+      - 'scripts/check-gnome-api.mjs'
+      - 'scripts/tests/gnome-headless.sh'
+      - 'scripts/tests/gnome/**'
+      - 'scripts/tests/test-gnome-smoke-regression.sh'
+      - '.github/workflows/gnome-compat.yml'
+  pull_request:
+    paths:
+      - 'gnome-extension/**'
+      - 'scripts/check-gnome-api.mjs'
+      - 'scripts/tests/gnome-headless.sh'
+      - 'scripts/tests/gnome/**'
+      - 'scripts/tests/test-gnome-smoke-regression.sh'
+      - '.github/workflows/gnome-compat.yml'
+
+concurrency:
+  group: gnome-compat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke-ubuntu:
+    name: headless smoke (Ubuntu 24.04 / GNOME 46)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: GNOME Shell e barramento
+        run: |
+          sudo apt-get update \
+            -o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" \
+            -o Dir::Etc::sourceparts="-"
+          sudo apt-get install -y gnome-shell dbus-x11 libglib2.0-bin gjs libmutter-14-0
+
+      - name: Fumaça headless (lançador + indicador)
+        env:
+          GNOME_HEADLESS_BASE: /tmp/gs-test/ci-ubuntu
+        run: |
+          gnome-shell --version
+          bash scripts/tests/gnome-headless.sh start gnome-extension/clippit-corretor@clippit "$GNOME_HEADLESS_BASE"
+          bash scripts/tests/gnome-headless.sh smoke "$GNOME_HEADLESS_BASE"
+          bash scripts/tests/gnome-headless.sh stop "$GNOME_HEADLESS_BASE"
+
+      - name: Fumaça reprova regressão orientation (GNOME 46)
+        run: bash scripts/tests/test-gnome-smoke-regression.sh
+
+  smoke-fedora:
+    # GNOME 47+ no Fedora em container, com o logind simulado (scripts/tests/gnome/logind-mock.sh).
+    # Fedora 41 = GNOME 47 (o Shell não termina de subir no container), 42 = 48, 43 = 49, 44 = 50.
+    # Canário: o resultado é informação para a extensão declarar mais versões, não bloqueia o merge.
+    name: headless canário (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: fedora:41
+          - image: fedora:42
+          - image: fedora:43
+          - image: fedora:44
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dependências mínimas
+        run: |
+          dnf -y install gnome-shell mutter dbus-daemon python3-dbusmock dbus-x11 dbus-libs \
+            glib2 gjs nodejs mesa-dri-drivers mesa-libEGL mesa-libGL coreutils
+
+      - name: Fumaça headless (experimental)
+        env:
+          GNOME_HEADLESS_BASE: /var/tmp/gs-test-ci
+        run: |
+          gnome-shell --version
+          bash scripts/tests/gnome-headless.sh start gnome-extension/clippit-corretor@clippit "$GNOME_HEADLESS_BASE" || {
+            tail -25 "$GNOME_HEADLESS_BASE/shell.log" || true
+            exit 1
+          }
+          bash scripts/tests/gnome-headless.sh smoke "$GNOME_HEADLESS_BASE"
+          bash scripts/tests/gnome-headless.sh stop "$GNOME_HEADLESS_BASE"

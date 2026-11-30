@@ -267,6 +267,7 @@ name is the `id`). Point `auth.arquivo` at a secret path — the key itself stay
 | Key | Default | Meaning |
 |---|---|---|
 | `ativo` | `true` | Show the spell-check badge next to text fields. |
+| `mostrar_indicador` | `true` | Show the Clippit icon in the top bar (pause capture, open history/AI, game mode). Set `false` in the icon menu or here; takes effect on the next extension load or hot reload. |
 | `verificar_modo` | `digitando` | When to run checks: `digitando` (after a pause while typing), `frase` (finished sentences or text the cursor left), `manual` (only when you click the badge or use the suggestions shortcut). |
 | `verificar_sozinho` | `true` | Legacy switch written together with `verificar_modo`. When `false` (and synonyms like `off`, `desligado`), checks are **always manual** — even if `verificar_modo` says `digitando` or `frase`. When `true`, `verificar_modo` applies (`digitando`, `frase`, `manual`; empty or invalid → `digitando`). |
 | `pausa_ms` | `500` | Milliseconds to wait after you stop typing before a check (`150`–`3000`; used in `digitando` mode). |
@@ -352,6 +353,11 @@ start: restart it after editing by hand (`systemctl --user restart clippit`).
 | `general.max_history_items` | `100` | Items kept; older ones are removed. |
 | `general.poll_interval_ms` | `200` | How often the clipboard is checked. |
 | `general.max_text_size` | `10485760` | Larger texts are not saved (bytes). |
+| `privacy.ignore_sensitive_apps` | `true` | Master switch for password hints, ignored apps and C1 `sensivel` / `proprio`. |
+| `privacy.ignored_apps` | see below | Substrings matched (case-insensitive) against C1 `app_id` or `wm_class`. Default list includes KeePassXC, Bitwarden, 1Password, Enpass, Proton Pass, LastPass, Dashlane, Keeper, Buttercup, Seahorse, `org.gnome.World.Secrets`, `com.belmoussaoui.Authenticator`. |
+| `privacy.detect_secrets` | `true` | Do not save text that looks like a private key, cloud key/token, or valid card number (whole string / single line only). JWTs are **not** blocked. |
+| `privacy.clear_on_exit` | `false` | On daemon exit (logout / `SIGTERM`), delete non-pinned history (pinned copies in `fixados.json` stay). |
+| `privacy.auto_delete_days` | `0` | Delete items older than N days on start and every hour (`0` = off). Pinned entries kept. |
 | `privacy.enable_image_capture` | `true` | Save copied images and screenshots. |
 | `privacy.max_image_size_mb` | `10` | Larger images are not saved. |
 | `features.enable_ocr` | `true` | Read the text in images so you can search for it. |
@@ -359,3 +365,9 @@ start: restart it after editing by hand (`systemctl --user restart clippit`).
 | `ui.language` | `en` | Language of the settings app and popup (`pt`, `en`). |
 | `ui.show_notifications` | `true` | Notify on each copy (popup only). |
 | `hotkeys.show_history_modifier` / `show_history_key` | `alt` / `c` | The history shortcut. |
+
+### Privacy and history behaviour
+
+- **`x-kde-passwordManagerHint`**: On Xwayland, GNOME exposes Wayland “secret” MIME types as X11 TARGETS. The daemon reads TARGETS when **new** clipboard content appears; if that atom is present, nothing is stored (advisory only — apps may omit it).
+- **C1** `$XDG_RUNTIME_DIR/clippit/fonte-copia.json`: recent events (≤ 3 s) supply `sensivel`, `proprio`, and source app for the same rules.
+- **C2** `$XDG_RUNTIME_DIR/clippit/captura-pausada`: while the file exists (empty = indefinite, or `{"ate_ms":…}` until time), no new items are saved.

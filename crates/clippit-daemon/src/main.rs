@@ -3,7 +3,10 @@ mod hotkey;
 mod image_seen;
 mod monitor;
 mod ocr_processor;
+mod privacy_gate;
+mod retention;
 mod retry;
+mod x11_selection;
 
 use anyhow::Result;
 use clippit_core::HistoryManager;
@@ -32,12 +35,42 @@ async fn main() -> Result<()> {
         env!("CARGO_PKG_VERSION")
     );
 
-    // Initialize history manager
+    if let Err(e) = retention::aplicar_auto_delete() {
+        error!("Retenção na inicialização: {}", e);
+    }
+
+    let _retention_hourly = tokio::spawn(async {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            if let Err(e) = retention::aplicar_auto_delete() {
+                error!("Retenção periódica: {}", e);
+            }
+        }
+    });
+
+    let cfg = clippit_core::Config::load()?;
     let db_path = get_db_path();
     let history_manager = Arc::new(Mutex::new(HistoryManager::new(
-        db_path,
-        clippit_core::Config::load()?.general.max_history_items,
+        db_path.clone(),
+        cfg.general.max_history_items,
     )?));
+    restringir_permissoes_dos_dados(&db_path);
+
+    tokio::spawn(async move {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut term = signal(SignalKind::terminate()).expect("SIGTERM handler");
+        let mut int = signal(SignalKind::interrupt()).expect("SIGINT handler");
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = int.recv() => {}
+        }
+        if let Err(e) = retention::limpar_historico_nao_fixado() {
+            error!("Limpeza ao sair: {}", e);
+        }
+        std::process::exit(0);
+    });
 
     // Clone for clipboard monitor
     let history_clone = Arc::clone(&history_manager);
@@ -377,7 +410,34 @@ fn handle_ipc_message(
 fn get_db_path() -> PathBuf {
     let mut path = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
     path.push("clippit");
-    std::fs::create_dir_all(&path).ok();
+    // A pasta fecha para o dono antes de o banco nascer: o histórico nunca fica legível por outros usuários.
+    if let Err(e) = clippit_core::privacy::criar_pasta_privada(&path) {
+        error!(
+            "Não consegui criar a pasta de dados {}: {}",
+            path.display(),
+            e
+        );
+    }
     path.push("history.db");
     path
+}
+
+/// Fecha o que já existia aberto demais (instalações antigas deixavam a pasta em 0775 e o banco em 0644).
+fn restringir_permissoes_dos_dados(db_path: &std::path::Path) {
+    let Some(pasta) = db_path.parent() else {
+        return;
+    };
+    let r = clippit_core::privacy::restringir_dados(pasta);
+    if r.ajustados > 0 {
+        info!(
+            "Dados do histórico: {} item(ns) com permissão restrita ao seu usuário",
+            r.ajustados
+        );
+    }
+    if r.falhas > 0 {
+        error!(
+            "Dados do histórico: {} item(ns) não puderam ter a permissão restrita",
+            r.falhas
+        );
+    }
 }

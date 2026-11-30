@@ -25,8 +25,11 @@ Todos os atalhos podem ser trocados em **Configurações → Atalhos**, e os mod
 
 ## Requisitos
 
-- **GNOME Shell 46 no Wayland** (testado no Zorin OS 18, base Ubuntu 24.04). Outras versões podem
-  precisar de uma linha no `metadata.json`.
+- **GNOME Shell 46 no Wayland** (testado numa sessão real no Zorin OS 18, base Ubuntu 24.04; e na CI com Shell
+  headless isolado). O código da extensão tem camadas de compatibilidade para o GNOME 47–50, mas o
+  `metadata.json` só lista versões que passaram nessa fumaça headless (hoje: **46**). Em GNOME mais novo pode
+  ser preciso `disable-extension-version-validation` até incluir a versão ali, ou use **Hyprland / Sway / niri**
+  com a interface Quickshell (abaixo).
 - Pacotes do Debian/Ubuntu (o instalador diz quais faltam).
 - [Rust](https://rustup.rs) para compilar.
 - Para a IA: uns 4 GB de disco. Placa de vídeo com Vulkan (NVIDIA, AMD ou Intel) deixa rápido; também
@@ -157,8 +160,9 @@ Observações no Nix:
 
 - O motor da IA é o `llama-cpp` do nixpkgs (no processador, por padrão). Não use "instalar llama.cpp" nas
   Configurações: ele baixa uma versão do Ubuntu que não roda no NixOS. Os modelos baixam normalmente.
-- A extensão do GNOME declara o GNOME Shell 46 no `metadata.json`; em versões mais novas o GNOME pode
-  recusar carregá-la.
+- A extensão declara só o **GNOME Shell 46** no `metadata.json` (fumaça headless verificada). Há compat para
+  47–50 no código, mas versões novas só entram no metadata quando a mesma fumaça passar na CI; caso contrário o
+  GNOME pode recusar carregar, salvo desativar a validação de versão.
 - O ditado por voz precisa do `faster-whisper`, que não vem no pacote.
 
 ## Provedores de IA

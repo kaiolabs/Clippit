@@ -85,6 +85,9 @@ jobs:
       - name: Chat step files (the extension and Quickshell compute the same)
         run: node scripts/test-arquivos.mjs
 
+      - name: Top bar indicator snippets in the extension
+        run: node scripts/test-indicador.mjs
+
       - name: Hunspell and dictionaries for the corrector tests
         run: |
           sudo apt-get update \
@@ -120,3 +123,11 @@ jobs:
 
       - name: Extension metadata
         run: python3 -c "import json; json.load(open('gnome-extension/clippit-corretor@clippit/metadata.json'))"
+
+      - name: GNOME Shell API compat lint
+        run: |
+          node scripts/check-gnome-api.mjs
+          node scripts/test-check-gnome-api.mjs
+
+      - name: Sintaxe do harness gnome-headless
+        run: bash -n scripts/tests/gnome-headless.sh

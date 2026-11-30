@@ -31,12 +31,68 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import System from 'system';
 
 const TAG = '[clippit-corretor]';
+
+// Compatibilidade GNOME Shell 46–50 (detecção por recurso, não por versão fixa).
+// St.BoxLayout troca `vertical` por `orientation` só nas versões novas (48+). No 46/47 a propriedade
+// `orientation` NÃO existe e passar ela estoura "No property orientation on StBoxLayout" (o lançador nem abria).
+// Por isso a detecção é por recurso: tenta criar uma caixa de teste com `orientation`.
+const BOX_USA_ORIENTATION = (() => {
+    try {
+        const teste = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL});
+        const ok = teste.orientation === Clutter.Orientation.VERTICAL;
+        teste.destroy();
+        return ok;
+    } catch (_e) {
+        return false;
+    }
+})();
+
+const compat = {
+    boxProps(props = {}) {
+        const out = {...props};
+        if (BOX_USA_ORIENTATION && 'vertical' in out) {
+            out.orientation = out.vertical ? Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL;
+            delete out.vertical;
+        }
+        return out;
+    },
+    box(props = {}) {
+        return new St.BoxLayout(compat.boxProps(props));
+    },
+    estaMaximizada(w) {
+        if (typeof w?.is_maximized === 'function')
+            return w.is_maximized();
+        if (typeof w?.get_maximized === 'function')
+            return w.get_maximized();
+        return false;
+    },
+    desmaximizar(w) {
+        if (!w?.unmaximize)
+            return;
+        if (typeof Meta?.MaximizeFlags !== 'undefined')
+            w.unmaximize(Meta.MaximizeFlags.BOTH);
+        else
+            w.unmaximize();
+    },
+    maximizar(w) {
+        if (!w?.maximize)
+            return;
+        if (typeof Meta?.MaximizeFlags !== 'undefined')
+            w.maximize(Meta.MaximizeFlags.BOTH);
+        else
+            w.maximize();
+    },
+};
+
 const CONTEXT_WORDS = 6;        // palavras do trecho anterior mandadas como contexto
 // Opções do painel do Clippit (seção Corretor), em ~/.config/clippit/corretor.conf:
 //   ativo = true|false              mostra o selo nos campos
+//   mostrar_indicador = true|false  ícone do Clippit na barra superior
 //   verificar_sozinho = true|false  false = só verifica ao clicar no selo
 const CONF_PATH = GLib.build_filenamev([GLib.get_user_config_dir(), 'clippit', 'corretor.conf']);
 let _confCache = {stamp: null, values: {}};
@@ -467,7 +523,7 @@ function shootActor(actor, path) {
 
 // Tela vazia (o mesmo desenho em todo lugar): ícone, título e explicação.
 function emptyState(icon, color, title, sub = '') {
-    const box = new St.BoxLayout({vertical: true, x_expand: true, y_expand: true, style: 'spacing: 8px; padding: 36px 24px;',
+    const box = compat.box({vertical: true, x_expand: true, y_expand: true, style: 'spacing: 8px; padding: 36px 24px;',
         x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
     const tile = iconTile(icon, color, 36);
     tile.x_align = Clutter.ActorAlign.CENTER;
@@ -1711,7 +1767,7 @@ class Assistente {
     // ---- Painel -----------------------------------------------------------
 
     _buildPanel() {
-        const panel = new St.BoxLayout({vertical: true, reactive: true, style: STYLE.panel});
+        const panel = compat.box({vertical: true, reactive: true, style: STYLE.panel});
         addGlass(panel);
         panel.set_width(ASSIST_WIDTH);
 
@@ -1727,10 +1783,10 @@ class Assistente {
         panel.add_child(header);
 
         // Lista para escolher o contexto (abre no botão azul).
-        this._ctxList = new St.BoxLayout({vertical: true, style: ASTYLE.ctxList, visible: false});
+        this._ctxList = compat.box({vertical: true, style: ASTYLE.ctxList, visible: false});
         panel.add_child(this._ctxList);
 
-        const body = new St.BoxLayout({vertical: true, style: ASTYLE.body});
+        const body = compat.box({vertical: true, style: ASTYLE.body});
         const statusRow = new St.BoxLayout({style: 'spacing: 8px;'});
         this._ring = makeRing(14);
         statusRow.add_child(this._ring.actor);
@@ -1741,7 +1797,7 @@ class Assistente {
 
         // As opções de resposta (curta, normal, completa). Cada uma é editável:
         // clique no texto para escolher e mudar o que quiser.
-        this._optBox = new St.BoxLayout({vertical: true, style: 'spacing: 6px;', visible: false});
+        this._optBox = compat.box({vertical: true, style: 'spacing: 6px;', visible: false});
         body.add_child(this._optBox);
 
         this._editHint = new St.Label({text: 'Escolha com 1, 2 ou 3. Clique no texto para editar; Esc sai da edição.', style: ASTYLE.ask, visible: false});
@@ -1761,12 +1817,12 @@ class Assistente {
         panel.add_child(actions);
 
         // "De onde veio": o que foi lido da tela, quem falou e qual contexto.
-        const srcWrap = new St.BoxLayout({vertical: true, style: ASTYLE.srcWrap});
+        const srcWrap = compat.box({vertical: true, style: ASTYLE.srcWrap});
         this._srcToggle = textButton('▸  De onde veio esta resposta', ASTYLE.srcToggle, ASTYLE.srcToggleHover,
             () => this._toggleSources());
         this._srcToggle.x_align = Clutter.ActorAlign.START;
         srcWrap.add_child(this._srcToggle);
-        this._srcBox = new St.BoxLayout({vertical: true, style: ASTYLE.srcBox, visible: false});
+        this._srcBox = compat.box({vertical: true, style: ASTYLE.srcBox, visible: false});
         this._srcSummary = new St.Label({style: ASTYLE.srcSummary});
         this._srcSummary.clutter_text.line_wrap = true;
         this._srcSummary.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
@@ -1779,7 +1835,7 @@ class Assistente {
             overlay_scrollbars: false, style: 'max-height: 220px;',
         });
         // A rolagem do GNOME só aceita uma caixa dentro, não um texto direto.
-        const srcInner = new St.BoxLayout({vertical: true});
+        const srcInner = compat.box({vertical: true});
         srcInner.add_child(this._srcText);
         if (srcScroll.set_child)
             srcScroll.set_child(srcInner);
@@ -1834,7 +1890,7 @@ class Assistente {
         panel.add_child(footer);
 
         // Editor de contexto (fica escondido até "ver/editar" ou "novo").
-        this._editor = new St.BoxLayout({vertical: true, style: ASTYLE.edBox, visible: false});
+        this._editor = compat.box({vertical: true, style: ASTYLE.edBox, visible: false});
         panel.add_child(this._editor);
 
         this._panel = panel;
@@ -1897,7 +1953,7 @@ class Assistente {
         const names = this._options.length >= 3 ? ['Curta', 'Normal', 'Completa'] : [];
         this._options.forEach((text, i) => {
             const row = new St.BoxLayout({style: ASTYLE.opt, reactive: true});
-            const chipBox = new St.BoxLayout({vertical: true, style: 'spacing: 2px; padding-top: 2px;'});
+            const chipBox = compat.box({vertical: true, style: 'spacing: 2px; padding-top: 2px;'});
             if (this._options.length > 1)
                 chipBox.add_child(new St.Label({text: String(i + 1), style: STYLE.key, x_align: Clutter.ActorAlign.CENTER}));
             if (names[i])
@@ -2062,7 +2118,7 @@ class Assistente {
                 this._chooseContext(i);
                 return Clutter.EVENT_STOP;
             });
-            const texts = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+            const texts = compat.box({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
             texts.add_child(new St.Label({text: `${on ? '✓ ' : ''}${ctx.name}`, style: on ? ASTYLE.ctxNameOn : ASTYLE.ctxName}));
             const sub = ctx.file
                 ? (ctx.apps.length ? `Escolhido sozinho em: ${ctx.apps.join(', ')}` : 'Escolha manual')
@@ -2802,6 +2858,9 @@ function iconTile(name, _color, size = 24) {
 // O nome do tipo muda a cada carga porque o core.js é recarregado sem reiniciar.
 const FullHeightBox = GObject.registerClass({GTypeName: `ClippitFullHeightBox${Date.now()}`},
     class FullHeightBox extends St.BoxLayout {
+        _init(params = {}) {
+            super._init(compat.boxProps(params));
+        }
         vfunc_get_preferred_height(forWidth) {
             const [, nat] = super.vfunc_get_preferred_height(forWidth);
             return [nat, nat];
@@ -2882,10 +2941,25 @@ async function expandSnippet(text) {
     return out;
 }
 
+// Marca a próxima troca de dono do clipboard como colagem do próprio Clippit (contrato C1): o
+// daemon não grava de novo o que o Clippit acabou de colar. Vale para UMA troca só (a primeira em até
+// 1,5 s): uma cópia de verdade do usuário logo depois não é marcada. Só as colagens (`pasteViaClipboard`,
+// `_pasteAll`) marcam: copiar uma resposta, um emoji ou um resultado de conta continua indo para o histórico.
+let _copiaPropriaAte = 0;
+function marcarCopiaPropria() {
+    _copiaPropriaAte = Date.now() + 1500;
+}
+function copiaEhPropria(agora = Date.now()) {
+    const propria = agora < _copiaPropriaAte;
+    _copiaPropriaAte = 0;
+    return propria;
+}
+
 // Cola um texto onde está o cursor, como Ctrl+V (e devolve o que estava copiado).
 let _vkb = null;
 async function pasteViaClipboard(text, restore = true) {
     const old = restore ? await clipboardText() : null;
+    marcarCopiaPropria();
     St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
     await sleep(60);
     _vkb ??= Clutter.get_default_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
@@ -2897,6 +2971,7 @@ async function pasteViaClipboard(text, restore = true) {
     key(Clutter.KEY_Control_L, false);
     if (old) {
         await sleep(900);
+        marcarCopiaPropria();
         St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, old);
     }
 }
@@ -3413,7 +3488,7 @@ class Lancador {
         this._answer = null;
         this._apps = Shell.AppSystem.get_default().get_installed().filter(a => a.should_show());
 
-        const panel = new St.BoxLayout({vertical: true, reactive: true, style: LSTYLE.panel});
+        const panel = compat.box({vertical: true, reactive: true, style: LSTYLE.panel});
         panel.set_size(LAUNCH_WIDTH, LAUNCH_HEIGHT);
         // Vidro: desfoca o que está atrás da janela (o fundo é semitransparente).
         try {
@@ -3457,7 +3532,7 @@ class Lancador {
         this._fixRow.add_child(this._fixBtn);
         panel.add_child(this._fixRow);
         // "@": anexar um app ou arquivo à pergunta (lista sob o campo).
-        this._mentionBox = new St.BoxLayout({vertical: true, style: LSTYLE.mention, visible: false});
+        this._mentionBox = compat.box({vertical: true, style: LSTYLE.mention, visible: false});
         panel.add_child(this._mentionBox);
         // Categorias do seletor de emoji (só aparece nessa tela).
         this._emojiBar = new St.BoxLayout({style: LSTYLE.emojiBar, visible: false});
@@ -3469,7 +3544,7 @@ class Lancador {
             hscrollbar_policy: St.PolicyType.NEVER, vscrollbar_policy: St.PolicyType.AUTOMATIC,
             overlay_scrollbars: true, x_expand: true, y_expand: true,
         });
-        this._list = new St.BoxLayout({vertical: true, style: LSTYLE.list});
+        this._list = compat.box({vertical: true, style: LSTYLE.list});
         smoothScroll(this._scroll, () => this._list?.vadjustment);
         if (this._scroll.set_child)
             this._scroll.set_child(this._list);
@@ -3483,7 +3558,7 @@ class Lancador {
             hscrollbar_policy: St.PolicyType.NEVER, vscrollbar_policy: St.PolicyType.AUTOMATIC,
             overlay_scrollbars: true, y_expand: true, visible: false,
         });
-        this._detail = new St.BoxLayout({vertical: true, style: LSTYLE.detail});
+        this._detail = compat.box({vertical: true, style: LSTYLE.detail});
         smoothScroll(this._detailScroll, () => this._detail?.vadjustment);
         if (this._detailScroll.set_child)
             this._detailScroll.set_child(this._detail);
@@ -3499,8 +3574,8 @@ class Lancador {
         // Conversa com a IA (como um chat): suas perguntas e as respostas.
         // Caixa rolável por fora (_chatScrollBox) e o conteúdo por dentro: a de
         // fora pergunta a altura à de dentro, que responde a altura real.
-        this._chatBox = new FullHeightBox({vertical: true, style: LSTYLE.chat});
-        this._chatScrollBox = new St.BoxLayout({vertical: true});
+        this._chatBox = new FullHeightBox(compat.boxProps({vertical: true, style: LSTYLE.chat}));
+        this._chatScrollBox = compat.box({vertical: true});
         this._chatScrollBox.add_child(this._chatBox);
         smoothScroll(this._answerScroll, () => this._chatScrollBox?.vadjustment);
         if (this._answerScroll.set_child)
@@ -4266,7 +4341,7 @@ class Lancador {
         const size = Math.floor((avail - gap * (cols - 1)) / cols);
         this._emojiFlat = [];
         this._emojiRows = [];
-        const grid = new St.BoxLayout({vertical: true, style: `spacing: 8px;`});
+        const grid = compat.box({vertical: true, style: `spacing: 8px;`});
         for (const sec of sections) {
             grid.add_child(new St.Label({text: sec.title, style: LSTYLE.emojiSection}));
             for (let i = 0; i < sec.items.length; i += cols) {
@@ -4573,7 +4648,7 @@ class Lancador {
         return this._normalWindows().map(w => ({
             id: String(w.get_id()), titulo: w.get_title() ?? '', app: tracker.get_window_app(w)?.get_name() ?? '',
             area: (w.get_workspace()?.index() ?? 0) + 1, monitor: w.get_monitor() + 1,
-            atual: w === this._prevWin, maximizada: !!w.get_maximized(), minimizada: w.minimized, pid: w.get_pid(),
+            atual: w === this._prevWin, maximizada: compat.estaMaximizada(w), minimizada: w.minimized, pid: w.get_pid(),
         }));
     }
 
@@ -4659,8 +4734,8 @@ class Lancador {
         const t = global.get_current_time();
         const wa = w.get_work_area_current_monitor();
         const unmax = () => {
-            if (w.get_maximized())
-                w.unmaximize(Meta.MaximizeFlags.BOTH);
+            if (compat.estaMaximizada(w))
+                compat.desmaximizar(w);
         };
         switch (op) {
         case 'left':
@@ -4671,7 +4746,7 @@ class Lancador {
             break;
         }
         case 'max':
-            w.maximize(Meta.MaximizeFlags.BOTH);
+            compat.maximizar(w);
             break;
         case 'restore':
             unmax();
@@ -5116,7 +5191,7 @@ class Lancador {
     async _openSide() {
         if (!this._panel || this._side)
             return;
-        const side = new St.BoxLayout({vertical: true, reactive: true, style: LSTYLE.side});
+        const side = compat.box({vertical: true, reactive: true, style: LSTYLE.side});
         try {
             side.add_effect(new Shell.BlurEffect({radius: 24, brightness: 0.6, mode: Shell.BlurMode.BACKGROUND}));
         } catch (_e) {}
@@ -5131,7 +5206,7 @@ class Lancador {
             hscrollbar_policy: St.PolicyType.NEVER, vscrollbar_policy: St.PolicyType.AUTOMATIC,
             overlay_scrollbars: true, x_expand: true, y_expand: true,
         });
-        this._sideList = new St.BoxLayout({vertical: true, style: LSTYLE.sideList});
+        this._sideList = compat.box({vertical: true, style: LSTYLE.sideList});
         if (this._sideScroll.set_child)
             this._sideScroll.set_child(this._sideList);
         else
@@ -5205,7 +5280,7 @@ class Lancador {
                 row.add_child(new St.Icon({gicon: lucide(h.fixado ? 'pin' : /^https?:\/\//.test(h.texto) ? 'link' : 'type',
                     h.fixado ? 'acc' : 'g'), icon_size: 16, y_align: Clutter.ActorAlign.CENTER}));
             }
-            const col = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+            const col = compat.box({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
             const ocr = (h.ocr || '').replace(/\s+/g, ' ').trim();
             const text = img ? (ocr || 'Imagem') : (h.texto || '').replace(/\s+/g, ' ').trim();
             const t = new St.Label({text: text.slice(0, 160) || '(vazio)', style: LSTYLE.sideText});
@@ -6157,8 +6232,8 @@ class Lancador {
                 }
                 continue;
             }
-            const block = new St.BoxLayout({vertical: true, style: LSTYLE.aiBlock});
-            const steps = new St.BoxLayout({vertical: true, style: LSTYLE.steps});
+            const block = compat.box({vertical: true, style: LSTYLE.aiBlock});
+            const steps = compat.box({vertical: true, style: LSTYLE.steps});
             block.add_child(steps);
             if (m.pending) {
                 this._stepsBox = steps; // atualizado ao vivo
@@ -6245,7 +6320,7 @@ class Lancador {
 
     // Saída de um comando que a IA rodou (no fundo, sem terminal).
     _outputBox(o) {
-        const box = new St.BoxLayout({vertical: true, style: LSTYLE.outBox});
+        const box = compat.box({vertical: true, style: LSTYLE.outBox});
         const cmd = new St.Label({text: `$ ${o.comando}`, style: LSTYLE.outCmd});
         cmd.clutter_text.line_wrap = true;
         cmd.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
@@ -6266,7 +6341,7 @@ class Lancador {
 
     // Dúvida da IA: opções A, B, C… (setas + Enter, clique, ou escreva outra coisa).
     _choiceBox(m) {
-        const box = new St.BoxLayout({vertical: true, style: LSTYLE.choiceBox});
+        const box = compat.box({vertical: true, style: LSTYLE.choiceBox});
         const open = m.choiceAnswered === undefined;
         m._rows = m.choice.opcoes.map((o, i) => {
             const chosen = m.choiceAnswered === i;
@@ -6316,8 +6391,8 @@ class Lancador {
 
     // Comando que muda algo: mostra e espera o "Rodar" (ou Enter).
     _confirmBox(m) {
-        const wrap = new St.BoxLayout({vertical: true, style: 'spacing: 6px;'});
-        const box = new St.BoxLayout({vertical: true, style: LSTYLE.outBox});
+        const wrap = compat.box({vertical: true, style: 'spacing: 6px;'});
+        const box = compat.box({vertical: true, style: LSTYLE.outBox});
         const cmd = new St.Label({text: `$ ${m.confirm}`, style: LSTYLE.outCmd});
         cmd.clutter_text.line_wrap = true;
         cmd.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
@@ -6336,11 +6411,11 @@ class Lancador {
 
     // Ferramenta/comando do agente: mostra o pedido e espera uma das opções (ou Enter na primeira).
     _approveBox(m) {
-        const wrap = new St.BoxLayout({vertical: true, style: 'spacing: 6px;'});
+        const wrap = compat.box({vertical: true, style: 'spacing: 6px;'});
         const titulo = new St.Label({text: m.approve.titulo, style: `${LSTYLE.choiceText} font-weight: 600;`});
         titulo.clutter_text.line_wrap = true;
         wrap.add_child(titulo);
-        const box = new St.BoxLayout({vertical: true, style: LSTYLE.outBox});
+        const box = compat.box({vertical: true, style: LSTYLE.outBox});
         const det = new St.Label({text: m.approve.detalhe || '', style: LSTYLE.outText});
         det.clutter_text.line_wrap = true;
         det.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
@@ -6771,7 +6846,7 @@ class Lancador {
         const arquivos = arquivosValidos(p);
         if (!arquivos.length)
             return null;
-        const box = new St.BoxLayout({vertical: true, style: LSTYLE.passoArquivos, x_expand: true});
+        const box = compat.box({vertical: true, style: LSTYLE.passoArquivos, x_expand: true});
         for (const arq of arquivos) {
             const existe = GLib.file_test(arq.caminho, GLib.FileTest.EXISTS);
             box.add_child(arq.tipo === 'imagem' && existe ? this._passoMiniatura(arq) : this._passoArquivoChip(arq, existe));
@@ -6978,7 +7053,7 @@ class Lancador {
         const text = h.texto?.trim() ?? '';
         const color = HEX_COLOR.test(text) ? text : null;
         if (color) {
-            const card = new St.BoxLayout({vertical: true, x_align: Clutter.ActorAlign.CENTER,
+            const card = compat.box({vertical: true, x_align: Clutter.ActorAlign.CENTER,
                 style: 'background-color: #ffffff; border-radius: 10px; padding: 6px; spacing: 6px;'});
             card.add_child(new St.Widget({style: `background-color: ${color}; border-radius: 6px; width: 180px; height: 120px;`}));
             card.add_child(new St.Label({text: color.toUpperCase(), style: `${TX.label} color: #333333;`}));
@@ -7021,7 +7096,496 @@ class Lancador {
     }
 }
 
+const CLIPPIT_RUN = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit']);
+const CAPTURA_PAUSADA_PATH = GLib.build_filenamev([CLIPPIT_RUN, 'captura-pausada']);
+const FONTE_COPIA_PATH = GLib.build_filenamev([CLIPPIT_RUN, 'fonte-copia.json']);
+const GAME_FLAG_PATH = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit-correct', 'modo-jogo']);
+const INDICADOR_ICON = GLib.build_filenamev([GLib.get_user_data_dir(), 'gnome-shell', 'extensions',
+    'clippit-corretor@clippit', 'icons', 'clippit-indicador-symbolic.svg']);
+const FONTE_COPIA_SESSAO = String(Date.now());
+
+function confGravarChave(chave, valor) {
+    try {
+        GLib.mkdir_with_parents(GLib.path_get_dirname(CONF_PATH), 0o700);
+        let linhas = [];
+        try {
+            linhas = new TextDecoder().decode(GLib.file_get_contents(CONF_PATH)[1]).split('\n');
+        } catch (_e) {}
+        const rx = new RegExp(`^\\s*${chave.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*=`);
+        let achou = false;
+        linhas = linhas.map(l => {
+            if (rx.test(l)) {
+                achou = true;
+                return `${chave} = ${valor}`;
+            }
+            return l;
+        });
+        if (!achou)
+            linhas.push(`${chave} = ${valor}`);
+        GLib.file_set_contents(CONF_PATH, `${linhas.join('\n').replace(/\n*$/, '')}\n`);
+        _confCache = {stamp: null, values: {}};
+        confValue('', null);
+    } catch (e) {
+        console.log(`${TAG} gravar ${chave}: ${e.message}`);
+    }
+}
+
+function mostrarIndicadorBarra() {
+    return confOn('mostrar_indicador', true);
+}
+
+// @indicador:begin (scripts/test-indicador.mjs)
+function truncarTituloJanela(titulo, max = 120) {
+    const t = String(titulo ?? '');
+    return t.length <= max ? t : t.slice(0, max);
+}
+
+function clipSensivel(tipos) {
+    return (tipos ?? []).some(m => String(m).split(';')[0].trim() === 'x-kde-passwordManagerHint');
+}
+
+function montarFonteCopiaJson({seq, sessao, ts_ms, tipos, app_id, wm_class, titulo, proprio}) {
+    const tiposLista = [...(tipos ?? [])];
+    return {
+        seq,
+        sessao,
+        ts_ms,
+        tipos: tiposLista,
+        sensivel: clipSensivel(tiposLista),
+        app_id: app_id ?? '',
+        wm_class: wm_class ?? '',
+        titulo: truncarTituloJanela(titulo),
+        proprio: !!proprio,
+    };
+}
+
+function capturaPausadaParse(conteudo, agoraMs = Date.now()) {
+    if (conteudo == null)
+        return {pausado: false};
+    const bruto = String(conteudo);
+    if (!bruto.trim())
+        return {pausado: true, ate_ms: null};
+    try {
+        const j = JSON.parse(bruto.trim());
+        if (j && typeof j === 'object' && j.ate_ms != null && Number.isFinite(Number(j.ate_ms))) {
+            const ate = Number(j.ate_ms);
+            if (ate <= agoraMs)
+                return {pausado: false, expirado: true, ate_ms: ate};
+            return {pausado: true, ate_ms: ate};
+        }
+    } catch (_e) {}
+    if (bruto.trim())
+        return {pausado: true, ate_ms: null, invalido: true};
+    return {pausado: false};
+}
+
+function textoEstadoCaptura(pausa, agoraMs = Date.now()) {
+    if (!pausa?.pausado)
+        return 'Capturando o histórico';
+    if (pausa.ate_ms != null) {
+        const d = new Date(pausa.ate_ms);
+        const hh = String(d.getHours()).padStart(2, '0');
+        const mm = String(d.getMinutes()).padStart(2, '0');
+        return `Captura pausada até ${hh}:${mm}`;
+    }
+    return 'Captura pausada';
+}
+
+function textoEstadoIa(ia) {
+    const mapa = {desligada: 'IA desligada', carregando: 'IA carregando…', pronta: 'IA pronta'};
+    return mapa[ia] ?? 'IA';
+}
+
+function indicadorIconeModo(estado) {
+    if (Number(estado?.precisa) > 0)
+        return 'precisa';
+    if (estado?.ditando)
+        return 'gravando';
+    if (estado?.pausado)
+        return 'pausado';
+    return 'normal';
+}
+// @indicador:end
+
+function clippitRunGarantir() {
+    GLib.mkdir_with_parents(CLIPPIT_RUN, 0o700);
+}
+
+function clippitEscritaAtomica(caminho, conteudo) {
+    clippitRunGarantir();
+    const tmp = `${caminho}.tmp-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+    try {
+        GLib.file_set_contents(tmp, conteudo);
+        try {
+            Gio.File.new_for_path(tmp).set_attribute_uint32('unix::mode', 0o600,
+                Gio.FileQueryInfoFlags.NONE, null);
+        } catch (_e) {}
+        GLib.rename(tmp, caminho);
+    } catch (e) {
+        try {
+            GLib.unlink(tmp);
+        } catch (_e2) {}
+        throw e;
+    }
+}
+
+function indicadorEstadoIa() {
+    if (!confOn('ia'))
+        return 'desligada';
+    if (_iaRotulos.carregando)
+        return 'carregando';
+    return 'pronta';
+}
+
+function jogoLigado() {
+    return GLib.file_test(GAME_FLAG_PATH, GLib.FileTest.EXISTS);
+}
+
+function capturaPausadaLerArquivo() {
+    try {
+        if (!GLib.file_test(CAPTURA_PAUSADA_PATH, GLib.FileTest.EXISTS))
+            return {pausado: false};
+        const raw = new TextDecoder().decode(GLib.file_get_contents(CAPTURA_PAUSADA_PATH)[1]);
+        const r = capturaPausadaParse(raw);
+        if (r.expirado) {
+            GLib.unlink(CAPTURA_PAUSADA_PATH);
+            return {pausado: false};
+        }
+        return r;
+    } catch (_e) {
+        return {pausado: false};
+    }
+}
+
+let _indicadorInstancia = null;
+const Indicador = {
+    definir(chave, valor) {
+        const ok = new Set(['pausado', 'ia', 'jogo', 'ditando', 'agentes', 'precisa']);
+        if (!ok.has(chave))
+            return;
+        _indicadorInstancia?.atualizarChave(chave, valor);
+    },
+};
+
+class FonteCopiaRastreador {
+    constructor() {
+        this._seq = 0;
+        this._ownerSig = 0;
+    }
+
+    enable() {
+        try {
+            const sel = global.display.get_selection();
+            this._ownerSig = sel.connect('owner-changed', (_s, tipo) => {
+                if (tipo !== Meta.SelectionType.SELECTION_CLIPBOARD)
+                    return;
+                this._registrar();
+            });
+        } catch (e) {
+            console.log(`${TAG} fonte-copia: ${e.message}`);
+        }
+    }
+
+    destruir() {
+        if (this._ownerSig) {
+            try {
+                global.display.get_selection().disconnect(this._ownerSig);
+            } catch (_e) {}
+            this._ownerSig = 0;
+        }
+    }
+
+    _registrar() {
+        // A troca de dono acabou de chegar: o evento precisa estar no arquivo antes de o daemon ler o
+        // conteúdo novo (ele consulta de 80 em 80 ms), então tudo aqui é síncrono. `proprio` é consumido
+        // na hora (vale para uma troca só), mesmo que a gravação falhe.
+        const proprio = copiaEhPropria();
+        this._gravar(this._tiposClipboard(), proprio);
+    }
+
+    // Lista os MIME types oferecidos agora. No GNOME 46 `St.Clipboard.get_mimetypes` é síncrono. Se não der
+    // para listar, cai no texto simples: o daemon confere o aviso `x-kde-passwordManagerHint` por conta própria.
+    _tiposClipboard() {
+        try {
+            const tipos = St.Clipboard.get_default().get_mimetypes(St.ClipboardType.CLIPBOARD);
+            if (Array.isArray(tipos) && tipos.length)
+                return [...tipos];
+        } catch (_e) {}
+        return ['text/plain;charset=utf-8'];
+    }
+
+    _gravar(tipos, proprio) {
+        try {
+            const win = global.display.focus_window;
+            let wm_class = '';
+            let titulo = '';
+            let app_id = '';
+            if (win) {
+                wm_class = win.get_wm_class() ?? '';
+                titulo = win.get_title() ?? '';
+                const app = Shell.WindowTracker.get_default().get_window_app(win);
+                app_id = (app?.get_id() ?? '').replace(/\.desktop$/i, '');
+            }
+            this._seq += 1;
+            const doc = montarFonteCopiaJson({
+                seq: this._seq,
+                sessao: FONTE_COPIA_SESSAO,
+                ts_ms: Date.now(),
+                tipos,
+                app_id,
+                wm_class,
+                titulo,
+                proprio,
+            });
+            clippitEscritaAtomica(FONTE_COPIA_PATH, JSON.stringify(doc));
+        } catch (e) {
+            console.log(`${TAG} fonte-copia escrever: ${e.message}`);
+        }
+    }
+}
+
+const ClippitIndicadorButton = GObject.registerClass(
+class ClippitIndicadorButton extends PanelMenu.Button {
+    _init(corretor) {
+        super._init(0.0, 'Clippit', false);
+        this._corretor = corretor;
+        this._estado = {
+            pausado: false, ia: 'pronta', jogo: false, ditando: false, agentes: 0, precisa: 0,
+        };
+        this._tickId = 0;
+        this._pauseMon = null;
+        this._gameBusy = false;
+
+        this._icon = new St.Icon({
+            gicon: Gio.icon_new_for_string(INDICADOR_ICON),
+            icon_size: 16,
+            style: 'icon-size: 16px;',
+        });
+        this._dot = new St.DrawingArea({width: 6, height: 6, visible: false});
+        this._dot.connect('repaint', a => {
+            const cr = a.get_context();
+            const [w, h] = a.get_surface_size();
+            const c = this._dotCor ?? [0.298, 0.616, 1, 1];
+            cr.setSourceRGBA(...c);
+            cr.arc(w / 2, h / 2, Math.min(w, h) / 2 - 0.5, 0, 2 * Math.PI);
+            cr.fill();
+            cr.$dispose();
+        });
+        const empilha = new St.BoxLayout({style: 'spacing: 2px;'});
+        empilha.add_child(this._icon);
+        empilha.add_child(this._dot);
+        this.add_child(empilha);
+
+        this._header = new PopupMenu.PopupMenuItem('Clippit');
+        this._header.reactive = false;
+        this._header.can_focus = false;
+        this._header.label.style = 'font-weight: 600;';
+        this.menu.addMenuItem(this._header);
+        this._statusItem = new PopupMenu.PopupMenuItem('');
+        this._statusItem.reactive = false;
+        this._statusItem.can_focus = false;
+        this._statusItem.label.style = 'font-size: 9pt;';
+        this.menu.addMenuItem(this._statusItem);
+
+        this._pauseRoot = new PopupMenu.PopupSubMenuMenuItem('Pausar captura');
+        this._pauseRoot.menu.addAction('15 minutos', () => this._pausarPor(15 * 60 * 1000));
+        this._pauseRoot.menu.addAction('1 hora', () => this._pausarPor(60 * 60 * 1000));
+        this._pauseRoot.menu.addAction('Até eu religar', () => this._pausarPor(null));
+        this.menu.addMenuItem(this._pauseRoot);
+        this._resumeItem = new PopupMenu.PopupMenuItem('Retomar captura');
+        this._resumeItem.visible = false;
+        this._resumeItem.connect('activate', () => this._retomarCaptura());
+        this.menu.addMenuItem(this._resumeItem);
+
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        this.menu.addAction('Abrir histórico', () => this._corretor._lancador?.toggleView('historico'));
+        this.menu.addAction('Abrir IA', () => this._corretor._lancador?.toggleView('ia'));
+        this.menu.addAction('Configurações', () => {
+            try {
+                Gio.Subprocess.new([clippitTool('clippit-dashboard')], Gio.SubprocessFlags.NONE);
+            } catch (e) {
+                console.log(`${TAG} dashboard: ${e.message}`);
+            }
+        });
+        this._jogoItem = new PopupMenu.PopupSwitchMenuItem('Modo jogo', jogoLigado());
+        this._jogoItem.connect('activate', () => this._toggleJogo());
+        this.menu.addMenuItem(this._jogoItem);
+        this._iaInfo = new PopupMenu.PopupMenuItem('');
+        this._iaInfo.reactive = false;
+        this._iaInfo.can_focus = false;
+        this._iaInfo.label.style = 'font-size: 9pt;';
+        this.menu.addMenuItem(this._iaInfo);
+
+        this._agentesItem = new PopupMenu.PopupMenuItem('');
+        this._agentesItem.reactive = false;
+        this._agentesItem.visible = false;
+        this._agentesItem.label.style = 'font-size: 9pt;';
+        this.menu.addMenuItem(this._agentesItem);
+        this._precisaItem = new PopupMenu.PopupMenuItem('');
+        this._precisaItem.reactive = false;
+        this._precisaItem.visible = false;
+        this._precisaItem.label.style = 'font-size: 9pt;';
+        this.menu.addMenuItem(this._precisaItem);
+
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        this.menu.addAction('Ocultar este ícone', () => {
+            confGravarChave('mostrar_indicador', 'false');
+            this._destruirBotao();
+        });
+
+        Indicador._impl = this;
+        _indicadorInstancia = this;
+        this._iniciarObservadores();
+        this._atualizarTudo();
+    }
+
+    atualizarChave(chave, valor) {
+        this._estado[chave] = valor;
+        this._atualizarTudo();
+    }
+
+    _iniciarObservadores() {
+        try {
+            clippitRunGarantir();
+            const dir = Gio.File.new_for_path(CLIPPIT_RUN);
+            this._pauseMon = dir.monitor_directory(Gio.FileMonitorFlags.NONE, null);
+            this._pauseMon.connect('changed', () => this._atualizarTudo());
+        } catch (_e) {}
+        this._tickId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 3, () => {
+            this._atualizarTudo();
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    destruir() {
+        if (this._tickId) {
+            GLib.source_remove(this._tickId);
+            this._tickId = 0;
+        }
+        this._pauseMon?.cancel();
+        this._pauseMon = null;
+        if (_indicadorInstancia === this)
+            _indicadorInstancia = null;
+        try {
+            this.destroy();
+        } catch (_e) {}
+    }
+
+    _destruirBotao() {
+        const botao = Main.panel.statusArea['clippit-indicador'];
+        if (botao === this)
+            delete Main.panel.statusArea['clippit-indicador'];
+        this.destruir();
+    }
+
+    _pausarPor(ms) {
+        try {
+            if (ms == null)
+                clippitEscritaAtomica(CAPTURA_PAUSADA_PATH, '');
+            else
+                clippitEscritaAtomica(CAPTURA_PAUSADA_PATH, JSON.stringify({ate_ms: Date.now() + ms}));
+        } catch (e) {
+            console.log(`${TAG} pausar captura: ${e.message}`);
+        }
+        this._atualizarTudo();
+    }
+
+    _retomarCaptura() {
+        try {
+            if (GLib.file_test(CAPTURA_PAUSADA_PATH, GLib.FileTest.EXISTS))
+                GLib.unlink(CAPTURA_PAUSADA_PATH);
+        } catch (e) {
+            console.log(`${TAG} retomar captura: ${e.message}`);
+        }
+        this._atualizarTudo();
+    }
+
+    async _toggleJogo() {
+        if (this._gameBusy)
+            return;
+        this._gameBusy = true;
+        const ligar = !jogoLigado();
+        try {
+            await runProcess([CORRECTOR_CMD, '--modo-jogo', ligar ? 'on' : 'off'], null, 30);
+        } catch (e) {
+            console.log(`${TAG} modo jogo: ${e.message}`);
+        } finally {
+            this._gameBusy = false;
+            this._jogoItem.setToggleState(jogoLigado());
+            this._atualizarTudo();
+        }
+    }
+
+    _atualizarTudo() {
+        const pausa = capturaPausadaLerArquivo();
+        this._estado.pausado = !!pausa.pausado;
+        this._estado.ia = indicadorEstadoIa();
+        this._estado.jogo = jogoLigado();
+        const statusTxt = textoEstadoCaptura(pausa);
+        this._statusItem.label.text = statusTxt;
+        this._pauseRoot.visible = !pausa.pausado;
+        this._resumeItem.visible = !!pausa.pausado;
+        this._jogoItem.setToggleState(this._estado.jogo);
+        this._iaInfo.label.text = textoEstadoIa(this._estado.ia);
+        const ag = Number(this._estado.agentes) || 0;
+        const pr = Number(this._estado.precisa) || 0;
+        this._agentesItem.visible = ag > 0;
+        this._precisaItem.visible = pr > 0;
+        if (ag > 0)
+            this._agentesItem.label.text = `${ag} agente${ag === 1 ? '' : 's'} trabalhando`;
+        if (pr > 0)
+            this._precisaItem.label.text = `${pr} precisam de você`;
+        this._pintarIcone();
+    }
+
+    _pintarIcone() {
+        const modo = indicadorIconeModo(this._estado);
+        this._icon.opacity = modo === 'pausado' ? 120 : 255;
+        if (modo === 'gravando') {
+            this._dot.visible = true;
+            this._dotCor = [0.95, 0.25, 0.25, 1];
+        } else if (modo === 'precisa') {
+            this._dot.visible = true;
+            this._dotCor = [0.298, 0.616, 1, 1];
+        } else {
+            this._dot.visible = false;
+        }
+        this._dot.queue_repaint();
+    }
+});
+
+function indicadorInstalar(corretor) {
+    try {
+        const antigo = Main.panel.statusArea['clippit-indicador'];
+        if (antigo) {
+            antigo.destruir?.();
+            delete Main.panel.statusArea['clippit-indicador'];
+        }
+    } catch (_e) {}
+    if (!mostrarIndicadorBarra())
+        return null;
+    const btn = new ClippitIndicadorButton(corretor);
+    Main.panel.addToStatusArea('clippit-indicador', btn);
+    return btn;
+}
+
+function indicadorRemover(inst, fonte) {
+    inst?.destruir?.();
+    fonte?.destruir?.();
+    try {
+        const antigo = Main.panel.statusArea['clippit-indicador'];
+        if (antigo) {
+            antigo.destruir?.();
+            delete Main.panel.statusArea['clippit-indicador'];
+        }
+    } catch (_e) {}
+}
+
 export class Corretor {
+    get indicadorApi() {
+        return Indicador;
+    }
+
     enable() {
         this._im = Main.inputMethod;
         this._cache = new Map();      // texto inteiro (flat) → corrigido, depois de aplicar
@@ -7096,6 +7660,9 @@ export class Corretor {
         this._lancador = new Lancador(this);
         this._lancador.enable();
         global.display.connectObject('notify::focus-window', () => this._reset(), this);
+        this._fonteCopia = new FonteCopiaRastreador();
+        this._fonteCopia.enable();
+        this._indicadorBtn = indicadorInstalar(this);
         console.log(`${TAG} habilitada`);
         // Foto do painel do corretor com sugestões de exemplo (só para conferir o visual).
         const probe = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit-corretor', 'selftest-corretor-foto']);
@@ -7136,6 +7703,9 @@ export class Corretor {
     }
 
     disable() {
+        indicadorRemover(this._indicadorBtn, this._fonteCopia);
+        this._indicadorBtn = null;
+        this._fonteCopia = null;
         this._lancador?.disable();
         this._lancador = null;
         this._assistente?.disable();
@@ -7644,7 +8214,7 @@ export class Corretor {
         if (!pending.length)
             return;
 
-        const panel = new St.BoxLayout({vertical: true, reactive: true, style: STYLE.panel});
+        const panel = compat.box({vertical: true, reactive: true, style: STYLE.panel});
         addGlass(panel);
         panel.set_width(PANEL_WIDTH);
 
@@ -7662,7 +8232,7 @@ export class Corretor {
         header.add_child(iconButton('window-close-symbolic', STYLE.close, STYLE.closeHover, () => this._dismissPanel()));
         panel.add_child(header);
 
-        const list = new St.BoxLayout({vertical: true, style: STYLE.list});
+        const list = compat.box({vertical: true, style: STYLE.list});
         for (const sug of pending)
             list.add_child(this._item(sug));
         const scroll = new St.ScrollView({
@@ -7720,7 +8290,7 @@ export class Corretor {
             row.style = row.hover ? STYLE.itemHover : STYLE.item;
         });
 
-        const textBox = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        const textBox = compat.box({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         textBox.add_child(new St.Label({text: kindOf(sug), style: STYLE.kind}));
 
         const ctx = new St.Label({style: STYLE.context, x_expand: true});
@@ -7879,6 +8449,7 @@ export class Corretor {
     async _pasteAll(newText) {
         const cb = St.Clipboard.get_default();
         const old = await new Promise(r => cb.get_text(St.ClipboardType.CLIPBOARD, (_c, t) => r(t)));
+        marcarCopiaPropria();
         cb.set_text(St.ClipboardType.CLIPBOARD, newText);
         this._vk ??= Clutter.get_default_backend().get_default_seat()
             .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
@@ -7893,8 +8464,10 @@ export class Corretor {
         key(Clutter.KEY_v, false);
         key(Clutter.KEY_Control_L, false);
         await sleep(500);
-        if (old !== null)
+        if (old !== null) {
+            marcarCopiaPropria();
             cb.set_text(St.ClipboardType.CLIPBOARD, old);
+        }
     }
 
     _afterChange() {
