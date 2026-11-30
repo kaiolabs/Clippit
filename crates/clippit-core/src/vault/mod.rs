@@ -13,6 +13,7 @@ mod formato;
 pub use formato::ParamsKdf;
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fmt;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -507,8 +508,12 @@ impl Cofre {
         Ok(self.dados.itens.len())
     }
 
-    /// Junta ao cofre os itens de um arquivo exportado. Devolve `(adicionados, ignorados)`; os ignorados já
-    /// existiam (mesmo texto). Se não couber tudo, nada é importado.
+    /// Junta ao cofre os itens de um arquivo exportado. Devolve `(adicionados, ignorados)`.
+    ///
+    /// Cada item passa pelas mesmas regras de `adicionar` (um arquivo de fora não pode furar os limites do cofre):
+    /// vazio, só espaços ou grande demais é ignorado, e o mesmo texto só entra uma vez, mesmo que apareça duas vezes
+    /// no arquivo. Também é ignorado o que já existia no cofre. Se o que sobrar não couber, nada é importado: o
+    /// limite de itens conta só o que de fato entraria.
     pub fn importar(&mut self, origem: &Path, senha: &str) -> Result<(usize, usize), ErroCofre> {
         let bytes = ler_arquivo(origem)?;
         let (cab, _) = formato::ler_cabecalho(&bytes)?;
@@ -516,30 +521,27 @@ impl Cofre {
         let json = formato::abrir_com_chave(&bytes, &chave)?;
         let externos = Dados::de_json(&json)?;
 
-        let novos: Vec<&ItemCofre> = externos
-            .itens
-            .iter()
-            .filter(|e| !self.dados.itens.iter().any(|i| i.texto == e.texto))
-            .collect();
+        let mut vistos: HashSet<&str> = self.dados.itens.iter().map(|i| i.texto.as_str()).collect();
+        let mut novos: Vec<ItemCofre> = Vec::new();
+        for e in &externos.itens {
+            let valido = !e.texto.trim().is_empty() && e.texto.len() <= MAX_TEXTO;
+            if valido && vistos.insert(e.texto.as_str()) {
+                novos.push(ItemCofre {
+                    id: novo_id(),
+                    rotulo: normalizar_rotulo(&e.rotulo),
+                    origem: "importado".to_string(),
+                    criado_ms: e.criado_ms,
+                    texto: e.texto.clone(),
+                });
+            }
+        }
+        let ignorados = externos.itens.len() - novos.len();
         if self.dados.itens.len() + novos.len() > MAX_ITENS {
             return Err(ErroCofre::CofreCheio);
         }
-        let ignorados = externos.itens.len() - novos.len();
         let antes = self.dados.itens.len();
-        for e in novos {
-            // Valida como se fosse um item novo: um arquivo de fora não pode furar os limites.
-            if e.texto.is_empty() || e.texto.len() > MAX_TEXTO {
-                continue;
-            }
-            self.dados.itens.push(ItemCofre {
-                id: novo_id(),
-                rotulo: normalizar_rotulo(&e.rotulo),
-                origem: "importado".to_string(),
-                criado_ms: e.criado_ms,
-                texto: e.texto.clone(),
-            });
-        }
-        let adicionados = self.dados.itens.len() - antes;
+        let adicionados = novos.len();
+        self.dados.itens.extend(novos);
         if adicionados > 0 {
             if let Err(e) = self.salvar() {
                 self.dados.itens.truncate(antes);
@@ -1004,6 +1006,88 @@ mod tests {
         assert_eq!(cb.quantidade(), MAX_ITENS - 1);
     }
 
+    /// Grava um arquivo de exportação "de fora", montado à mão: o próprio cofre nunca produziria itens inválidos.
+    fn exportacao_de_fora(caminho: &Path, senha: &str, textos: &[&str]) {
+        let itens = textos
+            .iter()
+            .enumerate()
+            .map(|(i, t)| ItemCofre {
+                id: format!("f{i:03}"),
+                rotulo: format!("item {i}"),
+                origem: "manual".into(),
+                criado_ms: 1,
+                texto: (*t).to_string(),
+            })
+            .collect();
+        let dados = Dados {
+            v: VERSAO_DADOS,
+            itens,
+        };
+        let sal = formato::novo_sal();
+        let chave = formato::derivar_chave(senha.as_bytes(), &sal, &KDF).unwrap();
+        let arquivo = formato::selar(&chave, &sal, &KDF, &dados.para_json().unwrap()).unwrap();
+        gravar_atomico(caminho, &arquivo, false).unwrap();
+    }
+
+    #[test]
+    fn importar_ignora_o_que_adicionar_nunca_aceitaria_e_o_repetido_no_proprio_arquivo() {
+        let dir = pasta();
+        let fora = dir.caminho().join("fora.clippitvault");
+        let enorme = "x".repeat(MAX_TEXTO + 1);
+        exportacao_de_fora(
+            &fora,
+            "senha da exportacao",
+            &["bom", "bom", "   ", "", &enorme, "outro", "ja tinha"],
+        );
+        let arq = dir.caminho().join("cofre.bin");
+        let mut c = Cofre::criar(&arq, SENHA, KDF).unwrap();
+        c.adicionar("ja tinha", "x", "manual").unwrap();
+
+        let (adicionados, ignorados) = c.importar(&fora, "senha da exportacao").unwrap();
+        // Entram "bom" (uma vez só) e "outro"; ficam de fora o repetido no arquivo, o só-espaços, o vazio, o grande
+        // demais e o que o cofre já tinha. Antes só o último era contado: o resto sumia sem aviso.
+        assert_eq!((adicionados, ignorados), (2, 5));
+        let textos: Vec<&str> = c.dados.itens.iter().map(|i| i.texto.as_str()).collect();
+        assert_eq!(textos, vec!["ja tinha", "bom", "outro"]);
+        // O que entrou foi mesmo gravado.
+        assert_eq!(Cofre::abrir(&arq, SENHA).unwrap().quantidade(), 3);
+    }
+
+    #[test]
+    fn importar_conta_o_limite_de_itens_so_sobre_o_que_entraria() {
+        let dir = pasta();
+        let fora = dir.caminho().join("fora.clippitvault");
+        let arq = dir.caminho().join("cofre.bin");
+        let mut c = Cofre::criar(&arq, SENHA, KDF).unwrap();
+        for i in 0..(MAX_ITENS - 2) {
+            c.dados.itens.push(ItemCofre {
+                id: format!("c{i:04}"),
+                rotulo: "x".into(),
+                origem: "manual".into(),
+                criado_ms: 0,
+                texto: format!("do cofre {i}"),
+            });
+        }
+        // Dois itens válidos e cinco que não contam (vazios, só espaços, repetidos): cabe, mesmo que o arquivo
+        // tenha mais itens do que as duas vagas que sobram.
+        exportacao_de_fora(
+            &fora,
+            "senha da exportacao",
+            &["do cofre 0", "", " ", "novo 1", "novo 1", "\n", "novo 2"],
+        );
+        assert_eq!(c.importar(&fora, "senha da exportacao").unwrap(), (2, 5));
+        assert_eq!(c.quantidade(), MAX_ITENS);
+
+        // Cheio de verdade: um item válido a mais não entra, e nada muda.
+        let mais = dir.caminho().join("mais.clippitvault");
+        exportacao_de_fora(&mais, "senha da exportacao", &["um a mais"]);
+        assert!(matches!(
+            c.importar(&mais, "senha da exportacao"),
+            Err(ErroCofre::CofreCheio)
+        ));
+        assert_eq!(c.quantidade(), MAX_ITENS);
+    }
+
     #[test]
     fn importar_arquivo_inexistente_ou_gigante() {
         let dir = pasta();
@@ -1041,20 +1125,65 @@ mod tests {
 
     #[test]
     fn mensagens_de_erro_nao_contem_conteudo() {
-        for e in [
-            ErroCofre::NaoExiste,
-            ErroCofre::JaExiste,
-            ErroCofre::SenhaIncorreta,
-            ErroCofre::SenhaFraca,
-            ErroCofre::ItemNaoEncontrado,
-            ErroCofre::GrandeDemais,
-            ErroCofre::CofreCheio,
+        // Cada caminho de erro recebe a marca como senha, texto, rótulo ou id: nada disso pode voltar na mensagem
+        // (nem no `Debug`), que acaba em notificação, log e resposta do IPC.
+        const MARCA: &str = "MARCA-SECRETA-5d0c";
+        let dir = pasta();
+        let arq = dir.caminho().join("cofre.bin");
+        let mut c = Cofre::criar(&arq, SENHA, KDF).unwrap();
+        let (id, _) = c
+            .adicionar(
+                &format!("guardado-{MARCA}"),
+                &format!("rotulo-{MARCA}"),
+                "manual",
+            )
+            .unwrap();
+
+        let adulterado = dir.caminho().join("adulterado.bin");
+        let mut bytes = fs::read(&arq).unwrap();
+        let meio = bytes.len() / 2;
+        bytes[meio] ^= 0xFF;
+        fs::write(&adulterado, &bytes).unwrap();
+
+        let erros: Vec<ErroCofre> = vec![
+            c.adicionar(
+                &format!("{MARCA}{}", "x".repeat(MAX_TEXTO)),
+                MARCA,
+                "manual",
+            )
+            .unwrap_err(),
+            c.adicionar("   ", MARCA, "manual").unwrap_err(),
+            c.adicionar(MARCA, MARCA, "origem-que-nao-existe")
+                .unwrap_err(),
+            c.remover(MARCA).unwrap_err(),
+            c.renomear(MARCA, MARCA).unwrap_err(),
+            c.trocar_senha(MARCA, "outra frase 22").unwrap_err(),
+            c.trocar_senha(SENHA, "curta").unwrap_err(),
+            c.exportar(&dir.caminho().join("x.clippitvault"), "curta")
+                .unwrap_err(),
+            Cofre::abrir(&arq, MARCA).unwrap_err(),
+            Cofre::abrir(&adulterado, SENHA).unwrap_err(),
+            Cofre::abrir(&dir.caminho().join("nao-existe.bin"), SENHA).unwrap_err(),
+            Cofre::criar(&arq, SENHA, KDF).unwrap_err(),
+            Cofre::criar(
+                &dir.caminho().join("outro.bin"),
+                MARCA.get(..4).unwrap(),
+                KDF,
+            )
+            .unwrap_err(),
             ErroCofre::Invalido("x"),
             ErroCofre::Corrompido("y"),
             ErroCofre::VersaoNaoSuportada(3),
             ErroCofre::Io(io::Error::from(io::ErrorKind::PermissionDenied)),
-        ] {
-            assert!(!e.to_string().is_empty());
+        ];
+        // Nenhum caminho pode ter dado certo por engano (o `unwrap_err` acima já garante) e todos dizem alguma coisa.
+        assert!(erros.len() >= 15);
+        for e in &erros {
+            let texto = format!("{e} | {e:?}");
+            assert!(!e.to_string().is_empty(), "{texto}");
+            assert!(!texto.contains(MARCA), "a marca vazou em: {texto}");
+            assert!(!texto.contains(&id), "o id do item vazou em: {texto}");
+            assert!(!texto.contains("guardado-"), "o texto vazou em: {texto}");
         }
     }
 

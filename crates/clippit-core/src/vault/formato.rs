@@ -40,6 +40,13 @@ pub const BLOCO: usize = 4096;
 /// Maior arquivo de cofre aceito (um arquivo maior é lixo ou ataque).
 pub const MAX_ARQUIVO: usize = 16 * 1024 * 1024;
 
+/// Tetos do que o cabeçalho de um arquivo pode pedir ao Argon2id. O cofre criado pelo Clippit usa `PADRAO` (64 MiB,
+/// 3 passadas, 1 faixa): os tetos deixam folga para o formato subir os parâmetros no futuro, mas não os mil e
+/// poucos MiB que um arquivo adulterado poderia pedir.
+const MAX_MEMORIA_KIB: u32 = 256 * 1024;
+const MAX_PASSADAS: u32 = 10;
+const MAX_PARALELISMO: u8 = 4;
+
 /// Parâmetros do Argon2id guardados no cabeçalho.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParamsKdf {
@@ -63,11 +70,12 @@ impl ParamsKdf {
         paralelismo: 1,
     };
 
-    /// Um arquivo adulterado não pode pedir gigabytes de memória nem horas de CPU.
+    /// Um arquivo adulterado (ou um backup entregue por outra pessoa) não pode pedir gigabytes de memória nem
+    /// horas de CPU: a derivação roda a cada tentativa de senha, antes de qualquer conferência.
     fn dentro_dos_limites(&self) -> bool {
-        (8..=1024 * 1024).contains(&self.memoria_kib)
-            && (1..=32).contains(&self.passadas)
-            && (1..=16).contains(&self.paralelismo)
+        (8..=MAX_MEMORIA_KIB).contains(&self.memoria_kib)
+            && (1..=MAX_PASSADAS).contains(&self.passadas)
+            && (1..=MAX_PARALELISMO).contains(&self.paralelismo)
             && self.memoria_kib >= 8 * u32::from(self.paralelismo)
     }
 }
@@ -376,6 +384,51 @@ mod tests {
             ler_cabecalho(&arquivo),
             Err(ErroCofre::Corrompido(_))
         ));
+    }
+
+    #[test]
+    fn tetos_do_cabecalho_nao_deixam_pedir_mais_que_o_necessario() {
+        let sal = novo_sal();
+        let k = chave("frase de teste", &sal);
+        let com = |memoria: u32, passadas: u32, paralelismo: u8| {
+            let mut arquivo = selar(&k, &sal, &KDF, b"x").unwrap();
+            arquivo[6..10].copy_from_slice(&memoria.to_le_bytes());
+            arquivo[10..14].copy_from_slice(&passadas.to_le_bytes());
+            arquivo[14] = paralelismo;
+            ler_cabecalho(&arquivo).map(|_| ())
+        };
+
+        // Os tetos em si ainda valem (só se lê o cabeçalho: nenhuma derivação roda aqui).
+        assert!(com(MAX_MEMORIA_KIB, MAX_PASSADAS, MAX_PARALELISMO).is_ok());
+        // Um passo acima de cada teto é recusado. Antes dos tetos novos o arquivo podia pedir 1 GiB, 32 passadas
+        // e 16 faixas, e cada tentativa de senha pagava por isso.
+        for (memoria, passadas, paralelismo) in [
+            (MAX_MEMORIA_KIB + 1, 1, 1),
+            (1024 * 1024, 3, 1),
+            (64 * 1024, MAX_PASSADAS + 1, 1),
+            (64 * 1024, 32, 1),
+            (64 * 1024, 3, MAX_PARALELISMO + 1),
+            (64 * 1024, 3, 16),
+        ] {
+            assert!(
+                matches!(
+                    com(memoria, passadas, paralelismo),
+                    Err(ErroCofre::Corrompido(_))
+                ),
+                "{memoria} KiB, {passadas} passadas, {paralelismo} faixas devia ser recusado"
+            );
+        }
+    }
+
+    #[test]
+    fn o_padrao_de_producao_cabe_nos_tetos_e_nao_foi_enfraquecido() {
+        let padrao = ParamsKdf::PADRAO;
+        assert!(padrao.dentro_dos_limites());
+        // Quem baixar estes números sem querer deixa o cofre de todo mundo mais barato de quebrar offline.
+        assert!(padrao.memoria_kib >= 64 * 1024, "{padrao:?}");
+        assert!(padrao.passadas >= 3, "{padrao:?}");
+        // E o parâmetro dos testes nunca pode ser confundido com ele.
+        assert_ne!(padrao, ParamsKdf::SO_PARA_TESTES);
     }
 
     #[test]

@@ -746,10 +746,34 @@ fn arquivo_do_cofre_e_privado() {
 
 #[test]
 fn proteger_memoria_desliga_o_dumpable() {
+    /// A flag é do processo inteiro, e os outros testes rodam nele ao mesmo tempo: devolve o valor de antes ao
+    /// sair (inclusive se uma conferência falhar), para ninguém herdar o core dump desligado.
+    struct Devolve(libc::c_int);
+    impl Drop for Devolve {
+        fn drop(&mut self) {
+            // SAFETY: só muda a flag do próprio processo, de volta ao que ela era.
+            unsafe { libc::prctl(libc::PR_SET_DUMPABLE, self.0 as libc::c_ulong, 0, 0, 0) };
+        }
+    }
+    // SAFETY: só lê a flag do próprio processo.
+    let antes = unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) };
+    let _devolve = Devolve(antes);
+
     proteger_memoria_do_processo();
     // SAFETY: só lê a flag do próprio processo.
     let dumpable = unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) };
     assert_eq!(dumpable, 0);
+}
+
+#[test]
+fn o_servico_de_producao_usa_o_kdf_padrao() {
+    // `CofreServico::novo` é o que o daemon usa de verdade. Todos os outros testes injetam o KDF rápido: sem este,
+    // trocar `PADRAO` por `SO_PARA_TESTES` em `novo` deixaria tudo verde e os cofres novos com derivação trivial.
+    // Só lê o campo: nada é criado nem gravado no caminho de produção.
+    let historico = Arc::new(Mutex::new(HistoryManager::new_in_memory(10).unwrap()));
+    let servico = CofreServico::novo(historico);
+    assert_eq!(servico.kdf, ParamsKdf::PADRAO);
+    assert_ne!(servico.kdf, ParamsKdf::SO_PARA_TESTES);
 }
 
 // ───────────────────────────── sugestões ─────────────────────────────
