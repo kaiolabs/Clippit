@@ -5,6 +5,7 @@ import unittest
 
 from clippit_ia import erros
 from clippit_ia.agente import claude, criar_sessao
+from clippit_ia.agente.claude import SessaoClaude
 from tests.test_agente_util import params_claude
 
 
@@ -102,3 +103,64 @@ class ClaudeAgenteTest(unittest.TestCase):
     def test_modelo_invalido(self):
         with self.assertRaises(erros.ErroConfiguracao):
             criar_sessao(params_claude("simple", modelo=";rm")).enviar("x", self._sem_mudar)
+
+
+def tool_use(tid: str, nome: str, entrada: dict) -> dict:
+    return {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": tid, "name": nome, "input": entrada}]}}
+
+
+def tool_result(tid: str, erro: bool = False) -> dict:
+    bloco = {"type": "tool_result", "tool_use_id": tid, "content": "ok", "is_error": erro}
+    return {"type": "user", "message": {"content": [bloco]}}
+
+
+class ClaudeArquivosTest(unittest.TestCase):
+    """Os arquivos que o Claude Code grava ou edita aparecem no passo que mexeu neles."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.pasta = os.path.realpath(tmp.name)
+        self.s = self.nova_sessao()
+
+    def nova_sessao(self) -> SessaoClaude:
+        return SessaoClaude(params_claude("simple", cwd=self.pasta))
+
+    def criar(self, nome: str) -> str:
+        caminho = os.path.join(self.pasta, nome)
+        with open(caminho, "w", encoding="utf-8") as f:
+            f.write("x")
+        return caminho
+
+    def rodar(self, nome: str, entrada: dict, erro: bool = False) -> dict:
+        self.s._processar_evento(tool_use("t1", nome, entrada))
+        self.s._processar_evento(tool_result("t1", erro))
+        return self.s._passos.obter("t1")
+
+    def test_ferramentas_que_gravam_mostram_o_arquivo(self):
+        casos = [
+            ("Write", "file_path", "salvo"),
+            ("Edit", "file_path", "editado"),
+            ("MultiEdit", "file_path", "editado"),
+            ("NotebookEdit", "notebook_path", "editado"),
+        ]
+        for nome, chave, acao in casos:
+            with self.subTest(ferramenta=nome):
+                self.s = self.nova_sessao()
+                caminho = self.criar("a.txt")
+                passo = self.rodar(nome, {chave: caminho, "content": "x" * 1000})
+                self.assertEqual([(a["caminho"], a["tipo"], a["acao"]) for a in passo["arquivos"]],
+                                 [(caminho, "arquivo", acao)])
+                self.assertEqual(self.s._arquivos_do_turno, {})  # nada preso à espera do resultado
+
+    def test_caminho_relativo_vale_a_partir_da_pasta_da_sessao(self):
+        caminho = self.criar("rel.png")
+        passo = self.rodar("Write", {"file_path": "rel.png"})
+        self.assertEqual([(a["caminho"], a["tipo"]) for a in passo["arquivos"]], [(caminho, "imagem")])
+
+    def test_erro_ou_arquivo_que_nao_existe_nao_mostra_nada(self):
+        self.assertNotIn("arquivos", self.rodar("Edit", {"file_path": self.criar("a.txt")}, erro=True))
+        self.assertNotIn("arquivos", self.rodar("Write", {"file_path": os.path.join(self.pasta, "nao-existe.txt")}))
+
+    def test_ferramentas_que_so_leem_nao_mostram_arquivo(self):
+        self.assertNotIn("arquivos", self.rodar("Read", {"file_path": self.criar("a.txt")}))

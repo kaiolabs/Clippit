@@ -8,6 +8,7 @@ import unittest
 
 from clippit_ia import erros
 from clippit_ia.agente import NivelIndisponivel, ProtocoloIndisponivel, criar_sessao
+from clippit_ia.agente.codex import SessaoCodex
 from tests.test_agente_util import FAKE_CODEX, params_codex, params_codex_cenario
 
 
@@ -229,3 +230,211 @@ class CodexAgenteTest(unittest.TestCase):
 
 
 from clippit_ia.agente import ParametrosSessao
+
+
+PNG = b"\x89PNG\r\n\x1a\n"
+
+
+def evento(metodo: str, item: dict) -> dict:
+    return {"method": metodo, "params": {"item": item}}
+
+
+class CodexImagemTest(unittest.TestCase):
+    """Os itens que não são comando nem texto: antes o chat ficava parado, sem mostrar nada."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.pasta = os.path.realpath(tmp.name)
+
+    def png(self, nome: str = "praia.png") -> str:
+        caminho = os.path.join(self.pasta, nome)
+        with open(caminho, "wb") as f:
+            f.write(PNG)
+        return caminho
+
+    def sessao(self) -> SessaoCodex:
+        s = SessaoCodex(params_codex("simple", cwd=self.pasta))
+        s._reset_turno()
+        return s
+
+    def texto_final(self, s: SessaoCodex, texto: str) -> None:
+        item = {"id": "msg-final", "type": "agentMessage", "phase": "final_answer"}
+        s._processar_evento(evento("item/started", item))
+        s._processar_evento(evento("item/completed", {**item, "text": texto}))
+
+    def test_turno_de_imagem_de_ponta_a_ponta(self):
+        # Um processo de verdade: o PNG em base64 vem numa linha de 5 MiB e o texto final traz o markdown quebrado.
+        imagem = self.png()
+        env = {**os.environ, "CLIPPIT_FAKE_CENARIO": "imagem", "CLIPPIT_FAKE_IMAGEM": imagem,
+               "CLIPPIT_FAKE_RESPOSTA": "![Praia ao entardecer](https://)"}
+        vistos = []
+        s = criar_sessao(params_codex("imagem", ambiente=env, cwd=self.pasta, timeout_total=20.0))
+        r = s.enviar("Me gere uma praia", lambda passos, pensando, texto: vistos.append([p["estado"] for p in passos]))
+        self.assertEqual(r.fim, "completo")
+        passo = next(p for p in r.passos if p["ferramenta"] == "imagem")
+        self.assertEqual((passo["titulo"], passo["estado"]), ("Gerando imagem", "feito"))
+        self.assertEqual(passo["detalhe"], "Uma praia ao entardecer")
+        self.assertEqual([(a["caminho"], a["tipo"], a["acao"]) for a in passo["arquivos"]], [(imagem, "imagem", "gerado")])
+        self.assertEqual(r.texto, "Praia ao entardecer")
+        self.assertIn(["rodando"], vistos)  # a tela viu o passo rodando antes de ele terminar
+
+    def test_imagem_do_started_ao_completed(self):
+        imagem = self.png()
+        s = self.sessao()
+        s._processar_evento(evento("item/started", {
+            "id": "exec-1", "type": "imageGeneration", "status": "in_progress", "revisedPrompt": None, "result": ""}))
+        passo = s._passos.obter("exec-1")
+        self.assertEqual((passo["ferramenta"], passo["titulo"], passo["estado"]), ("imagem", "Gerando imagem", "rodando"))
+        self.assertNotIn("arquivos", passo)
+
+        efeito = s._processar_evento(evento("item/completed", {
+            "id": "exec-1", "type": "imageGeneration", "status": "completed", "result": "A" * (5 * 1024 * 1024),
+            "revisedPrompt": "Praia simples", "savedPath": imagem, "failure": None}))
+        self.assertTrue(efeito.ferramenta_concluiu)
+        self.assertEqual((passo["estado"], passo["detalhe"]), ("feito", "Praia simples"))
+        self.assertEqual([a["caminho"] for a in passo["arquivos"]], [imagem])
+        self.assertEqual(len(s._passos.passos), 1)
+        # Os megabytes do PNG não ficam presos na sessão.
+        self.assertNotIn("result", s._itens["exec-1"])
+
+    def test_so_o_completed_ja_cria_o_passo_pronto(self):
+        imagem = self.png()
+        s = self.sessao()
+        s._processar_evento(evento("item/completed", {
+            "id": "exec-2", "type": "imageGeneration", "status": "completed", "savedPath": imagem}))
+        passo = s._passos.obter("exec-2")
+        self.assertEqual((passo["titulo"], passo["estado"]), ("Gerando imagem", "feito"))
+        self.assertEqual([a["caminho"] for a in passo["arquivos"]], [imagem])
+
+    def test_editar_imagem(self):
+        s = self.sessao()
+        s._processar_evento(evento("item/started", {
+            "id": "exec-3", "type": "imageGeneration", "status": "in_progress", "inputImages": ["/tmp/a.png"]}))
+        self.assertEqual(s._passos.obter("exec-3")["titulo"], "Editando imagem")
+
+    def test_sem_cota_de_imagens_mostra_o_erro(self):
+        s = self.sessao()
+        s._processar_evento(evento("item/completed", {
+            "id": "exec-4", "type": "imageGeneration", "status": "failed", "savedPath": self.png(),
+            "failure": {"type": "usageLimitExceeded", "limitId": "images", "resetsAt": None}}))
+        passo = s._passos.obter("exec-4")
+        self.assertEqual((passo["estado"], passo["resumo"]), ("erro", "limite de imagens atingido"))
+        self.assertNotIn("arquivos", passo)
+
+    def test_tipo_em_snake_case_tambem_vale(self):
+        s = self.sessao()
+        s._processar_evento(evento("item/started", {"id": "x", "type": "image_generation", "status": "in_progress"}))
+        self.assertEqual(s._passos.obter("x")["ferramenta"], "imagem")
+
+    def test_itens_novos_aparecem_como_passo(self):
+        casos = [
+            ({"type": "imageView", "path": "/tmp/fotos/gato.png"}, ("imagem", "Olhando imagem", "gato.png")),
+            ({"type": "sleep", "durationMs": 2000}, ("espera", "Aguardando", "2.0 s")),
+            ({"type": "contextCompaction"}, ("info", "Compactando a conversa", "")),
+            ({"type": "collabAgentToolCall", "tool": "spawnAgent", "prompt": "Procure o bug", "status": "completed"},
+             ("agente", "Subagente", "spawnAgent: Procure o bug")),
+            ({"type": "widgetDoFuturo"}, ("ferramenta", "Usando widgetDoFuturo", "")),
+        ]
+        for i, (item, (ferramenta, titulo, detalhe)) in enumerate(casos):
+            item = {"id": f"novo-{i}", **item}
+            with self.subTest(tipo=item["type"]):
+                s = self.sessao()
+                s._processar_evento(evento("item/started", item))
+                passo = s._passos.obter(item["id"])
+                self.assertEqual((passo["ferramenta"], passo["titulo"], passo["detalhe"], passo["estado"]),
+                                 (ferramenta, titulo, detalhe, "rodando"))
+                s._processar_evento(evento("item/completed", item))
+                self.assertEqual((passo["estado"], len(s._passos.passos)), ("feito", 1))
+
+    def test_item_novo_que_so_chega_completo(self):
+        s = self.sessao()
+        s._processar_evento(evento("item/completed", {"id": "z", "type": "sleep", "durationMs": 500}))
+        passo = s._passos.obter("z")
+        self.assertEqual((passo["titulo"], passo["detalhe"], passo["estado"]), ("Aguardando", "0.5 s", "feito"))
+
+    def test_item_novo_que_falhou(self):
+        s = self.sessao()
+        s._processar_evento(evento("item/completed", {"id": "w", "type": "widgetDoFuturo", "status": "failed"}))
+        self.assertEqual(s._passos.obter("w")["estado"], "erro")
+
+    def test_bastidores_nao_viram_passo(self):
+        s = self.sessao()
+        for tipo in ("userMessage", "reasoning", "hookPrompt", "functionCallOutput", "plan", "subAgentActivity",
+                     "enteredReviewMode", "exitedReviewMode"):
+            with self.subTest(tipo=tipo):
+                item = {"id": f"b-{tipo}", "type": tipo}
+                s._processar_evento(evento("item/started", item))
+                s._processar_evento(evento("item/completed", item))
+        self.assertEqual(s._passos.passos, [])
+
+    def test_arquivos_que_o_codex_criou_e_editou(self):
+        novo, velho = self.png("novo.png"), self.png("velho.png")
+        s = self.sessao()
+        item = {"id": "fc", "type": "fileChange", "status": "completed", "changes": [
+            {"path": "novo.png", "kind": {"type": "add"}},
+            {"path": velho, "kind": {"type": "update"}},
+            {"path": "apagado.png", "kind": {"type": "delete"}}]}
+        s._processar_evento(evento("item/started", {**item, "status": "inProgress"}))
+        s._processar_evento(evento("item/completed", item))
+        passo = s._passos.obter("fc")
+        self.assertEqual([(a["caminho"], a["acao"]) for a in passo["arquivos"]], [(novo, "criado"), (velho, "editado")])
+
+    def test_edicao_negada_nao_mostra_arquivo(self):
+        s = self.sessao()
+        s._processar_evento(evento("item/completed", {
+            "id": "fc", "type": "fileChange", "status": "declined",
+            "changes": [{"path": self.png(), "kind": {"type": "add"}}]}))
+        passo = s._passos.obter("fc")
+        self.assertEqual(passo["estado"], "erro")
+        self.assertNotIn("arquivos", passo)
+
+
+class CodexTextoFinalTest(unittest.TestCase):
+    """O texto final do agente e as imagens que ele cita."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.pasta = os.path.realpath(tmp.name)
+        self.s = SessaoCodex(params_codex("simple", cwd=self.pasta))
+        self.s._reset_turno()
+
+    def png(self, nome: str = "praia.png") -> str:
+        caminho = os.path.join(self.pasta, nome)
+        with open(caminho, "wb") as f:
+            f.write(PNG)
+        return caminho
+
+    def responder(self, texto: str):
+        item = {"id": "msg", "type": "agentMessage", "phase": "final_answer"}
+        self.s._processar_evento(evento("item/started", item))
+        self.s._processar_evento(evento("item/completed", {**item, "text": texto}))
+        return self.s._resultado_completo()
+
+    def test_markdown_de_imagem_quebrado_vira_texto(self):
+        r = self.responder("Pronta! ![Praia ao entardecer](https://)")
+        self.assertEqual(r.texto, "Pronta! Praia ao entardecer")
+        self.assertEqual(r.passos, [])
+
+    def test_imagem_citada_que_nenhum_passo_mostrou_ganha_um_passo(self):
+        imagem = self.png()
+        r = self.responder(f"Salvei a imagem em {imagem}.")
+        passo = r.passos[-1]
+        self.assertEqual((passo["ferramenta"], passo["titulo"], passo["estado"]), ("imagem", "Imagem salva", "feito"))
+        self.assertEqual([a["caminho"] for a in passo["arquivos"]], [imagem])
+
+    def test_imagem_que_um_passo_ja_mostra_nao_ganha_outro(self):
+        imagem = self.png()
+        self.s._processar_evento(evento("item/completed", {
+            "id": "exec", "type": "imageGeneration", "status": "completed", "savedPath": imagem}))
+        r = self.responder(f"Salvei em {imagem}.")
+        self.assertEqual([p["titulo"] for p in r.passos], ["Gerando imagem"])
+
+    def test_so_a_imagem_sem_texto_responde_pronto(self):
+        self.s._processar_evento(evento("item/completed", {
+            "id": "exec", "type": "imageGeneration", "status": "completed", "savedPath": self.png()}))
+        self.assertEqual(self.s._resultado_completo().texto, "Pronto.")
+
+    def test_sem_texto_e_sem_arquivo_continua_vazio(self):
+        self.assertEqual(self.s._resultado_completo().texto, "")
