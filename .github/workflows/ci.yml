@@ -91,6 +91,9 @@ jobs:
       - name: Rich history snippets in the extension
         run: node scripts/test-historico-rico.mjs
 
+      - name: Launcher start-screen suggestions
+        run: node scripts/test-sugestoes.mjs
+
       - name: Hunspell and dictionaries for the corrector tests
         run: |
           sudo apt-get update \

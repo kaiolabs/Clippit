@@ -692,6 +692,15 @@ function iconButton(iconName, normal, hover, onClick) {
 
 const esc = s => GLib.markup_escape_text(s, -1);
 
+// @sugestoes:begin
+// Sugestões da tela inicial do lançador: só as que existem agora. Com a IA desligada o comando da IA some da lista de
+// comandos; antes um id ausente virava um item sem título e o lançador quebrava ao desenhar (nem abria).
+function sugestoesDeComandos(cmds, ids) {
+    return ids.map(id => cmds.find(c => c.id === id)).filter(Boolean)
+        .map(c => ({...c, section: 'Sugestões', score: 0}));
+}
+// @sugestoes:end
+
 // ---- Texto --------------------------------------------------------------
 // Todas as posições são em code points (o mesmo que o Shell usa no cursor).
 
@@ -6634,9 +6643,8 @@ class Lancador {
                 .filter(x => x.n > 0).sort((x, y) => y.n - x.n).slice(0, 5);
             for (const {a} of used)
                 items.push(this._appItem(a, 100, 'Mais usados'));
-            const cmds = this._commands();
-            for (const id of ['cmd:historico', 'cmd:ia', 'cmd:game', 'cmd:clippit', 'cmd:lock'])
-                items.push({...cmds.find(c => c.id === id), section: 'Sugestões', score: 0});
+            items.push(...sugestoesDeComandos(this._commands(),
+                ['cmd:historico', 'cmd:ia', 'cmd:game', 'cmd:clippit', 'cmd:lock']));
             return items;
         }
 
@@ -8189,7 +8197,7 @@ class Lancador {
             aviso.clutter_text.line_wrap = true;
             aviso.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
             this._list.add_child(aviso);
-        } else if (cbMode && this._semInfo?.indexando) {
+        } else if (cbMode && this._semInfo?.indexando && (this._semInfo.indexados ?? 0) < (this._semInfo.total ?? 0)) {
             const nota = new St.Label({
                 text: `Indexando o histórico… ${this._semInfo.indexados}/${this._semInfo.total}`,
                 style: `${TX.small} color: ${T.text3}; padding: 10px ${T.pad}px 4px;`,
