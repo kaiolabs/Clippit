@@ -1,7 +1,7 @@
 //! Retenção e limpeza do histórico conforme `privacy.*`.
 
 use anyhow::Result;
-use clippit_core::privacy::ids_fixados_no_banco;
+use clippit_core::privacy::{apagar_vetores_historico, ids_fixados_no_banco};
 use clippit_core::{Config, HistoryManager};
 use std::path::PathBuf;
 use tracing::info;
@@ -56,5 +56,8 @@ pub fn limpar_historico_nao_fixado() -> Result<()> {
         "Histórico limpo ao sair: {} itens removidos (fixados preservados)",
         n
     );
+    if n > 0 && apagar_vetores_historico() {
+        info!("Vetores da busca por significado apagados junto com o histórico");
+    }
     Ok(())
 }

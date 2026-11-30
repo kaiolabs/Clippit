@@ -4,6 +4,7 @@ use super::backend::{corrector, run_async_stdin};
 use super::conf;
 use adw::prelude::*;
 use chrono::{Local, NaiveDateTime};
+use clippit_core::privacy::{apagar_indice_documentos, apagar_vetores_historico};
 use gtk::prelude::*;
 use libadwaita as adw;
 use serde_json::Value;
@@ -105,6 +106,9 @@ pub fn formatar_linha_status(v: &Value) -> String {
     if let Some(e) = v.get("erro").and_then(|x| x.as_str()) {
         return e.to_string();
     }
+    if let Some(m) = mensagem_de_falha(v) {
+        return m;
+    }
     if v.get("indexando").and_then(|x| x.as_bool()) == Some(true) {
         return "Indexando…".into();
     }
@@ -124,6 +128,20 @@ pub fn formatar_linha_status(v: &Value) -> String {
         }
     }
     linha
+}
+
+/// Texto para quando o `clippit-correct` respondeu que não deu (`ok: false` ao indexar, ou
+/// `motivo: "erro"` em qualquer rota); `None` se a resposta é normal.
+pub fn mensagem_de_falha(v: &Value) -> Option<String> {
+    let motivo = v.get("motivo").and_then(|x| x.as_str());
+    let detalhe = v.get("detalhe").and_then(|x| x.as_str()).unwrap_or("");
+    match motivo {
+        Some("erro") if detalhe.is_empty() => Some("Não consegui falar com o Clippit.".into()),
+        Some("erro") => Some(format!("Não consegui falar com o Clippit: {detalhe}")),
+        Some("desligado") => Some("Ligue \"Perguntar aos meus documentos\" primeiro.".into()),
+        Some("sem_pastas") => Some("Adicione uma pasta primeiro.".into()),
+        _ => None,
+    }
 }
 
 pub fn formatar_ultima_atualizacao(iso: &str) -> Option<String> {
@@ -448,6 +466,10 @@ pub fn create_page() -> gtk::Widget {
         let atualizar_btn = atualizar_btn_index.clone();
         move |s| {
             conf::set("docs_ativo", if s.is_active() { "true" } else { "false" });
+            if !s.is_active() {
+                // Desligar apaga o índice: ele guarda trechos de texto dos arquivos do usuário.
+                apagar_indice_documentos();
+            }
             atualizar_sub();
             atualizar_btn();
             consultar();
@@ -466,6 +488,14 @@ pub fn create_page() -> gtk::Widget {
             run_async_stdin(&["--documentos-indexar"], "{}", move |out| {
                 if out.trim().is_empty() {
                     aplicar(serde_json::json!({"erro": "Sem resposta ao indexar"}));
+                    return;
+                }
+                let resposta = parse_status_json(&out);
+                if resposta.get("ok").and_then(|x| x.as_bool()) == Some(false) {
+                    let texto = mensagem_de_falha(&resposta)
+                        .unwrap_or_else(|| "Não consegui indexar.".to_string());
+                    aplicar(serde_json::json!({"erro": texto}));
+                    return;
                 }
                 consultar();
             });
@@ -495,6 +525,10 @@ pub fn create_page() -> gtk::Widget {
             "historico_semantico",
             if s.is_active() { "true" } else { "false" },
         );
+        if !s.is_active() {
+            // Os vetores vêm do texto que o usuário copiou: desligado, não sobra nada deles.
+            apagar_vetores_historico();
+        }
     });
 
     let g_info = adw::PreferencesGroup::new();
@@ -582,6 +616,38 @@ mod tests {
             formatar_linha_status(&json!({"indexando": true})),
             "Indexando…"
         );
+    }
+
+    #[test]
+    fn falha_do_servidor_vira_texto_legivel() {
+        assert_eq!(
+            mensagem_de_falha(&json!({"ok": false, "motivo": "erro", "detalhe": "HTTP 502"}))
+                .unwrap(),
+            "Não consegui falar com o Clippit: HTTP 502"
+        );
+        assert_eq!(
+            mensagem_de_falha(&json!({"ok": false, "motivo": "erro"})).unwrap(),
+            "Não consegui falar com o Clippit."
+        );
+        assert!(
+            mensagem_de_falha(&json!({"ok": false, "motivo": "desligado"}))
+                .unwrap()
+                .contains("Perguntar aos meus documentos")
+        );
+        assert_eq!(
+            mensagem_de_falha(&json!({"ok": false, "motivo": "sem_pastas"})).unwrap(),
+            "Adicione uma pasta primeiro."
+        );
+        assert!(mensagem_de_falha(&json!({"ok": true})).is_none());
+        assert!(mensagem_de_falha(&json!({"arquivos": 3, "trechos": 9})).is_none());
+    }
+
+    #[test]
+    fn status_com_falha_mostra_o_motivo() {
+        let s = formatar_linha_status(
+            &json!({"ativo": false, "arquivos": 0, "trechos": 0, "motivo": "erro", "detalhe": "timeout"}),
+        );
+        assert!(s.contains("timeout"), "{s}");
     }
 
     #[test]

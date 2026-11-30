@@ -3,8 +3,8 @@
 use adw::prelude::*;
 use chrono::{Duration, Utc};
 use clippit_core::privacy::{
-    captura_pausada_ativa, captura_pausada_path, default_ignored_apps, escrever_pausa_ate,
-    escrever_pausa_indefinida, ids_fixados_no_banco, remover_pausa,
+    apagar_vetores_historico, captura_pausada_ativa, captura_pausada_path, default_ignored_apps,
+    escrever_pausa_ate, escrever_pausa_indefinida, ids_fixados_no_banco, remover_pausa,
 };
 use clippit_core::{t, Config, HistoryManager};
 use gtk::prelude::*;
@@ -298,7 +298,13 @@ pub fn create_page() -> gtk::Widget {
                 let fixados = ids_fixados_no_banco();
                 let desde = Utc::now() - Duration::hours(1);
                 match h.delete_since(desde, &fixados) {
-                    Ok(n) => eprintln!("✅ Removidos {n} itens da última hora"),
+                    Ok(n) => {
+                        eprintln!("✅ Removidos {n} itens da última hora");
+                        // Os vetores da busca por significado vêm do texto apagado: refaz do zero.
+                        if n > 0 {
+                            apagar_vetores_historico();
+                        }
+                    }
                     Err(e) => eprintln!("❌ {e}"),
                 }
             }
@@ -333,7 +339,10 @@ pub fn create_page() -> gtk::Widget {
             if let Some(h) = historico() {
                 let fixados = ids_fixados_no_banco();
                 match h.clear_except(&fixados) {
-                    Ok(n) => eprintln!("✅ Histórico apagado ({n} itens)"),
+                    Ok(n) => {
+                        eprintln!("✅ Histórico apagado ({n} itens)");
+                        apagar_vetores_historico();
+                    }
                     Err(e) => eprintln!("❌ {e}"),
                 }
             }

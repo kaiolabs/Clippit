@@ -269,7 +269,10 @@ pub fn create_page() -> gtk::Widget {
             db.push("clippit");
             db.push("history.db");
             match HistoryManager::new(db, 100).and_then(|h| h.clear()) {
-                Ok(_) => eprintln!("✅ Histórico apagado"),
+                Ok(_) => {
+                    eprintln!("✅ Histórico apagado");
+                    clippit_core::privacy::apagar_vetores_historico();
+                }
                 Err(e) => eprintln!("❌ Erro ao apagar histórico: {}", e),
             }
         });
