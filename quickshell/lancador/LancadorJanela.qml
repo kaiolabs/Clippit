@@ -9,6 +9,7 @@ import "../services"
 import ".."
 import "../lib/busca.js" as Busca
 import "../lib/aprovacao.js" as Aprov
+import "../lib/arquivos.js" as Arquivos
 import "../lib/compat.js" as Compat
 
 // The launcher window (and the clipboard panel next to it).
@@ -584,6 +585,8 @@ Scope {
             const lastA = l.chat.slice().reverse().find(m => m.role === "assistant" && !m.pending);
             const askingApprove = lastA && Aprov.approveOffersButtons(lastA);
             const asking = lastA && lastA.confirm && !lastA.confirmState;
+            const temFontes = lastA && lastA.sources && lastA.sources.length;
+            const temImagem = lastA && Arquivos.imagensDaResposta(lastA).length && !temFontes;
             var footApprove = null;
             if (askingApprove && lastA.approve.opcoes && lastA.approve.opcoes.length) {
                 footApprove = [{label: lastA.approve.opcoes[0].rotulo, key: "↵"}];
@@ -594,7 +597,8 @@ Scope {
             return {where: chatRodapeWhere(), icon: "sparkles", usage: IaRotulos.barras("chat"), actions: l.busyChat ? [{label: "Parar", key: Conf.label("fechar"), run: () => l.stopAsk()}]
                 : footApprove ? footApprove
                 : asking ? [{label: "Rodar", key: "↵"}, {label: "Cancelar", key: Conf.label("fechar")}]
-                : [{label: "Enviar", key: "↵"}, lastA && lastA.sources && lastA.sources.length ? {label: "Abrir fonte", key: Conf.label("copiar")} : null,
+                : [{label: "Enviar", key: "↵"}, temFontes ? {label: "Abrir fonte", key: Conf.label("copiar")}
+                    : temImagem ? {label: "Copiar imagem", key: Conf.label("copiar")} : null,
                     {label: "Nova", key: Conf.label("nova_conversa")}, {label: "Conversas", key: Conf.label("conversas")}, {label: "Copiados", key: Conf.label("lado")}]};
         }
         if (l.view === "texto" && l.tx)

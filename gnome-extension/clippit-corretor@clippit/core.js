@@ -25,6 +25,7 @@ import Gio from 'gi://Gio';
 import IBus from 'gi://IBus';
 import Meta from 'gi://Meta';
 import Pango from 'gi://Pango';
+import GdkPixbuf from 'gi://GdkPixbuf';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -1088,10 +1089,13 @@ function makeDots() {
 
 // O ícone e o nome de cada ferramenta que a IA usa, no jeito que a pessoa fala (scripts/test-passos.mjs testa o trecho).
 // @passos:begin
+const PASSO_ARQUIVOS_MAX = 6;
+const PASSO_MINI_MAX_L = 560;
+const PASSO_MINI_MAX_A = 340;
 const PASSO_ICONE_TIPO = {
     comando: 'terminal', executar_comando: 'terminal', arquivo: 'file-text', busca: 'search', web: 'globe',
     mcp: 'sparkles', agente: 'wand-sparkles', janelas: 'app-window', aviso: 'triangle-alert', info: 'info',
-    ferramenta: 'sparkles',
+    ferramenta: 'sparkles', imagem: 'image', espera: 'clock',
 };
 const PASSO_FERRAMENTA = {
     info_sistema: ['monitor', 'Lendo o sistema'], processos: ['monitor', 'Vendo os processos'],
@@ -1131,6 +1135,64 @@ function tempoLegivel(seg) {
     if (s < 60)
         return `${(Math.round(s * 10) / 10).toFixed(1).replace('.', ',')} s`;
     return `${Math.floor(s / 60)} min ${String(Math.floor(s % 60)).padStart(2, '0')} s`;
+}
+
+// Os arquivos que um passo gerou ou mexeu: miniatura para imagem, atalho para o resto. quickshell/lib/arquivos.js
+// espelha estes helpers (mantenha igual; scripts/test-arquivos.mjs compara os dois).
+function arquivosValidos(passo) {
+    const lista = passo?.arquivos;
+    if (!Array.isArray(lista))
+        return [];
+    const vistos = new Set();
+    const saida = [];
+    for (const a of lista) {
+        if (saida.length >= PASSO_ARQUIVOS_MAX)
+            break;
+        const caminho = typeof a?.caminho === 'string' ? a.caminho.trim() : '';
+        if (!caminho.startsWith('/') || vistos.has(caminho))
+            continue;
+        vistos.add(caminho);
+        saida.push({
+            caminho,
+            nome: (typeof a.nome === 'string' && a.nome.trim()) || caminho.slice(caminho.lastIndexOf('/') + 1),
+            tipo: a.tipo === 'imagem' ? 'imagem' : 'arquivo',
+            acao: typeof a.acao === 'string' ? a.acao : '',
+        });
+    }
+    return saida;
+}
+
+function imagensDaResposta(msg) {
+    const passos = Array.isArray(msg?.steps) ? msg.steps : [];
+    const vistos = new Set();
+    return passos.flatMap(p => arquivosValidos(p))
+        .filter(a => a.tipo === 'imagem' && !vistos.has(a.caminho) && vistos.add(a.caminho));
+}
+
+function rotuloDoArquivo(arquivo) {
+    return arquivo.acao ? `${arquivo.nome} · ${arquivo.acao}` : arquivo.nome;
+}
+
+// A caixa da miniatura enquanto o tamanho real não é conhecido.
+function miniaturaProvisoria() {
+    return {largura: PASSO_MINI_MAX_L, altura: Math.round(PASSO_MINI_MAX_L * 9 / 16)};
+}
+
+// Cabe no teto sem esticar: nunca passa do tamanho natural da imagem.
+function tamanhoMiniatura(largura, altura) {
+    largura = Number(largura);
+    altura = Number(altura);
+    if (!(largura > 0 && altura > 0))
+        return miniaturaProvisoria();
+    const escala = Math.min(1, PASSO_MINI_MAX_L / largura, PASSO_MINI_MAX_A / altura);
+    return {largura: Math.max(1, Math.round(largura * escala)), altura: Math.max(1, Math.round(altura * escala))};
+}
+
+// file:// com cada trecho codificado (espaço, #, ?, %, aspas, parênteses): vale dentro de url("...") do CSS do St.
+function urlDoArquivo(caminho) {
+    const trechos = String(caminho).split('/').filter(t => t.length);
+    return `file:///${trechos.map(t => encodeURIComponent(t)
+        .replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join('/')}`;
 }
 // @passos:end
 
@@ -2387,6 +2449,14 @@ const LSTYLE = {
     stepTitle: TX.smallStrong,
     stepDetail: TX.small,
     stepTime: TX.tiny,
+    passoArquivos: `padding: 2px 10px 6px 40px; spacing: 6px;`,
+    passoThumb: `padding: 0; border-radius: ${T.r3}; border: 1px solid ${T.line}; background-color: ${T.surface};`,
+    passoThumbHover: `padding: 0; border-radius: ${T.r3}; border: 1px solid ${C.accent}; background-color: ${T.hover};`,
+    passoArqChip: `padding: 4px 10px; spacing: 6px; border-radius: ${T.r2}; background-color: ${T.surface}; border: 1px solid ${T.line};`,
+    passoArqChipHover: `padding: 4px 10px; spacing: 6px; border-radius: ${T.r2}; background-color: ${T.hover}; border: 1px solid ${C.accent};`,
+    passoArqChipOff: `padding: 4px 10px; spacing: 6px; border-radius: ${T.r2}; background-color: transparent; border: 1px solid ${T.line};`,
+    passoArqNome: TX.small,
+    passoArqNomeOff: `${TX.small} color: ${T.text3};`,
     thinking: `${TX.small} font-style: italic;`,
     // Saída de comando
     outBox: UI.code,
@@ -5604,6 +5674,8 @@ class Lancador {
                 } else if (last && copy && last.sources?.length) {
                     Gio.AppInfo.launch_default_for_uri(last.sources[0], global.create_app_launch_context(0, -1));
                     this._close();
+                } else if (last && copy && !last.sources?.length && imagensDaResposta(last).length) {
+                    this._copiarImagemResposta(last);
                 } else if (last?.text) {
                     this._consumed = true;
                     St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, last.text);
@@ -6161,7 +6233,9 @@ class Lancador {
             : footApprove ? footApprove
                 : asking ? [{label: 'Rodar', key: '↵'}, {label: 'Cancelar', key: keyLabel('fechar')}]
                 : [{label: 'Enviar', key: '↵'}, last?.sources?.length && {label: 'Abrir fonte', key: keyLabel('copiar')},
-                    {label: 'Nova', key: keyLabel('nova_conversa')}, {label: 'Conversas', key: keyLabel('conversas')}, {label: 'Copiados', key: keyLabel('lado')}],
+                    !last?.sources?.length && imagensDaResposta(last).length && {label: 'Copiar imagem', key: keyLabel('copiar')},
+                    {label: 'Nova', key: keyLabel('nova_conversa')}, {label: 'Conversas', key: keyLabel('conversas')},
+                    {label: 'Copiados', key: keyLabel('lado')}],
         iaUsoBarras('chat', () => {
             if (this._panel)
                 this._render();
@@ -6549,7 +6623,8 @@ class Lancador {
         const fmtRodando = t0 => tempoLegivel((GLib.get_monotonic_time() - t0) / 1e6);
         // O texto ao vivo e os segundos de quem ainda roda não entram na chave (senão tudo recomeçaria a cada tique).
         const key = JSON.stringify({
-            p: steps.map(p => [p.ferramenta, p.titulo, p.detalhe, p.estado, p.resumo, p.estado === 'rodando' ? 0 : p.segundos]),
+            p: steps.map(p => [p.ferramenta, p.titulo, p.detalhe, p.estado, p.resumo, p.estado === 'rodando' ? 0 : p.segundos,
+                arquivosValidos(p).map(a => [a.caminho, a.tipo, a.acao])]),
             t: st.pensando,
         }) + (final ? 'f' : '');
         if (key === this._stepsKey) {
@@ -6620,6 +6695,12 @@ class Lancador {
             this._stepsBox.add_child(row);
             if (novo)
                 animEntrada(row, {dy: 8, duration: 240});
+            const arqBox = this._renderPassoArquivos(p);
+            if (arqBox) {
+                this._stepsBox.add_child(arqBox);
+                if (novo)
+                    animEntrada(arqBox, {dy: 6, duration: 220, delay: 40});
+            }
         });
         if (!final && st.pensando !== false) {
             const row = new St.BoxLayout({style: 'spacing: 10px; padding: 6px 10px;'});
@@ -6633,6 +6714,87 @@ class Lancador {
             }
         }
         this._stepsBox.visible = this._stepsBox.get_n_children() > 0;
+    }
+
+    // Abre no programa padrão (um arquivo ou uma pasta) e fecha o painel.
+    _abrirDoPasso(gioFile) {
+        try {
+            Gio.AppInfo.launch_default_for_uri(gioFile.get_uri(), global.create_app_launch_context(0, -1));
+            this._consumed = true;
+            this._close();
+        } catch (e) {
+            Main.notify('Clippit', `Não consegui abrir: ${e.message}`);
+        }
+    }
+
+    // A imagem que o agente gerou, em miniatura: um clique abre no visualizador.
+    _passoMiniatura(arq) {
+        const [, largura, altura] = GdkPixbuf.Pixbuf.get_file_info(arq.caminho);
+        const dim = tamanhoMiniatura(largura, altura);
+        const btn = new St.Button({style: LSTYLE.passoThumb, can_focus: false, reactive: true, track_hover: true,
+            x_align: Clutter.ActorAlign.START});
+        btn.set_child(new St.Widget({
+            style: `background-image: url("${urlDoArquivo(arq.caminho)}"); background-size: contain;
+                background-repeat: no-repeat; border-radius: ${T.r3}; width: ${dim.largura}px; height: ${dim.altura}px;`,
+        }));
+        btn.connect('notify::hover', () => {
+            btn.style = btn.hover ? LSTYLE.passoThumbHover : LSTYLE.passoThumb;
+        });
+        btn.connect('clicked', () => this._abrirDoPasso(Gio.File.new_for_path(arq.caminho)));
+        return btn;
+    }
+
+    // Qualquer outro arquivo que o agente criou ou editou: um clique abre a PASTA dele, nunca o arquivo (um script ou
+    // um .desktop que ele escreveu não pode rodar com um clique). Sem o arquivo no disco o atalho fica apagado.
+    _passoArquivoChip(arq, existe) {
+        const btn = new St.Button({can_focus: false, reactive: existe, track_hover: existe,
+            x_align: Clutter.ActorAlign.START, style: existe ? LSTYLE.passoArqChip : LSTYLE.passoArqChipOff});
+        const inner = new St.BoxLayout({style: 'spacing: 6px;'});
+        const icone = lucide(arq.tipo === 'imagem' ? 'image' : 'file-text', 'g');
+        if (icone)
+            inner.add_child(new St.Icon({gicon: icone, icon_size: 14, y_align: Clutter.ActorAlign.CENTER}));
+        inner.add_child(new St.Label({
+            text: existe ? rotuloDoArquivo(arq) : `${arq.nome} (arquivo não encontrado)`,
+            style: existe ? LSTYLE.passoArqNome : LSTYLE.passoArqNomeOff, y_align: Clutter.ActorAlign.CENTER,
+        }));
+        btn.set_child(inner);
+        if (existe) {
+            btn.connect('notify::hover', () => {
+                btn.style = btn.hover ? LSTYLE.passoArqChipHover : LSTYLE.passoArqChip;
+            });
+            btn.connect('clicked', () => this._abrirDoPasso(Gio.File.new_for_path(arq.caminho).get_parent()));
+        }
+        return btn;
+    }
+
+    _renderPassoArquivos(p) {
+        const arquivos = arquivosValidos(p);
+        if (!arquivos.length)
+            return null;
+        const box = new St.BoxLayout({vertical: true, style: LSTYLE.passoArquivos, x_expand: true});
+        for (const arq of arquivos) {
+            const existe = GLib.file_test(arq.caminho, GLib.FileTest.EXISTS);
+            box.add_child(arq.tipo === 'imagem' && existe ? this._passoMiniatura(arq) : this._passoArquivoChip(arq, existe));
+        }
+        return box;
+    }
+
+    // Ctrl+Enter numa resposta com imagem (e sem fontes): a imagem vai para a área de transferência, como PNG.
+    _copiarImagemResposta(msg) {
+        try {
+            const caminho = imagensDaResposta(msg)[0].caminho;
+            if (!GLib.file_test(caminho, GLib.FileTest.EXISTS))
+                throw new Error('arquivo não encontrado');
+            const png = caminho.toLowerCase().endsWith('.png')
+                ? GLib.file_get_contents(caminho)[1]
+                : GdkPixbuf.Pixbuf.new_from_file(caminho).save_to_bufferv('png', [], [])[1];
+            St.Clipboard.get_default().set_content(St.ClipboardType.CLIPBOARD, 'image/png', GLib.Bytes.new(png));
+            this._consumed = true;
+            this._close();
+            Main.notify('Clippit', 'Imagem copiada.');
+        } catch (e) {
+            Main.notify('Clippit', `Não consegui copiar a imagem: ${e.message}`);
+        }
     }
 
     // ---- Desenho -------------------------------------------------------------

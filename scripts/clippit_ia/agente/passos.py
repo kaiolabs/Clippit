@@ -6,6 +6,7 @@ import os
 import re
 import shlex
 import time
+from datetime import datetime
 from typing import Optional
 
 from .. import rede
@@ -13,6 +14,7 @@ from .. import rede
 _MAX_DETALHE = 120
 _MAX_RESUMO = 140
 _MAX_SAIDA = 4000
+MAX_ARQUIVOS_POR_PASSO = 6
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish"})
 _FLAGS_DE_COMANDO = frozenset({"-c", "-lc", "-cl", "-ic", "-ci", "-ilc", "-lic"})
 
@@ -43,6 +45,11 @@ def truncar(texto: str, limite: int, *, quebrar_palavra: bool = True) -> str:
     return corte + "…"
 
 
+def normalizar_status(status) -> str:
+    """`inProgress`, `in_progress` e `in-progress` viram `inprogress`: o Codex mistura os dois estilos."""
+    return re.sub(r"[-_]", "", str(status or "").lower())
+
+
 def novo_passo(
     ferramenta: str,
     titulo: str,
@@ -51,8 +58,9 @@ def novo_passo(
     estado: str = "rodando",
     segundos: float = 0.0,
     resumo: str = "",
+    arquivos=None,
 ) -> dict:
-    return {
+    passo = {
         "ferramenta": ferramenta,
         "titulo": titulo,
         "detalhe": truncar(detalhe, _MAX_DETALHE),
@@ -60,6 +68,9 @@ def novo_passo(
         "segundos": round(float(segundos), 1),
         "resumo": truncar(resumo, _MAX_RESUMO, quebrar_palavra=False),
     }
+    if arquivos:
+        passo["arquivos"] = list(arquivos)
+    return passo
 
 
 def passo_info(titulo: str, detalhe: str = "") -> dict:
@@ -145,6 +156,32 @@ class RegistroPassos:
     def adicionar(self, passo: dict) -> None:
         self.passos.append(passo)
 
+    def caminhos_atribuidos(self) -> set:
+        vistos: set = set()
+        for passo in self.passos:
+            for arq in passo.get("arquivos") or ():
+                cam = arq.get("caminho")
+                if cam:
+                    vistos.add(cam)
+        return vistos
+
+    def anexar_arquivos(self, chave: str, lista) -> None:
+        """Pendura arquivos no passo, sem repetir caminho e até `MAX_ARQUIVOS_POR_PASSO`."""
+        passo = self._por_id.get(chave)
+        if passo is None:
+            return
+        atuais = list(passo.get("arquivos") or ())
+        vistos = {a.get("caminho") for a in atuais}
+        for item in lista or ():
+            if len(atuais) >= MAX_ARQUIVOS_POR_PASSO:
+                break
+            caminho = item.get("caminho") if isinstance(item, dict) else None
+            if caminho and caminho not in vistos:
+                vistos.add(caminho)
+                atuais.append(item)
+        if atuais:
+            passo["arquivos"] = atuais
+
 
 _RE_MCP = re.compile(r"^mcp__([^_]+)__")
 
@@ -168,7 +205,7 @@ def caminhos_mudanca(changes) -> str:
 
 
 def concluir_execucao(status, exit_code, saida: str = "") -> tuple:
-    st = str(status or "").lower()
+    st = normalizar_status(status)
     if st == "declined":
         return "erro", "negado por você"
     if st == "failed":
@@ -185,21 +222,56 @@ def concluir_execucao(status, exit_code, saida: str = "") -> tuple:
 
 
 def concluir_arquivo(status) -> tuple:
-    st = str(status or "").lower()
+    st = normalizar_status(status)
     if st == "declined":
         return "erro", "negado por você"
     if st == "failed":
         return "erro", ""
+    if st == "inprogress":
+        return "rodando", ""
     return "feito", ""
 
 
 def concluir_mcp(status, error: str = "") -> tuple:
-    st = str(status or "").lower()
+    st = normalizar_status(status)
     if st in ("failed", "error") or error:
         return "erro", resumo_tool(str(error or ""))
     if st == "declined":
         return "erro", "negado por você"
+    if st == "inprogress":
+        return "rodando", ""
     return "feito", ""
+
+
+_IMAGEM_FALHOU = frozenset({"failed", "error", "declined", "cancelled", "incomplete"})
+_IMAGEM_EM_ANDAMENTO = frozenset({"inprogress", "generating", "pending", "running"})
+
+
+def _resumo_falha_imagem(failure) -> str:
+    if not isinstance(failure, dict) or normalizar_status(failure.get("type")) != "usagelimitexceeded":
+        return ""
+    resumo = "limite de imagens atingido"
+    try:
+        hora = datetime.fromtimestamp(float(failure.get("resetsAt"))).strftime("%H:%M")
+    except (OSError, OverflowError, TypeError, ValueError):
+        return resumo
+    return f"{resumo} (renova às {hora})"
+
+
+def concluir_imagem(status, failure=None) -> tuple:
+    st = normalizar_status(status)
+    if st in _IMAGEM_FALHOU or failure:
+        return "erro", _resumo_falha_imagem(failure)
+    if st in _IMAGEM_EM_ANDAMENTO:
+        return "rodando", ""
+    return "feito", ""
+
+
+def caminho_da_entrada_claude(entrada) -> str:
+    """O arquivo que uma ferramenta do Claude Code (Read, Edit, Write, NotebookEdit…) recebeu."""
+    if not isinstance(entrada, dict):
+        return ""
+    return str(entrada.get("file_path") or entrada.get("path") or entrada.get("notebook_path") or "")
 
 
 def detalhe_ferramenta_claude(nome: str, entrada: dict) -> str:
@@ -209,8 +281,7 @@ def detalhe_ferramenta_claude(nome: str, entrada: dict) -> str:
     if nome == "Bash":
         return texto_passo(str(entrada.get("command") or ""))
     if nome in ("Read", "Edit", "Write", "MultiEdit", "NotebookEdit"):
-        cam = entrada.get("file_path") or entrada.get("path") or entrada.get("notebook_path") or ""
-        base = texto_passo(str(cam))
+        base = texto_passo(caminho_da_entrada_claude(entrada))
         extra = entrada.get("new_string") or entrada.get("content") or ""
         if nome != "Read" and extra:
             trecho = truncar(rede.redigir(str(extra)), 80, quebrar_palavra=False)

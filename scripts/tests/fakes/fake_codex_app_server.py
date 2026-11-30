@@ -227,6 +227,17 @@ def rodar_turno(est: Estado, prm):
         emit({"method": "turn/completed", "params": {"threadId": est.thread_id, "turn": {"id": est.turn_id, "status": "completed"}}})
         return
 
+    if CENARIO == "imagem":
+        # Como o Codex de verdade: o `completed` traz o PNG inteiro em base64 no `result` (aqui, 5 MiB numa linha só)
+        # e o `started` ainda não conhece o prompt revisado. Depois segue a resposta final comum (RESPOSTA).
+        gid = "exec-imagem-1"
+        base_item = {"id": gid, "type": "imageGeneration", "transparentBackground": None, "failure": None}
+        emit({"method": "item/started", "params": {"threadId": est.thread_id, "item": {
+            **base_item, "status": "in_progress", "revisedPrompt": None, "result": ""}}})
+        emit({"method": "item/completed", "params": {"threadId": est.thread_id, "item": {
+            **base_item, "status": "completed", "revisedPrompt": "Uma praia ao entardecer",
+            "result": "A" * (5 * 1024 * 1024), "savedPath": os.environ.get("CLIPPIT_FAKE_IMAGEM", "")}}})
+
     if CENARIO == "file_aprovacao":
         fid = "fc-1"
         emit({"method": "item/started", "params": {"threadId": est.thread_id, "item": {"id": fid, "type": "fileChange", "changes": [{"path": "/tmp/a.txt", "kind": "add"}]}}})

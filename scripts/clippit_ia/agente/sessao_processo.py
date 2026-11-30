@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
+import time
 from typing import Callable, Optional
 
 from .. import erros
-from . import passos, processo
+from . import arquivos, passos, processo
 from .evento import TIMEOUT_FILA, FimTurno
 from .pensando import ControlePensando
 from .sessao import Aprovacao, ParametrosSessao, Resultado, SessaoAgente
@@ -25,6 +27,7 @@ class SessaoProcesso(SessaoAgente):
         self._em_turno = False
         self._interrompido_por_nos = False
         self._reserva: Optional[str] = None
+        self._inicio_turno: float = 0.0
 
     @property
     def aberta(self) -> bool:
@@ -37,6 +40,10 @@ class SessaoProcesso(SessaoAgente):
         self._aprovacao = None
         self._pensando.inicio_turno()
         self._interrompido_por_nos = False
+        self._inicio_turno = time.time()
+
+    def _cwd_turno(self) -> str:
+        return (self.params.cwd or "").strip() or os.path.expanduser("~")
 
     def _publicar(self, ao_mudar: Callable) -> None:
         self._texto_vivo = self._texto_ref[0]
@@ -72,9 +79,17 @@ class SessaoProcesso(SessaoAgente):
         )
 
     def _resultado_completo(self) -> Resultado:
+        texto, citadas = arquivos.do_texto(self._texto_final(), desde=self._inicio_turno, base=self._cwd_turno())
+        texto = texto.strip()
+        mostradas = self._passos.caminhos_atribuidos()
+        soltas = [img for img in citadas if img["caminho"] not in mostradas]
+        if soltas:
+            self._passos.adicionar(arquivos.passo_imagens(soltas))
+        if not texto and self._passos.caminhos_atribuidos():
+            texto = "Pronto."  # sem texto a resposta viria vazia, mesmo com o arquivo na tela
         return Resultado(
             fim="completo",
-            texto=self._texto_final().strip(),
+            texto=texto,
             aprovacao=None,
             passos=list(self._passos.passos),
             uso=self._uso,

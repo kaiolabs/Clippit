@@ -99,6 +99,8 @@ esac
             "CLIPPIT_IA_DIR": SCRIPTS,
             "CLIPPIT_FAKE_CENARIO": cls.cenario,
             "CLIPPIT_FAKE_LENTO_SEC": cls.lento_sec,
+            # Onde o cenário "imagem" do Codex falso diz que salvou a imagem que gerou.
+            "CLIPPIT_FAKE_IMAGEM": os.path.join(base, "imagem-fake.png"),
             # Estão no ambiente de quem abre o Clippit, mas quem paga é a assinatura: o agente não pode recebê-las.
             "OPENAI_API_KEY": "sk-teste-nao-pode-chegar",
             "ANTHROPIC_API_KEY": "sk-ant-teste-nao-pode-chegar",
@@ -251,6 +253,22 @@ class CodexRespostaTest(AgenteServidorBase):
         r = subprocess.run([bloco["command"], *bloco["args"]], input=json.dumps(inicio) + "\n", env=env,
                            capture_output=True, text=True, timeout=20)
         self.assertIn('"serverInfo"', r.stdout, r.stderr[-500:])
+
+
+class CodexImagemTest(AgenteServidorBase):
+    cenario = "imagem"
+
+    def test_a_imagem_gerada_chega_a_tela_como_arquivo_do_passo(self):
+        # O Codex de verdade manda o PNG inteiro em base64 numa linha só (aqui, 5 MiB). A tela lê o status a cada
+        # 250 ms e, ao fim, o último: o passo "Gerando imagem" tem de estar lá, com o arquivo.
+        imagem = self.env["CLIPPIT_FAKE_IMAGEM"]
+        with open(imagem, "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n")  # o servidor só confere que o arquivo existe e a extensão
+        r = self.post({"pergunta": "gere uma praia", "historico": []})
+        self.assertIn("mundo", r["resposta"].lower())
+        passo = next(p for p in self.ler_status()["passos"] if p["ferramenta"] == "imagem")
+        self.assertEqual((passo["titulo"], passo["estado"]), ("Gerando imagem", "feito"))
+        self.assertEqual([(a["caminho"], a["tipo"], a["acao"]) for a in passo["arquivos"]], [(imagem, "imagem", "gerado")])
 
 
 class CodexAprovacaoTest(AgenteServidorBase):

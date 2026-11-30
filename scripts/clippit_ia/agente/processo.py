@@ -14,7 +14,8 @@ from .. import erros, programas, rede
 from . import classificar
 from .evento import TIMEOUT_FILA, EfeitoEvento, FimTurno
 
-_LIMITE_LINHA = 4 * 1024 * 1024
+# O Codex manda o PNG em base64 no `result` de imageGeneration; 4 MiB cortava turnos reais.
+_LIMITE_LINHA = 64 * 1024 * 1024
 _LIMITE_STDERR = 64 * 1024
 _STDERR_CABECA = _LIMITE_STDERR // 2
 _STDERR_CAUDA = _LIMITE_STDERR - _STDERR_CABECA
