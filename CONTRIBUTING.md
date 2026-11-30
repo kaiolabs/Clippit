@@ -39,6 +39,8 @@ and nothing is installed outside `~/.local`.
 | `~/.local/share/clippit/aprendizado/` | What the corrector and assistant learned (local only). |
 | `~/.local/share/clippit/doutor/` | The doctor's log, state and backups of data files. |
 | `$XDG_RUNTIME_DIR/clippit-correct/` | Runtime files of the AI server (`server.log`, status, game-mode flag). |
+| `$XDG_RUNTIME_DIR/clippit/fonte-copia.json` | Last clipboard ownership change observed by the GNOME extension (MIME types, focus app; no clipboard content). Written atomically for the daemon. |
+| `$XDG_RUNTIME_DIR/clippit/captura-pausada` | When present, the daemon pauses history capture (empty file or `{"ate_ms":…}` until that time). |
 
 ## 2. Running it while you develop
 

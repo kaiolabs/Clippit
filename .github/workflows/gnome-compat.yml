@@ -1,0 +1,75 @@
+name: GNOME extension compat
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'gnome-extension/**'
+      - 'scripts/check-gnome-api.mjs'
+      - 'scripts/tests/gnome-headless.sh'
+      - '.github/workflows/gnome-compat.yml'
+  pull_request:
+    paths:
+      - 'gnome-extension/**'
+      - 'scripts/check-gnome-api.mjs'
+      - 'scripts/tests/gnome-headless.sh'
+      - '.github/workflows/gnome-compat.yml'
+
+concurrency:
+  group: gnome-compat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke-ubuntu:
+    name: headless smoke (Ubuntu 24.04 / GNOME 46)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: GNOME Shell e barramento
+        run: |
+          sudo apt-get update \
+            -o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" \
+            -o Dir::Etc::sourceparts="-"
+          sudo apt-get install -y gnome-shell dbus-x11 gdbus gjs libmutter-14-0 mesa-utils
+
+      - name: Fumaça headless
+        env:
+          GNOME_HEADLESS_BASE: /tmp/gs-test/ci-ubuntu
+        run: |
+          gnome-shell --version
+          bash scripts/tests/gnome-headless.sh start gnome-extension/clippit-corretor@clippit "$GNOME_HEADLESS_BASE"
+          bash scripts/tests/gnome-headless.sh smoke "$GNOME_HEADLESS_BASE"
+          bash scripts/tests/gnome-headless.sh stop "$GNOME_HEADLESS_BASE"
+
+  smoke-fedora:
+    # Fedora 41+ exige logind/session; em container puro o Shell 47+ ainda falha no LoginManager
+    # (evidência local com docker). Mantemos a matriz como canário; não bloqueia o merge.
+    name: headless canário (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: fedora:41
+          - image: fedora:42
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dependências
+        run: |
+          dnf -y install gnome-shell mutter dbus-x11 dbus-libs mesa-dri-drivers gdbus gjs mesa-libEGL mesa-libGL accountsservice
+
+      - name: Fumaça headless (pode falhar sem systemd user)
+        env:
+          GNOME_HEADLESS_BASE: /var/tmp/gs-test-ci
+        run: |
+          gnome-shell --version || true
+          bash scripts/tests/gnome-headless.sh start gnome-extension/clippit-corretor@clippit "$GNOME_HEADLESS_BASE"
+          bash scripts/tests/gnome-headless.sh smoke "$GNOME_HEADLESS_BASE"
+          bash scripts/tests/gnome-headless.sh stop "$GNOME_HEADLESS_BASE"

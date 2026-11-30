@@ -559,6 +559,7 @@ dependencies = [
  "chrono",
  "dirs",
  "image",
+ "regex",
  "rusqlite",
  "rust-i18n",
  "serde",
@@ -574,6 +575,7 @@ version = "1.12.1"
 dependencies = [
  "anyhow",
  "arboard",
+ "chrono",
  "clippit-core",
  "clippit-ipc",
  "dirs",
@@ -584,6 +586,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "x11rb",
 ]
 
 [[package]]
@@ -591,6 +594,7 @@ name = "clippit-dashboard"
 version = "1.12.1"
 dependencies = [
  "anyhow",
+ "chrono",
  "clippit-core",
  "clippit-ipc",
  "dirs",

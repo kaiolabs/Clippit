@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use tracing::{error, info};
 
-use crate::protocol::{IpcMessage, IpcResponse, SOCKET_PATH};
+use crate::protocol::{socket_path, IpcMessage, IpcResponse};
 
 pub type ServerCallback = Box<dyn Fn(IpcMessage) -> IpcResponse + Send + Sync>;
 
@@ -21,18 +21,22 @@ impl IpcServer {
 
     pub async fn start(&self) -> Result<()> {
         // Remove existing socket if present
-        let socket_path = Path::new(SOCKET_PATH);
-        if socket_path.exists() {
-            std::fs::remove_file(socket_path).context("Failed to remove existing socket file")?;
+        let path = socket_path();
+        let socket_file = Path::new(&path);
+        if socket_file.exists() {
+            std::fs::remove_file(socket_file).context("Failed to remove existing socket file")?;
         }
 
-        let name = SOCKET_PATH.to_ns_name::<GenericNamespaced>()?;
+        let name = path
+            .as_str()
+            .to_ns_name::<GenericNamespaced>()
+            .context("socket path inválido para IPC")?;
         let listener = ListenerOptions::new()
             .name(name)
             .create_sync()
             .context("Failed to create socket listener")?;
 
-        info!("IPC server listening on {}", SOCKET_PATH);
+        info!("IPC server listening on {}", path);
 
         loop {
             match listener.accept() {

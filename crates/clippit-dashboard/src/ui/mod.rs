@@ -10,6 +10,7 @@ mod general;
 mod hotkeys;
 mod ia_ref;
 mod modelos;
+mod privacy;
 mod provedores;
 pub mod style;
 
@@ -78,6 +79,11 @@ pub fn create_content() -> gtk::Widget {
     // Uma tabela evita desencontro entre rótulo da barra e página no stack.
     let paginas: &[Pagina] = &[
         ("Geral", "preferences-system-symbolic", general::create_page),
+        (
+            "Privacidade",
+            "security-high-symbolic",
+            privacy::create_page,
+        ),
         (
             "Funcionalidades",
             "view-app-grid-symbolic",

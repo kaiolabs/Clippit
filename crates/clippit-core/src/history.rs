@@ -153,6 +153,26 @@ impl HistoryManager {
         self.storage.clear()
     }
 
+    pub fn clear_except(&self, manter: &std::collections::HashSet<i64>) -> Result<usize> {
+        self.storage.clear_except(manter)
+    }
+
+    pub fn delete_older_than(
+        &self,
+        dias: u32,
+        manter: &std::collections::HashSet<i64>,
+    ) -> Result<usize> {
+        self.storage.delete_older_than(dias, manter)
+    }
+
+    pub fn delete_since(
+        &self,
+        desde: chrono::DateTime<chrono::Utc>,
+        manter: &std::collections::HashSet<i64>,
+    ) -> Result<usize> {
+        self.storage.delete_since(desde, manter)
+    }
+
     /// Search in ALL history (no limit) - returns metadata only for images
     pub fn search(&self, query: &str) -> Result<Vec<ClipboardEntry>> {
         self.storage.search(query)

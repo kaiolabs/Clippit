@@ -8,10 +8,14 @@ use std::time::{Duration, Instant};
 use tokio::time::sleep;
 use tracing::{error, info, warn};
 
+use clippit_core::privacy::{captura_pausada_ativa, FonteCopiaLeitor};
+
 use crate::config_cache::ConfigCache;
 use crate::image_seen::{fingerprint, ImageSeen};
 use crate::ocr_processor;
+use crate::privacy_gate::PrivacyGate;
 use crate::retry::{RetryGate, SAVE_RETRY_DELAY};
+use crate::x11_selection::LiveSelectionTargets;
 
 /// Abstração do histórico para permitir injetar falhas de armazenamento nos testes.
 trait EntrySink {
@@ -139,6 +143,8 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
     let mut bad_reads: u32 = 0;
     let mut opened_at = std::time::Instant::now();
     let mut config_cache = ConfigCache::new();
+    let mut fonte_leitor = FonteCopiaLeitor::default();
+    let targets = LiveSelectionTargets::new();
 
     loop {
         // Respeita mudanças em tempo de execução com um único stat por poll.
@@ -167,17 +173,41 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
             | Err(arboard::Error::ConversionFailure) => bad_reads = 0,
             Err(_) => bad_reads += 1,
         }
+        fonte_leitor.nova_rodada();
+        let pausado = captura_pausada_ativa();
+
         match text_read {
             Ok(text) => {
                 let now = Instant::now();
-                match handle_clipboard_text(history_manager.as_ref(), &mut text_state, text, now) {
-                    TextOutcome::Unchanged
-                    | TextOutcome::Waiting
-                    | TextOutcome::Duplicate
-                    | TextOutcome::Rejected
-                    | TextOutcome::Failed => {}
-                    TextOutcome::Saved(id) => {
-                        info!("Saved text entry with id {}", id);
+                if text_state.last.as_ref() != Some(&text) {
+                    if pausado {
+                        text_state.last = Some(text);
+                    } else {
+                        let mut gate = PrivacyGate {
+                            config: &config.privacy,
+                            fonte: &mut fonte_leitor,
+                            targets: &targets,
+                        };
+                        if let Some(motivo) = gate.descartar_novo_texto(&text) {
+                            crate::privacy_gate::PrivacyGate::registrar_descarte(motivo);
+                            text_state.last = Some(text);
+                        } else {
+                            match handle_clipboard_text(
+                                history_manager.as_ref(),
+                                &mut text_state,
+                                text,
+                                now,
+                            ) {
+                                TextOutcome::Unchanged
+                                | TextOutcome::Waiting
+                                | TextOutcome::Duplicate
+                                | TextOutcome::Rejected
+                                | TextOutcome::Failed => {}
+                                TextOutcome::Saved(id) => {
+                                    info!("Saved text entry with id {}", id);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -199,65 +229,82 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
             });
             match image {
                 Some((img_data, fp)) => {
-                    // Convert arboard::ImageData to Vec<u8> (PNG format)
-                    match convert_image_data_to_png(&img_data) {
-                        Ok(png_bytes) => {
-                            // Validate size (convert MB to bytes)
-                            let max_size_bytes =
-                                (config.privacy.max_image_size_mb as usize) * 1024 * 1024;
+                    let mut gate = PrivacyGate {
+                        config: &config.privacy,
+                        fonte: &mut fonte_leitor,
+                        targets: &targets,
+                    };
+                    if pausado {
+                        // Captura pausada: a imagem não entra, e também não entra depois da retomada.
+                        image_seen.remember(fp);
+                    } else if let Some(motivo) = gate.descartar_nova_imagem() {
+                        crate::privacy_gate::PrivacyGate::registrar_descarte(motivo);
+                        image_seen.remember(fp);
+                    } else {
+                        // Convert arboard::ImageData to Vec<u8> (PNG format)
+                        match convert_image_data_to_png(&img_data) {
+                            Ok(png_bytes) => {
+                                // Validate size (convert MB to bytes)
+                                let max_size_bytes =
+                                    (config.privacy.max_image_size_mb as usize) * 1024 * 1024;
 
-                            if png_bytes.len() <= max_size_bytes {
-                                // Compute hash to avoid duplicates
-                                use sha2::{Digest, Sha256};
-                                let mut hasher = Sha256::new();
-                                hasher.update(&png_bytes);
-                                let current_hash = format!("{:x}", hasher.finalize());
+                                if png_bytes.len() <= max_size_bytes {
+                                    // Compute hash to avoid duplicates
+                                    use sha2::{Digest, Sha256};
+                                    let mut hasher = Sha256::new();
+                                    hasher.update(&png_bytes);
+                                    let current_hash = format!("{:x}", hasher.finalize());
 
-                                // Only save if different from last image
-                                if last_image_hash.as_ref() != Some(&current_hash) {
-                                    info!(
+                                    // Only save if different from last image
+                                    if last_image_hash.as_ref() != Some(&current_hash) {
+                                        info!(
                                         "📸 New image detected (PNG: {} bytes, hash: {}...), optimizing...",
                                         png_bytes.len(),
                                         &current_hash[..12]
                                     );
 
-                                    // Optimize if needed (max 2048px)
-                                    match optimize_image(png_bytes.clone(), 2048) {
-                                        Ok((optimized, width, height)) => {
-                                            // Generate thumbnail (128x128)
-                                            let thumbnail = create_thumbnail(&optimized, 128).ok();
+                                        // Optimize if needed (max 2048px)
+                                        match optimize_image(png_bytes.clone(), 2048) {
+                                            Ok((optimized, width, height)) => {
+                                                // Generate thumbnail (128x128)
+                                                let thumbnail =
+                                                    create_thumbnail(&optimized, 128).ok();
 
-                                            // Save image to file
-                                            match save_image_to_file(&optimized, &current_hash) {
-                                                Ok(image_path) => {
-                                                    info!(
-                                                        "💾 Saved image to: {} ({}x{})",
-                                                        image_path, width, height
-                                                    );
+                                                // Save image to file
+                                                match save_image_to_file(&optimized, &current_hash)
+                                                {
+                                                    Ok(image_path) => {
+                                                        info!(
+                                                            "💾 Saved image to: {} ({}x{})",
+                                                            image_path, width, height
+                                                        );
 
-                                                    // Clone image_path antes de mover para entry
-                                                    let image_path_for_ocr = image_path.clone();
+                                                        // Clone image_path antes de mover para entry
+                                                        let image_path_for_ocr = image_path.clone();
 
-                                                    let entry =
+                                                        let entry =
                                                         ClipboardEntry::new_image_with_dimensions(
                                                             image_path, thumbnail, width, height,
                                                         );
-                                                    let mut manager =
-                                                        history_manager.lock().unwrap();
+                                                        let mut manager =
+                                                            history_manager.lock().unwrap();
 
-                                                    match manager.add_entry(entry) {
-                                                        Ok(Some(id)) => {
-                                                            info!("✅ Saved image entry with id {} (with thumbnail)", id);
-                                                            last_image_hash =
-                                                                Some(current_hash.clone());
-                                                            image_seen.remember(fp);
+                                                        match manager.add_entry(entry) {
+                                                            Ok(Some(id)) => {
+                                                                info!("✅ Saved image entry with id {} (with thumbnail)", id);
+                                                                last_image_hash =
+                                                                    Some(current_hash.clone());
+                                                                image_seen.remember(fp);
 
-                                                            // Disparar OCR em background se habilitado
-                                                            if config.features.enable_ocr {
-                                                                let path_clone = image_path_for_ocr;
-                                                                let languages =
-                                                                    config.ocr.languages.clone();
-                                                                let db_path = dirs::data_local_dir(
+                                                                // Disparar OCR em background se habilitado
+                                                                if config.features.enable_ocr {
+                                                                    let path_clone =
+                                                                        image_path_for_ocr;
+                                                                    let languages = config
+                                                                        .ocr
+                                                                        .languages
+                                                                        .clone();
+                                                                    let db_path = dirs::data_local_dir(
                                                                 )
                                                                 .expect(
                                                                     "Failed to get data directory",
@@ -268,63 +315,69 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                                                 .expect("Path to string failed")
                                                                 .to_string();
 
-                                                                info!("🔍 Starting OCR processing in background for entry {}", id);
+                                                                    info!("🔍 Starting OCR processing in background for entry {}", id);
 
-                                                                tokio::spawn(async move {
-                                                                    ocr_processor::process_ocr_for_entry(
+                                                                    tokio::spawn(async move {
+                                                                        ocr_processor::process_ocr_for_entry(
                                                                         id,
                                                                         path_clone,
                                                                         languages,
                                                                         db_path,
                                                                     )
                                                                     .await;
-                                                                });
+                                                                    });
+                                                                }
                                                             }
-                                                        }
-                                                        Ok(None) => {
-                                                            info!("⏭️  Image duplicate, skipped");
-                                                            // Update hash even for duplicates to avoid loop
-                                                            last_image_hash =
-                                                                Some(current_hash.clone());
-                                                            image_seen.remember(fp);
-                                                        }
-                                                        Err(e) => {
-                                                            error!(
+                                                            Ok(None) => {
+                                                                info!(
+                                                                    "⏭️  Image duplicate, skipped"
+                                                                );
+                                                                // Update hash even for duplicates to avoid loop
+                                                                last_image_hash =
+                                                                    Some(current_hash.clone());
+                                                                image_seen.remember(fp);
+                                                            }
+                                                            Err(e) => {
+                                                                error!(
                                                                 "❌ Failed to save image entry: {}",
                                                                 e
                                                             );
-                                                            image_seen.storage_failed(fp, now);
+                                                                image_seen.storage_failed(fp, now);
+                                                            }
                                                         }
                                                     }
-                                                }
-                                                Err(e) => {
-                                                    error!("❌ Failed to save image file: {}", e);
-                                                    image_seen.storage_failed(fp, now);
+                                                    Err(e) => {
+                                                        error!(
+                                                            "❌ Failed to save image file: {}",
+                                                            e
+                                                        );
+                                                        image_seen.storage_failed(fp, now);
+                                                    }
                                                 }
                                             }
+                                            Err(e) => {
+                                                error!("❌ Failed to optimize image: {}", e);
+                                                image_seen.remember(fp);
+                                            }
                                         }
-                                        Err(e) => {
-                                            error!("❌ Failed to optimize image: {}", e);
-                                            image_seen.remember(fp);
-                                        }
+                                    } else {
+                                        // Mesmo PNG do último: a impressão digital bruta evita reprocessar depois.
+                                        last_image_hash = Some(current_hash);
+                                        image_seen.remember(fp);
                                     }
                                 } else {
-                                    // Mesmo PNG do último: a impressão digital bruta evita reprocessar depois.
-                                    last_image_hash = Some(current_hash);
+                                    warn!(
+                                        "⚠️  Image too large ({} MB > {} MB), skipping",
+                                        png_bytes.len() / 1024 / 1024,
+                                        config.privacy.max_image_size_mb
+                                    );
                                     image_seen.remember(fp);
                                 }
-                            } else {
-                                warn!(
-                                    "⚠️  Image too large ({} MB > {} MB), skipping",
-                                    png_bytes.len() / 1024 / 1024,
-                                    config.privacy.max_image_size_mb
-                                );
+                            }
+                            Err(e) => {
+                                warn!("Failed to convert image data to PNG: {}", e);
                                 image_seen.remember(fp);
                             }
-                        }
-                        Err(e) => {
-                            warn!("Failed to convert image data to PNG: {}", e);
-                            image_seen.remember(fp);
                         }
                     }
                 }

@@ -58,6 +58,28 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   `clippit-wl` bridge (input method, badge). `atalhos_globais = false` leaves the shortcuts to the compositor.
   Password/PIN fields never leave `clippit-wl`; the AI cannot type into other windows or open anything but
   web, mail and home-folder links on its own; the doctor only touches the interface if it is in use.
+- **History privacy (for real):** Clippit no longer saves what it should not.
+  - Copies marked as sensitive by password managers (the `x-kde-passwordManagerHint` clipboard hint: KeePassXC,
+    Bitwarden, 1Password…) are skipped. The hint is read from the X11 selection targets through Xwayland, which
+    also reaches Wayland apps.
+  - **Detect secrets in text** (`detect_secrets`, on by default): AWS keys, GitHub tokens, `sk-` / `sk-ant-` API
+    keys, Slack tokens, Google API keys, PEM private keys and card numbers (Luhn-checked) are not saved. JWTs are
+    left out on purpose, they are too common in everyday work.
+  - **Ignored applications** by app id / window class (password managers by default), using the app the copy came
+    from. The old QML settings page for this was never wired to anything; it is now a real **Privacidade** page
+    in the settings app.
+  - **Pause capture** for 15 minutes, 1 hour or until you turn it back on, from the settings app and the top bar
+    icon. Images copied while paused are not saved when capture resumes.
+  - **Retention:** `auto_delete_days` deletes old items and `clear_on_exit` is now honored (also on a service
+    restart). Pinned items are always kept, also by **clear last hour** and **clear all**.
+  - What Clippit pastes itself is not captured again.
+- **Top bar icon:** a Clippit icon in the GNOME panel with the capture status, **Pausar captura**, shortcuts to
+  the history, the AI and the settings, the game mode switch and the AI status. **Ocultar este ícone** (or
+  `mostrar_indicador = false`) removes it.
+- **GNOME Shell 46–50 groundwork:** the extension detects APIs instead of versions (`St.BoxLayout` orientation,
+  window maximize), `scripts/check-gnome-api.mjs` fails the CI when the extension uses an API that a newer
+  GNOME Shell removed, and a headless Shell smoke test runs in CI (Ubuntu 24.04 / GNOME 46, plus Fedora 41 and
+  42 as non-blocking canaries).
 
 ### Changed
 - **`idle_seconds`:** `0` now means the model **never** unloads for idleness (it stays until you unload or change

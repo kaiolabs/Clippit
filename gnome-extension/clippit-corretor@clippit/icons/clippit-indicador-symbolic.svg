@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <g fill="#bebebe">
+    <path d="M5.25 1.5h5.5c.55 0 1 .45 1 1V4h1.25c.28 0 .5.22.5.5v8.25c0 .69-.56 1.25-1.25 1.25h-7.5c-.69 0-1.25-.56-1.25-1.25V4.5c0-.28.22-.5.5-.5H5.25V2.5c0-.55.45-1 1-1zm.75 1v1.5h4V2.5a.25.25 0 0 0-.25-.25h-3.5a.25.25 0 0 0-.25.25z"/>
+    <rect x="5" y="7" width="6" height="1" rx=".5"/>
+    <rect x="5" y="9.25" width="4.25" height="1" rx=".5"/>
+  </g>
+</svg>

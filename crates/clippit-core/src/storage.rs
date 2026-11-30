@@ -441,17 +441,75 @@ impl Storage {
     }
 
     pub fn clear(&self) -> Result<usize> {
-        // Get all image paths before deleting
-        let entries = self.get_recent(10000)?; // Get all entries (max 10k)
+        self.clear_except(&std::collections::HashSet::new())
+    }
 
+    /// Apaga todo o histórico exceto os IDs listados (fixados no banco).
+    pub fn clear_except(&self, manter: &std::collections::HashSet<i64>) -> Result<usize> {
+        let entries = self.get_recent(100_000)?;
+        let mut deleted = 0usize;
         for entry in entries {
-            if let Some(image_path) = entry.image_path {
-                // Try to delete each image file (ignore errors)
-                let _ = std::fs::remove_file(&image_path);
+            if manter.contains(&entry.id) {
+                continue;
+            }
+            let _ = self.delete_by_id(entry.id)?;
+            deleted += 1;
+        }
+        Ok(deleted)
+    }
+
+    /// Remove entradas mais antigas que `dias` (relativo a agora).
+    pub fn delete_older_than(
+        &self,
+        dias: u32,
+        manter: &std::collections::HashSet<i64>,
+    ) -> Result<usize> {
+        if dias == 0 {
+            return Ok(0);
+        }
+        let cutoff = (Utc::now() - chrono::Duration::days(dias as i64)).to_rfc3339();
+        let ids: Vec<i64> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id FROM clipboard_history WHERE timestamp < ?1 ORDER BY id")?;
+            let rows = stmt.query_map([&cutoff], |row| row.get(0))?;
+            rows.filter_map(|r| r.ok()).collect()
+        };
+        let mut deleted = 0usize;
+        for id in ids {
+            if manter.contains(&id) {
+                continue;
+            }
+            if self.delete_by_id(id)? {
+                deleted += 1;
             }
         }
+        Ok(deleted)
+    }
 
-        let deleted = self.conn.execute("DELETE FROM clipboard_history", [])?;
+    /// Apaga entradas copiadas desde `desde` (cronológico).
+    pub fn delete_since(
+        &self,
+        desde: DateTime<Utc>,
+        manter: &std::collections::HashSet<i64>,
+    ) -> Result<usize> {
+        let cutoff = desde.to_rfc3339();
+        let ids: Vec<i64> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id FROM clipboard_history WHERE timestamp >= ?1 ORDER BY id")?;
+            let rows = stmt.query_map([&cutoff], |row| row.get(0))?;
+            rows.filter_map(|r| r.ok()).collect()
+        };
+        let mut deleted = 0usize;
+        for id in ids {
+            if manter.contains(&id) {
+                continue;
+            }
+            if self.delete_by_id(id)? {
+                deleted += 1;
+            }
+        }
         Ok(deleted)
     }
 
@@ -622,5 +680,62 @@ mod tests {
         let deleted = storage.prune_old(5).unwrap();
         assert_eq!(deleted, 5);
         assert_eq!(storage.count().unwrap(), 5);
+    }
+
+    #[test]
+    fn clear_except_mantem_ids() {
+        use std::collections::HashSet;
+        let storage = Storage::in_memory().unwrap();
+        let a = storage
+            .insert(&ClipboardEntry::new_text("manter".to_string()))
+            .unwrap();
+        let _b = storage
+            .insert(&ClipboardEntry::new_text("apagar".to_string()))
+            .unwrap();
+        let mut manter = HashSet::new();
+        manter.insert(a);
+        let n = storage.clear_except(&manter).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(storage.count().unwrap(), 1);
+        assert!(storage.get_by_id(a).unwrap().is_some());
+    }
+
+    #[test]
+    fn delete_older_than_remove_antigos() {
+        use chrono::{Duration, Utc};
+        use std::collections::HashSet;
+        let storage = Storage::in_memory().unwrap();
+        let recente = storage
+            .insert(&ClipboardEntry::new_text("novo".to_string()))
+            .unwrap();
+        let mut velho = ClipboardEntry::new_text("antigo".to_string());
+        velho.timestamp = Utc::now() - Duration::days(40);
+        storage.insert(&velho).unwrap();
+        let n = storage.delete_older_than(30, &HashSet::new()).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(storage.count().unwrap(), 1);
+        assert!(storage.get_by_id(recente).unwrap().is_some());
+    }
+
+    #[test]
+    fn delete_since_apaga_arquivo_imagem() {
+        use chrono::{Duration, Utc};
+        use std::collections::HashSet;
+        let dir = std::env::temp_dir().join(format!("a1-img-del-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let img_path = dir.join("x.png");
+        std::fs::write(&img_path, b"png").unwrap();
+        let storage = Storage::in_memory().unwrap();
+        let mut entry = ClipboardEntry::new_image(img_path.to_string_lossy().into(), None);
+        entry.timestamp = Utc::now() - Duration::minutes(5);
+        let id = storage.insert(&entry).unwrap();
+        let n = storage
+            .delete_since(Utc::now() - Duration::hours(1), &HashSet::new())
+            .unwrap();
+        assert_eq!(n, 1);
+        assert!(storage.get_by_id(id).unwrap().is_none());
+        assert!(!img_path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
