@@ -15,6 +15,7 @@ Singleton {
         sugestoes: "<Alt>o", aplicar: "<Alt>s", ajuste: "<Alt>f", emoji: "<Alt>e", snippets: "<Alt>semicolon",
         // Fila de colagem: por enquanto só na extensão do GNOME (a tabela fica igual para o painel de atalhos).
         fila_modo: "<Alt>q", fila_proximo: "<Alt>n",
+        ditado_global: "<Control><Shift>v", ditar_ia: "desligado",
     })
     // Shortcuts that only work with the launcher open (the same table as INNER_SHORTCUTS in core.js).
     readonly property var innerShortcuts: ({
