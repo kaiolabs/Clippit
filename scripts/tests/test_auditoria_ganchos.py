@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from unittest import mock
@@ -16,6 +17,7 @@ class GanchosAuditoriaTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="c3-hook-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.conf = os.path.join(self.tmp, "config", "clippit")
         os.makedirs(self.conf, exist_ok=True)
         # `patch.dict` devolve HOME e as demais variáveis ao valor que tinham, em vez de apagá-las.

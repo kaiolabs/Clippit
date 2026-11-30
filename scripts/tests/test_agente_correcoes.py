@@ -14,7 +14,14 @@ import uuid
 from clippit_ia import erros
 from clippit_ia.agente import ProtocoloIndisponivel, criar_sessao
 from clippit_ia.agente import mensagens, passos
-from tests.test_agente_util import FAKE_CODEX, _env, params_claude, params_codex, params_codex_cenario
+from tests.test_agente_util import (
+    FAKE_CODEX,
+    _env,
+    apagar_saida_fake,
+    params_claude,
+    params_codex,
+    params_codex_cenario,
+)
 
 
 class GestorMensagensTest(unittest.TestCase):
@@ -94,7 +101,7 @@ class CodexCorrecoesTest(unittest.TestCase):
             apr = next(x["aprovacao"] for x in objs if "aprovacao" in x)
             self.assertEqual(apr["decision"], "acceptForSession")
         finally:
-            os.unlink(caminho)
+            apagar_saida_fake(caminho)
 
     def test_timeout_inatividade(self):
         p = params_codex("lento", timeout_inatividade=0.2, timeout_total=30.0)
@@ -145,7 +152,7 @@ class ClaudeCorrecoesTest(unittest.TestCase):
                 obj = json.loads(f.readline())
             self.assertEqual(obj["aprovacao"]["response"]["response"]["behavior"], "allow")
         finally:
-            os.unlink(caminho)
+            apagar_saida_fake(caminho)
 
     def test_morre_handshake_claude(self):
         t0 = time.monotonic()

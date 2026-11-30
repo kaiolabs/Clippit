@@ -129,11 +129,30 @@ pub fn ler_fonte_recente() -> Option<FonteCopia> {
 mod tests {
     use super::*;
     use std::fs;
-    fn test_runtime() -> PathBuf {
+    /// Pasta de teste que some quando o teste termina (cada `cargo test` deixava uma em /tmp). Fica depois da trava
+    /// do ambiente nas declarações, então é apagada ainda com a trava na mão.
+    struct Pasta(PathBuf);
+    impl Drop for Pasta {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    impl std::ops::Deref for Pasta {
+        type Target = PathBuf;
+        fn deref(&self) -> &PathBuf {
+            &self.0
+        }
+    }
+    impl AsRef<std::ffi::OsStr> for Pasta {
+        fn as_ref(&self) -> &std::ffi::OsStr {
+            self.0.as_os_str()
+        }
+    }
+    fn test_runtime() -> Pasta {
         let p = std::env::temp_dir().join(format!("a1-fonte-copia-{}", std::process::id()));
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(p.join("clippit")).unwrap();
-        p
+        Pasta(p)
     }
 
     #[test]
