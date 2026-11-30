@@ -74,6 +74,34 @@ class HistoricoSemanticoTest(unittest.TestCase):
         idx.sincronizar(segundo_plano=False)
         self.assertEqual(stat.S_IMODE(os.stat(self.cache).st_mode), 0o600)
 
+    def test_remover_ids_do_cache(self):
+        cache = os.path.join(self.aprend, "vetores-historico.json")
+        os.makedirs(self.aprend, exist_ok=True)
+        dados = {
+            "1": {"h": "aa", "v": [0.1, 0.2]},
+            "2": {"h": "bb", "v": [0.3]},
+            "lixo": {"h": "x", "v": []},
+        }
+        with open(cache, "w", encoding="utf-8") as f:
+            json.dump(dados, f)
+        os.chmod(cache, 0o600)
+        n = semantica.remover_ids_do_cache(self.aprend, [2])
+        self.assertEqual(n, 2)
+        with open(cache, encoding="utf-8") as f:
+            restante = json.load(f)
+        self.assertIn("1", restante)
+        self.assertNotIn("2", restante)
+        self.assertNotIn("lixo", restante)
+        self.assertEqual(stat.S_IMODE(os.stat(cache).st_mode), 0o600)
+
+    def test_remover_ids_cache_invalido(self):
+        cache = os.path.join(self.aprend, "vetores-historico.json")
+        os.makedirs(self.aprend, exist_ok=True)
+        with open(cache, "w", encoding="utf-8") as f:
+            f.write("{nao-json")
+        self.assertEqual(semantica.remover_ids_do_cache(self.aprend, [1]), 0)
+        self.assertFalse(os.path.exists(cache))
+
     def test_remove_apagados(self):
         idx = semantica.HistoricoSemantico(self.db, self.cache, vetores_util.embed_falso)
         idx.sincronizar(segundo_plano=False)

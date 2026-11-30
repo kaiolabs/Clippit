@@ -55,6 +55,65 @@ def apagar_cache_historico(aprendizado_dir: str) -> None:
                 _INDEX_POR_DB.pop(chave, None)
 
 
+def remover_ids_do_cache(aprendizado_dir: str, ids: list[int] | tuple[int, ...]) -> int:
+    """Tira ids do JSON de vetores no disco (sem modelo nem rede)."""
+    if not ids:
+        return 0
+    cache = _nome_cache(aprendizado_dir)
+    try:
+        with open(cache, encoding="utf-8") as f:
+            dados = json.load(f)
+    except (OSError, ValueError, TypeError):
+        try:
+            os.unlink(cache)
+        except OSError:
+            pass
+        return 0
+    if not isinstance(dados, dict):
+        try:
+            os.unlink(cache)
+        except OSError:
+            pass
+        return 0
+    removidos = 0
+    chaves = set()
+    for i in ids:
+        try:
+            chaves.add(str(int(i)))
+        except (TypeError, ValueError):
+            continue
+    for chave in chaves:
+        if dados.pop(chave, None) is not None:
+            removidos += 1
+    for chave in list(dados):
+        try:
+            int(chave)
+        except (TypeError, ValueError):
+            dados.pop(chave, None)
+            removidos += 1
+    with _INDEX_LOCK:
+        for idx in _INDEX_POR_DB.values():
+            if idx.cache_path != cache:
+                continue
+            with idx._lock:
+                for i in ids:
+                    try:
+                        idx._itens.pop(int(i), None)
+                    except (TypeError, ValueError):
+                        pass
+                idx._invalidar_centroide()
+    if removidos == 0:
+        return 0
+    if not dados:
+        try:
+            os.unlink(cache)
+        except OSError:
+            pass
+        return removidos
+    vetores_util.gravar_json_atomico(cache, dados)
+    return removidos
+
+
 def _embed_sem_modelo(_textos: list[str]) -> None:
     return None
 
