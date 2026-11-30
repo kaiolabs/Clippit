@@ -15,6 +15,9 @@ para a nuvem — só quando você pede uma pesquisa na web ou liga um provedor e
 | **Histórico** — textos, links, código, cores, arquivos e imagens, com o app de onde cada cópia veio; o texto dos prints é lido (OCR) e dá para procurar por ele; busca pelo significado; fixar, transformar, colar (como texto puro ou com formatação) | `Alt+C` |
 | **Fila de colagem** — junte várias cópias e cole todas em ordem | `Alt+Q` coleta, `Alt+N` cola |
 | **Seus documentos** *(opcional)* — pergunte sobre as pastas que você escolher; o modelo local responde com os trechos que usou | — |
+| **Agentes em segundo plano** — feche o lançador e a IA continua; uma notificação avisa quando termina ou precisa de você, e **O que a IA fez** mostra (e desfaz) o que ela fez | `Shift+Esc` para |
+| **Regras ao copiar** — ignore, apare, limpe links de rastreamento, substitua ou fixe o que você copia, por app ou tipo | — |
+| **Agentes externos** *(opcional)* — um servidor MCP para o Claude Code, o Codex ou o Cursor procurarem no seu histórico e nos documentos (só leitura) | — |
 | **Chat com a IA** — modelo local com 38 ferramentas: pesquisar na web, abrir apps, mexer em janelas, volume e brilho, ler e organizar arquivos, converter PDF e imagens, git, tarefas no fundo, notas, lembretes… | `Alt+I` |
 | **Ações no texto** — resumir, traduzir, explicar ou reescrever o texto selecionado | `Alt+A` |
 | **Corretor** — um selo ao lado de qualquer campo de texto; uma tecla corrige tudo | `Alt+O` / `Alt+S` |
@@ -189,6 +192,8 @@ existir). A nuvem vem **desligada** até você consentir.
   Clippit (mover arquivos, fechar programa, rodar comando) espera **Rodar**. No chat com Codex ou Claude Code,
   o agente pede aprovação (**Permitir** / **Negar**) antes de mudar algo no nível "Pedir aprovação"; o Enter só
   confirma depois de uma pausa de 0,6 s.
+- Os **agentes externos (MCP)** ficam desligados até você ligar; só leem (histórico e documentos, cada um com seu
+  interruptor), nunca veem linhas que pareçam segredo, e toda leitura aparece em **O que a IA fez**.
 
 ## Documentação
 

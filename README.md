@@ -15,6 +15,9 @@ only when you ask for a web search or turn on a provider under **AI Providers**.
 | **Clipboard history** — text, links, code, colors, files and images, with the app each copy came from; screenshots are OCR'd so you can search the text inside them; search by meaning; pin, transform, paste (as plain text or with formatting) | `Alt+C` |
 | **Paste queue** — collect several copies, then paste them in order | `Alt+Q` collects, `Alt+N` pastes |
 | **Your documents** *(opt-in)* — ask about the folders you choose; the local model answers with the passages it used | — |
+| **Background agents** — close the launcher and the AI keeps working; a notification tells you when it is done or needs you, and **O que a IA fez** shows (and undoes) what it did | `Shift+Esc` stops |
+| **Copy rules** — skip, trim, clean tracking links, replace or pin what you copy, per app or type | — |
+| **External agents** *(opt-in)* — an MCP server so Claude Code, Codex or Cursor can search your history and documents (read-only) | — |
 | **AI chat** — a local LLM with 38 tools: web search, open apps, move windows, volume/brightness, read and organize files, convert PDFs and images, git status, background build tasks, notes, reminders… | `Alt+I` |
 | **Text actions** — summarize, translate, explain or rewrite the selected text | `Alt+A` |
 | **Spell checker** — a badge next to any text field; one key fixes everything | `Alt+O` / `Alt+S` |
@@ -193,6 +196,8 @@ opt in.
   system through Clippit's tools (moving files, killing a program, running a command) waits for **Run**.
   With Codex or Claude Code in the chat, the agent asks for approval (**Permit** / **Deny**) before changes
   at the "ask approval" access level; **Enter** only approves after a 0.6 s pause.
+- **External agents (MCP)** are off until you turn them on; they only read (history and documents, each its own
+  switch), never see lines that look like secrets, and every read is logged in **O que a IA fez**.
 
 ## Documentation
 

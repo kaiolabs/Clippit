@@ -107,6 +107,26 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   seus documentos." otherwise); with a cloud model the answer says the passages were sent to it.
 - **Settings:** switches for the source title and the HTML of new copies; **Funcionalidades** describes the
   history, queue and documents.
+- **External agents (MCP):** `clippit-mcp` is a local MCP server (stdio) that lets agents such as Claude Code,
+  Codex or Cursor search your clipboard history and your document index. Off by default (`mcp_externo`); the history
+  and documents categories are separate switches, every tool is read-only, any line that looks like a secret is
+  dropped, and pinned items that look like secrets are never returned. Turn it on and see the exact command to
+  register in **Settings → Agentes externos**; details in [docs/mcp.md](docs/mcp.md).
+- **Background agents:** closing the launcher no longer stops an answer. The chat keeps working, a notification
+  tells you when it is done, failed or needs your approval, the top bar icon counts the agents working and the
+  ones waiting for you, and the conversation list shows each one's state. A Codex or Claude Code session can be
+  picked up again after Clippit restarts (`agentes/sessoes.json`, only ids, folder and title). **Shift+Esc**
+  (`atalho_parar`) stops the answer; **Esc** only closes the launcher.
+- **What the AI did (and undo):** a **O que a IA fez** screen lists what the AI did on your computer (files moved,
+  notes, reminders, snippets, volume, brightness, power mode, windows, commands you approved and external-agent
+  reads) and undoes what can be undone. Moved files go back only if they were not touched since, a volume or
+  brightness change goes back to what it was. Kept for 30 days (`atividade_dias`), summaries never carry file or
+  clipboard content or anything that looks like a secret, and `atividade_registro = false` turns it off.
+- **Copy rules:** `~/.config/clippit/regras.toml` runs after the privacy checks and before an item is saved:
+  skip it, clean tracking parameters from links, trim it, replace text with a regex, or pin it, by app, type,
+  text or regex. **Settings → Regras** edits, orders and tests them (and offers ready-made examples, always off).
+  A rule changes what is **kept in the history**, not what is on the system clipboard. See
+  [docs/rules.md](docs/rules.md).
 
 ### Changed
 - **Derived data follows the history:** the vector cache and the document index are erased when you clear the
@@ -118,6 +138,10 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   `CLIPPIT_EMBED_PORT` and `CLIPPIT_LLAMA_PORT` (environment variables, for tests) move its ports.
 - Pinned items remember the id of the entry they came from and its source (`origem_id`, `origem`); existing
   pins keep working.
+- **Esc in the GNOME chat** closes the launcher and leaves the answer running in the background; **Shift+Esc**
+  (`atalho_parar`) or the **Parar** button stops it. The Quickshell interface keeps the old behaviour (the first
+  Esc stops the answer).
+- `clippit-busca historico` understands `--` (everything after it is search text, even when it starts with `-`).
 - **`idle_seconds`:** `0` now means the model **never** unloads for idleness (it stays until you unload or change
   the setting). Before, `0` unloaded the model right after use.
 - **`nuvem` off:** no user content goes to cloud providers in any chat mode (including terminal); automatic
@@ -141,6 +165,8 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   defaults.
 
 ### Fixed
+- Clipboard daemon: with a copy rule that changes the text (trim, clean a link), the original text went through the
+  privacy checks and the rules again on every 80 ms poll for as long as it stayed on the clipboard.
 - **The launcher did not open when the AI (or the chat) was turned off:** the start screen built the "Perguntar à
   IA" suggestion from a command that is hidden in that case, got an item without a title and failed while drawing.
 - Codex: events other than commands, files and web searches were ignored, so while it generated an image (or

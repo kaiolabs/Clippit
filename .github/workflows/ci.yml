@@ -57,7 +57,7 @@ jobs:
 
       - name: Python syntax
         run: |
-          for f in scripts/clippit-correct scripts/clippit-busca scripts/clippit-doutor scripts/clippit-jogos-nvidia scripts/*.py; do
+          for f in scripts/clippit-correct scripts/clippit-busca scripts/clippit-doutor scripts/clippit-jogos-nvidia scripts/clippit-mcp scripts/*.py; do
             python3 -m py_compile "$f"
           done
           for f in scripts/clippit_ia/*.py scripts/clippit_ia/adaptadores/*.py scripts/clippit_ia/agente/*.py; do
@@ -94,6 +94,12 @@ jobs:
       - name: Launcher start-screen suggestions
         run: node scripts/test-sugestoes.mjs
 
+      - name: Background agents, notifications and indicator counters
+        run: node scripts/test-agentes.mjs
+
+      - name: AI activity log screen snippets
+        run: node scripts/test-atividade.mjs
+
       - name: Hunspell and dictionaries for the corrector tests
         run: |
           sudo apt-get update \
@@ -106,7 +112,7 @@ jobs:
 
       - name: Shell syntax
         run: |
-          for f in scripts/*.sh scripts/clippit-historico; do bash -n "$f"; done
+          for f in scripts/*.sh scripts/tests/*.sh scripts/tests/gnome/*.sh scripts/clippit-historico; do bash -n "$f"; done
 
       - name: Extension syntax
         run: |
