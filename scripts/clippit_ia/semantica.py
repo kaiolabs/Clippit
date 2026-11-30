@@ -62,6 +62,9 @@ class HistoricoSemantico:
         self.embed_fn = embed_fn
         self.query_prefix = query_prefix or busca_hibrida.prefixo_embed_consulta()
         self._lock = threading.Lock()
+        # Só uma gravação do cache por vez: a thread de indexação e as buscas (poda) podem salvar ao mesmo
+        # tempo, e as duas escrevem no mesmo arquivo temporário (mesmo pid).
+        self._salvar_lock = threading.Lock()
         self._indexando = False
         self._itens: dict[int, dict] = {}
         self._carregar_cache()
@@ -103,24 +106,22 @@ class HistoricoSemantico:
         return dados
 
     def _salvar_cache(self) -> None:
-        if not self._itens:
-            try:
-                os.unlink(self.cache_path)
-            except OSError:
-                pass
-            return
-        if len(self._itens) > _MAX_ITENS_CACHE:
-            manter = sorted(self._itens)[- _MAX_ITENS_CACHE :]
-            self._itens = {i: self._itens[i] for i in manter}
-        dados = self._dados_cache()
-        dados = self._podar_bytes_uma_vez(dados)
-        if not dados:
-            try:
-                os.unlink(self.cache_path)
-            except OSError:
-                pass
-            return
-        vetores_util.gravar_json_atomico(self.cache_path, dados)
+        with self._salvar_lock:
+            with self._lock:
+                if not self._itens:
+                    dados = {}
+                else:
+                    if len(self._itens) > _MAX_ITENS_CACHE:
+                        manter = sorted(self._itens)[- _MAX_ITENS_CACHE :]
+                        self._itens = {i: self._itens[i] for i in manter}
+                    dados = self._podar_bytes_uma_vez(self._dados_cache())
+            if not dados:
+                try:
+                    os.unlink(self.cache_path)
+                except OSError:
+                    pass
+                return
+            vetores_util.gravar_json_atomico(self.cache_path, dados)
 
     def _ler_db(self) -> list[tuple[int, str]]:
         if not os.path.exists(self.db_path):

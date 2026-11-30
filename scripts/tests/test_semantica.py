@@ -64,7 +64,8 @@ class HistoricoSemanticoTest(unittest.TestCase):
         con.close()
         idx = semantica.HistoricoSemantico(self.db, self.cache, vetores_util.embed_falso)
         idx.sincronizar(segundo_plano=False)
-        bruto = open(self.cache, encoding="utf-8").read()
+        with open(self.cache, encoding="utf-8") as f:
+            bruto = f.read()
         self.assertNotIn(sentinela, bruto)
         self.assertNotIn('"t"', bruto)
 
