@@ -76,7 +76,7 @@ jobs:
       - name: Dependências mínimas
         run: |
           dnf -y install gnome-shell mutter dbus-daemon python3-dbusmock dbus-x11 dbus-libs \
-            glib2 gjs nodejs mesa-dri-drivers mesa-libEGL mesa-libGL coreutils
+            glib2 gjs nodejs mesa-dri-drivers mesa-libEGL mesa-libGL coreutils dbus-tools
 
       - name: Fumaça headless (experimental)
         env:

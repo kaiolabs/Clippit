@@ -462,13 +462,32 @@ _diagnostico_sem_pronto() {
   echo "diagnóstico: perguntando ao Shell (20 s no máximo)..."
   ev="$(timeout 20 bash "$0" eval "$(_ler_js diagnostico-sem-pronto.js)" "$BASE" 2>&1 || true)"
   echo "diagnóstico: ${ev:-sem resposta: o Shell está travado ou não atende o Eval}"
-  echo "diagnóstico: processos da base:"
-  local p linha
-  for p in $(pgrep -f "$BASE" 2>/dev/null | head -n 15); do
-    # 2>/dev/null ANTES do <: se o processo já morreu, o erro do redirecionamento também some.
-    linha="$(tr '\0' ' ' 2>/dev/null </proc/"$p"/cmdline | cut -c1-140)" || true
-    [ -n "$linha" ] && printf '  %s %s\n' "$p" "$linha"
-  done
+  # O processo do Shell em si (o pid gravado na subida; a linha de comando dele não traz o nome da base).
+  local pid t
+  pid="$(cat "$BASE/shell.pid" 2>/dev/null || true)"
+  if [ -n "$pid" ] && [ -d "/proc/$pid" ]; then
+    # Estado e CPU (utime+stime em ticks) agora e 3 s depois: parado esperando algo ou girando sem parar?
+    local c1 c2
+    c1="$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | awk '{print $12+$13}')"
+    sleep 3
+    c2="$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | awk '{print $12+$13}')"
+    echo "diagnóstico: Shell pid $pid vivo; CPU (ticks) ${c1:-?} -> ${c2:-?} em 3 s; threads (estado, onde dorme):"
+    for t in /proc/"$pid"/task/*; do
+      printf '  %s %s estado=%s wchan=%s\n' "$(basename "$t")" "$(cat "$t/comm" 2>/dev/null)" \
+        "$(sed 's/.*) //' "$t/stat" 2>/dev/null | awk '{print $1}')" "$(cat "$t/wchan" 2>/dev/null)"
+    done | grep -vE 'llvmpipe-|JS Helper' | head -n 30
+  else
+    echo "diagnóstico: o processo do Shell (pid ${pid:-?}) NÃO está mais vivo: saiu ou caiu sem escrever no log"
+  fi
+  # Tráfego no barramento de sessão por 4 s: se há alguém conversando, quem e sobre o quê.
+  if command -v dbus-monitor >/dev/null 2>&1; then
+    echo "diagnóstico: tráfego no barramento de sessão por 4 s:"
+    (
+      # shellcheck disable=SC1090
+      . "$BASE/env.sh"
+      timeout 4 dbus-monitor --session 2>&1 | head -n 40
+    ) || true
+  fi
   return 0
 }
 
