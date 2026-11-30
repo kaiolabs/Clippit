@@ -360,14 +360,14 @@ start: restart it after editing by hand (`systemctl --user restart clippit`).
 | `privacy.auto_delete_days` | `0` | Delete items older than N days on start and every hour (`0` = off). Pinned entries kept. |
 | `privacy.enable_image_capture` | `true` | Save copied images and screenshots. |
 | `privacy.max_image_size_mb` | `10` | Larger images are not saved. |
+| `features.enable_ocr` | `true` | Read the text in images so you can search for it. |
+| `ocr.languages` | `por+eng` | Tesseract languages. |
+| `ui.language` | `en` | Language of the settings app and popup (`pt`, `en`). |
+| `ui.show_notifications` | `true` | Notify on each copy (popup only). |
+| `hotkeys.show_history_modifier` / `show_history_key` | `alt` / `c` | The history shortcut. |
 
 ### Privacy and history behaviour
 
 - **`x-kde-passwordManagerHint`**: On Xwayland, GNOME exposes Wayland “secret” MIME types as X11 TARGETS. The daemon reads TARGETS when **new** clipboard content appears; if that atom is present, nothing is stored (advisory only — apps may omit it).
 - **C1** `$XDG_RUNTIME_DIR/clippit/fonte-copia.json`: recent events (≤ 3 s) supply `sensivel`, `proprio`, and source app for the same rules.
 - **C2** `$XDG_RUNTIME_DIR/clippit/captura-pausada`: while the file exists (empty = indefinite, or `{"ate_ms":…}` until time), no new items are saved.
-| `features.enable_ocr` | `true` | Read the text in images so you can search for it. |
-| `ocr.languages` | `por+eng` | Tesseract languages. |
-| `ui.language` | `en` | Language of the settings app and popup (`pt`, `en`). |
-| `ui.show_notifications` | `true` | Notify on each copy (popup only). |
-| `hotkeys.show_history_modifier` / `show_history_key` | `alt` / `c` | The history shortcut. |
