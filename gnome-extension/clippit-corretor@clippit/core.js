@@ -5374,6 +5374,48 @@ class Lancador {
         return GLib.build_filenamev([GLib.get_user_data_dir(), 'clippit', 'conversas']);
     }
 
+    _agentesSessoesPath() {
+        return GLib.build_filenamev([GLib.get_user_data_dir(), 'clippit', 'agentes', 'sessoes.json']);
+    }
+
+    _lerSessoesAgente() {
+        try {
+            const path = this._agentesSessoesPath();
+            if (!GLib.file_test(path, GLib.FileTest.EXISTS))
+                return [];
+            const [, raw] = GLib.file_get_contents(path);
+            const doc = JSON.parse(new TextDecoder().decode(raw));
+            return Array.isArray(doc?.sessoes) ? doc.sessoes : [];
+        } catch (_e) {
+            return [];
+        }
+    }
+
+    _removerSessaoAgente(conversaId) {
+        try {
+            const path = this._agentesSessoesPath();
+            if (!GLib.file_test(path, GLib.FileTest.EXISTS))
+                return;
+            const [, raw] = GLib.file_get_contents(path);
+            const doc = JSON.parse(new TextDecoder().decode(raw));
+            const lista = Array.isArray(doc?.sessoes) ? doc.sessoes : [];
+            const nova = lista.filter(s => String(s?.conversa) !== String(conversaId));
+            if (nova.length === lista.length)
+                return;
+            doc.sessoes = nova;
+            GLib.mkdir_with_parents(GLib.path_get_dirname(path), 0o700);
+            const tmp = `${path}.tmp-${Date.now()}`;
+            GLib.file_set_contents(tmp, JSON.stringify(doc));
+            try {
+                Gio.File.new_for_path(tmp).set_attribute_uint32('unix::mode', 0o600,
+                    Gio.FileQueryInfoFlags.NONE, null);
+            } catch (_e) {}
+            GLib.rename(tmp, path);
+        } catch (e) {
+            console.log(`${TAG} agentes/sessoes remover: ${e.message}`);
+        }
+    }
+
     // Diagnóstico que o doutor do Clippit deixou para você ver (e rodar a
     // correção proposta com o Rodar de sempre).
     _doctorInbox() {
@@ -5396,15 +5438,15 @@ class Lancador {
         }
     }
 
-    _saveChat() {
+    _saveChat(chat = this._chat, conversaId = this._chatId) {
         if (this._selfTesting)
             return; // autoteste não vai para o seu histórico
-        const msgs = (this._chat ?? []).filter(m => !m.pending && (m.text || m.role === 'user'));
+        const msgs = (chat ?? []).filter(m => !m.pending && (m.text || m.role === 'user'));
         if (!msgs.some(m => m.role === 'user'))
             return;
-        this._chatId ??= String(Date.now());
+        const id = conversaId ?? String(Date.now());
         const data = {
-            id: this._chatId, titulo: msgs.find(m => m.role === 'user').text.slice(0, 90), atualizado: Date.now(),
+            id, titulo: msgs.find(m => m.role === 'user').text.slice(0, 90), atualizado: Date.now(),
             mensagens: msgs.map(m => ({role: m.role, text: m.text, steps: m.steps, sources: m.sources,
                 outputs: m.outputs, attachments: m.attachments, confirm: m.confirm, choice: m.choice,
                 choiceAnswered: m.choice ? (m.choiceAnswered ?? 'texto') : undefined, confirmState: m.confirmState ?? (m.confirm ? 'no' : undefined),
@@ -5412,7 +5454,7 @@ class Lancador {
         };
         try {
             GLib.mkdir_with_parents(this._convDir(), 0o700);
-            GLib.file_set_contents(GLib.build_filenamev([this._convDir(), `${this._chatId}.json`]), JSON.stringify(data));
+            GLib.file_set_contents(GLib.build_filenamev([this._convDir(), `${id}.json`]), JSON.stringify(data));
         } catch (e) {
             console.log(`${TAG} lançador: não salvei a conversa (${e.message})`);
         }
@@ -5438,6 +5480,7 @@ class Lancador {
 
     _convItems(q) {
         this._convs ??= this._loadConvs();
+        const sessoes = Object.fromEntries(this._lerSessoesAgente().map(s => [String(s.conversa), s]));
         const when = t => {
             const min = Math.round((Date.now() - t) / 60000);
             if (min < 60)
@@ -5449,17 +5492,21 @@ class Lancador {
         const items = this._convs
             .map(c => ({c, s: q ? Math.max(matchScore(q, c.titulo), ...c.mensagens.map(m => matchScore(q, m.text ?? '') * 0.8)) : 1}))
             .filter(x => x.s > 0)
-            .map(({c}) => ({
-                id: `conv:${c.id}`, section: 'Conversas', icon: 'user-available-symbolic', score: c.atualizado,
-                title: c.titulo, subtitle: `${when(c.atualizado)} · ${(n => `${n} ${n === 1 ? 'pergunta' : 'perguntas'}`)(c.mensagens.filter(m => m.role === 'user').length)}`,
-                hint: 'Abrir', keepOpen: true, data: {conv: c},
-                run: () => {
-                    this._chat = c.mensagens.map(m => convMsgAprovacao({...m}));
-                    this._chatId = c.id;
-                    this._chatTime = GLib.get_monotonic_time();
-                    this._enterView('ia');
-                },
-            }));
+            .map(({c}) => {
+                const st = sessoes[String(c.id)];
+                const extra = st ? ` · ${rotuloEstadoSessaoAgente(st.estado)} (${st.agente})` : '';
+                return {
+                    id: `conv:${c.id}`, section: 'Conversas', icon: 'user-available-symbolic', score: c.atualizado,
+                    title: c.titulo, subtitle: `${when(c.atualizado)} · ${(n => `${n} ${n === 1 ? 'pergunta' : 'perguntas'}`)(c.mensagens.filter(m => m.role === 'user').length)}${extra}`,
+                    hint: 'Abrir', keepOpen: true, data: {conv: c},
+                    run: () => {
+                        this._chat = c.mensagens.map(m => convMsgAprovacao({...m}));
+                        this._chatId = c.id;
+                        this._chatTime = GLib.get_monotonic_time();
+                        this._enterView('ia');
+                    },
+                };
+            });
         if (!items.length)
             items.push({id: 'conv-vazio', title: q ? 'Nenhuma conversa com esse texto' : 'Nenhuma conversa salva ainda',
                 subtitle: '', icon: 'user-available-symbolic', score: 0, run: () => {}, keepOpen: true});
@@ -5473,6 +5520,7 @@ class Lancador {
         try {
             Gio.File.new_for_path(GLib.build_filenamev([this._convDir(), `${c.id}.json`])).delete(null);
         } catch (_e) {}
+        this._removerSessaoAgente(c.id);
         this._convs = this._convs.filter(x => x.id !== c.id);
         if (this._chatId === c.id) {
             this._chat = [];
@@ -6068,7 +6116,6 @@ class Lancador {
         this._colecoesBar = null;
         this._fix = null;
         this._gen = (this._gen ?? 0) + 1;
-        this._askGen = (this._askGen ?? 0) + 1;
     }
 
     _onKey(ev) {
@@ -6309,11 +6356,6 @@ class Lancador {
             return Clutter.EVENT_STOP;
         }
         if (keyIs(ev, 'fechar')) {
-            // IA respondendo: o primeiro Esc só para a resposta.
-            if (this._view === 'ia' && this._chat?.some(m => m.pending)) {
-                this._stopAsk();
-                return Clutter.EVENT_STOP;
-            }
             if (this._view === 'ia') {
                 const pendingAp = this._pendingApprove();
                 if (pendingAp && approveOpcaoNegar(pendingAp)) {
@@ -7054,6 +7096,8 @@ class Lancador {
     // ---- Chat com a IA -----------------------------------------------------
 
     _renderChat() {
+        if (!this._panel)
+            return;
         this._scroll.hide();
         this._detailScroll.hide();
         this._vsep.hide();
@@ -7434,7 +7478,14 @@ class Lancador {
             this._entry.text = ''; // a pergunta vai para a conversa
         this._renderChat();
 
-        const gen = this._askGen = (this._askGen ?? 0) + 1;
+        if (!continua)
+            this._chatId ??= String(Date.now());
+        const conversaId = String(this._chatId ?? '');
+        const chatDoTurno = this._chat;
+        const tituloTurno = continua ? (asked?.text ?? question) : question;
+        const turno = conversaId ? AgentesFundo.registrarTurno({
+            conversaId, titulo: tituloTurno, reply, chat: chatDoTurno, lancador: this,
+        }) : null;
         const statusFile = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit-correct', 'agente-status']);
         try {
             GLib.file_set_contents(statusFile, '');
@@ -7442,7 +7493,7 @@ class Lancador {
         const started = GLib.get_monotonic_time();
         let pollAlive = true; // remover uma fonte que já saiu sozinha gera aviso do GLib
         const pollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
-            if (gen !== this._askGen || !reply.pending) {
+            if (!reply.pending || (turno && turno.geracao.n !== 0)) {
                 pollAlive = false;
                 return GLib.SOURCE_REMOVE;
             }
@@ -7452,7 +7503,11 @@ class Lancador {
                     reply.live = JSON.parse(raw);
             } catch (_e) {}
             reply.elapsed = (GLib.get_monotonic_time() - started) / 1e6;
-            if (this._panel && this._view === 'ia' && this._stepsBox) {
+            if (!this._panel || this._view !== 'ia' || String(this._chatId ?? '') !== conversaId)
+                return GLib.SOURCE_CONTINUE;
+            if (!this._stepsBox)
+                return GLib.SOURCE_CONTINUE;
+            try {
                 const before = this._stepsBox.get_n_children();
                 const live = reply.live ?? {};
                 this._renderSteps({...live, pensando: live.pensando !== false && !live.texto}, reply.elapsed, false, reply._vistos);
@@ -7475,18 +7530,17 @@ class Lancador {
                 }
                 if (grew)
                     this._scrollChatToEnd();
-            }
+            } catch (_e) {}
             return GLib.SOURCE_CONTINUE;
         });
-        if (!continua)
-            this._chatId ??= String(Date.now());
-        const conversa = this._chatId ? String(this._chatId) : '';
         try {
             const raw = (await runProcess([CORRECTOR_CMD, '--perguntar'],
                 JSON.stringify(bodyPerguntar({pergunta: question, historico: history, confirmado: opts.confirmed ?? null,
-                    anexos: attachments, aprovacao: opts.aprovacao ?? null, conversa: conversa || null})), CHAT_PERGUNTAR_TIMEOUT)).trim();
+                    anexos: attachments, aprovacao: opts.aprovacao ?? null, conversa: conversaId || null})), CHAT_PERGUNTAR_TIMEOUT)).trim();
             if (reply.stopped)
                 return; // você apertou Parar: a resposta que chegou depois não vale
+            if (opts.aprovacao)
+                AgentesFundo.resolverPrecisa(conversaId);
             let data = {resposta: raw, passos: [], fontes: []};
             try {
                 data = JSON.parse(raw);
@@ -7499,8 +7553,13 @@ class Lancador {
                 outputs: data.saidas ?? [], confirm: data.confirmar ?? null, approve: parseAprovar(data.aprovar),
                 choice: data.escolha ?? null, choiceSel: 0, answeredAt: Date.now(),
                 duracao: (GLib.get_monotonic_time() - started) / 1e6, extrasNovos: true});
-            this._saveChat();
-            if (data.acoes?.length && this._runActions(data.acoes)) {
+            this._saveChat(chatDoTurno, conversaId);
+            const precisa = !!(reply.approve && !reply.approveState);
+            const agRotulo = agenteRotuloNotificacao(data);
+            AgentesFundo.finalizarTurno(turno, {precisa, agente: agRotulo, erro: false});
+            if (String(this._chatId ?? '') === conversaId && this._chat === chatDoTurno)
+                this._renderChat();
+            if (data.acoes?.length && conversaVisivelNoLancador(this, conversaId) && this._runActions(data.acoes)) {
                 // Abriu um app/site: sai da frente para ele ganhar o foco
                 // (a conversa continua aqui na próxima vez).
                 this._chatTime = GLib.get_monotonic_time();
@@ -7512,14 +7571,15 @@ class Lancador {
             if (reply.stopped)
                 return;
             Object.assign(reply, {pending: false, text: `A IA não respondeu: ${iaReason(e) || e.message}`, steps: []});
-            this._saveChat();
+            this._saveChat(chatDoTurno, conversaId);
+            AgentesFundo.finalizarTurno(turno, {precisa: false, agente: 'Agente', erro: true});
+            if (String(this._chatId ?? '') === conversaId && this._chat === chatDoTurno)
+                this._renderChat();
         } finally {
             if (pollAlive)
                 GLib.source_remove(pollId);
         }
         this._chatTime = GLib.get_monotonic_time();
-        if (this._panel && this._view === 'ia')
-            this._renderChat();
     }
 
     // Parar: avisa o servidor (ele para no próximo pedaço: resposta,
@@ -7535,12 +7595,15 @@ class Lancador {
         } catch (e) {
             console.log(`${TAG} lançador: não consegui pedir para parar: ${e.message}`);
         }
-        this._askGen = (this._askGen ?? 0) + 1; // o acompanhamento ao vivo para aqui
+        AgentesFundo.pararTurno(reply);
+        const turno = AgentesFundo.turnoPorReply(reply);
+        const conversaId = turno?.conversaId ?? String(this._chatId ?? '');
+        const chatSalvar = turno?.chat ?? this._chat;
         const done = (reply.live?.passos ?? []).map(p => (p.estado === 'rodando' ? {...p, estado: 'erro', resumo: 'parado'} : p));
         Object.assign(reply, {pending: false, stopped: true, text: reply.live?.texto ? `${reply.live.texto}\n\n*Parado.*` : '*Parado.*',
             steps: done});
-        this._saveChat();
-        if (this._panel && this._view === 'ia')
+        this._saveChat(chatSalvar, conversaId);
+        if (String(this._chatId ?? '') === conversaId && this._chat === chatSalvar && this._panel && this._view === 'ia')
             this._renderChat();
     }
 
@@ -8417,6 +8480,117 @@ function mostrarIndicadorBarra() {
     return confOn('mostrar_indicador', true);
 }
 
+// @agentes:begin (scripts/test-agentes.mjs)
+const AgentesFundo = {
+    _porId: new Map(),
+    _proxId: 1,
+    registrarTurno({conversaId, titulo, reply, chat, lancador}) {
+        const id = this._proxId++;
+        const geracao = {n: 0};
+        const turno = {
+            id,
+            conversaId: String(conversaId),
+            titulo: tituloCurtoAgente(titulo),
+            reply,
+            chat,
+            lancador,
+            geracao,
+            trabalhando: true,
+            precisa: false,
+        };
+        this._porId.set(id, turno);
+        reply._turnoId = id;
+        this._atualizarIndicador();
+        return turno;
+    },
+    turnoPorReply(reply) {
+        for (const t of this._porId.values()) {
+            if (t.reply === reply)
+                return t;
+        }
+        return null;
+    },
+    pararTurno(reply) {
+        const t = this.turnoPorReply(reply);
+        if (t)
+            t.geracao.n += 1;
+        this._porId.delete(t?.id);
+        this._atualizarIndicador();
+    },
+    finalizarTurno(turno, {precisa = false, agente = 'Agente', erro = false} = {}) {
+        if (!turno)
+            return;
+        turno.trabalhando = false;
+        turno.precisa = !!precisa;
+        const visivel = conversaVisivelNoLancador(turno.lancador, turno.conversaId);
+        if (!visivel) {
+            if (precisa)
+                Main.notify('Clippit', `${agente} precisa da sua aprovação: ${turno.titulo}`);
+            else if (erro)
+                Main.notify('Clippit', `${agente} falhou: ${turno.titulo}`);
+            else if (!turno.reply?.stopped)
+                Main.notify('Clippit', `${agente} terminou: ${turno.titulo}`);
+        }
+        if (precisa)
+            this._atualizarIndicador();
+        else {
+            this._porId.delete(turno.id);
+            this._atualizarIndicador();
+        }
+    },
+    resolverPrecisa(conversaId) {
+        for (const [id, t] of this._porId) {
+            if (t.conversaId === String(conversaId) && t.precisa)
+                this._porId.delete(id);
+        }
+        this._atualizarIndicador();
+    },
+    contagens() {
+        let agentes = 0;
+        let precisa = 0;
+        for (const t of this._porId.values()) {
+            if (t.trabalhando)
+                agentes += 1;
+            else if (t.precisa)
+                precisa += 1;
+        }
+        return {agentes, precisa};
+    },
+    _atualizarIndicador() {
+        const {agentes, precisa} = this.contagens();
+        Indicador?.definir?.('agentes', agentes);
+        Indicador?.definir?.('precisa', precisa);
+    },
+};
+
+function tituloCurtoAgente(texto, max = 60) {
+    const t = String(texto ?? '').replace(/\s+/g, ' ').trim();
+    if (!t)
+        return 'Conversa';
+    return t.length <= max ? t : `${t.slice(0, max - 1)}…`;
+}
+
+function conversaVisivelNoLancador(lancador, conversaId) {
+    if (!lancador?._panel || lancador._view !== 'ia')
+        return false;
+    return String(lancador._chatId ?? '') === String(conversaId ?? '');
+}
+
+function agenteRotuloNotificacao(data) {
+    const p = `${data?.provedor ?? ''}${data?.agente ?? ''}${data?.modelo ?? ''}`.toLowerCase();
+    if (p.includes('codex'))
+        return 'Codex';
+    if (p.includes('claude'))
+        return 'Claude Code';
+    return 'Agente';
+}
+
+function rotuloEstadoSessaoAgente(estado) {
+    const mapa = {trabalhando: 'trabalhando…', aguardando: 'aguardando você', pronta: 'pronta', erro: 'falhou'};
+    return mapa[estado] ?? '';
+}
+// @agentes:end
+
 // @indicador:begin (scripts/test-indicador.mjs)
 function truncarTituloJanela(titulo, max = 120) {
     const t = String(titulo ?? '');
@@ -8723,6 +8897,18 @@ class ClippitIndicadorButton extends PanelMenu.Button {
         this._precisaItem.visible = false;
         this._precisaItem.label.style = 'font-size: 9pt;';
         this.menu.addMenuItem(this._precisaItem);
+        this._conversasItem = new PopupMenu.PopupMenuItem('Abrir conversas');
+        this._conversasItem.visible = false;
+        this._conversasItem.connect('activate', () => {
+            const l = this._corretor?._lancador;
+            if (!l)
+                return;
+            if (!l._panel)
+                l.open('ia');
+            l._convs = null;
+            l._enterView('conversas');
+        });
+        this.menu.addMenuItem(this._conversasItem);
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this.menu.addAction('Ocultar este ícone', () => {
@@ -8832,6 +9018,7 @@ class ClippitIndicadorButton extends PanelMenu.Button {
             this._agentesItem.label.text = `${ag} agente${ag === 1 ? '' : 's'} trabalhando`;
         if (pr > 0)
             this._precisaItem.label.text = `${pr} precisam de você`;
+        this._conversasItem.visible = ag > 0 || pr > 0;
         this._pintarIcone();
     }
 
