@@ -96,6 +96,7 @@ let
   scripts = [
     "clippit-correct"
     "clippit-busca"
+    "clippit-mcp"
     "clippit-historico"
     "clippit-doutor"
     "clippit-jogos-nvidia"

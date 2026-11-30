@@ -1,0 +1,359 @@
+#!/usr/bin/env -S python3 -I
+"""Testes do servidor MCP externo (scripts/clippit-mcp)."""
+
+import json
+import os
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MCP = ROOT / "clippit-mcp"
+BUSCA = ROOT / "clippit-busca"
+
+
+def schema_novo(db_path):
+    con = sqlite3.connect(db_path)
+    con.executescript(
+        """
+        CREATE TABLE clipboard_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            content_type TEXT NOT NULL,
+            content_text TEXT,
+            image_path TEXT,
+            ocr_text TEXT,
+            timestamp TEXT NOT NULL
+        );
+        """
+    )
+    con.close()
+
+
+def mcp_env(tmp, cfg_lines, correct_stub: Path | None = None):
+    config_dir = os.path.join(tmp, "config", "clippit")
+    os.makedirs(config_dir, mode=0o700)
+    conf = os.path.join(config_dir, "corretor.conf")
+    with open(conf, "w", encoding="utf-8") as f:
+        f.write("\n".join(cfg_lines) + "\n")
+    data = os.path.join(tmp, "data")
+    os.makedirs(data, exist_ok=True)
+    env = {
+        "XDG_CONFIG_HOME": os.path.join(tmp, "config"),
+        "CLIPPIT_DATA_DIR": data,
+        "CLIPPIT_BUSCA_CMD": str(BUSCA),
+        "CLIPPIT_IA_DIR": str(ROOT),
+    }
+    if correct_stub:
+        env["CLIPPIT_CORRECT_CMD"] = str(correct_stub)
+    return env, data
+
+
+class McpSession:
+    def __init__(self, env):
+        self._seq = 0
+        self.proc = subprocess.Popen(
+            [sys.executable, str(MCP)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env={**os.environ, **env},
+        )
+        self._init()
+
+    def _init(self):
+        self.call("initialize", {"protocolVersion": "2024-11-05", "capabilities": {}})
+
+    def call(self, method, params=None):
+        self._seq += 1
+        msg = {"jsonrpc": "2.0", "id": self._seq, "method": method, "params": params or {}}
+        assert self.proc.stdin is not None
+        assert self.proc.stdout is not None
+        self.proc.stdin.write(json.dumps(msg) + "\n")
+        self.proc.stdin.flush()
+        line = self.proc.stdout.readline()
+        if not line:
+            raise RuntimeError("MCP encerrou stdout")
+        return json.loads(line)
+
+    def tool(self, name, arguments=None):
+        return self.call("tools/call", {"name": name, "arguments": arguments or {}})
+
+    def close(self):
+        try:
+            if self.proc.stdin:
+                self.proc.stdin.close()
+            self.proc.terminate()
+            self.proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait(timeout=3)
+        if self.proc.stderr:
+            self.proc.stderr.close()
+        if self.proc.stdout:
+            self.proc.stdout.close()
+
+
+def secret_like_line():
+    return "api" + "_" + "key" + "=" + "x" * 24
+
+
+class TestMcpExterno(unittest.TestCase):
+    def test_handshake_e_lista_vazia_desligado(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _ = mcp_env(tmp, ["mcp_externo = false"])
+            s = McpSession(env)
+            resp = s.call("tools/list")
+            self.assertEqual(resp["result"]["tools"], [])
+            s.close()
+
+    def test_quatro_ferramentas_ligado(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _ = mcp_env(
+                tmp,
+                [
+                    "mcp_externo = true",
+                    "mcp_externo_historico = true",
+                    "mcp_externo_documentos = true",
+                    "docs_ativo = true",
+                ],
+            )
+            s = McpSession(env)
+            tools = s.call("tools/list")["result"]["tools"]
+            self.assertEqual(len(tools), 4)
+            names = {t["name"] for t in tools}
+            self.assertEqual(
+                names,
+                {"historico_buscar", "historico_item", "documentos_buscar", "clippit_status"},
+            )
+            s.close()
+
+    def test_call_recusado_desligado(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _ = mcp_env(tmp, ["mcp_externo = false"])
+            s = McpSession(env)
+            r = s.tool("historico_buscar", {"consulta": "foo"})
+            self.assertTrue(r["result"]["isError"])
+            self.assertIn("Agentes externos", r["result"]["content"][0]["text"])
+            s.close()
+
+    def test_busca_historico_e_redacao(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "correct-stub.py"
+            stub.write_text(
+                textwrap.dedent(
+                    """\
+                    #!/usr/bin/env python3
+                    import json, sys
+                    if '--semantica-historico' in sys.argv:
+                        json.loads(sys.stdin.read() or '{}')
+                        print(json.dumps({"pronto": True, "itens": []}))
+                    elif '--documentos-status' in sys.argv:
+                        print(json.dumps({"arquivos": 0, "trechos": 0}))
+                    elif '--documentos-buscar' in sys.argv:
+                        print(json.dumps({"itens": []}))
+                    """
+                ),
+                encoding="utf-8",
+            )
+            stub.chmod(stat.S_IRWXU)
+            env, data = mcp_env(
+                tmp,
+                ["mcp_externo = true", "ia = false", "historico_semantico = true"],
+                stub,
+            )
+            db = os.path.join(data, "history.db")
+            schema_novo(db)
+            now = datetime.now(timezone.utc).isoformat()
+            seg = secret_like_line()
+            with sqlite3.connect(db) as c:
+                c.execute(
+                    "INSERT INTO clipboard_history (content_type, content_text, timestamp) VALUES (?,?,?)",
+                    ("text", "nota sobre gatos", now),
+                )
+                c.execute(
+                    "INSERT INTO clipboard_history (content_type, content_text, timestamp) VALUES (?,?,?)",
+                    ("text", f"normal\\n{seg}", now),
+                )
+            s = McpSession(env)
+            r = s.tool("historico_buscar", {"consulta": "gatos", "limite": 5})
+            self.assertFalse(r["result"]["isError"])
+            payload = json.loads(r["result"]["content"][0]["text"])
+            self.assertEqual(len(payload["itens"]), 1)
+            self.assertIn("gatos", payload["itens"][0]["texto"])
+            r2 = s.tool("historico_buscar", {"consulta": "normal", "limite": 5})
+            p2 = json.loads(r2["result"]["content"][0]["text"])
+            self.assertIn("omitida", p2["itens"][0]["texto"])
+            s.close()
+
+    def test_fixado_segredo_omitido(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "stub.py"
+            stub.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            stub.chmod(stat.S_IRWXU)
+            env, data = mcp_env(tmp, ["mcp_externo = true"], stub)
+            db = os.path.join(data, "history.db")
+            schema_novo(db)
+            fixados = os.path.join(data, "fixados.json")
+            seg = secret_like_line()
+            with open(fixados, "w", encoding="utf-8") as f:
+                json.dump(
+                    [
+                        {
+                            "id": "p99",
+                            "texto": seg,
+                            "tipo": "text",
+                            "quando": datetime.now(timezone.utc).isoformat(),
+                        }
+                    ],
+                    f,
+                )
+            s = McpSession(env)
+            r = s.tool("historico_buscar", {"consulta": "api", "limite": 10})
+            payload = json.loads(r["result"]["content"][0]["text"])
+            self.assertEqual(payload["itens"], [])
+            s.close()
+
+    def test_argumentos_invalidos(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _ = mcp_env(tmp, ["mcp_externo = true"])
+            s = McpSession(env)
+            r = s.tool("historico_buscar", {})
+            self.assertTrue(r["result"]["isError"])
+            r2 = s.tool("historico_item", {"id": "nao-int"})
+            self.assertTrue(r2["result"]["isError"])
+            s.close()
+
+    def test_json_invalido_ignorado(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _ = mcp_env(tmp, ["mcp_externo = true"])
+            proc = subprocess.Popen(
+                [sys.executable, str(MCP)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+                env={**os.environ, **env},
+            )
+            assert proc.stdin and proc.stdout
+            proc.stdin.write("lixo\n")
+            proc.stdin.write("{\n")
+            proc.stdin.write(
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {"protocolVersion": "2024-11-05"},
+                    }
+                )
+                + "\n"
+            )
+            proc.stdin.flush()
+            line = proc.stdout.readline()
+            self.assertIn("result", json.loads(line))
+            proc.stdin.close()
+            proc.terminate()
+            proc.wait(timeout=3)
+            proc.stdout.close()
+
+    def test_metodo_desconhecido(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _ = mcp_env(tmp, ["mcp_externo = true"])
+            s = McpSession(env)
+            s._seq += 1
+            msg = {"jsonrpc": "2.0", "id": s._seq, "method": "foo/bar", "params": {}}
+            assert s.proc.stdin
+            s.proc.stdin.write(json.dumps(msg) + "\n")
+            s.proc.stdin.flush()
+            assert s.proc.stdout
+            resp = json.loads(s.proc.stdout.readline())
+            self.assertEqual(resp["error"]["code"], -32601)
+            s.close()
+
+    def test_testar_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _ = mcp_env(tmp, ["mcp_externo = true"])
+            r = subprocess.run(
+                [sys.executable, str(MCP), "--testar"],
+                env={**os.environ, **env},
+                capture_output=True,
+                text=True,
+            )
+            self.assertIn("ligado", r.stdout)
+            self.assertEqual(r.returncode, 0)
+
+    def test_semantica_via_stub(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "correct.py"
+            stub.write_text(
+                textwrap.dedent(
+                    """\
+                    #!/usr/bin/env python3
+                    import json, sys
+                    if '--semantica-historico' in sys.argv:
+                        d = json.loads(sys.stdin.read() or '{}')
+                        print(json.dumps({"pronto": True, "itens": [{"id": 1, "score": 0.9}]}))
+                    elif '--documentos-status' in sys.argv:
+                        print("{}")
+                    """
+                ),
+                encoding="utf-8",
+            )
+            stub.chmod(stat.S_IRWXU)
+            env, data = mcp_env(
+                tmp,
+                ["mcp_externo = true", "ia = true", "historico_semantico = true"],
+                stub,
+            )
+            db = os.path.join(data, "history.db")
+            schema_novo(db)
+            now = datetime.now(timezone.utc).isoformat()
+            with sqlite3.connect(db) as c:
+                c.execute(
+                    "INSERT INTO clipboard_history (id, content_type, content_text, timestamp) VALUES (1, 'text', ?, ?)",
+                    ("alpha beta", now),
+                )
+            s = McpSession(env)
+            r = s.tool("historico_buscar", {"consulta": "xyz", "significado": True, "limite": 5})
+            payload = json.loads(r["result"]["content"][0]["text"])
+            self.assertTrue(any(i.get("por_significado") for i in payload["itens"]))
+            s.close()
+
+    def test_mutation_guard_ferramentas_visiveis(self):
+        """Sem mcp_externo a lista in-process deve ficar vazia."""
+        import clippit_ia.mcp_externo as me
+
+        cfg = {"mcp_externo": "false"}
+        self.assertEqual(me.ferramentas_visiveis(cfg), [])
+
+    def test_mutation_guard_sem_redacao_retorna_segredo(self):
+        """Omitir _sanitizar_linhas exporia linha sensível — o teste abaixo falharia."""
+        import clippit_ia.mcp_externo as me
+
+        seg = secret_like_line()
+        texto, n = me._sanitizar_linhas("ok\n" + seg)
+        self.assertGreater(n, 0)
+        self.assertNotIn(seg, texto)
+
+        original = me._sanitizar_linhas
+
+        def noop(t):
+            return t, 0
+
+        me._sanitizar_linhas = noop
+        try:
+            texto2, _ = me._sanitizar_linhas(seg)
+            with self.assertRaises(AssertionError):
+                self.assertNotIn(seg, texto2)
+        finally:
+            me._sanitizar_linhas = original
+
+
+if __name__ == "__main__":
+    unittest.main()
