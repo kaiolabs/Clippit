@@ -9,9 +9,11 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import io
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 MCP = ROOT / "clippit-mcp"
@@ -276,6 +278,88 @@ class TestMcpExterno(unittest.TestCase):
             self.assertEqual(resp["error"]["code"], -32601)
             s.close()
 
+    def test_mensagens_estranhas_nao_derrubam_o_servidor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _ = mcp_env(tmp, ["mcp_externo = true"])
+            s = McpSession(env)
+            self.addCleanup(s.close)
+            assert s.proc.stdin and s.proc.stdout
+            for linha in [
+                "[1, 2, 3]",
+                "42",
+                '"texto"',
+                "null",
+                json.dumps({"jsonrpc": "2.0", "id": 77, "result": {}}),  # resposta do cliente: não se responde
+                json.dumps({"jsonrpc": "2.0", "method": 5}),  # sem id: nada a responder
+            ]:
+                s.proc.stdin.write(linha + "\n")
+            s.proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 5, "method": 5}) + "\n")
+            s.proc.stdin.flush()
+            resp = json.loads(s.proc.stdout.readline())
+            self.assertEqual(resp["id"], 5)
+            self.assertEqual(resp["error"]["code"], -32600)
+            # o servidor continua vivo e responde normalmente
+            self.assertEqual(s.call("ping")["result"], {})
+            # "arguments" que não é objeto também não derruba
+            r = s.call("tools/call", {"name": "historico_buscar", "arguments": [1, 2]})
+            self.assertTrue(r["result"]["isError"])
+
+    def test_erro_dentro_da_ferramenta_vira_iserror(self):
+        import clippit_ia.mcp_externo as me
+
+        saidas = []
+        msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": "historico_buscar", "arguments": {}}}
+        with mock.patch.object(me, "_chamar_ferramenta", side_effect=RuntimeError("detalhe interno")), \
+                mock.patch.object(me, "_escrever_saida", side_effect=saidas.append):
+            me._tratar(msg)
+        self.assertEqual(len(saidas), 1)
+        self.assertTrue(saidas[0]["result"]["isError"])
+        # o agente não precisa ver o que deu errado por dentro
+        self.assertNotIn("detalhe interno", saidas[0]["result"]["content"][0]["text"])
+
+    def test_servir_responde_erro_interno_e_continua(self):
+        import clippit_ia.mcp_externo as me
+
+        linhas = "\n".join([
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+            json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}),
+        ]) + "\n"
+        saidas = []
+        with mock.patch.object(me, "ferramentas_visiveis", side_effect=ValueError("x")), \
+                mock.patch.object(me, "_escrever_saida", side_effect=saidas.append), \
+                mock.patch("sys.stdin", io.StringIO(linhas)):
+            me.servir()
+        self.assertEqual(saidas[0]["error"]["code"], -32603)
+        self.assertEqual(saidas[1]["result"], {})
+
+    def test_consulta_que_parece_opcao_e_so_texto(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, data = mcp_env(tmp, ["mcp_externo = true", "ia = false"])
+            db = os.path.join(data, "history.db")
+            schema_novo(db)
+            agora = datetime.now(timezone.utc)
+            # O item mais recente também tem "--", mas NÃO tem "--limite=1": se a consulta virasse opção,
+            # a busca sobraria só com "--" e devolveria este item no lugar do certo.
+            itens_db = [
+                ("rode com --limite=1 para ver", agora - timedelta(hours=2)),
+                ("uso: foo --bar", agora),
+                ("ainda outra coisa", agora - timedelta(hours=1)),
+            ]
+            with sqlite3.connect(db) as c:
+                for texto, quando in itens_db:
+                    c.execute(
+                        "INSERT INTO clipboard_history (content_type, content_text, timestamp) VALUES (?,?,?)",
+                        ("text", texto, quando.isoformat()),
+                    )
+            s = McpSession(env)
+            self.addCleanup(s.close)
+            r = s.tool("historico_buscar", {"consulta": "--limite=1", "limite": 5})
+            self.assertFalse(r["result"]["isError"])
+            itens = json.loads(r["result"]["content"][0]["text"])["itens"]
+            self.assertEqual(len(itens), 1)
+            self.assertIn("--limite=1", itens[0]["texto"])
+
     def test_testar_flag(self):
         with tempfile.TemporaryDirectory() as tmp:
             env, _ = mcp_env(tmp, ["mcp_externo = true"])
@@ -332,27 +416,14 @@ class TestMcpExterno(unittest.TestCase):
         cfg = {"mcp_externo": "false"}
         self.assertEqual(me.ferramentas_visiveis(cfg), [])
 
-    def test_mutation_guard_sem_redacao_retorna_segredo(self):
-        """Omitir _sanitizar_linhas exporia linha sensível — o teste abaixo falharia."""
+    def test_sanitizar_linhas_tira_a_linha_que_parece_segredo(self):
         import clippit_ia.mcp_externo as me
 
         seg = secret_like_line()
         texto, n = me._sanitizar_linhas("ok\n" + seg)
         self.assertGreater(n, 0)
         self.assertNotIn(seg, texto)
-
-        original = me._sanitizar_linhas
-
-        def noop(t):
-            return t, 0
-
-        me._sanitizar_linhas = noop
-        try:
-            texto2, _ = me._sanitizar_linhas(seg)
-            with self.assertRaises(AssertionError):
-                self.assertNotIn(seg, texto2)
-        finally:
-            me._sanitizar_linhas = original
+        self.assertIn("ok", texto)
 
 
 if __name__ == "__main__":

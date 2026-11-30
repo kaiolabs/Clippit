@@ -309,6 +309,10 @@ def parse_historico_argv(argv):
     i = 0
     while i < len(argv):
         a = argv[i]
+        if a == "--":
+            # Fim das opções: o resto é texto da busca, mesmo que comece com "-" (o MCP externo depende disso).
+            query_parts.extend(argv[i + 1:])
+            break
         if a == "--colecao" and i + 1 < len(argv):
             colecao, i = argv[i + 1], i + 2
             continue

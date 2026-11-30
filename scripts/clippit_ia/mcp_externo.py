@@ -226,9 +226,8 @@ def _historico_bruto(
     if app:
         args.extend(["--app", app])
     if consulta:
-        if consulta.lstrip().startswith("-"):
-            args.append("--")
-        args.append(consulta)
+        # "--" sempre: o texto que o agente mandou nunca vira opção do clippit-busca.
+        args.extend(["--", consulta])
     code, out, _ = _run(args)
     if code != 0:
         return []
@@ -369,11 +368,13 @@ def ferramenta_historico_buscar(args: dict) -> tuple[bool, dict]:
                 sem = json.loads(out)
             except ValueError:
                 sem = {}
-            ids_sem = [
-                int(x["id"])
-                for x in (sem.get("itens") or [])
-                if isinstance(x, dict) and x.get("id") is not None
-            ]
+            ids_sem = []
+            for x in (sem.get("itens") or []) if isinstance(sem, dict) else []:
+                try:
+                    if isinstance(x, dict) and x.get("id") is not None:
+                        ids_sem.append(int(x["id"]))
+                except (TypeError, ValueError):
+                    continue
             if ids_sem:
                 for it in _historico_ids(ids_sem):
                     chave = it.get("id")
@@ -575,6 +576,76 @@ def cmd_testar() -> int:
     return 0 if pronto else 1
 
 
+def _erro_rpc(ident, codigo: int, mensagem: str) -> None:
+    _escrever_saida({"jsonrpc": "2.0", "id": ident, "error": {"code": codigo, "message": mensagem}})
+
+
+def _tratar(mensagem: dict) -> None:
+    """Responde a UMA mensagem JSON-RPC. Quem chama garante que `mensagem` é um objeto."""
+    ident = mensagem.get("id")
+    metodo = mensagem.get("method")
+    if not isinstance(metodo, str):
+        # Resposta do cliente a algo que a gente nunca pediu: não se responde a respostas.
+        if ident is not None and "result" not in mensagem and "error" not in mensagem:
+            _erro_rpc(ident, -32600, "Requisição inválida")
+        return
+    if metodo.startswith("notifications/"):
+        return
+
+    if metodo == "initialize":
+        params = mensagem.get("params")
+        params = params if isinstance(params, dict) else {}
+        pv = params.get("protocolVersion", "2024-11-05")
+        if pv not in _PROTO_VERSOES:
+            pv = "2024-11-05"
+        _escrever_saida({
+            "jsonrpc": "2.0",
+            "id": ident,
+            "result": {
+                "protocolVersion": pv,
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "clippit", "version": _VERSAO},
+            },
+        })
+    elif metodo == "ping":
+        _escrever_saida({"jsonrpc": "2.0", "id": ident, "result": {}})
+    elif metodo == "tools/list":
+        cfg = carregar_config()
+        _escrever_saida({
+            "jsonrpc": "2.0",
+            "id": ident,
+            "result": {"tools": ferramentas_visiveis(cfg)},
+        })
+    elif metodo == "tools/call":
+        params = mensagem.get("params")
+        params = params if isinstance(params, dict) else {}
+        nome = str(params.get("name") or "")
+        args = params.get("arguments") or {}
+        if not isinstance(args, dict):
+            args = {}
+        try:
+            ok, texto = _chamar_ferramenta(nome, args)
+        except Exception as e:
+            # Um erro dentro da ferramenta não pode derrubar o servidor: o agente recebe `isError`.
+            ok, texto = False, f"A ferramenta falhou ({type(e).__name__}). Tente de novo ou veja o Clippit."
+        _escrever_saida({
+            "jsonrpc": "2.0",
+            "id": ident,
+            "result": {
+                "content": [{"type": "text", "text": texto}],
+                "isError": not ok,
+            },
+        })
+    elif metodo in ("resources/list", "prompts/list"):
+        _escrever_saida({
+            "jsonrpc": "2.0",
+            "id": ident,
+            "result": {"resources": []} if metodo == "resources/list" else {"prompts": []},
+        })
+    elif ident is not None:
+        _erro_rpc(ident, -32601, "Método não suportado")
+
+
 def servir() -> None:
     for linha in sys.stdin:
         linha = linha.strip()
@@ -584,61 +655,17 @@ def servir() -> None:
             mensagem = json.loads(linha)
         except ValueError:
             continue
-        ident = mensagem.get("id")
-        metodo = mensagem.get("method")
-        if metodo and metodo.startswith("notifications/"):
+        # Lotes (lista), números, texto… não são mensagens que a gente entenda: ignora, sem cair.
+        if not isinstance(mensagem, dict):
             continue
-        if metodo is None and ident is None:
-            continue
-
-        if metodo == "initialize":
-            params = mensagem.get("params") or {}
-            pv = params.get("protocolVersion", "2024-11-05")
-            if pv not in _PROTO_VERSOES:
-                pv = "2024-11-05"
-            _escrever_saida({
-                "jsonrpc": "2.0",
-                "id": ident,
-                "result": {
-                    "protocolVersion": pv,
-                    "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "clippit", "version": _VERSAO},
-                },
-            })
-        elif metodo == "ping":
-            _escrever_saida({"jsonrpc": "2.0", "id": ident, "result": {}})
-        elif metodo == "tools/list":
-            cfg = carregar_config()
-            tools = ferramentas_visiveis(cfg)
-            _escrever_saida({
-                "jsonrpc": "2.0",
-                "id": ident,
-                "result": {"tools": tools},
-            })
-        elif metodo == "tools/call":
-            params = mensagem.get("params") or {}
-            nome = str(params.get("name") or "")
-            args = params.get("arguments") or {}
-            if not isinstance(args, dict):
-                args = {}
-            ok, texto = _chamar_ferramenta(nome, args)
-            _escrever_saida({
-                "jsonrpc": "2.0",
-                "id": ident,
-                "result": {
-                    "content": [{"type": "text", "text": texto}],
-                    "isError": not ok,
-                },
-            })
-        elif metodo in ("resources/list", "prompts/list"):
-            _escrever_saida({
-                "jsonrpc": "2.0",
-                "id": ident,
-                "result": {"resources": []} if metodo == "resources/list" else {"prompts": []},
-            })
-        elif ident is not None:
-            _escrever_saida({
-                "jsonrpc": "2.0",
-                "id": ident,
-                "error": {"code": -32601, "message": "Método não suportado"},
-            })
+        try:
+            _tratar(mensagem)
+        except BrokenPipeError:
+            return  # o agente fechou a conversa
+        except Exception:
+            ident = mensagem.get("id")
+            if ident is not None:
+                try:
+                    _erro_rpc(ident, -32603, "Erro interno do Clippit")
+                except Exception:
+                    return

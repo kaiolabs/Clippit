@@ -151,6 +151,17 @@ class TestBuscaHistorico(unittest.TestCase):
         self.assertEqual(lim2, 3)
         self.assertEqual(ids2, "1,2")
 
+    def test_parse_historico_argv_dois_hifens_encerram_as_opcoes(self):
+        # Depois de "--" tudo é texto da busca: nada de virar opção por acidente.
+        q, col, app, lim, ids = self.busca.parse_historico_argv(
+            ["--limite", "5", "--app", "a.b", "--", "-foo", "--ids=1,2", "--colecao=links"]
+        )
+        self.assertEqual(q, "-foo --ids=1,2 --colecao=links")
+        self.assertIsNone(col)
+        self.assertEqual(app, "a.b")
+        self.assertEqual(lim, 5)
+        self.assertIsNone(ids)
+
     def test_colecoes(self):
         cols = self.busca.colecoes()
         ids = {c["id"] for c in cols}
