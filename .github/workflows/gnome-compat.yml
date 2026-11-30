@@ -27,7 +27,7 @@ jobs:
   smoke-ubuntu:
     name: headless smoke (Ubuntu 24.04 / GNOME 46)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -47,7 +47,9 @@ jobs:
           bash scripts/tests/gnome-headless.sh smoke "$GNOME_HEADLESS_BASE"
           bash scripts/tests/gnome-headless.sh stop "$GNOME_HEADLESS_BASE"
 
-      - name: Fumaça reprova regressão orientation (GNOME 46)
+      # Cada caso quebra a extensão de propósito (orientation, segredo do cofre, busca com texto do cofre…) e exige que a
+      # fumaça reprove pelo motivo certo; um caso que reprova por outro motivo também falha.
+      - name: Fumaça reprova as regressões propositais (GNOME 46)
         run: bash scripts/tests/test-gnome-smoke-regression.sh
 
   smoke-fedora:

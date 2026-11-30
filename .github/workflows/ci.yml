@@ -57,7 +57,7 @@ jobs:
 
       - name: Python syntax
         run: |
-          for f in scripts/clippit-correct scripts/clippit-busca scripts/clippit-doutor scripts/clippit-jogos-nvidia scripts/clippit-mcp scripts/*.py; do
+          for f in scripts/clippit-correct scripts/clippit-busca scripts/clippit-doutor scripts/clippit-jogos-nvidia scripts/clippit-mcp scripts/clippit-cofre scripts/*.py; do
             python3 -m py_compile "$f"
           done
           for f in scripts/clippit_ia/*.py scripts/clippit_ia/adaptadores/*.py scripts/clippit_ia/agente/*.py; do
@@ -112,6 +112,9 @@ jobs:
       - name: Browser bookmarks and history search (launcher)
         run: node scripts/test-navegador.mjs
 
+      - name: History vault (launcher screen, locking, secret copies)
+        run: node scripts/test-cofre.mjs
+
       - name: Hunspell and dictionaries for the corrector tests
         run: |
           sudo apt-get update \
@@ -156,4 +159,12 @@ jobs:
       - name: Sintaxe do harness gnome-headless
         run: |
           bash -n scripts/tests/gnome-headless.sh
-          python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" scripts/tests/gnome/pw-record-falso.py
+          for f in scripts/tests/gnome/pw-record-falso.py scripts/tests/gnome/clippit-cofre-falso.py; do
+            python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$f"
+          done
+          # As regressões propositais do smoke precisam continuar casando com o core.js (um padrão que deixou de casar
+          # viraria um teste que passa sem provar nada).
+          for p in scripts/tests/gnome/patch-*-regression.mjs; do
+            node --check "$p"
+            node "$p" gnome-extension/clippit-corretor@clippit/core.js "$RUNNER_TEMP/core-quebrado.js"
+          done

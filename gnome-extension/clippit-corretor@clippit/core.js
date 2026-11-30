@@ -30,6 +30,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {getLoginManager} from 'resource:///org/gnome/shell/misc/loginManager.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
@@ -137,6 +138,7 @@ const SHORTCUTS = {
     sugestoes: '<Alt>o', aplicar: '<Alt>s', ajuste: '<Alt>f', emoji: '<Alt>e', snippets: '<Alt>semicolon',
     fila_modo: '<Alt>q', fila_proximo: '<Alt>n',
     ditado_global: '<Control><Alt>v', ditar_ia: 'desligado',
+    cofre: 'desligado',
 };
 // Atalhos de dentro do lançador (só valem com ele aberto). Mesmo arquivo, mesma troca no painel.
 // Formato do GTK; "desligado" tira o atalho. Em `copiar` só os modificadores contam (Enter + eles).
@@ -753,6 +755,161 @@ function comandoVisivel(cmd) {
     return String(cmd ?? '').split('\n').filter(l => !l.startsWith('# clippit-auditoria:')).join('\n').trimEnd();
 }
 // @atividade:end
+
+const COFRE_CMD = clippitTool('clippit-cofre');
+
+// @cofre:begin (scripts/test-cofre.mjs)
+const COFRE_SENHA_MIN = 8;
+
+function cofreValidarCriacao(s1, s2) {
+    if (!s1 || s1.length < COFRE_SENHA_MIN)
+        return {ok: false, codigo: 'weak_passphrase', mensagem: `A senha precisa ter pelo menos ${COFRE_SENHA_MIN} caracteres.`};
+    if (s1 !== s2)
+        return {ok: false, codigo: 'mismatch', mensagem: 'As senhas não coincidem.'};
+    return {ok: true};
+}
+
+function cofreFaseDoEstado(est) {
+    if (!est?.existe)
+        return 'sem';
+    if (!est.destravado)
+        return 'travado';
+    return 'aberto';
+}
+
+function cofreFormatarQuando(ms) {
+    if (!ms)
+        return '';
+    try {
+        return new Date(ms).toLocaleString(undefined, {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
+    } catch (_e) {
+        return '';
+    }
+}
+
+function cofreRotuloOrigem(o) {
+    const m = {manual: 'Digitado', historico: 'Histórico', fixado: 'Fixado', importado: 'Importado'};
+    return m[o] ?? (o || '');
+}
+
+function cofreFiltrarItens(itens, q) {
+    const f = String(q ?? '').trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    if (!f)
+        return itens ?? [];
+    return (itens ?? []).filter(i => {
+        const r = String(i.rotulo ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+        return r.includes(f);
+    });
+}
+
+// Limpa só se a área de transferência ainda tem exatamente o segredo (se a pessoa copiou outra coisa, fica).
+// Não olha o relógio: um timer atrasado pela suspensão tem que limpar do mesmo jeito.
+function cofreDeveLimparClipboard(atual, esperado, prazoS) {
+    if (!prazoS || prazoS <= 0 || !esperado)
+        return false;
+    return String(atual ?? '') === String(esperado);
+}
+
+function cofreParseRespostaCli(linha) {
+    try {
+        const j = JSON.parse(String(linha ?? '').trim());
+        if (j?.erro)
+            return {codigo: j.erro.codigo ?? 'io', mensagem: j.erro.mensagem ?? 'Falhou.', id: j.erro.id};
+        return null;
+    } catch (_e) {
+        return {codigo: 'io', mensagem: 'Resposta inválida.'};
+    }
+}
+
+function cofreParseJsonResposta(linha) {
+    const bruto = String(linha ?? '').trim();
+    if (!bruto)
+        throw Object.assign(new Error('Resposta vazia.'), {codigo: 'io', cofreCli: true});
+    let j;
+    try {
+        j = JSON.parse(bruto);
+    } catch (_e) {
+        throw Object.assign(new Error('Resposta inválida.'), {codigo: 'io', cofreCli: true});
+    }
+    if (j?.erro) {
+        const err = Object.assign(new Error(j.erro.mensagem ?? 'Falhou.'), {
+            codigo: j.erro.codigo ?? 'io',
+            cofreCli: true,
+            cofreId: j.erro.id,
+        });
+        throw err;
+    }
+    return j;
+}
+
+function cofreInterpretarResposta(linha) {
+    try {
+        return {ok: true, dados: cofreParseJsonResposta(linha)};
+    } catch (e) {
+        return {ok: false, codigo: e.codigo ?? 'io', mensagem: e.message ?? 'Falhou.', id: e.cofreId};
+    }
+}
+
+function cofreMensagemErro(err) {
+    if (!err)
+        return '';
+    return err.mensagem || err.message || 'Não foi possível.';
+}
+
+function cofreRotuloPadraoManual(agoraMs = Date.now()) {
+    const d = new Date(agoraMs);
+    const pad = n => String(n).padStart(2, '0');
+    return `Segredo ${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function cofreRotuloPadraoHistorico(agoraMs = Date.now()) {
+    const d = new Date(agoraMs);
+    const pad = n => String(n).padStart(2, '0');
+    return `Do histórico ${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// Campos mascarados: senhas e o próprio texto secreto que está sendo guardado.
+const COFRE_MODOS_SENHA = new Set(['criar1', 'criar2', 'desbloquear', 'trocar1', 'trocar2', 'trocar3', 'exportar-senha',
+    'importar-senha', 'novo-texto']);
+
+function cofreModoSenha(modo) {
+    return COFRE_MODOS_SENHA.has(modo);
+}
+
+function cofreModoTextoClaro(modo) {
+    return ['novo-rotulo', 'renomear', 'mover-rotulo', 'exportar-path', 'importar-path'].includes(modo);
+}
+
+function cofreModoConfirmacao(modo) {
+    return modo === 'apagar-confirm' || modo === 'mover-confirm';
+}
+
+function cofreProximoModoCriar(atual) {
+    if (atual === 'criar1')
+        return 'criar2';
+    return 'lista';
+}
+
+// O id de um fixado já é "p<número>" (o que o clippit-busca grava e o daemon devolve nos candidatos);
+// a linha do histórico é só o número, e a referência dela é "h<número>".
+function cofreRefHistorico(h) {
+    if (h?.fixado)
+        return String(h.id);
+    return `h${h.id}`;
+}
+// @cofre:end
+
+function cofreSugerirExportPath() {
+    const d = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    return `${GLib.get_home_dir()}/clippit-cofre-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.cofre`;
+}
+
+async function cofreCli(argv, stdin = null, timeoutS = 20) {
+    const saida = (await runProcess([COFRE_CMD, ...argv], stdin, timeoutS)).trim();
+    return cofreParseJsonResposta(saida);
+}
+
 
 // ---- Texto --------------------------------------------------------------
 // Todas as posições são em code points (o mesmo que o Shell usa no cursor).
@@ -3675,9 +3832,48 @@ async function expandSnippet(text) {
 // 1,5 s): uma cópia de verdade do usuário logo depois não é marcada. Só as colagens (`pasteViaClipboard`,
 // `_pasteAll`) marcam: copiar uma resposta, um emoji ou um resultado de conta continua indo para o histórico.
 let _copiaPropriaAte = 0;
+let _copiaSegredoAte = 0;
+let _ultimoSegredoClipboard = null;
+let _limparSegredoId = 0;
+
 function marcarCopiaPropria() {
     _copiaPropriaAte = Date.now() + 1500;
 }
+function marcarCopiaSegredo() {
+    _copiaPropriaAte = Date.now() + 1500;
+    _copiaSegredoAte = Date.now() + 1500;
+}
+
+function consumirMarcasCopia(agora = Date.now()) {
+    const proprio = agora < _copiaPropriaAte;
+    const segredo = agora < _copiaSegredoAte;
+    _copiaPropriaAte = 0;
+    _copiaSegredoAte = 0;
+    return {proprio, segredo};
+}
+
+function agendarLimparSegredoClipboard(texto, prazoS = null) {
+    const prazo = prazoS ?? Number(confValue('cofre_limpar_copia_s', 30));
+    if (!prazo || prazo <= 0 || !texto)
+        return;
+    if (_limparSegredoId) {
+        GLib.source_remove(_limparSegredoId);
+        _limparSegredoId = 0;
+    }
+    _ultimoSegredoClipboard = texto;
+    _limparSegredoId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, prazo, () => {
+        _limparSegredoId = 0;
+        St.Clipboard.get_default().get_text(St.ClipboardType.CLIPBOARD, (_c, atual) => {
+            if (cofreDeveLimparClipboard(atual, _ultimoSegredoClipboard, prazo)) {
+                marcarCopiaPropria();
+                St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, '');
+            }
+            _ultimoSegredoClipboard = null;
+        });
+        return GLib.SOURCE_REMOVE;
+    });
+}
+
 function copiaEhPropria(agora = Date.now()) {
     const propria = agora < _copiaPropriaAte;
     _copiaPropriaAte = 0;
@@ -3736,9 +3932,11 @@ async function filaColarProximo(lancador) {
 
 // Cola um texto onde está o cursor, como Ctrl+V (e devolve o que estava copiado).
 let _vkb = null;
-async function pasteViaClipboard(text, restore = true) {
+async function pasteViaClipboard(text, restore = true, opts = null) {
+    const segredo = !!opts?.segredo;
+    const marcar = () => (segredo ? marcarCopiaSegredo() : marcarCopiaPropria());
     const old = restore ? await clipboardText() : null;
-    marcarCopiaPropria();
+    marcar();
     St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
     await sleep(60);
     _vkb ??= Clutter.get_default_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
@@ -3748,9 +3946,9 @@ async function pasteViaClipboard(text, restore = true) {
     key(Clutter.KEY_v, true);
     key(Clutter.KEY_v, false);
     key(Clutter.KEY_Control_L, false);
-    if (old) {
+    if (old != null && restore) {
         await sleep(900);
-        marcarCopiaPropria();
+        marcar();
         St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, old);
     }
 }
@@ -4137,7 +4335,8 @@ class Lancador {
         bindShortcuts(this, [['ia', () => this.toggleView('ia')], ['emoji', () => this.toggleView('emoji')],
             ['snippets', () => this.toggleSnippets()],
             ['fila_modo', () => filaAlternarModo()],
-            ['fila_proximo', () => filaColarProximo(this)]]);
+            ['fila_proximo', () => filaColarProximo(this)],
+            ['cofre', () => { if (confOn('cofre', true)) this.toggleView('cofre'); }]]);
         // Foto do lançador (só para conferir o visual): tela inicial e histórico.
         const probe6 = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit-corretor', 'selftest-foto']);
         if (GLib.file_test(probe6, GLib.FileTest.EXISTS)) {
@@ -4528,6 +4727,7 @@ class Lancador {
         this._async = {files: [], history: [], semanticItems: [], navegador: []};
         this._devSrc = '';
         this._devOut = null;
+        this._cofreAoFechar?.();
         this._semGen = 0;
         this._semInfo = null;
         this._btState = undefined;
@@ -4816,6 +5016,9 @@ class Lancador {
     }
 
     _enterView(view) {
+        // Saindo do cofre: senha, segredo e a máscara do campo não passam para outra tela.
+        if (this._view === 'cofre' && view !== 'cofre')
+            this._cofreAoFechar?.();
         this._view = view;
         if (this._back)
             this._back.visible = view !== 'root';
@@ -4837,6 +5040,7 @@ class Lancador {
             emoji: 'Buscar emoji e símbolos…',
             docs: 'Pergunte aos seus documentos…',
             devtools: 'Filtrar ferramentas (JSON, Base64, hash…)…',
+            cofre: 'Filtrar por rótulo…',
         }[view];
         if (view === 'devtools') {
             this._devOut = null;
@@ -4868,6 +5072,19 @@ class Lancador {
         if (view === 'atividade') {
             this._atividade = null;
             this._loadAtividade();
+        }
+        if (view === 'cofre') {
+            this._cofreEstado = null;
+            this._cofreItens = [];
+            this._cofreCandidatos = null;
+            this._cofreModo = null;
+            this._cofreErro = '';
+            this._cofreTmp = {};
+            this._cofreMoverPendente = null;
+            this._cofreMoverRef = null;
+            this._cofreAlvo = null;
+            this._cofreEsconderRevelacao();
+            this._loadCofre(true);
         }
         if (this._entry.text)
             this._entry.text = ''; // dispara a busca de novo
@@ -5280,6 +5497,8 @@ class Lancador {
     _aiFilter(items) {
         const need = {'cmd:ia': 'chat', 'cmd:conversas': 'chat', 'cmd:acoes': 'acoes', 'cmd:atividade': 'chat'};
         return items.filter(it => {
+            if (it.id === 'cmd:cofre' && !confOn('cofre', true))
+                return false;
             if (it.id === 'cmd:devtools' && !devtoolsOn())
                 return false;
             return !need[it.id] || aiOn(need[it.id]);
@@ -6424,6 +6643,612 @@ class Lancador {
         Main.notify('Clippit', 'Registro de atividade limpo.');
     }
 
+
+    _cofreAtivo() {
+        return confOn('cofre', true);
+    }
+
+    _cofreEsconderRevelacao() {
+        this._cofreRevelText = '';
+        this._cofreRevelando = null;
+        if (this._cofreRevelarId) {
+            GLib.source_remove(this._cofreRevelarId);
+            this._cofreRevelarId = 0;
+        }
+    }
+
+    _cofreResetSenhaCampo() {
+        if (!this._panel || !this._entry)
+            return;
+        this._entry.clutter_text.password_char = 0;
+        this._entry.text = '';
+    }
+
+    _cofrePrepSenhaCampo() {
+        if (!this._panel || !this._entry)
+            return;
+        this._entry.clutter_text.password_char = 0x2022;
+        this._entry.text = '';
+    }
+
+    _cofreAplicarEntradaModo() {
+        if (!this._entry)
+            return;
+        const m = this._cofreModo;
+        if (cofreModoSenha(m))
+            this._cofrePrepSenhaCampo();
+        else
+            this._cofreResetSenhaCampo();
+        const hints = {
+            criar1: 'Nova senha do cofre…', criar2: 'Repita a senha…', desbloquear: 'Senha do cofre…',
+            'novo-texto': 'Texto secreto…', 'novo-rotulo': 'Rótulo do segredo…', renomear: 'Novo rótulo…',
+            'mover-rotulo': 'Rótulo no cofre…', 'exportar-path': 'Caminho do arquivo .cofre…',
+            'importar-path': 'Caminho do arquivo .cofre…', 'exportar-senha': 'Senha do arquivo exportado…',
+            'importar-senha': 'Senha do arquivo importado…', trocar1: 'Senha atual…', trocar2: 'Nova senha…',
+            trocar3: 'Repita a nova senha…', lista: 'Filtrar por rótulo…',
+        };
+        this._entry.hint_text = hints[m] ?? 'Filtrar por rótulo…';
+    }
+
+    _cofreMostrarErro(e) {
+        const msg = e?.message ?? String(e);
+        const cod = e?.codigo ?? '';
+        this._cofreErro = msg;
+        if (cod === 'rate_limited')
+            Main.notify('Clippit', msg);
+        this._refresh();
+    }
+
+    async _cofreAtualizarEstado() {
+        if (!this._cofreAtivo())
+            return {existe: false, destravado: false};
+        return await cofreCli(['estado'], null, 8);
+    }
+
+    async _loadCofre(force = false) {
+        if (this._cofreEstado && !force && !this._cofreModo)
+            return;
+        const gen = this._gen;
+        this._cofreErro = '';
+        let est;
+        try {
+            est = await this._cofreAtualizarEstado();
+        } catch (e) {
+            if (!this._panel || gen !== this._gen)
+                return;
+            this._cofreErro = e.message ?? 'Falha ao ler o cofre.';
+            est = null;
+        }
+        if (!this._panel || this._view !== 'cofre' || gen !== this._gen)
+            return;
+        this._cofreEstado = est;
+        const fase = cofreFaseDoEstado(est ?? {existe: false});
+        const m = this._cofreModo;
+        const emFluxo = m && (m === 'candidatos' || cofreModoSenha(m) || cofreModoTextoClaro(m) || cofreModoConfirmacao(m));
+        if ((!m || (force && !emFluxo)))
+            this._cofreModo = fase === 'sem' ? 'intro' : fase === 'travado' ? 'desbloquear' : 'lista';
+        this._cofreAplicarEntradaModo();
+        if (fase === 'aberto' && this._cofreModo === 'lista') {
+            try {
+                this._cofreItens = await cofreCli(['listar'], null, 8);
+            } catch (e) {
+                if (!this._panel || gen !== this._gen)
+                    return;
+                this._cofreItens = [];
+                this._cofreErro = e.message ?? 'Falha ao listar.';
+            }
+        } else if (fase !== 'aberto')
+            this._cofreItens = [];
+        if (!this._panel || this._view !== 'cofre' || gen !== this._gen)
+            return;
+        this._refresh();
+    }
+
+    async _loadCofreCandidatos() {
+        try {
+            this._cofreCandidatos = await cofreCli(['candidatos'], null, 8);
+        } catch (e) {
+            this._cofreCandidatos = [];
+            this._cofreErro = e.message ?? '';
+        }
+        if (this._panel)
+            this._refresh();
+    }
+
+    _cofreExtrasLista() {
+        return [
+            {id: 'cofre-novo', section: 'Cofre', icon: 'plus', score: -3, title: 'Guardar texto novo',
+                subtitle: 'Dois passos: texto mascarado e rótulo', keepOpen: true, run: () => this._cofreIrModo('novo-texto')},
+            {id: 'cofre-candidatos', section: 'Cofre', icon: 'list', score: -4, title: 'Mover do histórico',
+                subtitle: 'Candidatos com prévia mascarada', keepOpen: true, run: () => void this._cofreAbrirCandidatos()},
+            {id: 'cofre-trocar', section: 'Cofre', icon: 'key', score: -6, title: 'Trocar senha do cofre', keepOpen: true,
+                run: () => this._cofreIrModo('trocar1')},
+            {id: 'cofre-export', section: 'Cofre', icon: 'download', score: -7, title: 'Exportar cofre', keepOpen: true,
+                run: () => this._cofreIniciarExportar()},
+            {id: 'cofre-import', section: 'Cofre', icon: 'upload', score: -8, title: 'Importar cofre', keepOpen: true,
+                run: () => this._cofreIrModo('importar-path')},
+            {id: 'cofre-travar', section: 'Cofre', icon: 'lock', score: -10, title: 'Travar agora', keepOpen: true,
+                run: () => void this._cofreTravar()},
+        ];
+    }
+
+    _cofreItems(q) {
+        const est = this._cofreEstado;
+        if (!est && !this._cofreErro)
+            return [{id: 'cofre-carreg', title: 'Carregando…', icon: 'key', score: 0, keepOpen: true, run: () => {}}];
+        const fase = cofreFaseDoEstado(est ?? {existe: false});
+        if (this._cofreModo === 'candidatos') {
+            const lista = (this._cofreCandidatos ?? []).map((c, i) => ({
+                id: `cand:${c.ref}`, section: 'Do histórico', icon: 'history', score: 700 - i,
+                title: c.previa || c.ref, subtitle: `${c.motivo ?? ''} · ${c.caracteres ?? 0} caracteres`,
+                data: {candidato: c}, keepOpen: true,
+                run: () => this._cofrePrepararMover(c),
+            }));
+            if (!lista.length)
+                lista.push({id: 'cand-vazio', title: 'Nenhum candidato', subtitle: '', icon: 'history', score: 0, keepOpen: true, run: () => {}});
+            lista.push({id: 'cand-voltar', title: 'Voltar', icon: 'arrow-left', score: -1, keepOpen: true,
+                run: () => { this._cofreModo = 'lista'; this._cofreAplicarEntradaModo(); this._refresh(); }});
+            return lista;
+        }
+        if (this._cofreErro && this._cofreModo === 'intro')
+            return [{id: 'cofre-erro', title: this._cofreErro, icon: 'alert-circle', score: 900, keepOpen: true, run: () => {}}];
+        if (this._cofreModo === 'intro' || fase === 'sem') {
+            return [
+                {id: 'cofre-info', section: 'Cofre', icon: 'shield', score: 900,
+                    title: 'Cofre de segredos',
+                    subtitle: 'Textos cifrados no disco. Não protege com o cofre aberto.',
+                    keepOpen: true, run: () => {}},
+                {id: 'cofre-criar', section: 'Cofre', icon: 'plus', score: 800, title: 'Criar cofre', hint: 'Começar',
+                    subtitle: 'Senha ≥ 8 caracteres', keepOpen: true, run: () => this._cofreIrModo('criar1')},
+            ];
+        }
+        if (this._cofreModo === 'criar1' || this._cofreModo === 'criar2' || cofreModoSenha(this._cofreModo)
+            || cofreModoTextoClaro(this._cofreModo) || cofreModoConfirmacao(this._cofreModo)) {
+            const titulos = {
+                criar1: 'Digite a senha', criar2: 'Repita a senha', desbloquear: 'Senha do cofre',
+                'novo-texto': 'Texto secreto', 'novo-rotulo': 'Rótulo', renomear: 'Renomear item',
+                'mover-rotulo': 'Rótulo no cofre', 'mover-confirm': 'Confirma mover? Apaga do histórico.',
+                'apagar-confirm': 'Confirma apagar o item?', 'exportar-path': 'Caminho do export',
+                'exportar-senha': 'Senha do arquivo', 'importar-path': 'Arquivo para importar',
+                'importar-senha': 'Senha do arquivo', trocar1: 'Senha atual', trocar2: 'Nova senha', trocar3: 'Repita a nova senha',
+            };
+            const sub = this._cofreErro || 'Enter confirma · Esc cancela';
+            return [{id: 'cofre-passo', title: titulos[this._cofreModo] ?? 'Cofre', subtitle: sub,
+                icon: 'key', score: 0, keepOpen: true, run: () => this._cofreConfirmarEntrada()}];
+        }
+        if (fase === 'travado' || this._cofreModo === 'desbloquear') {
+            return [{id: 'cofre-senha', title: 'Senha do cofre', subtitle: this._cofreErro || 'Enter destrava',
+                icon: 'lock', score: 0, keepOpen: true, run: () => this._cofreConfirmarEntrada()}];
+        }
+        const filtrados = cofreFiltrarItens(this._cofreItens, q);
+        const items = filtrados.map((it, i) => ({
+            id: `cofre:${it.id}`, section: 'Cofre', icon: 'key', score: 800 - i,
+            title: it.rotulo || '(sem rótulo)',
+            subtitle: `${cofreRotuloOrigem(it.origem)} · ${cofreFormatarQuando(it.criado_ms)} · ${it.caracteres} caracteres`,
+            hint: 'Colar', data: {cofre: it}, keepOpen: true,
+            run: () => void this._cofreUsarItem(it.id, true),
+        }));
+        if (!items.length)
+            items.push({id: 'cofre-vazio', title: 'Nenhum segredo ainda', subtitle: 'Guarde um texto novo',
+                icon: 'key', score: 0, keepOpen: true, run: () => {}});
+        if (this._cofreErro)
+            items.unshift({id: 'cofre-erro', title: this._cofreErro, subtitle: '', icon: 'alert-circle', score: 999, keepOpen: true, run: () => {}});
+        return [...items, ...this._cofreExtrasLista()];
+    }
+
+    _cofreIrModo(modo) {
+        this._cofreModo = modo;
+        this._cofreErro = '';
+        const manterTmp = modo.startsWith('trocar') || modo === 'criar2'
+            || ['novo-rotulo', 'exportar-senha', 'importar-senha', 'mover-rotulo'].includes(modo);
+        if (!manterTmp)
+            this._cofreTmp = {};
+        this._cofreAplicarEntradaModo();
+        if (modo === 'novo-rotulo')
+            this._entry.text = cofreRotuloPadraoManual();
+        if (modo === 'mover-rotulo')
+            this._entry.text = cofreRotuloPadraoHistorico();
+        if (modo === 'exportar-path')
+            this._entry.text = cofreSugerirExportPath();
+        this._refresh();
+    }
+
+    _cofreIniciarExportar() {
+        this._cofreIrModo('exportar-path');
+    }
+
+    async _cofreAbrirCandidatos() {
+        this._cofreModo = 'candidatos';
+        await this._loadCofreCandidatos();
+    }
+
+    _cofrePrepararMover(c) {
+        this._cofreMoverRef = c.ref;
+        this._cofreTmp = {candidato: c};
+        this._cofreIrModo('mover-rotulo');
+    }
+
+    _cofreCancelarModo() {
+        if (this._cofreModo === 'mover-confirm' || this._cofreModo === 'apagar-confirm') {
+            this._cofreModo = 'lista';
+            this._refresh();
+            return true;
+        }
+        if (this._cofreModo === 'candidatos') {
+            this._cofreModo = 'lista';
+            this._cofreAplicarEntradaModo();
+            this._refresh();
+            return true;
+        }
+        if (this._cofreModo !== 'lista' && this._cofreModo !== 'intro' && this._cofreModo !== 'desbloquear') {
+            const voltar = ['novo-rotulo', 'exportar-senha', 'importar-senha', 'mover-rotulo'];
+            if (voltar.includes(this._cofreModo)) {
+                const prev = { 'novo-rotulo': 'novo-texto', 'exportar-senha': 'exportar-path', 'importar-senha': 'importar-path',
+                    'mover-rotulo': 'candidatos'}[this._cofreModo];
+                this._cofreModo = prev ?? 'lista';
+            } else
+                this._cofreModo = cofreFaseDoEstado(this._cofreEstado ?? {}) === 'sem' ? 'intro' : 'lista';
+            this._cofreErro = '';
+            this._cofreAplicarEntradaModo();
+            this._refresh();
+            return true;
+        }
+        return false;
+    }
+
+    async _cofreContinuarPendentes() {
+        if (!this._cofreMoverPendente)
+            return;
+        const p = this._cofreMoverPendente;
+        this._cofreMoverPendente = null;
+        this._cofreMoverRef = p.ref;
+        this._cofreTmp = {rotulo: p.rotulo ?? cofreRotuloPadraoHistorico()};
+        this._cofreModo = 'mover-confirm';
+        if (this._panel)
+            this._refresh();
+    }
+
+    async _cofreConfirmarEntrada() {
+        if (!this._panel)
+            return;
+        const texto = this._entry?.text ?? '';
+        const m = this._cofreModo;
+        try {
+            if (m === 'criar1') {
+                const v = cofreValidarCriacao(texto, texto);
+                if (!v.ok && v.codigo === 'weak_passphrase') {
+                    this._cofreErro = v.mensagem;
+                    this._entry.text = '';
+                    this._refresh();
+                    return;
+                }
+                this._cofreTmp = {s1: texto};
+                this._cofreIrModo('criar2');
+                return;
+            }
+            if (m === 'criar2') {
+                const v = cofreValidarCriacao(this._cofreTmp?.s1 ?? '', texto);
+                if (!v.ok) {
+                    this._cofreErro = v.mensagem;
+                    this._cofreIrModo('criar1');
+                    return;
+                }
+                await cofreCli(['criar'], texto, 45);
+                this._cofreTmp = {};
+                if (!this._panel)
+                    return;
+                this._cofreEstado = null;
+                this._cofreModo = null;
+                await this._loadCofre(true);
+                Main.notify('Clippit', 'Cofre criado.');
+                return;
+            }
+            if (m === 'desbloquear') {
+                await cofreCli(['destravar'], texto, 45);
+                if (!this._panel)
+                    return;
+                this._cofreEstado = null;
+                this._cofreModo = 'lista';
+                this._cofreErro = '';
+                await this._loadCofre(true);
+                await this._cofreContinuarPendentes();
+                return;
+            }
+            if (m === 'novo-texto') {
+                if (!texto.trim()) {
+                    this._cofreErro = 'Digite o texto a guardar.';
+                    this._refresh();
+                    return;
+                }
+                this._cofreTmp = {texto};
+                this._cofreIrModo('novo-rotulo');
+                return;
+            }
+            if (m === 'novo-rotulo') {
+                const segredo = this._cofreTmp?.texto ?? '';
+                const rotulo = texto.trim() || cofreRotuloPadraoManual();
+                await cofreCli(['adicionar', '--rotulo', rotulo, '--origem', 'manual'], segredo, 15);
+                if (!this._panel)
+                    return;
+                this._cofreModo = 'lista';
+                this._cofreTmp = {};
+                this._cofreEstado = null;
+                await this._loadCofre(true);
+                Main.notify('Clippit', 'Guardado no cofre.');
+                return;
+            }
+            if (m === 'renomear') {
+                await cofreCli(['renomear', this._cofreAlvo, texto.trim() || 'Sem rótulo'], null, 8);
+                this._cofreModo = 'lista';
+                this._cofreEstado = null;
+                await this._loadCofre(true);
+                return;
+            }
+            if (m === 'trocar1') {
+                this._cofreTmp = {atual: texto};
+                this._cofreIrModo('trocar2');
+                return;
+            }
+            if (m === 'trocar2') {
+                if (texto.length < COFRE_SENHA_MIN) {
+                    this._cofreErro = `A senha precisa ter pelo menos ${COFRE_SENHA_MIN} caracteres.`;
+                    this._refresh();
+                    return;
+                }
+                this._cofreTmp.nova = texto;
+                this._cofreIrModo('trocar3');
+                return;
+            }
+            if (m === 'trocar3') {
+                if (texto !== this._cofreTmp.nova) {
+                    this._cofreErro = 'As senhas não coincidem.';
+                    this._cofreIrModo('trocar2');
+                    return;
+                }
+                const stdin = `${this._cofreTmp.atual}\n${texto}`;
+                await cofreCli(['trocar-senha'], stdin, 45);
+                this._cofreTmp = {};
+                this._cofreModo = 'lista';
+                Main.notify('Clippit', 'Senha do cofre alterada.');
+                return;
+            }
+            if (m === 'exportar-path') {
+                this._cofreTmp = {path: texto.trim()};
+                this._cofreIrModo('exportar-senha');
+                return;
+            }
+            if (m === 'exportar-senha') {
+                await cofreCli(['exportar', this._cofreTmp.path], texto, 20);
+                this._cofreModo = 'lista';
+                Main.notify('Clippit', 'Cofre exportado.');
+                return;
+            }
+            if (m === 'importar-path') {
+                this._cofreTmp = {path: texto.trim()};
+                this._cofreIrModo('importar-senha');
+                return;
+            }
+            if (m === 'importar-senha') {
+                const r = await cofreCli(['importar', this._cofreTmp.path], texto, 20);
+                this._cofreModo = 'lista';
+                this._cofreEstado = null;
+                await this._loadCofre(true);
+                Main.notify('Clippit', `${r.adicionados ?? 0} adicionados, ${r.ignorados ?? 0} ignorados.`);
+                return;
+            }
+            if (m === 'mover-rotulo') {
+                this._cofreTmp.rotulo = texto.trim() || cofreRotuloPadraoHistorico();
+                this._cofreModo = 'mover-confirm';
+                this._refresh();
+                return;
+            }
+            if (m === 'mover-confirm') {
+                await this._cofreExecutarMover(this._cofreMoverRef, this._cofreTmp?.rotulo, true);
+                return;
+            }
+            if (m === 'apagar-confirm') {
+                await cofreCli(['remover', this._cofreAlvo], null, 8);
+                this._cofreModo = 'lista';
+                this._cofreEstado = null;
+                await this._loadCofre(true);
+                Main.notify('Clippit', 'Item apagado do cofre.');
+            }
+        } catch (e) {
+            if (!this._panel)
+                return;
+            if (e.codigo === 'wrong_passphrase' || e.codigo === 'rate_limited') {
+                this._entry.text = '';
+                if (m === 'trocar3') {
+                    // A senha atual estava errada: recomeça por ela, sem reaproveitar o que foi digitado.
+                    this._cofreTmp = {};
+                    this._cofreIrModo('trocar1');
+                }
+                this._cofreMostrarErro(e);
+                return;
+            }
+            if (e.codigo === 'source_not_removed') {
+                Main.notify('Clippit', `${e.message}${e.cofreId ? ` (item ${e.cofreId})` : ''}`);
+                return;
+            }
+            this._cofreMostrarErro(e);
+        }
+    }
+
+    async _cofreExecutarMover(ref, rotulo, confirmado) {
+        if (!confirmado) {
+            this._cofreMoverRef = ref;
+            this._cofreTmp = {rotulo};
+            this._cofreModo = 'mover-confirm';
+            this._refresh();
+            return;
+        }
+        try {
+            const args = ['mover', ref, '--rotulo', rotulo ?? cofreRotuloPadraoHistorico()];
+            await cofreCli(args, null, 20);
+            this._cofreModo = 'lista';
+            this._cofreMoverRef = null;
+            this._cofreEstado = null;
+            await this._loadCofre(true);
+            Main.notify('Clippit', 'Movido para o cofre (apagado do histórico).');
+        } catch (e) {
+            if (e.codigo === 'source_not_removed') {
+                Main.notify('Clippit', e.message ?? 'Guardei no cofre, mas não consegui apagar do histórico.');
+                this._cofreEstado = null;
+                await this._loadCofre(true);
+                return;
+            }
+            this._cofreMostrarErro(e);
+        }
+    }
+
+    async _cofreTravar() {
+        try {
+            await cofreCli(['travar'], null, 4);
+        } catch (_e) {}
+        if (!this._panel)
+            return;
+        this._cofreEsconderRevelacao();
+        this._cofreEstado = null;
+        this._cofreModo = 'desbloquear';
+        await this._loadCofre(true);
+    }
+
+    async _cofreUsarItem(id, colar) {
+        try {
+            const item = await cofreCli(['obter', id], null, 8);
+            if (!this._panel)
+                return;
+            const texto = String(item.texto ?? '');
+            if (colar) {
+                this._consumed = true;
+                this._close();
+                const win = this._prevWin ?? global.display.focus_window;
+                if (win)
+                    win.activate(global.get_current_time());
+                await sleep(80);
+                await pasteViaClipboard(texto, true, {segredo: true});
+                agendarLimparSegredoClipboard(texto);
+            } else {
+                marcarCopiaSegredo();
+                St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, texto);
+                agendarLimparSegredoClipboard(texto);
+                Main.notify('Clippit', 'Copiado (segredo — não vai para o histórico).');
+            }
+        } catch (e) {
+            Main.notify('Clippit', `Cofre: ${e.message ?? e}`);
+        }
+    }
+
+    async _cofreCopiarSelecionado(colar) {
+        const it = this._shown?.[this._sel];
+        const id = it?.data?.cofre?.id;
+        if (!id)
+            return;
+        await this._cofreUsarItem(id, colar);
+    }
+
+    async _cofreRevelarSelecionado() {
+        const it = this._shown?.[this._sel];
+        const id = it?.data?.cofre?.id;
+        if (!id)
+            return;
+        try {
+            const item = await cofreCli(['obter', id], null, 8);
+            if (!this._panel)
+                return;
+            this._cofreEsconderRevelacao();
+            this._cofreRevelando = id;
+            this._cofreRevelText = String(item.texto ?? '');
+            this._cofreRevelarId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 10, () => {
+                this._cofreRevelarId = 0;
+                if (this._panel && this._view === 'cofre') {
+                    this._cofreEsconderRevelacao();
+                    this._refresh();
+                }
+                return GLib.SOURCE_REMOVE;
+            });
+            this._refresh();
+        } catch (e) {
+            Main.notify('Clippit', e.message ?? 'Falha ao revelar.');
+        }
+    }
+
+    _cofrePaintDetail() {
+        if (this._view !== 'cofre' || !this._detailScroll)
+            return;
+        this._detail?.destroy_all_children();
+        if (!this._cofreRevelText) {
+            this._detailScroll.hide();
+            this._vsep?.hide();
+            return;
+        }
+        this._detailScroll.show();
+        this._vsep?.show();
+        const lbl = new St.Label({
+            text: this._cofreRevelText,
+            style: `${TX.mono} color: ${T.text}; padding: 8px;`,
+        });
+        lbl.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        lbl.clutter_text.line_wrap = true;
+        this._detail?.add_child(lbl);
+    }
+
+    _acoesDoCofre(it) {
+        const c = it?.data?.cofre;
+        if (!c)
+            return [];
+        return [
+            {id: 'colar', label: 'Colar', key: '↵', run: () => void this._cofreUsarItem(c.id, true)},
+            {id: 'copiar', label: 'Copiar', key: keyLabel('copiar'), run: () => void this._cofreUsarItem(c.id, false)},
+            {id: 'revelar', label: 'Revelar', key: keyLabel('ampliar'), run: () => void this._cofreRevelarSelecionado()},
+            {id: 'renomear', label: 'Renomear', key: '', run: () => { this._cofreAlvo = c.id; this._cofreIrModo('renomear'); }},
+            {id: 'apagar', label: 'Apagar', key: keyLabel('apagar'), run: () => {
+                this._cofreAlvo = c.id; this._cofreModo = 'apagar-confirm'; this._refresh();
+            }},
+        ];
+    }
+
+    async _moverParaCofre(h) {
+        if (!this._cofreAtivo() || !h?.texto || h.tipo === 'image') {
+            Main.notify('Clippit', 'Só dá para mover texto para o cofre.');
+            return;
+        }
+        let est = this._cofreEstado;
+        if (!est)
+            try { est = await this._cofreAtualizarEstado(); } catch (_e) { est = null; }
+        const ref = cofreRefHistorico(h);
+        if (!est?.destravado) {
+            this._cofreMoverPendente = {ref, rotulo: cofreRotuloPadraoHistorico(), confirmar: false};
+            if (!this._panel)
+                this.open('cofre');
+            else
+                this._enterView('cofre');
+            this._cofreModo = 'desbloquear';
+            this._cofreAplicarEntradaModo();
+            this._refresh();
+            return;
+        }
+        this._fecharPainelAcoes?.();
+        this._cofreMoverRef = ref;
+        this._cofreTmp = {rotulo: cofreRotuloPadraoHistorico()};
+        this._cofreModo = 'mover-confirm';
+        if (this._view !== 'cofre')
+            this._enterView('cofre');
+        else
+            this._refresh();
+    }
+
+    _cofreAoFechar() {
+        this._cofreEsconderRevelacao();
+        this._cofreSenhaTmp = '';
+        this._cofreTmp = {};
+        this._cofreMoverPendente = null;
+        this._cofreMoverRef = null;
+        this._cofreAlvo = null;
+        this._cofreResetSenhaCampo();
+    }
+
+
     // ---- @: anexar app ou arquivo à pergunta -------------------------------
 
     _updateMention() {
@@ -6962,7 +7787,10 @@ class Lancador {
             if (pendingAp)
                 this._cancelApprovalOnServer(pendingAp);
         }
-        if (this._panel && !this._consumed && (this._entry.text || (this._view === 'ia' && this._chat?.length))) {
+        // No cofre o que se digita (senha, segredo, caminho) nunca é lembrado para quando o lançador reabrir.
+        if (this._view === 'cofre') {
+            this._saved = null;
+        } else if (this._panel && !this._consumed && (this._entry.text || (this._view === 'ia' && this._chat?.length))) {
             this._saved = {time: GLib.get_monotonic_time(), view: this._view, text: this._entry.text};
         } else if (this._consumed) {
             this._saved = null;
@@ -7012,6 +7840,7 @@ class Lancador {
         this._fix = null;
         this._devSrc = '';
         this._devOut = null;
+        this._cofreAoFechar?.();
         this._gen = (this._gen ?? 0) + 1;
     }
 
@@ -7033,7 +7862,8 @@ class Lancador {
                 return Clutter.EVENT_STOP;
             }
         }
-        if (keyIs(ev, 'menu_acoes') && (this._isHistory() || this._isFila()) && !this._cbTx) {
+        if (keyIs(ev, 'menu_acoes') && (this._isHistory() || this._isFila() || (this._view === 'cofre' && this._cofreModo === 'lista'))
+            && !this._cbTx) {
             if (this._acoesPainel)
                 this._fecharPainelAcoes();
             else
@@ -7114,6 +7944,37 @@ class Lancador {
         if (this._isHistory() && this._cbTx && back) {
             this._cbTx = null;
             this._refresh();
+            return Clutter.EVENT_STOP;
+        }
+        if (this._view === 'cofre' && sym === Clutter.KEY_Escape) {
+            if (this._cofreCancelarModo())
+                return Clutter.EVENT_STOP;
+        }
+        if (this._view === 'cofre' && keyIs(ev, 'apagar') && this._cofreModo === 'lista') {
+            const c = this._shown?.[this._sel]?.data?.cofre;
+            if (c) {
+                this._cofreAlvo = c.id;
+                this._cofreModo = 'apagar-confirm';
+                this._refresh();
+                return Clutter.EVENT_STOP;
+            }
+        }
+        if (this._view === 'cofre' && keyIs(ev, 'ampliar') && this._cofreModo === 'lista') {
+            void this._cofreRevelarSelecionado();
+            return Clutter.EVENT_STOP;
+        }
+        if (this._view === 'cofre' && (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter)) {
+            if (cofreModoSenha(this._cofreModo) || cofreModoTextoClaro(this._cofreModo) || cofreModoConfirmacao(this._cofreModo))
+                void this._cofreConfirmarEntrada();
+            else if (this._shown?.[this._sel]?.data?.cofre)
+                void this._cofreCopiarSelecionado(true);
+            else if (this._shown?.[this._sel])
+                void this._activate(this._shown[this._sel], false);
+            return Clutter.EVENT_STOP;
+        }
+        if (this._view === 'cofre' && copy) {
+            if (this._shown?.[this._sel]?.data?.cofre)
+                void this._cofreCopiarSelecionado(false);
             return Clutter.EVENT_STOP;
         }
         if (this._isHistory() && keyIs(ev, 'fixar')) {
@@ -7433,6 +8294,19 @@ class Lancador {
         this._sel = 0;
         this._emojiSel = 0;
         this._refresh();
+        // Cofre: o campo guarda senha, segredo ou caminho. Nada disso vira argumento de busca (de histórico, de
+        // arquivos, semântica): argv de subprocesso aparece em /proc e em registros de auditoria.
+        if (this._view === 'cofre') {
+            if (this._debounceId) {
+                GLib.source_remove(this._debounceId);
+                this._debounceId = 0;
+            }
+            if (this._semDebounceId) {
+                GLib.source_remove(this._semDebounceId);
+                this._semDebounceId = 0;
+            }
+            return;
+        }
         // Buscas mais lentas (arquivos, histórico) esperam a digitação parar.
         if (this._debounceId)
             GLib.source_remove(this._debounceId);
@@ -7465,7 +8339,7 @@ class Lancador {
     }
 
     async _searchAsync(q) {
-        if (this._view === 'ia' || this._view === 'emoji')
+        if (this._view === 'ia' || this._view === 'emoji' || this._view === 'cofre')
             return;
         const gen = ++this._gen;
         const cbMode = this._isHistory(q);
@@ -7569,6 +8443,8 @@ class Lancador {
             return this._convItems(q);
         if (this._view === 'atividade')
             return this._atividadeItems(q);
+        if (this._view === 'cofre')
+            return this._cofreItems(q);
         if (this._view === 'emoji')
             return []; // a grade se desenha sozinha
         if (this._view === 'texto')
@@ -7973,6 +8849,9 @@ class Lancador {
                     this._convs = null;
                     this._enterView('conversas');
                 }},
+            {id: 'cmd:cofre', key: 'cmd:cofre', icon: 'security-high-symbolic', title: 'Cofre',
+                subtitle: 'Segredos cifrados fora do histórico', words: ['cofre', 'senha', 'segredo', 'vault'],
+                hint: 'Abrir', keepOpen: true, run: () => this._enterView('cofre')},
             {id: 'cmd:atividade', key: 'cmd:atividade', icon: 'view-list-symbolic', title: 'O que a IA fez',
                 subtitle: 'Ações da IA no computador e desfazer o que for seguro', words: ['atividade', 'desfazer', 'registro', 'ia fez'],
                 hint: 'Abrir', keepOpen: true, run: () => {
@@ -8786,6 +9665,9 @@ class Lancador {
             {id: 'apagar', label: 'Apagar', key: keyLabel('apagar'), run: () => this._deleteHistory(this._shown?.[this._sel])},
             {id: 'ampliar', label: 'Ampliar', key: keyLabel('ampliar'), run: () => this._toggleZoom()},
             {id: 'fila', label: 'Adicionar à fila', key: keyLabel('fila_adicionar', '+'), run: () => this._adicionarFila(h)}];
+        if (confOn('cofre', true) && h.tipo !== 'image' && h.texto)
+            out.push({id: 'cofre-mover', label: 'Mover para o cofre', key: '',
+                run: () => { this._fecharPainelAcoes(); this._moverParaCofre(h); }});
         if (h.tipo !== 'image' && h.texto)
             out.push({id: 'transformar', label: 'Transformar', key: keyLabel('transformar'),
                 run: () => { this._cbTx = h; this._sel = 0; this._refresh(); }});
@@ -8825,6 +9707,8 @@ class Lancador {
 
     _acoesContextoLista() {
         const it = this._shown?.[this._sel];
+        if (this._view === 'cofre' && this._cofreModo === 'lista')
+            return this._acoesDoCofre(it);
         if (this._isFila())
             return this._acoesDaFila(it?.filaIdx, it?.data);
         if (this._isHistory() && !this._cbTx)
@@ -9146,8 +10030,8 @@ class Lancador {
         this._detailScroll.set_width(cbMode && this._zoom ? W : Math.round(W * 0.6));
         this._back.visible = this._view !== 'root' || cbMode || filaMode;
         this._modeLabel.text = cbMode ? 'Histórico' : filaMode ? 'Fila'
-            : {ia: 'IA', conversas: 'Conversas', atividade: 'O que a IA fez', texto: 'Texto selecionado', devtools: 'Ferramentas dev'}[this._view] ?? '';
-        this._modeLabel.visible = cbMode || filaMode || ['ia', 'conversas', 'atividade', 'texto', 'devtools'].includes(this._view);
+            : {ia: 'IA', conversas: 'Conversas', atividade: 'O que a IA fez', cofre: 'Cofre', texto: 'Texto selecionado', devtools: 'Ferramentas dev'}[this._view] ?? '';
+        this._modeLabel.visible = cbMode || filaMode || ['ia', 'conversas', 'atividade', 'cofre', 'texto', 'devtools'].includes(this._view);
         this._list.destroy_all_children();
         this._rows = [];
         if (!this._shown.length) {
@@ -9265,6 +10149,22 @@ class Lancador {
                 {label: 'Ações', key: keyLabel('menu_acoes', '+')}]);
         else if (this._view === 'conversas')
             this._setFooter('Conversas', 'user-available-symbolic', it ? [{label: 'Abrir', key: '↵'}, {label: 'Apagar', key: keyLabel('apagar')}] : []);
+        else if (this._view === 'cofre') {
+            const cof = it?.data?.cofre;
+            let acts;
+            if (cofreModoConfirmacao(this._cofreModo))
+                acts = [{label: 'Confirmar', key: '↵'}, {label: 'Cancelar', key: keyLabel('fechar')}];
+            else if (cofreModoSenha(this._cofreModo) || cofreModoTextoClaro(this._cofreModo))
+                acts = [{label: 'Confirmar', key: '↵'}, {label: 'Cancelar', key: 'Escape'}];
+            else if (cof)
+                acts = [{label: 'Colar', key: '↵'}, {label: 'Copiar', key: keyLabel('copiar')},
+                    {label: 'Revelar', key: keyLabel('ampliar')}, {label: 'Ações', key: keyLabel('menu_acoes', '+')}];
+            else
+                acts = [{label: 'Abrir', key: '↵'}];
+            if (this._cofreModo === 'lista' && !cof)
+                acts.push({label: 'Travar', key: keyLabel('fechar', '+')});
+            this._setFooter('Cofre', 'security-high-symbolic', acts);
+        }
         else if (this._view === 'atividade') {
             const pode = it?.data?.ent && atividadePodeDesfazer(it.data.ent);
             const conf = it?.data?.confirm;
@@ -9284,6 +10184,8 @@ class Lancador {
             this._setFooter('Clippit', 'edit-find-symbolic', []);
         if (cbMode)
             this._showDetail(it);
+        else if (this._view === 'cofre')
+            this._cofrePaintDetail();
         // Mantém a linha escolhida à vista.
         const row = this._rows?.find(r => r.idx === this._sel)?.row;
         if (scroll && row) {
@@ -9587,7 +10489,7 @@ function clipSensivel(tipos) {
     return (tipos ?? []).some(m => String(m).split(';')[0].trim() === 'x-kde-passwordManagerHint');
 }
 
-function montarFonteCopiaJson({seq, sessao, ts_ms, tipos, app_id, wm_class, titulo, proprio}) {
+function montarFonteCopiaJson({seq, sessao, ts_ms, tipos, app_id, wm_class, titulo, proprio, segredo}) {
     const tiposLista = [...(tipos ?? [])];
     return {
         seq,
@@ -9599,6 +10501,7 @@ function montarFonteCopiaJson({seq, sessao, ts_ms, tipos, app_id, wm_class, titu
         wm_class: wm_class ?? '',
         titulo: truncarTituloJanela(titulo),
         proprio: !!proprio,
+        segredo: !!segredo,
     };
 }
 
@@ -10033,10 +10936,10 @@ class FonteCopiaRastreador {
         // A troca de dono acabou de chegar: o evento precisa estar no arquivo antes de o daemon ler o
         // conteúdo novo (ele consulta de 80 em 80 ms), então tudo aqui é síncrono. `proprio` é consumido
         // na hora (vale para uma troca só), mesmo que a gravação falhe.
-        const proprio = copiaEhPropria();
+        const {proprio, segredo} = consumirMarcasCopia();
         const tipos = this._tiposClipboard();
-        this._gravar(tipos, proprio);
-        if (!proprio && FilaColagem.coleta && !clipSensivel(tipos) && !capturaPausadaLerArquivo().pausado)
+        this._gravar(tipos, proprio, segredo);
+        if (!proprio && !segredo && FilaColagem.coleta && !clipSensivel(tipos) && !capturaPausadaLerArquivo().pausado)
             this._coletarTextoFila();
     }
 
@@ -10062,7 +10965,7 @@ class FonteCopiaRastreador {
         return ['text/plain;charset=utf-8'];
     }
 
-    _gravar(tipos, proprio) {
+    _gravar(tipos, proprio, segredo = false) {
         try {
             const win = global.display.focus_window;
             let wm_class = '';
@@ -10084,6 +10987,7 @@ class FonteCopiaRastreador {
                 wm_class,
                 titulo,
                 proprio,
+                segredo,
             });
             clippitEscritaAtomica(FONTE_COPIA_PATH, JSON.stringify(doc));
         } catch (e) {
@@ -10342,6 +11246,66 @@ function indicadorRemover(inst, fonte) {
     } catch (_e) {}
 }
 
+
+class CofreAutoTrava {
+    constructor() {
+        this._ids = [];
+        this._shieldId = 0;
+        this._desligado = false;
+        this._loginManager = null;
+    }
+
+    enable() {
+        if (!confOn('cofre', true))
+            return;
+        try {
+            if (Main.screenShield?.connect) {
+                this._shieldId = Main.screenShield.connect('locked-changed', (_o, locked) => {
+                    if (locked)
+                        this._travar();
+                });
+            }
+        } catch (_e) {}
+        try {
+            const lm = getLoginManager();
+            this._loginManager = lm;
+            const id = lm.connect('prepare-for-sleep', (_s, sleeping) => {
+                if (sleeping)
+                    this._travar();
+            });
+            this._ids.push({obj: lm, id});
+        } catch (_e) {}
+    }
+
+    disable() {
+        if (this._shieldId && Main.screenShield?.disconnect) {
+            try {
+                Main.screenShield.disconnect(this._shieldId);
+            } catch (_e) {}
+            this._shieldId = 0;
+        }
+        for (const h of this._ids) {
+            try {
+                h.obj.disconnect(h.id);
+            } catch (_e) {}
+        }
+        this._ids = [];
+        this._loginManager = null;
+        void cofreCli(['travar'], null, 3).catch(() => {});
+        this._desligado = true;
+    }
+
+    travarAgora() {
+        return this._travar();
+    }
+
+    _travar() {
+        if (this._desligado)
+            return Promise.resolve();
+        return cofreCli(['travar'], null, 3).catch(() => {});
+    }
+}
+
 export class Corretor {
     get indicadorApi() {
         return Indicador;
@@ -10427,6 +11391,8 @@ export class Corretor {
         this._fonteCopia.enable();
         this._ocrRegiao = new OcrRegiao(this);
         this._ocrRegiao.enable();
+        this._cofreAutoTrava = new CofreAutoTrava();
+        this._cofreAutoTrava.enable();
         this._indicadorBtn = indicadorInstalar(this);
         console.log(`${TAG} habilitada`);
         // Foto do painel do corretor com sugestões de exemplo (só para conferir o visual).
@@ -10479,6 +11445,8 @@ export class Corretor {
         this._assistente = null;
         this._ocrRegiao?.disable();
         this._ocrRegiao = null;
+        this._cofreAutoTrava?.disable();
+        this._cofreAutoTrava = null;
         this._closePanel();
         this._ungrabKeys();
         this._clearTimers();

@@ -12,6 +12,24 @@
 #   GNOME_HEADLESS_LOGIND_MOCK=1 — sobe mock logind (containers GNOME ≥47)
 #   GNOME_HEADLESS_BASE — base padrão se omitida
 #   GNOME_HEADLESS_LC_ALL — locale do harness e do Shell (padrão C.UTF-8)
+#
+# SEGURANÇA — leia antes de mexer. Cada base sobe um GNOME Shell inteiro mais as dezenas de serviços que ele ativa
+# (gvfs, evolution, goa, tracker, ibus...). Testes interrompidos que deixaram isso vivo esgotaram a memória de uma
+# máquina de desenvolvimento (swap em 97%) e derrubaram a sessão gráfica dela. Por isso o harness:
+#   - sobe tudo num escopo do systemd do usuário, com teto de memória, SEM swap, teto de processos, CPU limitada e
+#     prazo de vida; `stop` derruba o escopo inteiro. Sem systemd de usuário (CI), um vigia derruba a base no prazo;
+#   - no `stop`, mata também por ambiente: todo processo cujo XDG_RUNTIME_DIR é o da base (os serviços ativados);
+#   - recusa subir shells demais, ou com a máquina sem memória/swap (fora do CI);
+#   - renderiza por software (nunca a GPU de verdade) e usa um barramento de sistema só dele (nunca o D-Bus de
+#     sistema real: antes cada shell ativava PackageKit e GeoClue na máquina);
+#   - só aceita base em /tmp ou /var/tmp (o `start` faz rm -rf da base).
+#   GNOME_HEADLESS_MAX_SEC (1500) — prazo de vida de cada base
+#   GNOME_HEADLESS_MEM_MAX (3G) — teto de memória da base (sem swap); GNOME_HEADLESS_CPU_QUOTA (300%)
+#   GNOME_HEADLESS_MAX_INSTANCES (2) — shells de teste vivos ao mesmo tempo
+#   GNOME_HEADLESS_MIN_MEM_MB (3500), GNOME_HEADLESS_MAX_SWAP_PCT (70) — mínimo de memória livre e máximo de swap em uso
+#   GNOME_HEADLESS_SEM_GUARDAS=1 — não confere instâncias/memória; GNOME_HEADLESS_SEM_ESCOPO=1 — sem systemd-run
+#   GNOME_HEADLESS_BASE_LIVRE=1 — aceita base fora de /tmp e /var/tmp
+# Nenhum teste destes precisa de mais de um shell por vez: não suba bases em paralelo.
 set -euo pipefail
 
 # Locale fixo: o log do Shell sai na codificação do ambiente e, num container sem locale (Fedora no CI), as letras
@@ -23,6 +41,12 @@ SMOKE_WAIT_SEC="${SMOKE_WAIT_SEC:-60}"
 DEFAULT_BASE="${GNOME_HEADLESS_BASE:-/tmp/gs-test/inst}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 LOGIND_MOCK="$ROOT/scripts/tests/gnome/logind-mock.sh"
+GNOME_HEADLESS_MAX_SEC="${GNOME_HEADLESS_MAX_SEC:-1500}"
+GNOME_HEADLESS_MEM_MAX="${GNOME_HEADLESS_MEM_MAX:-3G}"
+GNOME_HEADLESS_CPU_QUOTA="${GNOME_HEADLESS_CPU_QUOTA:-300%}"
+GNOME_HEADLESS_MAX_INSTANCES="${GNOME_HEADLESS_MAX_INSTANCES:-2}"
+GNOME_HEADLESS_MIN_MEM_MB="${GNOME_HEADLESS_MIN_MEM_MB:-3500}"
+GNOME_HEADLESS_MAX_SWAP_PCT="${GNOME_HEADLESS_MAX_SWAP_PCT:-70}"
 
 _shell_version_major() {
   "$GNOME_SHELL_BIN" --version 2>/dev/null | sed -n 's/.* \([0-9][0-9]*\)\..*/\1/p' | head -1
@@ -63,37 +87,261 @@ _log_failures() {
   return "$bad"
 }
 
+# ---- Segurança: base, instâncias, memória, escopo, vigia, encerramento ------------------------------------------
+
+_em_ci() {
+  [ "${CI:-}" = true ] || [ "${GITHUB_ACTIONS:-}" = true ]
+}
+
+# A base é apagada (rm -rf) a cada start: só aceita um caminho de verdade dentro de /tmp ou /var/tmp.
+_normalizar_base() {
+  local b
+  b="$(realpath -m -- "$1" 2>/dev/null)" || return 1
+  case "$b" in
+    /tmp/?*|/var/tmp/?*) ;;
+    *)
+      if [ "${GNOME_HEADLESS_BASE_LIVRE:-}" != 1 ]; then
+        echo "gnome-headless: a base precisa ficar em /tmp ou /var/tmp (recebi $b). GNOME_HEADLESS_BASE_LIVRE=1 libera." >&2
+        return 1
+      fi
+      ;;
+  esac
+  printf '%s' "$b"
+}
+
+# Nome do escopo do systemd desta base (só [A-Za-z0-9-]).
+_unidade_da_base() {
+  local limpo
+  limpo="$(printf '%s' "${1#/}" | tr -c 'A-Za-z0-9' '-')"
+  printf 'clippit-gs-%s.scope' "${limpo:0:150}"
+}
+
+_meminfo_kb() {
+  awk -v k="$1:" '$1 == k { print $2; exit }' /proc/meminfo 2>/dev/null
+}
+
+# Quantos GNOME Shells de teste (--headless) existem agora; o do usuário nunca é headless.
+_contar_shells_de_teste() {
+  local n=0 p
+  for p in $(pgrep -u "$(id -u)" -x gnome-shell 2>/dev/null || true); do
+    if tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null | grep -q -- '--headless'; then
+      n=$((n + 1))
+    fi
+  done
+  printf '%s' "$n"
+}
+
+# Recusa subir mais um shell se já há shells demais ou se a máquina está sem memória/swap.
+_guardas() {
+  [ "${GNOME_HEADLESS_SEM_GUARDAS:-}" = 1 ] && return 0
+  _em_ci && return 0
+  local vivos disp_mb swap_total swap_livre uso
+  if _gpu_exposta && ! _bwrap_ok && [ "${GNOME_HEADLESS_PERMITE_GPU:-}" != 1 ]; then
+    echo "gnome-headless: esta máquina tem GPU e não há bubblewrap (bwrap) funcionando; o shell de teste usaria a GPU de verdade." >&2
+    echo "  Instale bubblewrap, ou GNOME_HEADLESS_PERMITE_GPU=1 para aceitar o risco." >&2
+    return 1
+  fi
+  vivos="$(_contar_shells_de_teste)"
+  if [ "$vivos" -ge "$GNOME_HEADLESS_MAX_INSTANCES" ]; then
+    echo "gnome-headless: já há $vivos GNOME Shell(s) de teste vivos (limite $GNOME_HEADLESS_MAX_INSTANCES)." >&2
+    echo "  Derrube com: $0 stop <base>   (ou $0 limpar-tudo)." >&2
+    return 1
+  fi
+  disp_mb=$(( $(_meminfo_kb MemAvailable) / 1024 ))
+  if [ "$disp_mb" -lt "$GNOME_HEADLESS_MIN_MEM_MB" ]; then
+    echo "gnome-headless: só ${disp_mb} MB de memória disponível (mínimo ${GNOME_HEADLESS_MIN_MEM_MB} MB); não subo outro shell." >&2
+    return 1
+  fi
+  swap_total="$(_meminfo_kb SwapTotal)"
+  swap_livre="$(_meminfo_kb SwapFree)"
+  if [ "${swap_total:-0}" -gt 0 ]; then
+    uso=$(( (swap_total - swap_livre) * 100 / swap_total ))
+    if [ "$uso" -gt "$GNOME_HEADLESS_MAX_SWAP_PCT" ]; then
+      echo "gnome-headless: swap em ${uso}% (máximo ${GNOME_HEADLESS_MAX_SWAP_PCT}%); a máquina já está apertada, não subo outro shell." >&2
+      return 1
+    fi
+  fi
+}
+
+_tem_systemd_usuario() {
+  [ "${GNOME_HEADLESS_SEM_ESCOPO:-}" != 1 ] || return 1
+  _em_ci && return 1
+  command -v systemd-run >/dev/null 2>&1 || return 1
+  systemctl --user show-environment >/dev/null 2>&1
+}
+
+# Máquina com GPU: o Shell de teste NÃO pode abrir a GPU de verdade (mutter abre /dev/dri/* e carrega o alocador
+# da NVIDIA; shells de teste vazados já criaram contextos de GPU demais). Com bubblewrap o dbus de sessão e o Shell
+# rodam num /dev novo, sem /dev/dri nem /dev/nvidia*, e sem o banco do udev: igual a uma VM de CI sem GPU.
+_BWRAP_OK=
+_bwrap_ok() {
+  if [ -z "$_BWRAP_OK" ]; then
+    _BWRAP_OK=nao
+    if ! _em_ci && [ "${GNOME_HEADLESS_SEM_BWRAP:-}" != 1 ] && command -v bwrap >/dev/null 2>&1 \
+      && bwrap --bind / / --dev /dev true >/dev/null 2>&1; then
+      _BWRAP_OK=sim
+    fi
+  fi
+  [ "$_BWRAP_OK" = sim ]
+}
+
+_gpu_exposta() {
+  compgen -G '/dev/dri/*' >/dev/null 2>&1 || compgen -G '/dev/nvidia*' >/dev/null 2>&1
+}
+
+# Prefixo de comando que roda sem GPU (vazio quando não há bwrap: CI, ou máquina sem GPU).
+_SEM_GPU=()
+_preparar_sem_gpu() {
+  _SEM_GPU=()
+  if _bwrap_ok; then
+    _SEM_GPU=(bwrap --bind / / --dev /dev)
+    [ -d /run/udev ] && _SEM_GPU+=(--tmpfs /run/udev)
+  fi
+  return 0
+}
+
+_sem_gpu() {
+  _preparar_sem_gpu
+  ${_SEM_GPU[@]+"${_SEM_GPU[@]}"} "$@"
+}
+
+# Mata todo processo do usuário cujo ambiente tem EXATAMENTE o XDG_RUNTIME_DIR desta base (o shell e tudo que o
+# dbus da base ativou). Nunca casa com a sessão real (o dela é /run/user/<uid>).
+_matar_do_ambiente() {
+  local base="$1" alvo p
+  local -a pids=()
+  alvo="XDG_RUNTIME_DIR=$base/runtime"
+  for p in /proc/[0-9]*; do
+    p="${p#/proc/}"
+    [ "$p" = "$$" ] && continue
+    [ -r "/proc/$p/environ" ] || continue
+    if grep -azqxF -- "$alvo" "/proc/$p/environ" 2>/dev/null; then
+      pids+=("$p")
+    fi
+  done
+  [ "${#pids[@]}" -gt 0 ] || return 0
+  kill -TERM "${pids[@]}" 2>/dev/null || true
+  for _ in 1 2 3 4 5 6; do
+    sleep 0.5
+    local vivos=0
+    for p in "${pids[@]}"; do
+      [ -e "/proc/$p" ] && vivos=1
+    done
+    [ "$vivos" -eq 0 ] && return 0
+  done
+  kill -KILL "${pids[@]}" 2>/dev/null || true
+}
+
+# Vigia (sem systemd de usuário): dorme o prazo e derruba a base, se ainda for a mesma subida.
+_vigia() {
+  local base="$1" prazo="$2" token="$3"
+  sleep "$prazo"
+  [ "$(cat "$base/vigia.token" 2>/dev/null || true)" = "$token" ] || exit 0
+  GNOME_HEADLESS_DENTRO_DO_ESCOPO= _stop "$base"
+}
+
+# Barramento de sistema só desta base (vazio): o shell de teste nunca conversa com o D-Bus de sistema da máquina.
+_barramento_de_sistema_proprio() {
+  local base="$1" sock="$1/system-bus-socket"
+  cat >"$base/system-bus.conf" <<EOF
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>system</type>
+  <listen>unix:path=$sock</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow own="*"/>
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+  </policy>
+</busconfig>
+EOF
+  dbus-daemon --config-file="$base/system-bus.conf" --nopidfile --fork --print-pid=1 >"$base/system-bus.pid"
+  export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$sock"
+}
+
 _cmd() {
   local cmd="${1:-}"
   case "$cmd" in
     start)
       local EXT="${2:?pasta da extensão}"
-      local BASE="${3:-$DEFAULT_BASE}"
-      _start "$EXT" "$BASE"
+      local BASE
+      BASE="$(_normalizar_base "${3:-$DEFAULT_BASE}")" || exit 1
+      if [ -z "${GNOME_HEADLESS_DENTRO_DO_ESCOPO:-}" ]; then
+        _guardas || exit 1
+        if _tem_systemd_usuario; then
+          # Escopo antigo desta base fora; o novo leva teto de memória (sem swap), de processos e de CPU, e prazo.
+          _stop "$BASE" >/dev/null 2>&1 || true
+          exec systemd-run --user --scope --quiet --collect --unit "$(_unidade_da_base "$BASE")" \
+            -p "MemoryMax=$GNOME_HEADLESS_MEM_MAX" -p MemorySwapMax=0 -p TasksMax=1500 \
+            -p "CPUQuota=$GNOME_HEADLESS_CPU_QUOTA" -p "RuntimeMaxSec=$GNOME_HEADLESS_MAX_SEC" \
+            nice -n 10 env GNOME_HEADLESS_DENTRO_DO_ESCOPO=1 bash "$0" start "$EXT" "$BASE"
+        fi
+      fi
+      # Falhou no meio: não deixa nada vivo (o log da base continua lá para diagnóstico).
+      _start "$EXT" "$BASE" || {
+        local rc=$?
+        GNOME_HEADLESS_DENTRO_DO_ESCOPO= _stop "$BASE" >/dev/null 2>&1 || true
+        exit "$rc"
+      }
       ;;
     smoke)
-      local BASE="${2:-$DEFAULT_BASE}"
+      local BASE
+      BASE="$(_normalizar_base "${2:-$DEFAULT_BASE}")" || exit 1
       _smoke "$BASE"
       ;;
     eval)
       local JS="${2:?js}"
-      local BASE="${3:-$DEFAULT_BASE}"
+      local BASE
+      BASE="$(_normalizar_base "${3:-$DEFAULT_BASE}")" || exit 1
       _eval "$JS" "$BASE"
       ;;
     stop)
-      local BASE="${2:-$DEFAULT_BASE}"
+      local BASE
+      BASE="$(_normalizar_base "${2:-$DEFAULT_BASE}")" || exit 1
       _stop "$BASE"
       ;;
+    limpar-tudo)
+      # Último recurso: derruba toda base de teste desta pessoa (só processos com XDG_RUNTIME_DIR em /tmp ou /var/tmp).
+      local d
+      for d in /tmp/gs-test/* /var/tmp/gs-test-ci /tmp/gs-test-*; do
+        [ -d "$d/runtime" ] && GNOME_HEADLESS_DENTRO_DO_ESCOPO= _stop "$d"
+      done
+      ;;
+    _vigia)
+      _vigia "$2" "$3" "$4"
+      ;;
     *)
-      echo "uso: $0 start|smoke|eval|stop ..." >&2
+      echo "uso: $0 start|smoke|eval|stop|limpar-tudo ..." >&2
       exit 2
       ;;
   esac
 }
 
+# PATH atual sem as pastas que moram dentro da casa (HOME) dada.
+_path_sem_casa() {
+  local casa="$1" resultado="" d
+  local IFS=:
+  for d in $PATH; do
+    case "$d" in
+      "$casa" | "$casa"/*) continue ;;
+    esac
+    resultado="${resultado:+$resultado:}$d"
+  done
+  printf '%s' "$resultado"
+}
+
 _start() {
   local EXT="$1" BASE="$2"
-  "$0" stop "$BASE" >/dev/null 2>&1 || true
+  # A base é apagada logo abaixo: a extensão não pode morar dentro dela.
+  case "$(realpath -m -- "$EXT")/" in
+    "$BASE"/*)
+      echo "gnome-headless: a pasta da extensão ($EXT) não pode ficar dentro da base ($BASE): a base é apagada no start." >&2
+      return 1
+      ;;
+  esac
+  bash "$0" stop "$BASE" >/dev/null 2>&1 || true
   rm -rf "$BASE"
   mkdir -p "$BASE/runtime" "$BASE/data/gnome-shell/extensions" "$BASE/config/glib-2.0/settings" "$BASE/cache"
   chmod 700 "$BASE/runtime"
@@ -103,7 +351,11 @@ _start() {
   # Microfone e Tesseract de mentira (o ditado global e o OCR por região chamam pw-record e tesseract pelo PATH).
   install -m 755 "$ROOT/scripts/tests/gnome/pw-record-falso.py" "$BASE/home/.local/bin/pw-record"
   install -m 755 "$ROOT/scripts/tests/gnome/tesseract-falso.sh" "$BASE/home/.local/bin/tesseract"
-  ln -sfn "$(realpath "$EXT")" "$BASE/data/gnome-shell/extensions/clippit-corretor@clippit"
+  install -m 755 "$ROOT/scripts/tests/gnome/clippit-cofre-falso.py" "$BASE/home/.local/bin/clippit-cofre"
+  # A busca também é de mentira (anota os argumentos e devolve lista vazia): nenhum banco de ninguém é aberto.
+  install -m 755 "$ROOT/scripts/tests/gnome/clippit-busca-falso.sh" "$BASE/home/.local/bin/clippit-busca"
+  # Cópia da extensão (não link): mexer nos arquivos do repositório durante a fumaça não recarrega o Shell de teste.
+  cp -a "$(realpath "$EXT")" "$BASE/data/gnome-shell/extensions/clippit-corretor@clippit"
   local major
   major="$(_shell_version_major)"
   major="${major:-?}"
@@ -118,33 +370,57 @@ disable-extension-version-validation=true
 welcome-dialog-last-shown-version='99'
 KF
   (
+    local casa_real="$HOME"
     export HOME="$BASE/home"
     export XDG_RUNTIME_DIR="$BASE/runtime" XDG_DATA_HOME="$BASE/data" XDG_CONFIG_HOME="$BASE/config" XDG_CACHE_HOME="$BASE/cache"
     export XDG_DATA_DIRS=/usr/local/share:/usr/share GSETTINGS_BACKEND=keyfile
-    export PATH="$BASE/home/.local/bin:$PATH"
+    # Nada que more na casa de verdade da pessoa (~/.local/bin com clippit-busca, clippit-dashboard…) fica no PATH:
+    # o Shell de teste só enxerga o sistema e as ferramentas falsas; no CI também não há ferramentas instaladas.
+    export PATH="$BASE/home/.local/bin:$(_path_sem_casa "$casa_real")"
+    export CLIPPIT_BUSCA="$BASE/home/.local/bin/clippit-busca"
+    # Nunca a GPU de verdade (a NVIDIA do desenvolvedor já falhou por falta de memória com shells de teste):
+    # Mesa por software e só o EGL da Mesa, mesmo onde há outros fornecedores instalados.
+    export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe __GLX_VENDOR_LIBRARY_NAME=mesa
+    local egl_mesa
+    for egl_mesa in /usr/share/glvnd/egl_vendor.d/50_mesa.json /etc/glvnd/egl_vendor.d/50_mesa.json; do
+      if [ -f "$egl_mesa" ]; then
+        export __EGL_VENDOR_LIBRARY_FILENAMES="$egl_mesa"
+        break
+      fi
+    done
     if [ -f "$BASE/system-env.sh" ]; then
       # shellcheck disable=SC1090
       . "$BASE/system-env.sh"
     else
       unset XDG_SESSION_ID XDG_SEAT XDG_VTNR XDG_SESSION_TYPE XDG_CURRENT_DESKTOP
+      if [ -n "${DBUS_SYSTEM_BUS_ADDRESS:-}" ]; then
+        export DBUS_SYSTEM_BUS_ADDRESS   # quem chamou escolheu o barramento de sistema
+      else
+        _barramento_de_sistema_proprio "$BASE"
+      fi
     fi
     unset WAYLAND_DISPLAY DISPLAY
-    if [ -n "${DBUS_SYSTEM_BUS_ADDRESS:-}" ]; then
-      export DBUS_SYSTEM_BUS_ADDRESS
-    else
-      unset DBUS_SYSTEM_BUS_ADDRESS
-    fi
     local SAIDA DBUS_SESSION_BUS_ADDRESS DBUS_SESSION_BUS_PID
-    SAIDA="$(dbus-daemon --session --fork --print-address=1 --print-pid=1)"
+    SAIDA="$(_sem_gpu dbus-daemon --session --fork --print-address=1 --print-pid=1)"
     DBUS_SESSION_BUS_ADDRESS="$(echo "$SAIDA" | sed -n 1p)"
     DBUS_SESSION_BUS_PID="$(echo "$SAIDA" | sed -n 2p)"
     export DBUS_SESSION_BUS_ADDRESS
     echo "export DBUS_SESSION_BUS_ADDRESS='$DBUS_SESSION_BUS_ADDRESS' DBUS_SESSION_BUS_PID=$DBUS_SESSION_BUS_PID" > "$BASE/env.sh"
     [ -f "$BASE/system-env.sh" ] && cat "$BASE/system-env.sh" >> "$BASE/env.sh"
     echo "$major" > "$BASE/shell-major.txt"
-    setsid nohup stdbuf -oL -eL "$GNOME_SHELL_BIN" --wayland --headless --no-x11 --unsafe-mode --virtual-monitor 1280x800 > "$BASE/shell.log" 2>&1 &
-    echo $! > "$BASE/shell.pid"
+    # O bash do meio grava o próprio pid e vira o Shell (exec): shell.pid é o pid de verdade, com ou sem bwrap.
+    _preparar_sem_gpu
+    setsid nohup ${_SEM_GPU[@]+"${_SEM_GPU[@]}"} bash -c 'echo $$ >"$1"; shift; exec "$@"' _ "$BASE/shell.pid" \
+      stdbuf -oL -eL "$GNOME_SHELL_BIN" --wayland --headless --no-x11 --unsafe-mode --virtual-monitor 1280x800 \
+      > "$BASE/shell.log" 2>&1 &
   )
+  if [ -z "${GNOME_HEADLESS_DENTRO_DO_ESCOPO:-}" ]; then
+    local token
+    token="$$-$(date +%s%N)"
+    echo "$token" >"$BASE/vigia.token"
+    setsid nohup bash "$0" _vigia "$BASE" "$GNOME_HEADLESS_MAX_SEC" "$token" >/dev/null 2>&1 </dev/null &
+    echo $! >"$BASE/vigia.pid"
+  fi
   local i
   local wait_loops=120
   if [ "$major" != '?' ] && [ "$major" -ge 47 ] 2>/dev/null; then
@@ -438,19 +714,223 @@ _smoke() {
   fi
   _turno_fundo "$BASE" || exit 1
   _ditado_ocr "$BASE" || exit 1
+  _cofre "$BASE" || exit 1
   echo "smoke: OK (GNOME $(cat "$BASE/shell-major.txt" 2>/dev/null || echo '?'), base=$BASE)"
+}
+
+# Espera até o cofre-estado.js bater no padrão (ex.: modo=lista).
+_esperar_cofre() {
+  local BASE="$1" pat="$2" tentativas="${3:-50}" i ev
+  for i in $(seq 1 "$tentativas"); do
+    ev="$(_eval "$(_ler_js cofre-estado.js)" "$BASE" 2>&1 || true)"
+    if grep -qE "$pat" <<<"$ev"; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo "smoke: cofre não atingiu $pat (último: $ev)" >&2
+  return 1
+}
+
+_cofre_conta_travar() {
+  local f="$1/data/clippit/cofre-falso-calls.jsonl"
+  [ -f "$f" ] || { echo 0; return; }
+  grep -c '"cmd": "travar"' "$f" 2>/dev/null || echo 0
+}
+
+# Cofre na UI: criar → senha errada → destravar → guardar → colar/copiar → revelar → renomear → export/import → mover → apagar → travar + sinais.
+_cofre() {
+  local BASE="$1" log="$BASE/shell.log" mark0 senha segredo expath marca calls n0 n1 ev
+  mark0="$(_marca "$log")"
+  rm -f "$BASE/data/clippit/cofre-falso.json" "$BASE/data/clippit/cofre-falso-calls.jsonl" "$BASE/data/clippit/busca-falso-calls.log"
+  _conf "$BASE" 'cofre = true' 'cofre_limpar_copia_s = 2'
+  senha='testtest'
+  segredo='sk-xxxxxxxxxxxx'
+  marca='CB-MARCA-COFRE'
+  expath="$BASE/data/clippit/export-test.cofre"
+  rm -f "$expath"
+
+  _exigir_ok "$BASE" cofre-abrir.js || return 1
+  _esperar_cofre "$BASE" 'modo=intro' 40 || return 1
+
+  _exigir_ok "$BASE" cofre-ir-modo.js 's/__MODO__/criar1/' || return 1
+  _esperar_cofre "$BASE" 'modo=criar1' 20 || return 1
+  _exigir_ok "$BASE" cofre-entry-confirmar.js "s#__TEXTO__#${senha}#" || return 1
+  _esperar_cofre "$BASE" 'modo=criar2' 30 || return 1
+  _exigir_ok "$BASE" cofre-entry-confirmar.js "s#__TEXTO__#${senha}#" || return 1
+  _esperar_cofre "$BASE" 'modo=lista.*destrav=1' 60 || return 1
+
+  _exigir_ok "$BASE" cofre-extra.js 's/__ID__/cofre-travar/' || return 1
+  _esperar_cofre "$BASE" 'modo=desbloquear' 30 || return 1
+  # Privacidade: com o campo mascarado, sair do cofre tira a máscara, o texto e a senha da memória do lançador.
+  _exigir_ok "$BASE" cofre-mascara-limpa.js || return 1
+  _exigir_ok "$BASE" cofre-abrir.js || return 1
+  _esperar_cofre "$BASE" 'modo=desbloquear' 30 || return 1
+  _exigir_ok "$BASE" cofre-entry.js 's/__TEXTO__/senha-errada/' || return 1
+  _exigir_ok "$BASE" cofre-confirmar.js || return 1
+  _esperar_cofre "$BASE" 'erro=1' 30 || return 1
+  _exigir_ok "$BASE" cofre-entry.js "s#__TEXTO__#${senha}#" || return 1
+  _exigir_ok "$BASE" cofre-confirmar.js || return 1
+  _esperar_cofre "$BASE" 'modo=lista.*destrav=1' 40 || return 1
+
+  # Privacidade: o que se digita no cofre não vira busca e não é lembrado quando o lançador reabre.
+  # Controle primeiro: um texto digitado FORA do cofre chega na busca de mentira (senão "nada chegou" não prova nada).
+  _exigir_ok "$BASE" lancador-texto-raiz.js 's/__TEXTO__/CONTROLE-BUSCA-RAIZ/' || return 1
+  sleep 1.5
+  _cofre_busca_tem_controle "$BASE" || return 1
+  _exigir_ok "$BASE" cofre-abrir.js || return 1
+  _esperar_cofre "$BASE" 'modo=lista.*destrav=1' 40 || return 1
+  _exigir_ok "$BASE" cofre-entry.js 's/__TEXTO__/VAZA-BUSCA-COFRE/' || return 1
+  sleep 1.5
+  _cofre_busca_limpa "$BASE" VAZA-BUSCA-COFRE || return 1
+  _exigir_ok "$BASE" cofre-fechar-reabrir.js || return 1
+  _exigir_ok "$BASE" cofre-abrir.js || return 1
+  _esperar_cofre "$BASE" 'modo=lista.*destrav=1' 40 || return 1
+
+  # Sinais de trava (só conferem o log da CLI falsa; depois reabre o cofre).
+  n0="$(_cofre_conta_travar "$BASE")"
+  _exigir_ok "$BASE" cofre-trava-sono.js || return 1
+  sleep 1
+  n1="$(_cofre_conta_travar "$BASE")"
+  [ "$n1" -gt "$n0" ] || { echo "smoke: prepare-for-sleep não chamou travar ($n0->$n1)" >&2; return 1; }
+  n0="$(_cofre_conta_travar "$BASE")"
+  _exigir_ok "$BASE" cofre-trava-disable.js || return 1
+  sleep 1
+  n1="$(_cofre_conta_travar "$BASE")"
+  [ "$n1" -gt "$n0" ] || { echo "smoke: disable não chamou travar ($n0->$n1)" >&2; return 1; }
+  _exigir_ok "$BASE" cofre-abrir.js || return 1
+  _exigir_ok "$BASE" cofre-sync-travado.js || return 1
+  _esperar_cofre "$BASE" 'modo=desbloquear' 30 || return 1
+  _exigir_ok "$BASE" cofre-entry-confirmar.js "s#__TEXTO__#${senha}#" || return 1
+  _esperar_cofre "$BASE" 'modo=lista.*destrav=1' 40 || return 1
+
+  _exigir_ok "$BASE" cofre-extra.js 's/__ID__/cofre-novo/' || return 1
+  _esperar_cofre "$BASE" 'modo=novo-texto' 15 || return 1
+  _exigir_ok "$BASE" cofre-entry.js "s#__TEXTO__#${segredo}#" || return 1
+  _exigir_ok "$BASE" cofre-confirmar.js || return 1
+  _esperar_cofre "$BASE" 'modo=novo-rotulo' 20 || return 1
+  _exigir_ok "$BASE" cofre-entry.js 's/__TEXTO__/Segredo smoke/' || return 1
+  _exigir_ok "$BASE" cofre-confirmar.js || return 1
+  _esperar_cofre "$BASE" 'itens=1' 40 || return 1
+
+  _exigir_ok "$BASE" cofre-selecionar-item.js || return 1
+  _exigir_ok "$BASE" cofre-clipboard-pre.js "s#__MARCA__#${marca}#" || return 1
+  _exigir_ok "$BASE" cofre-acao-item.js 's/__ACAO__/colar/' || return 1
+  sleep 2
+  _exigir_ok "$BASE" cofre-fonte-segredo.js || return 1
+  _exigir_ok "$BASE" cofre-clipboard.js || return 1
+  _exigir_ok "$BASE" cofre-clipboard-restaurado.js "s#__MARCA__#${marca}#" || return 1
+
+  _exigir_ok "$BASE" cofre-abrir.js || return 1
+  # A lista chega depois do estado (dois comandos em sequência): espera o item, não só o modo.
+  _esperar_cofre "$BASE" 'modo=lista.*itens=1' 40 || return 1
+  _exigir_ok "$BASE" cofre-selecionar-item.js || return 1
+  _exigir_ok "$BASE" cofre-acao-item.js 's/__ACAO__/copiar/' || return 1
+  sleep 3
+  _exigir_ok "$BASE" cofre-clipboard.js || return 1
+  _exigir_ok "$BASE" cofre-clipboard-check.js || return 1
+
+  _exigir_ok "$BASE" cofre-acao-item.js 's/__ACAO__/revelar/' || return 1
+  _esperar_cofre "$BASE" 'rev=1' 20 || return 1
+  sleep 11
+  _esperar_cofre "$BASE" 'rev=0' 25 || return 1
+
+  _exigir_ok "$BASE" cofre-acao-item.js 's/__ACAO__/renomear/' || return 1
+  _exigir_ok "$BASE" cofre-entry.js 's/__TEXTO__/Renomeado smoke/' || return 1
+  _exigir_ok "$BASE" cofre-confirmar.js || return 1
+  _esperar_cofre "$BASE" 'modo=lista' 25 || return 1
+
+  _exigir_ok "$BASE" cofre-extra.js 's/__ID__/cofre-export/' || return 1
+  _esperar_cofre "$BASE" 'modo=exportar-path' 15 || return 1
+  _exigir_ok "$BASE" cofre-entry.js "s#__TEXTO__#${expath}#" || return 1
+  _exigir_ok "$BASE" cofre-confirmar.js || return 1
+  _esperar_cofre "$BASE" 'modo=exportar-senha' 15 || return 1
+  _exigir_ok "$BASE" cofre-entry.js 's/__TEXTO__/export1234/' || return 1
+  _exigir_ok "$BASE" cofre-confirmar.js || return 1
+  _esperar_cofre "$BASE" 'modo=lista' 30 || return 1
+  [ -f "$expath" ] || { echo "smoke: export não criou $expath" >&2; return 1; }
+
+  _exigir_ok "$BASE" cofre-selecionar-item.js || return 1
+  _exigir_ok "$BASE" cofre-acao-item.js 's/__ACAO__/apagar/' || return 1
+  _exigir_ok "$BASE" cofre-confirmar.js || return 1
+  _esperar_cofre "$BASE" 'itens=0' 30 || return 1
+
+  _exigir_ok "$BASE" cofre-extra.js 's/__ID__/cofre-import/' || return 1
+  _esperar_cofre "$BASE" 'modo=importar-path' 15 || return 1
+  _exigir_ok "$BASE" cofre-entry.js "s#__TEXTO__#${expath}#" || return 1
+  _exigir_ok "$BASE" cofre-confirmar.js || return 1
+  _esperar_cofre "$BASE" 'modo=importar-senha' 15 || return 1
+  _exigir_ok "$BASE" cofre-entry.js 's/__TEXTO__/export1234/' || return 1
+  _exigir_ok "$BASE" cofre-confirmar.js || return 1
+  _esperar_cofre "$BASE" 'itens=1' 40 || return 1
+
+  _exigir_ok "$BASE" cofre-extra.js 's/__ID__/cofre-candidatos/' || return 1
+  _esperar_cofre "$BASE" 'modo=candidatos' 25 || return 1
+  _exigir_ok "$BASE" cofre-pick-candidato.js || return 1
+  _esperar_cofre "$BASE" 'modo=mover-rotulo' 15 || return 1
+  _exigir_ok "$BASE" cofre-confirmar.js || return 1
+  _esperar_cofre "$BASE" 'modo=mover-confirm' 15 || return 1
+  _exigir_ok "$BASE" cofre-confirmar.js || return 1
+  _esperar_cofre "$BASE" 'itens=2' 40 || return 1
+
+  _exigir_ok "$BASE" cofre-selecionar-item.js || return 1
+  _exigir_ok "$BASE" cofre-acao-item.js 's/__ACAO__/apagar/' || return 1
+  _exigir_ok "$BASE" cofre-confirmar.js || return 1
+  _esperar_cofre "$BASE" 'itens=1' 30 || return 1
+
+  # Tudo o que foi digitado no cofre durante o fluxo inteiro: nenhum pedaço pode ter virado busca.
+  _cofre_busca_limpa "$BASE" "$senha" "$segredo" senha-errada export1234 'Segredo smoke' 'Renomeado smoke' export-test.cofre VAZA-BUSCA-COFRE || return 1
+
+  sleep 0.5
+  tail -n +"$mark0" "$log" >"$BASE/cofre-tail.log"
+  _log_failures "$BASE/cofre-tail.log" "cofre" || return 1
+}
+
+# A busca de mentira anota o que recebeu. O texto de controle (digitado fora do cofre) tem que estar lá…
+_cofre_busca_tem_controle() {
+  local calls="$1/data/clippit/busca-falso-calls.log"
+  if ! grep -qF -- CONTROLE-BUSCA-RAIZ "$calls" 2>/dev/null; then
+    echo "smoke: a busca de mentira não recebeu nem o texto de controle (CLIPPIT_BUSCA fora do lugar?): o teste não prova nada" >&2
+    return 1
+  fi
+}
+
+# …e nada do que foi digitado no cofre pode ter chegado.
+_cofre_busca_limpa() {
+  local BASE="$1" calls="$BASE/data/clippit/busca-falso-calls.log" proibido
+  shift
+  _cofre_busca_tem_controle "$BASE" || return 1
+  for proibido in "$@"; do
+    if grep -qF -- "$proibido" "$calls"; then
+      echo "smoke: o texto digitado no cofre ($proibido) chegou à busca do lançador" >&2
+      return 1
+    fi
+  done
 }
 
 _stop() {
   local BASE="$1"
+  # 1) O escopo inteiro de uma vez (shell, dbus e tudo que ele ativou). Dentro do próprio escopo não se derruba.
+  if [ -z "${GNOME_HEADLESS_DENTRO_DO_ESCOPO:-}" ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl --user stop "$(_unidade_da_base "$BASE")" >/dev/null 2>&1 || true
+  fi
+  [ -f "$BASE/vigia.pid" ] && kill "$(cat "$BASE/vigia.pid")" 2>/dev/null || true
+  # 2) O que a base registrou.
   [ -f "$BASE/shell.pid" ] && kill "$(cat "$BASE/shell.pid")" 2>/dev/null || true
   if [ -f "$BASE/env.sh" ]; then
     # shellcheck disable=SC1090
     . "$BASE/env.sh"
     [ -n "${DBUS_SESSION_BUS_PID:-}" ] && kill "$DBUS_SESSION_BUS_PID" 2>/dev/null || true
   fi
+  [ -f "$BASE/system-bus.pid" ] && kill "$(cat "$BASE/system-bus.pid")" 2>/dev/null || true
   BASE="$BASE" bash "$LOGIND_MOCK" stop 2>/dev/null || true
-  sleep 0.5
+  # 3) O resto, por ambiente: os serviços que o dbus da base ativou (gvfs, evolution, goa, tracker...).
+  _matar_do_ambiente "$BASE"
+  # 4) O gvfs deixa um ponto de montagem FUSE na pasta da base.
+  if [ -d "$BASE/runtime/gvfs" ]; then
+    fusermount3 -uz "$BASE/runtime/gvfs" 2>/dev/null || fusermount -uz "$BASE/runtime/gvfs" 2>/dev/null || true
+  fi
+  sleep 0.3
 }
 
 _cmd "$@"

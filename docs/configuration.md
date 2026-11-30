@@ -389,6 +389,9 @@ Two small additions to the launcher search. Both run locally; nothing here sends
 | Key | Default | Meaning |
 |---|---|---|
 | `devtools` | `true` | Developer toolbox in the launcher (`>` or command **Ferramentas de desenvolvedor**): JSON, Base64, URL, hashes (SHA-256/SHA-1/MD5 via `GLib.Checksum`), UUID v4 (from the system random generator), timestamps, case transforms, JWT decode (read-only, no signature check), counts. Purely local JS; entries over ~1 MiB are rejected. Turn off in **Settings → Funcionalidades**. |
+| `cofre` | `true` | Vault UI in the GNOME launcher: encrypted file for secrets (text only); **not** full-history encryption. Open via command **Cofre** or `atalho_cofre` when set. |
+| `cofre_limpar_copia_s` | `30` | After copying a vault secret to the clipboard, clear the clipboard after this many seconds **only if** the text is still unchanged (`0` = never). |
+| `atalho_cofre` | `desligado` | Global shortcut to open the vault in the launcher (only when `cofre=true`). |
 | `navegador_busca` | `false` | Opt-in: show matching browser bookmarks (and optional history) in the root launcher search (`clippit-busca navegador`, read-only, no network). Does **not** add results to clipboard history or the semantic index. Firefox's `places.sqlite` and Chromium's `History` are read from a temporary copy (the browser keeps the original locked) made in a private `0700` folder under `$XDG_RUNTIME_DIR` (the system temp folder if that is missing) and deleted right after the query. URLs with credentials or sensitive query/fragment parameters are dropped. |
 | `navegador_historico` | `false` | Also search browser **history** (Chromium `History`, Firefox `moz_places`) when `navegador_busca=true`. Off by default; enable only if you accept the extra privacy exposure. |
 
