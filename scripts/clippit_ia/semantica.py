@@ -15,12 +15,16 @@ from clippit_ia import busca_hibrida, vetores_util
 _MAX_ITENS_CACHE = 20_000
 _MAX_BYTES_CACHE = 40 * 1024 * 1024
 _LOTE_EMBED = 12
+# Com poucos itens o centroide é quase os próprios itens (e com 1 item o vetor centralizado seria zero): só
+# centraliza a partir daqui. Os limiares abaixo valem para o espaço CENTRALIZADO (ruído perto de 0, acertos de
+# ~0.15 a ~0.55); medidos com o Qwen3-Embedding-0.6B num acervo de 178 itens (precisão 0.47 -> 0.60, recall 0.41 -> 0.46)
+# e em subconjuntos de 60 e 25 itens. Sem centroide usam-se os limiares padrão do cosseno cru.
 _MIN_ITENS_CENTRALIZAR = 16
 _PESO_SEM_HIST = 0.88
 _LIMIAR_SEM_HIST = 0.10
-_PISO_SEM_HIST = 0.08
-_PISO_NORM_SEM_HIST = 0.02
-_LIMIAR_SCORE_HIST = 0.14
+_PISO_SEM_HIST = 0.15
+_PISO_NORM_SEM_HIST = 0.05
+_LIMIAR_SCORE_HIST = 0.20
 _LIMIAR_SEM_REL_HIST = 0.40
 _INDEX_LOCK = threading.Lock()
 _INDEX_POR_DB: dict[str, "HistoricoSemantico"] = {}
@@ -67,7 +71,7 @@ class HistoricoSemantico:
         self.db_path = db_path
         self.cache_path = cache_path
         self.embed_fn = embed_fn
-        self.query_prefix = query_prefix or busca_hibrida.prefixo_embed_consulta_historico()
+        self.query_prefix = query_prefix or busca_hibrida.prefixo_embed_consulta()
         self._lock = threading.Lock()
         self._centroide_vista: tuple[int, int] | None = None
         self._centroide: list[float] | None = None
@@ -340,21 +344,24 @@ class HistoricoSemantico:
             if emb:
                 qv = emb[0]
         centro = self._centroide_acervo(vetores_ok)
-        vetores_busca = self._vetores_centralizados(vetores_ok, centro)
-        if centro and qv:
-            qv = busca_hibrida.centralizar(qv, centro)
-        ranking = busca_hibrida.ranking_hibrido(
-            consulta,
-            textos,
-            vetores_busca,
-            qv,
-            peso_sem=_PESO_SEM_HIST,
-            limiar_sem=_LIMIAR_SEM_HIST,
-            limiar_score=_LIMIAR_SCORE_HIST,
-            piso_norm_sem=_PISO_NORM_SEM_HIST,
-            piso_sem=_PISO_SEM_HIST,
-            limiar_sem_relativo=_LIMIAR_SEM_REL_HIST,
-        )
+        if centro:
+            if qv:
+                qv = busca_hibrida.centralizar(qv, centro)
+            ranking = busca_hibrida.ranking_hibrido(
+                consulta,
+                textos,
+                self._vetores_centralizados(vetores_ok, centro),
+                qv,
+                peso_sem=_PESO_SEM_HIST,
+                limiar_sem=_LIMIAR_SEM_HIST,
+                limiar_score=_LIMIAR_SCORE_HIST,
+                piso_norm_sem=_PISO_NORM_SEM_HIST,
+                piso_sem=_PISO_SEM_HIST,
+                limiar_sem_relativo=_LIMIAR_SEM_REL_HIST,
+            )
+        else:
+            # Acervo pequeno: sem centroide confiável, vale o cosseno cru com os limiares padrão.
+            ranking = busca_hibrida.ranking_hibrido(consulta, textos, vetores_ok, qv)
         return [{"id": ids_busca[i], "score": round(s, 4)} for s, i in ranking[: max(1, min(limite, 60))]]
 
 

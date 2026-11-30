@@ -17,11 +17,6 @@ _EMBED_INSTRUCT = (
     "Instruct: Dada a mensagem de uma conversa, encontre mensagens parecidas já respondidas\nQuery: "
 )
 
-_EMBED_INSTRUCT_HISTORICO = (
-    "Instruct: Dada uma busca, encontre textos copiados da área de transferência "
-    "com o mesmo significado\nQuery: "
-)
-
 
 def normalizar_palavra(w: str) -> str:
     w = unicodedata.normalize("NFD", w.lower())
@@ -154,7 +149,3 @@ def ranking_hibrido(
 
 def prefixo_embed_consulta() -> str:
     return _EMBED_INSTRUCT
-
-
-def prefixo_embed_consulta_historico() -> str:
-    return _EMBED_INSTRUCT_HISTORICO

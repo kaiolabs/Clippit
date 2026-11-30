@@ -1,280 +1,114 @@
 #!/usr/bin/env -S python3 -I
-"""Avalia qualidade da busca semântica do histórico com modelo real (desenvolvimento).
+"""Mede a qualidade da busca por significado do histórico com um modelo de embeddings REAL (só desenvolvimento).
 
-Uso (servidor de embeddings já rodando, p.ex. porta CLIPPIT_EMBED_PORT):
-  env CLIPPIT_EMBED_URL=http://127.0.0.1:38087 \\
-    python3 scripts/dev/avaliar-semantica.py
+Não é um teste automático: precisa de um servidor de embeddings (o mesmo que o Clippit usa, o llama-server com o
+Qwen3-Embedding-0.6B). Suba um isolado, em porta alta sua, e aponte para ele:
 
-Parâmetros:
-  --embed-url URL   (default: env CLIPPIT_EMBED_URL ou http://127.0.0.1:38087)
-  --corpus PATH     (default: scripts/tests/dados/semantica_avaliacao.json)
-  --latencia        mede N sintético 1000/5000/20000 sem rede
+  python3 scripts/dev/avaliar-semantica.py --embed-url http://127.0.0.1:38087
+  python3 scripts/dev/avaliar-semantica.py --embed-url http://127.0.0.1:38087 --tamanho 60 --semente 3
 
-Não grava fora de /tmp; não usa portas 18087-18089 nem 28087-28089.
+O acervo vem de scripts/dev/dados/semantica_avaliacao.json (itens sintéticos, sem dados pessoais) e é carregado num
+banco temporário; o programa usa a MESMA classe do produto (HistoricoSemantico.buscar), então mede a lista final
+que o lançador mostraria (com a centralização do acervo e os limiares). Nada é gravado fora do diretório temporário.
+
+Gabarito POR ASSUNTO: o resultado é certo se for do mesmo assunto da consulta (cada assunto tem ~12 itens). Isso
+mede o que o usuário sente ("achou coisas do tema") e não exige adivinhar qual item específico ele queria.
+  precisão  = certos / mostrados            recall = certos / min(limite, itens do assunto)
+  lixo      = mostrados que não são do assunto
+  consultas vazias = pedidos sem nenhum assunto no acervo (o ideal é mostrar pouco ou nada)
 """
 
 from __future__ import annotations
 
 import argparse
+import collections
 import json
-import math
+import os
 import random
+import sqlite3
 import sys
-import time
+import tempfile
+from functools import partial
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 
-from clippit_ia import busca_hibrida, vetores_util  # noqa: E402
+from clippit_ia import semantica, vetores_util  # noqa: E402
 
-_LOTE_EMBED = 12
-
-
-def _embed_em_lotes(textos: list[str], url: str) -> list[list[float]]:
-    out: list[list[float]] = []
-    for off in range(0, len(textos), _LOTE_EMBED):
-        lote = textos[off : off + _LOTE_EMBED]
-        vecs = vetores_util.embed_http(lote, url)
-        if not vecs:
-            raise RuntimeError("embed falhou")
-        out.extend(vecs)
-    return out
+CORPUS = Path(__file__).resolve().parent / "dados" / "semantica_avaliacao.json"
+LIMITE = 8
 
 
-def _recall_at(rank_ids: list[int], esperados: set[int], k: int) -> int:
-    return len(set(rank_ids[:k]) & esperados)
-
-
-def _mrr(rank_ids: list[int], esperados: set[int]) -> float:
-    for i, rid in enumerate(rank_ids, start=1):
-        if rid in esperados:
-            return 1.0 / i
-    return 0.0
-
-
-def _modo_busca(
-    *,
-    centralizar: bool,
-    prefixo: str,
-    peso_sem: float,
-    limiar_sem: float,
-    limiar_score: float,
-    piso_norm_sem: float,
-    piso_sem: float | None,
-    limiar_rel: float | None,
-    min_centralizar: int,
-):
-    return {
-        "centralizar": centralizar,
-        "prefixo": prefixo,
-        "peso_sem": peso_sem,
-        "limiar_sem": limiar_sem,
-        "limiar_score": limiar_score,
-        "piso_norm_sem": piso_norm_sem,
-        "piso_sem": piso_sem,
-        "limiar_rel": limiar_rel,
-        "min_centralizar": min_centralizar,
-    }
-
-
-def _embed_lote(textos: list[str], url: str, prefixo: str, centralizar_docs: list[list[float]] | None) -> list[list[float]]:
-    raw = vetores_util.embed_http([prefixo + (t[-600:] if not t.startswith("Instruct:") else t) for t in textos], url)
-    if raw is None:
-        raise RuntimeError("falha ao embutir")
-    if centralizar_docs is not None:
-        centro = busca_hibrida.centroide(raw)
-        if centro:
-            return [busca_hibrida.centralizar(v, centro) for v in raw]
-    return raw
-
-
-def avaliar_corpus(url: str, corpus_path: Path, modo: dict) -> dict:
-    dados = json.loads(corpus_path.read_text(encoding="utf-8"))
+def _carregar(tamanho: int | None, semente: int):
+    dados = json.loads(CORPUS.read_text(encoding="utf-8"))
     itens = dados["itens"]
-    consultas = dados["consultas"]
-    vazias = dados.get("consultas_sem_relevante", [])
-    tamanhos = dados.get("tamanhos_acervo", [len(itens)])
-
-    pref = modo["prefixo"]
-    pref_doc = pref if pref else ""
-
-    resultados: dict = {}
-
-    for tam in tamanhos:
-        sub = itens[:tam] if tam <= len(itens) else itens
-        ids = [it["id"] for it in sub]
-        textos = [it["texto"] for it in sub]
-        vetores = _embed_em_lotes([pref_doc + t[:4000] for t in textos], url)
-        centro = None
-        vet_busca = vetores
-        if modo["centralizar"] and len(vetores) >= modo["min_centralizar"]:
-            centro = busca_hibrida.centroide(vetores)
-            vet_busca = [busca_hibrida.centralizar(v, centro) for v in vetores]
-
-        id_por_idx = {i: ids[i] for i in range(len(ids))}
-
-        tot_rel = ok3 = ok5 = 0
-        mrr_s = 0.0
-        lixo = prec_ok = 0
-        consultas_n = 0
-
-        for cq in consultas:
-            q = cq["texto"]
-            esp = set(cq["relevantes"]) & set(ids)
-            if not esp:
-                continue
-            consultas_n += 1
-            qv = _embed_em_lotes([pref + q[-600:]], url)[0]
-            if centro:
-                qv = busca_hibrida.centralizar(qv, centro)
-            rank = busca_hibrida.ranking_hibrido(
-                q,
-                textos,
-                vet_busca,
-                qv,
-                peso_sem=modo["peso_sem"],
-                limiar_sem=modo["limiar_sem"],
-                limiar_score=modo["limiar_score"],
-                piso_norm_sem=modo["piso_norm_sem"],
-                piso_sem=modo["piso_sem"],
-                limiar_sem_relativo=modo["limiar_rel"],
-            )
-            ranked_ids = [id_por_idx[i] for _, i in rank]
-            tot_rel += len(esp)
-            ok3 += _recall_at(ranked_ids, esp, 3)
-            ok5 += _recall_at(ranked_ids, esp, 5)
-            mrr_s += _mrr(ranked_ids, esp)
-            top = ranked_ids[:5]
-            ruins = sum(1 for rid in top if sub[ids.index(rid)]["assunto"] == "ruido")
-            bons = sum(1 for rid in top if rid in esp)
-            lixo += ruins
-            prec_ok += bons
-
-        vazias_resp = 0
-        for q in vazias:
-            qv = _embed_em_lotes([pref + q[-600:]], url)[0]
-            if centro:
-                qv = busca_hibrida.centralizar(qv, centro)
-            rank = busca_hibrida.ranking_hibrido(
-                q,
-                textos,
-                vet_busca,
-                qv,
-                peso_sem=modo["peso_sem"],
-                limiar_sem=modo["limiar_sem"],
-                limiar_score=modo["limiar_score"],
-                piso_norm_sem=modo["piso_norm_sem"],
-                piso_sem=modo["piso_sem"],
-                limiar_sem_relativo=modo["limiar_rel"],
-            )
-            vazias_resp += len(rank)
-
-        resultados[tam] = {
-            "recall_at_3": f"{ok3}/{tot_rel}",
-            "recall_at_5": f"{ok5}/{tot_rel}",
-            "mrr": round(mrr_s / max(1, consultas_n), 4),
-            "precisao_top5": round(prec_ok / max(1, consultas_n * 5), 4),
-            "lixo_top5": lixo,
-            "resultados_consultas_vazias": vazias_resp,
-            "consultas": consultas_n,
-        }
-    return resultados
+    if tamanho and tamanho < len(itens):
+        itens = sorted(random.Random(semente).sample(itens, tamanho), key=lambda i: i["id"])
+    return itens, dados["consultas"], dados["consultas_sem_relevante"], {i["id"]: i["assunto"] for i in dados["itens"]}
 
 
-def latencia_sintetica() -> dict:
-    random.seed(0)
-    dim = 1024
-    out = {}
-    for n in (1000, 5000, 20000):
-        docs = [[random.gauss(0, 0.1) for _ in range(dim)] for _ in range(n)]
-        docs = [busca_hibrida.normalizar_vetor(d) for d in docs]
-        centro = busca_hibrida.centroide(docs)
-        dv = [busca_hibrida.centralizar(v, centro) for v in docs]
-        qv = busca_hibrida.centralizar(docs[0], centro)
-        textos = [f"d{i}" for i in range(n)]
-        t0 = time.perf_counter()
-        busca_hibrida.ranking_hibrido(
-            "teste",
-            textos,
-            dv,
-            qv,
-            peso_sem=0.88,
-            limiar_sem=0.10,
-            limiar_score=0.14,
-            piso_norm_sem=0.02,
-            piso_sem=0.08,
-            limiar_sem_relativo=0.40,
-        )
-        out[n] = round(time.perf_counter() - t0, 3)
-    return out
+def _banco_temporario(itens, pasta: str) -> str:
+    caminho = os.path.join(pasta, "history.db")
+    con = sqlite3.connect(caminho)
+    con.execute(
+        "CREATE TABLE clipboard_history (id INTEGER PRIMARY KEY, content_type TEXT, content_text TEXT, "
+        "image_path TEXT, ocr_text TEXT, timestamp TEXT)"
+    )
+    for it in itens:
+        con.execute("INSERT INTO clipboard_history VALUES (?,?,?,?,?,?)", (it["id"], "text", it["texto"], "", "", "t"))
+    con.commit()
+    con.close()
+    return caminho
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--embed-url", default=None)
-    ap.add_argument("--corpus", type=Path, default=SCRIPTS / "tests" / "dados" / "semantica_avaliacao.json")
-    ap.add_argument("--latencia", action="store_true")
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--embed-url", default=os.environ.get("CLIPPIT_EMBED_URL", ""), help="servidor de embeddings (porta sua)")
+    ap.add_argument("--tamanho", type=int, default=0, help="usa só N itens sorteados do acervo (padrão: todos)")
+    ap.add_argument("--semente", type=int, default=7)
     args = ap.parse_args()
-    import os
+    if not args.embed_url:
+        ap.error("informe --embed-url (ou CLIPPIT_EMBED_URL) de um servidor de embeddings SEU")
+    if any(p in args.embed_url for p in (":18087", ":18088", ":18089")):
+        ap.error("essas portas são do Clippit real: use uma porta própria")
 
-    url = (args.embed_url or os.environ.get("CLIPPIT_EMBED_URL") or "http://127.0.0.1:38087").rstrip("/")
+    itens, consultas, vazias, assunto = _carregar(args.tamanho, args.semente)
+    presentes = {i["id"] for i in itens}
+    por_assunto = collections.defaultdict(set)
+    for i in itens:
+        por_assunto[i["assunto"]].add(i["id"])
 
-    if args.latencia:
-        print("Latência sintética (s):", latencia_sintetica())
-        return
+    with tempfile.TemporaryDirectory(prefix="avaliar-semantica-") as pasta:
+        banco = _banco_temporario(itens, pasta)
+        embed = partial(vetores_util.embed_http, url_base=args.embed_url)
+        indice = semantica.HistoricoSemantico(banco, os.path.join(pasta, "vetores.json"), embed)
+        indice.sincronizar(segundo_plano=False)
+        indexados, total, _ = indice.status_indexacao()
+        if indexados < total:
+            print(f"só {indexados}/{total} itens indexados: o servidor de embeddings respondeu?", file=sys.stderr)
+            return 1
 
-    pref_hist = busca_hibrida.prefixo_embed_consulta_historico()
-    pref_conv = busca_hibrida.prefixo_embed_consulta()
+        mostrados = certos = recall_num = recall_den = 0
+        for q in consultas:
+            esperados = por_assunto[assunto[q["relevantes"][0]]] & presentes
+            if not esperados:
+                continue
+            ids = [r["id"] for r in indice.buscar(q["texto"], LIMITE)]
+            acertos = len([i for i in ids if i in esperados])
+            mostrados += len(ids)
+            certos += acertos
+            recall_num += acertos
+            recall_den += min(LIMITE, len(esperados))
+        em_vazias = sum(len(indice.buscar(q, LIMITE)) for q in vazias)
 
-    modos = {
-        "antes (conversa, sem centro)": _modo_busca(
-            centralizar=False,
-            prefixo=pref_conv,
-            peso_sem=0.75,
-            limiar_sem=0.4,
-            limiar_score=0.1,
-            piso_norm_sem=0.3,
-            piso_sem=None,
-            limiar_rel=None,
-            min_centralizar=99999,
-        ),
-        "histórico sem centralizar": _modo_busca(
-            centralizar=False,
-            prefixo=pref_hist,
-            peso_sem=0.75,
-            limiar_sem=0.4,
-            limiar_score=0.1,
-            piso_norm_sem=0.3,
-            piso_sem=None,
-            limiar_rel=None,
-            min_centralizar=99999,
-        ),
-        "histórico centralizado (produto)": _modo_busca(
-            centralizar=True,
-            prefixo=pref_hist,
-            peso_sem=0.88,
-            limiar_sem=0.10,
-            limiar_score=0.14,
-            piso_norm_sem=0.02,
-            piso_sem=0.08,
-            limiar_rel=0.40,
-            min_centralizar=16,
-        ),
-    }
-
-    for nome, modo in modos.items():
-        print(f"\n=== {nome} ===")
-        try:
-            res = avaliar_corpus(url, args.corpus, modo)
-        except RuntimeError as e:
-            print("ERRO:", e)
-            continue
-        for tam, m in res.items():
-            print(f"  acervo={tam}: {m}")
-
-    print("\nLatência sintética (s):", latencia_sintetica())
+    precisao = certos / mostrados if mostrados else 0.0
+    recall = recall_num / recall_den if recall_den else 0.0
+    print(f"acervo={len(itens)} itens | consultas={len(consultas)} (+{len(vazias)} vazias) | limite={LIMITE}")
+    print(f"precisão={precisao:.2f}  recall={recall:.2f}  mostrados={mostrados}  lixo={mostrados - certos}")
+    print(f"resultados nas consultas vazias: {em_vazias} ({em_vazias / max(1, len(vazias)):.1f} por consulta)")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -7,6 +7,7 @@ import math
 import sqlite3
 import tempfile
 import unittest
+from unittest import mock
 
 from clippit_ia import busca_hibrida, semantica
 
@@ -94,6 +95,28 @@ def _completar_acervo(idx: semantica.HistoricoSemantico, n: int) -> None:
     con.close()
     idx.embed_fn = vetores_util.embed_falso
     idx.sincronizar(segundo_plano=False)
+
+
+
+def _embed_cos_fixo(cos: float = 0.3, dim: int = 32):
+    """Todo item tem o MESMO cosseno (medíocre) com a consulta e um eixo só seu: nada se destaca, nada é mostrado."""
+    consulta = [1.0] + [0.0] * (dim - 1)
+    eixos: dict[str, int] = {}
+
+    def fn(textos: list[str]) -> list[list[float]]:
+        out = []
+        for t in textos:
+            if t.startswith("Instruct:"):
+                out.append(consulta[:])
+                continue
+            k = eixos.setdefault(t, len(eixos) + 1)  # eixo exclusivo por texto (até dim-1 textos)
+            v = [0.0] * dim
+            v[0] = cos
+            v[k] = math.sqrt(1 - cos * cos)
+            out.append(v)
+        return out
+
+    return fn
 
 
 class CentralizacaoBuscaTest(unittest.TestCase):
@@ -199,6 +222,46 @@ class HistoricoSemanticoCentralizacaoTest(unittest.TestCase):
             idx.buscar("x", 3)
         except Exception as exc:
             self.fail(f"busca com acervo mínimo não deveria falhar: {exc}")
+
+    def _acervo(self, extras: int) -> None:
+        con = sqlite3.connect(self.db)
+        for i in range(10, 10 + extras):
+            con.execute(
+                "INSERT OR REPLACE INTO clipboard_history VALUES (?, 'text', ?, '', '', 't')",
+                (i, f"anotacao numero {i} sobre assunto qualquer"),
+            )
+        con.commit()
+        con.close()
+
+    def test_acervo_pequeno_usa_limiares_do_cosseno_cru(self):
+        idx = semantica.HistoricoSemantico(self.db, self.cache, self.embed)
+        idx.sincronizar(segundo_plano=False)  # 5 itens: abaixo do mínimo para centralizar
+        with mock.patch.object(busca_hibrida, "ranking_hibrido", wraps=busca_hibrida.ranking_hibrido) as rk:
+            idx.buscar("comida bolo", 5)
+        self.assertEqual(rk.call_count, 1)
+        kw = rk.call_args.kwargs
+        for chave in ("piso_sem", "limiar_sem_relativo", "piso_norm_sem", "limiar_score", "peso_sem"):
+            self.assertNotIn(chave, kw, f"{chave} é do espaço centralizado; o cosseno cru usa os padrões")
+
+    def test_acervo_grande_usa_limiares_do_espaco_centralizado(self):
+        self._acervo(16)
+        idx = semantica.HistoricoSemantico(self.db, self.cache, self.embed)
+        idx.sincronizar(segundo_plano=False)
+        with mock.patch.object(busca_hibrida, "ranking_hibrido", wraps=busca_hibrida.ranking_hibrido) as rk:
+            idx.buscar("comida bolo", 5)
+        kw = rk.call_args.kwargs
+        self.assertEqual(kw["piso_sem"], semantica._PISO_SEM_HIST)
+        self.assertEqual(kw["limiar_score"], semantica._LIMIAR_SCORE_HIST)
+
+    def test_nada_se_destaca_nada_e_mostrado(self):
+        """Todos os itens com o mesmo cosseno medíocre: com 5 itens (cru) e com 21 (centralizado) a lista é vazia."""
+        for extras in (0, 16):
+            with self.subTest(itens=5 + extras):
+                self._acervo(extras)
+                with tempfile.TemporaryDirectory() as pasta:
+                    idx = semantica.HistoricoSemantico(self.db, f"{pasta}/v.json", _embed_cos_fixo())
+                    idx.sincronizar(segundo_plano=False)
+                    self.assertEqual(idx.buscar("qualquer coisa", 8), [])
 
     def test_invalida_centroide_ao_indexar(self):
         idx = semantica.HistoricoSemantico(self.db, self.cache, self.embed)
