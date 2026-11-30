@@ -85,8 +85,39 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   `JS ERROR`) is required in CI on Ubuntu 24.04 / GNOME 46; Fedora 41 and 42 run as non-blocking canaries. The
   extension metadata still lists only GNOME 46: the compatibility code for 47–50 is written defensively but has
   not been run on those versions yet.
+- **Rich clipboard history:** each item now remembers where it came from (the app, and the window title unless
+  `history.store_source_title` is off), which formats the clipboard offered, the HTML (`history.store_html`,
+  paste with formatting), copied files, colors and links. In the launcher: filter chips (today, this week, pinned,
+  images, links, colors, files, e-mails, one per app), a type icon per item, a preview with details,
+  **paste as plain text / with formatting**, copy a color as hex / rgb / hsl, copy file paths, and a full action list
+  (`Ctrl+K`). `clippit-busca` gained `--colecao`, `--app`, `--ids` and `copiar --formato`.
+- **Paste queue (Fila de colagem):** collect mode (`Alt+Q`) sends every new copy to a queue; paste the next one
+  (`Alt+N`) or all of them in order, reorder and clear. Every shortcut is configurable in **Settings → Atalhos**,
+  which now lists all the in-launcher shortcuts by group.
+- **Search by meaning:** the history search also finds what you meant, not only the words you typed
+  ("compromissos da semana" finds the meeting note). Those results come under **Por significado**, after the
+  literal matches. It runs on the local embedding model (`historico_semantico`, on by default, needs the AI on);
+  only a short hash and the vector of each item are cached, never its text (`0600`). Results are best-effort: see
+  [docs/configuration.md](docs/configuration.md#search-by-meaning-and-documents).
+- **Ask your documents:** opt-in (`docs_ativo`, `docs_pastas`) local index of the folders you choose, a launcher
+  view that answers with the passages it used, and a **Settings → Documentos** page (folders, **Indexar agora**,
+  status). Files with sensitive names (`.env`, SSH keys, `senha`, `password`, `token`, `secret`…), hidden folders,
+  `.git`, `node_modules` and symlinks that leave the folder are never read; any line that looks like a secret is
+  dropped (never masked) before indexing. The chat model answers from the passages only ("Não encontrei isso nos
+  seus documentos." otherwise); with a cloud model the answer says the passages were sent to it.
+- **Settings:** switches for the source title and the HTML of new copies; **Funcionalidades** describes the
+  history, queue and documents.
 
 ### Changed
+- **Derived data follows the history:** the vector cache and the document index are erased when you clear the
+  history (all, last hour, clear on exit) or switch the feature off, and the vectors of items removed by
+  `auto_delete_days`, the history size limit or **Apagar** in the launcher are pruned (at once for a manual
+  delete, within the hour otherwise) instead of staying on disk.
+- `clippit-correct --semantica-historico` and `--documentos-*` now talk to the long-running local server (the one
+  that owns the embedding model) instead of loading a model in a short-lived process. `CLIPPIT_PORT`,
+  `CLIPPIT_EMBED_PORT` and `CLIPPIT_LLAMA_PORT` (environment variables, for tests) move its ports.
+- Pinned items remember the id of the entry they came from and its source (`origem_id`, `origem`); existing
+  pins keep working.
 - **`idle_seconds`:** `0` now means the model **never** unloads for idleness (it stays until you unload or change
   the setting). Before, `0` unloaded the model right after use.
 - **`nuvem` off:** no user content goes to cloud providers in any chat mode (including terminal); automatic
@@ -110,6 +141,8 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   defaults.
 
 ### Fixed
+- **The launcher did not open when the AI (or the chat) was turned off:** the start screen built the "Perguntar à
+  IA" suggestion from a command that is hidden in that case, got an item without a title and failed while drawing.
 - Codex: events other than commands, files and web searches were ignored, so while it generated an image (or
   looked at one, waited or compacted its context) the chat showed nothing at all. A failed image generation (for
   example the usage limit, with the time it resets) now says why.

@@ -12,7 +12,9 @@ para a nuvem — só quando você pede uma pesquisa na web ou liga um provedor e
 | | Atalho padrão |
 |---|---|
 | **Lançador** — apps, arquivos, sites, contas e conversões, controles do sistema, janelas, emoji, snippets | `Alt+Espaço` |
-| **Histórico** — textos, links, código e imagens; o texto dos prints é lido (OCR) e dá para procurar por ele; fixar, transformar, colar | `Alt+C` |
+| **Histórico** — textos, links, código, cores, arquivos e imagens, com o app de onde cada cópia veio; o texto dos prints é lido (OCR) e dá para procurar por ele; busca pelo significado; fixar, transformar, colar (como texto puro ou com formatação) | `Alt+C` |
+| **Fila de colagem** — junte várias cópias e cole todas em ordem | `Alt+Q` coleta, `Alt+N` cola |
+| **Seus documentos** *(opcional)* — pergunte sobre as pastas que você escolher; o modelo local responde com os trechos que usou | — |
 | **Chat com a IA** — modelo local com 38 ferramentas: pesquisar na web, abrir apps, mexer em janelas, volume e brilho, ler e organizar arquivos, converter PDF e imagens, git, tarefas no fundo, notas, lembretes… | `Alt+I` |
 | **Ações no texto** — resumir, traduzir, explicar ou reescrever o texto selecionado | `Alt+A` |
 | **Corretor** — um selo ao lado de qualquer campo de texto; uma tecla corrige tudo | `Alt+O` / `Alt+S` |
@@ -174,6 +176,9 @@ existir). A nuvem vem **desligada** até você consentir.
 
 ## Privacidade
 
+- O histórico ignora o que gerenciadores de senha marcam como sensível, textos que parecem chave ou número de cartão e os
+  apps que você ignorar; dá para pausar pelo ícone da barra e só você consegue ler. A busca pelo significado e o
+  índice dos documentos nascem dele e são apagados junto.
 - Histórico, corretor, ditado e leitura de imagens rodam no seu computador; a IA de chat usa modelos
   locais por padrão.
 - Com a nuvem desligada, nenhum conteúdo seu vai a provedores na nuvem (inclusive no modo terminal do chat);

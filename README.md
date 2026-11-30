@@ -12,7 +12,9 @@ only when you ask for a web search or turn on a provider under **AI Providers**.
 | | Default shortcut |
 |---|---|
 | **Launcher** — apps, files, websites, math and unit conversions, system controls, window tiling, emoji, snippets | `Alt+Space` |
-| **Clipboard history** — text, links, code and images; screenshots are OCR'd so you can search the text inside them; pin, transform, paste | `Alt+C` |
+| **Clipboard history** — text, links, code, colors, files and images, with the app each copy came from; screenshots are OCR'd so you can search the text inside them; search by meaning; pin, transform, paste (as plain text or with formatting) | `Alt+C` |
+| **Paste queue** — collect several copies, then paste them in order | `Alt+Q` collects, `Alt+N` pastes |
+| **Your documents** *(opt-in)* — ask about the folders you choose; the local model answers with the passages it used | — |
 | **AI chat** — a local LLM with 38 tools: web search, open apps, move windows, volume/brightness, read and organize files, convert PDFs and images, git status, background build tasks, notes, reminders… | `Alt+I` |
 | **Text actions** — summarize, translate, explain or rewrite the selected text | `Alt+A` |
 | **Spell checker** — a badge next to any text field; one key fixes everything | `Alt+O` / `Alt+S` |
@@ -179,6 +181,9 @@ opt in.
 
 - History, spell checking, voice dictation and OCR run on your computer; chat AI uses local models by
   default.
+- The history skips what password managers mark as sensitive, text that looks like a key or a card number and the
+  apps you ignore; it can be paused from the top bar icon and is readable only by you. Search by meaning and the
+  document index are built from it and deleted along with it.
 - While cloud AI is off, none of your content is sent to cloud providers (including terminal chat mode);
   provider usage limits are only refreshed live with cloud on. See [Configuration](docs/configuration.md).
 - Cloud providers are only used if you enable them under AI Providers and assign them to a task.
