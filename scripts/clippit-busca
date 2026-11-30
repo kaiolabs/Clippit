@@ -529,14 +529,14 @@ def colecoes():
     pins = _pins()
     agora = _agora_local()
     defs = [
-        ("hoje", "Hoje", "calendar"),
-        ("semana", "Esta semana", "calendar-days"),
+        ("hoje", "Hoje", "clock"),
+        ("semana", "Esta semana", "history"),
         ("fixados", "Fixados", "pin"),
         ("imagens", "Imagens", "image"),
         ("links", "Links", "link"),
         ("cores", "Cores", "palette"),
         ("arquivos", "Arquivos", "folder"),
-        ("codigo", "Código", "code"),
+        ("codigo", "Código", "terminal"),
         ("emails", "E-mails", "mail"),
     ]
     contagens = {k: 0 for k, _, _ in defs}
@@ -578,7 +578,7 @@ def colecoes():
         if nome is None:
             nome = _nome_app(aid, "") or aid
             nomes_app[aid] = nome
-        out.append({"id": f"app:{aid}", "nome": nome, "icone": "app", "contagem": c})
+        out.append({"id": f"app:{aid}", "nome": nome, "icone": "app-window", "contagem": c})
     return out
 
 

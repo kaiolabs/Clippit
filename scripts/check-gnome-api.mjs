@@ -39,6 +39,15 @@ const RULES = [
         allow: /compat\.box\s*\(/,
         hint: 'Use compat.box({vertical: …}) ou compat.boxProps().',
     },
+    // GNOME 46 — St.BoxLayout não tem a propriedade "spacing" (só o CSS `spacing: 8px;`); passar a
+    // propriedade lança "No property spacing on StBoxLayout" e derruba a tela inteira.
+    {
+        id: 'st_spacing_prop',
+        shell: 46,
+        pattern: /(?:new\s+St\.BoxLayout|compat\.box)\s*\(\s*\{(?:[^}]*,)?\s*spacing\s*:/g,
+        allow: null,
+        hint: "Use style: 'spacing: 8px;' em vez da propriedade spacing.",
+    },
     // GNOME 47 — Clutter.Color removido
     {
         id: 'clutter_color',

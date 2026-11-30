@@ -1313,7 +1313,7 @@ function docsAtivo() {
 function _docsIconeArquivo(caminho) {
     const nome = (caminho ?? '').split('/').pop() ?? '';
     const ext = nome.includes('.') ? nome.split('.').pop().toLowerCase() : '';
-  const porExt = {md: 'file-text', txt: 'file-text', docx: 'file-text', pdf: 'file', py: 'file-code', json: 'file-json'};
+    const porExt = {md: 'file-text', txt: 'file-text', docx: 'file-text', pdf: 'file', py: 'terminal', json: 'braces'};
     return porExt[ext] ?? 'file';
 }
 // @documentos:end
@@ -3075,9 +3075,27 @@ const WEB = [
 // roda de uma cópia em /run, então o caminho é o da extensão instalada.
 const ICON_DIR = GLib.build_filenamev([GLib.get_user_data_dir(), 'gnome-shell', 'extensions', 'clippit-corretor@clippit', 'icons']);
 
+const _lucideCache = new Map();
 function lucide(name, color = 'g') {
-    const path = GLib.build_filenamev([ICON_DIR, `${name}-${color}.svg`]);
-    return GLib.file_test(path, GLib.FileTest.EXISTS) ? new Gio.FileIcon({file: Gio.File.new_for_path(path)}) : null;
+    const chave = `${name}-${color}`;
+    if (_lucideCache.has(chave))
+        return _lucideCache.get(chave);
+    const path = GLib.build_filenamev([ICON_DIR, `${chave}.svg`]);
+    let icone = GLib.file_test(path, GLib.FileTest.EXISTS) ? new Gio.FileIcon({file: Gio.File.new_for_path(path)}) : null;
+    if (!icone && color === 'acc') {
+        // Poucos ícones têm a versão azul pronta: os outros ganham a cor de destaque no lugar do cinza.
+        try {
+            const [ok, bytes] = GLib.file_get_contents(GLib.build_filenamev([ICON_DIR, `${name}-g.svg`]));
+            if (ok) {
+                const svg = new TextDecoder().decode(bytes).replace(/#a1a1aa/gi, C.accent);
+                icone = new Gio.BytesIcon({bytes: GLib.Bytes.new(new TextEncoder().encode(svg))});
+            }
+        } catch (_e) {
+            icone = null;
+        }
+    }
+    _lucideCache.set(chave, icone);
+    return icone;
 }
 
 // Ícone do tema (nome antigo) → [ícone Lucide, cor do quadradinho].
@@ -3885,6 +3903,7 @@ class Lancador {
             this._colecoesBar.set_child(this._colecoesBox);
         else
             this._colecoesBar.add_actor(this._colecoesBox);
+        smoothScroll(this._colecoesBar, () => this._colecoesBox?.hadjustment); // a roda do mouse anda de lado
         panel.add_child(this._colecoesBar);
         this._colecaoSel = 0;
         this._colecaoId = '';
@@ -3939,7 +3958,10 @@ class Lancador {
         this._chatEmpty = new St.Bin({x_expand: true, y_expand: true, visible: false,
             x_align: Clutter.ActorAlign.FILL, y_align: Clutter.ActorAlign.FILL});
         body.add_child(this._chatEmpty);
-        panel.add_child(body);
+        // O corpo fica numa caixa de sobreposição: o menu de ações (Ctrl+K) flutua sobre a lista, sem empurrá-la.
+        this._bodyHost = new St.Widget({layout_manager: new Clutter.BinLayout(), x_expand: true, y_expand: true});
+        this._bodyHost.add_child(body);
+        panel.add_child(this._bodyHost);
 
         // Barra de ações (padrão): onde você está e o que cada tecla faz.
         this._foot = makeFooter();
@@ -4124,6 +4146,8 @@ class Lancador {
             this._loadColecoes();
         }
         this._colecoesBar.visible = view === 'historico';
+        if (view === 'historico')
+            this._colecoesBox.hadjustment?.set_value?.(0);
         this._sel = 0;
         if (view === 'docs') {
             this._docsResposta = '';
@@ -4174,7 +4198,10 @@ class Lancador {
             let label = c.nome;
             if (c.contagem != null)
                 label += ` (${c.contagem})`;
-            row.add_child(new St.Label({text: label, y_align: Clutter.ActorAlign.CENTER}));
+            // Sem reticências: o chip mantém o tamanho do texto e a barra rola de lado quando não cabe tudo.
+            const lbl = new St.Label({text: label, y_align: Clutter.ActorAlign.CENTER});
+            lbl.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+            row.add_child(lbl);
             btn.set_child(row);
             btn.connect('clicked', () => {
                 this._colecaoSel = i;
@@ -4183,6 +4210,34 @@ class Lancador {
                 this._searchAsync(this._entry.text.trim());
             });
             this._colecoesBox.add_child(btn);
+            if (on)
+                this._colecaoBtnAtivo = btn;
+        });
+        this._revelarColecaoAtiva();
+    }
+
+    // Leva o chip da coleção escolhida para dentro da área visível da barra (que rola de lado).
+    _revelarColecaoAtiva() {
+        if (this._colecaoRevelaId)
+            GLib.source_remove(this._colecaoRevelaId);
+        this._colecaoRevelaId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 40, () => {
+            this._colecaoRevelaId = 0;
+            const btn = this._colecaoBtnAtivo;
+            const adj = this._colecoesBox?.hadjustment;
+            if (!btn || !adj || !btn.get_parent())
+                return GLib.SOURCE_REMOVE;
+            const margem = 12;
+            let alvo = adj.value;
+            if (btn.x < alvo)
+                alvo = btn.x - margem;
+            else if (btn.x + btn.width > alvo + adj.page_size)
+                alvo = btn.x + btn.width - adj.page_size + margem;
+            alvo = Math.max(adj.lower, Math.min(Math.max(adj.lower, adj.upper - adj.page_size), alvo));
+            if (Math.abs(alvo - adj.value) > 1) {
+                adj.remove_transition?.('value');
+                adj.ease(alvo, {duration: 160, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+            }
+            return GLib.SOURCE_REMOVE;
         });
     }
 
@@ -5973,6 +6028,11 @@ class Lancador {
             GLib.source_remove(this._semDebounceId);
             this._semDebounceId = 0;
         }
+        if (this._colecaoRevelaId) {
+            GLib.source_remove(this._colecaoRevelaId);
+            this._colecaoRevelaId = 0;
+        }
+        this._colecaoBtnAtivo = null;
         this._fecharPainelAcoes();
         if (this._fixId) {
             GLib.source_remove(this._fixId);
@@ -6270,8 +6330,14 @@ class Lancador {
         if (sym === Clutter.KEY_Down || sym === Clutter.KEY_Up || sym === Clutter.KEY_Page_Down || sym === Clutter.KEY_Page_Up) {
             const step = sym === Clutter.KEY_Down ? 1 : sym === Clutter.KEY_Up ? -1 : sym === Clutter.KEY_Page_Down ? 5 : -5;
             const n = this._shown?.length ?? 0;
-            if (n)
-                this._sel = Math.max(0, Math.min(n - 1, this._sel + step));
+            if (n) {
+                // Pula os cabeçalhos de seção; sem item de verdade adiante, fica onde está.
+                const dir = step > 0 ? 1 : -1;
+                let alvo = Math.max(0, Math.min(n - 1, this._sel + step));
+                while (alvo >= 0 && alvo < n && this._shown[alvo]?.sectionHeader)
+                    alvo += dir;
+                this._sel = alvo >= 0 && alvo < n ? alvo : this._sel;
+            }
             this._paint();
             return Clutter.EVENT_STOP;
         }
@@ -6472,6 +6538,18 @@ class Lancador {
             this._sel = i >= 0 ? i : 0;
         }
         this._sel = Math.min(this._sel, Math.max(0, this._shown.length - 1));
+        // Cabeçalho de seção ("Por significado") não é item: a seleção cai no primeiro item de verdade.
+        if (this._shown[this._sel]?.sectionHeader) {
+            let i = this._sel;
+            while (i < this._shown.length && this._shown[i].sectionHeader)
+                i++;
+            if (i >= this._shown.length) {
+                i = this._sel;
+                while (i > 0 && this._shown[i].sectionHeader)
+                    i--;
+            }
+            this._sel = i;
+        }
         this._render();
     }
 
@@ -7724,7 +7802,9 @@ class Lancador {
         this._fecharPainelAcoes();
         this._acoesList = acoes;
         this._acoesSel = 0;
-        const pop = compat.box({vertical: true, style: `${UI.panel} border-radius: ${T.r2}; padding: 4px; min-width: 240px;`});
+        // Fundo opaco (o do painel é vidro): o que está atrás não pode aparecer através do menu.
+        const pop = compat.box({vertical: true, style: `${FONT} background-color: #25252a; border: 1px solid ${T.glassBorder};
+            border-radius: ${T.r3}; padding: 4px; min-width: 240px; box-shadow: 0 8px 24px rgba(0,0,0,0.5);`});
         this._acoesRows = [];
         acoes.forEach((a, i) => {
             const row = new St.BoxLayout({style: UI.row, reactive: true, track_hover: true});
@@ -7740,10 +7820,12 @@ class Lancador {
             pop.add_child(row);
             this._acoesRows.push(row);
         });
-        this._acoesPainel = compat.box({vertical: true, x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.END,
-            style: `padding: 0 ${T.pad}px 52px ${T.pad}px;`});
+        // Sobre o corpo (canto inferior direito, logo acima da barra de ações), sem mexer no resto do layout.
+        this._acoesPainel = compat.box({vertical: true, x_expand: true, y_expand: true,
+            x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.END,
+            style: `padding: 0 ${T.pad}px 8px ${T.pad}px;`});
         this._acoesPainel.add_child(pop);
-        this._panel.add_child(this._acoesPainel);
+        this._bodyHost.add_child(this._acoesPainel);
         this._pintarPainelAcoes();
     }
 
@@ -7938,7 +8020,7 @@ class Lancador {
                     track_hover: true,
                     vertical: true,
                 });
-                const linha = new St.BoxLayout({spacing: 8});
+                const linha = new St.BoxLayout({style: 'spacing: 8px;'});
                 linha.add_child(new St.Icon({
                     gicon: lucide(_docsIconeArquivo(f.arquivo), on ? 'acc' : 'g'),
                     icon_size: 16,

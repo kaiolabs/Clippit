@@ -33,12 +33,18 @@ writeFileSync(join(fixtureRoot, 'core.js'), `
 function foo(w) { return w.get_maximized(); }
 function bar(w) { w.maximize(Meta.MaximizeFlags.BOTH); w.unmaximize(Meta.MaximizeFlags.BOTH); }
 const x = new St.BoxLayout({vertical: true, style: 'spacing: 1px;'});
+const y = new St.BoxLayout({style: 'color: red;', spacing: 8});
+const z = new St.BoxLayout({spacing: 8});
+const ok = new St.BoxLayout({style: 'spacing: 8px;'});
 `);
 
 const fail = runLint(fixtureRoot);
 assert(fail.status !== 0, 'fixture com APIs removidas deve falhar no lint');
 assert(/get_maximized|st_vertical|maximize_flags/.test(fail.stderr + fail.stdout),
     'saída deve citar regras violadas');
+const saida = fail.stderr + fail.stdout;
+assert((saida.match(/st_spacing_prop/g) ?? []).length === 2,
+    'a propriedade spacing (2 usos) deve ser acusada, e o spacing dentro do style não');
 
 rmSync(fixtureRoot, {recursive: true, force: true});
 console.log('test-check-gnome-api: OK');
