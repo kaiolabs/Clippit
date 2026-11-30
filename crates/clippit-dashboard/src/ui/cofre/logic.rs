@@ -3,6 +3,8 @@
 use anyhow::Error;
 use chrono::{Local, TimeZone};
 use clippit_ipc::{VaultFailure, VaultState};
+use std::cell::Cell;
+use std::rc::Rc;
 
 /// Fase da interface conforme o estado do cofre.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,8 +26,29 @@ pub fn fase_de_estado(estado: &VaultState) -> FaseCofre {
 
 const MIN_SENHA: usize = 8;
 
+/// As mesmas regras do cofre (`clippit_core::vault::validar_senha`): o mínimo de caracteres, e não só espaços.
 pub fn validar_senha_minima(senha: &str) -> bool {
-    senha.chars().count() >= MIN_SENHA
+    senha.chars().count() >= MIN_SENHA && !senha.trim().is_empty()
+}
+
+/// Contador de pedidos em andamento: cada pedido anota o número que recebeu ao sair, e só o mais recente pode
+/// mexer na tela ao voltar. Sem isso uma resposta lenta chega depois de «Travar» (ou de outro recarregar) e
+/// desenha um estado velho: o segredo revelado com o cofre já travado, a lista de quando estava aberto.
+#[derive(Clone, Default)]
+pub struct Geracao(Rc<Cell<u64>>);
+
+impl Geracao {
+    /// Começa um pedido novo: tudo o que estava em andamento deixa de valer.
+    pub fn nova(&self) -> u64 {
+        let n = self.0.get().wrapping_add(1);
+        self.0.set(n);
+        n
+    }
+
+    /// O pedido de número `g` ainda é o mais recente?
+    pub fn vale(&self, g: u64) -> bool {
+        self.0.get() == g
+    }
 }
 
 /// Confirma criação/troca: mínimo 8 caracteres e igualdade das duas linhas.
@@ -225,6 +248,39 @@ mod tests {
         assert!(validar_senha_par("12345678", "12345678").is_ok());
         assert_eq!(validar_senha_par("1234", "1234"), Err("weak"));
         assert_eq!(validar_senha_par("12345678", "87654321"), Err("mismatch"));
+    }
+
+    #[test]
+    fn senha_so_de_espacos_e_fraca_como_no_daemon() {
+        // O daemon recusa (`weak_passphrase`) o que só tem espaços, mesmo com 8 caracteres: a tela diz o mesmo
+        // na hora, sem esperar a resposta dele.
+        assert!(!validar_senha_minima("        "));
+        assert!(!validar_senha_minima("\t\t\t\t\t\t\t\t"));
+        assert_eq!(validar_senha_par("        ", "        "), Err("weak"));
+        // Espaço no meio ou nas pontas de uma senha de verdade continua valendo.
+        assert!(validar_senha_minima("  senha 8  "));
+        assert!(validar_senha_minima("a       b"));
+    }
+
+    #[test]
+    fn so_o_pedido_mais_recente_vale() {
+        let g = Geracao::default();
+        let antigo = g.nova();
+        assert!(g.vale(antigo));
+        // Um segundo pedido (outro recarregar, travar, revelar de novo) invalida o primeiro, que ainda está em voo.
+        let novo = g.nova();
+        assert!(!g.vale(antigo));
+        assert!(g.vale(novo));
+        // As cópias compartilham o mesmo contador: é assim que os botões da página enxergam uns aos outros.
+        let outra = g.clone();
+        let depois = outra.nova();
+        assert!(!g.vale(novo));
+        assert!(g.vale(depois));
+        // Dar a volta no contador não pode estourar.
+        let ultimo = Geracao(Rc::new(Cell::new(u64::MAX)));
+        let volta = ultimo.nova();
+        assert_eq!(volta, 0);
+        assert!(ultimo.vale(0));
     }
 
     #[test]

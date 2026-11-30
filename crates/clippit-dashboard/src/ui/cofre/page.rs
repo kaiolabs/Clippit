@@ -3,7 +3,7 @@
 use super::ipc::ClienteCofre;
 use super::logic::{
     fase_de_estado, formatar_data_ms, interpretar_saida_mover, mensagem_erro, resultado_mover_ui,
-    rotulo_origem, rotulo_segredo_padrao, validar_senha_par, FaseCofre, ResultadoMoverUi,
+    rotulo_origem, rotulo_segredo_padrao, validar_senha_par, FaseCofre, Geracao, ResultadoMoverUi,
 };
 use crate::ui::janela_de_cima;
 use adw::prelude::*;
@@ -96,6 +96,10 @@ struct ContextoUi {
     candidatos: gtk::ListBox,
     revelado: gtk::Label,
     timer_revelar: Rc<RefCell<Option<gtk::glib::SourceId>>>,
+    /// Pedidos de estado em andamento (`recarregar`): só o mais recente pode desenhar a página.
+    ger_estado: Geracao,
+    /// Pedidos de revelar em andamento: esconder o texto (travar, recarregar, sair da aba) cancela os que faltam.
+    ger_revelar: Geracao,
 }
 
 impl ContextoUi {
@@ -131,6 +135,8 @@ impl ContextoUi {
     }
 
     fn esconder_revelado(&self) {
+        // Uma resposta de «Revelar» que ainda esteja a caminho chegaria depois, com o cofre já travado.
+        self.ger_revelar.nova();
         if let Some(id) = self.timer_revelar.borrow_mut().take() {
             id.remove();
         }
@@ -232,7 +238,7 @@ impl ContextoUi {
                 preview = c.preview,
                 reason = c.reason,
                 chars = c.chars,
-                origin = c.origin
+                origin = texto_origem(&c.origin)
             )));
             linha.set_xalign(0.0);
             linha.set_wrap(true);
@@ -262,12 +268,17 @@ impl ContextoUi {
             candidatos: self.candidatos.clone(),
             revelado: self.revelado.clone(),
             timer_revelar: self.timer_revelar.clone(),
+            ger_estado: self.ger_estado.clone(),
+            ger_revelar: self.ger_revelar.clone(),
         })
     }
 
     fn recarregar(&self) {
         let ctx = self.clone_ctx();
         let c = self.cliente.clone();
+        // Vários recarregares podem estar no ar (travar e destravar em seguida, voltar à aba): o último a chegar
+        // não pode ser um mais antigo que ainda rodava.
+        let geracao = self.ger_estado.nova();
         self.mostrar_erro("");
         em_fundo(
             move || {
@@ -285,18 +296,23 @@ impl ContextoUi {
                 };
                 Ok((st, fase, itens, cand))
             },
-            move |r| match r {
-                Ok((st, fase, itens, cand)) => {
-                    ctx.atualizar_status(fase, st.items, st.locks_in_secs);
-                    if let Some(v) = itens {
-                        ctx.preencher_lista(&v);
-                    }
-                    if let Some(v) = cand {
-                        ctx.preencher_candidatos(&v);
-                    }
-                    ctx.esconder_revelado();
+            move |r| {
+                if !ctx.ger_estado.vale(geracao) {
+                    return;
                 }
-                Err(e) => ctx.mostrar_erro(&e),
+                match r {
+                    Ok((st, fase, itens, cand)) => {
+                        ctx.atualizar_status(fase, st.items, st.locks_in_secs);
+                        if let Some(v) = itens {
+                            ctx.preencher_lista(&v);
+                        }
+                        if let Some(v) = cand {
+                            ctx.preencher_candidatos(&v);
+                        }
+                        ctx.esconder_revelado();
+                    }
+                    Err(e) => ctx.mostrar_erro(&e),
+                }
             },
         );
     }
@@ -370,26 +386,35 @@ impl ContextoUi {
         let cli = self.cliente.clone();
         let id = id.to_string();
         let widget = widget.clone();
+        // Esconder o que já estava à mostra também cancela qualquer «Revelar» ainda a caminho.
         self.esconder_revelado();
+        let geracao = self.ger_revelar.nova();
         em_fundo(
             move || {
                 let (_, texto) = cli.obter(&id).map_err(|e| mensagem_erro(&e))?;
                 Ok(texto.expose().to_string())
             },
-            move |r| match r {
-                Ok(txt) => {
-                    ctx.revelado.set_text(&txt);
-                    ctx.revelado.set_visible(true);
-                    let ctx2 = ctx.clone_ctx();
-                    let id = gtk::glib::timeout_add_seconds_local(10, move || {
-                        ctx2.esconder_revelado();
-                        gtk::glib::ControlFlow::Break
-                    });
-                    *ctx.timer_revelar.borrow_mut() = Some(id);
+            move |r| {
+                // Travou, recarregou ou o usuário pediu outro item enquanto a resposta vinha: ela não vale mais, e
+                // mostrar o segredo agora o deixaria na tela com o cofre já travado.
+                if !ctx.ger_revelar.vale(geracao) {
+                    return;
                 }
-                Err(e) => {
-                    let parent = widget.root().and_downcast::<gtk::Window>();
-                    aviso(parent.as_ref(), &t!("vault.error_title"), &e);
+                match r {
+                    Ok(txt) => {
+                        ctx.revelado.set_text(&txt);
+                        ctx.revelado.set_visible(true);
+                        let ctx2 = ctx.clone_ctx();
+                        let id = gtk::glib::timeout_add_seconds_local(10, move || {
+                            ctx2.esconder_revelado();
+                            gtk::glib::ControlFlow::Break
+                        });
+                        *ctx.timer_revelar.borrow_mut() = Some(id);
+                    }
+                    Err(e) => {
+                        let parent = widget.root().and_downcast::<gtk::Window>();
+                        aviso(parent.as_ref(), &t!("vault.error_title"), &e);
+                    }
                 }
             },
         );
@@ -695,12 +720,23 @@ impl ContextoUi {
                 d.destroy();
                 em_fundo(
                     move || {
-                        cli.adicionar_texto(Secret::new(s), &rot, "manual")
+                        let (_, duplicado) = cli
+                            .adicionar_texto(Secret::new(s), &rot, "manual")
                             .map_err(|e| mensagem_erro(&e))?;
-                        Ok(())
+                        Ok(duplicado)
                     },
                     move |r| match r {
-                        Ok(()) => ctx2.recarregar(),
+                        Ok(duplicado) => {
+                            ctx2.recarregar();
+                            // O cofre não guarda o mesmo texto duas vezes: sem este aviso, parece que nada aconteceu.
+                            if duplicado {
+                                aviso(
+                                    ctx2.raiz().as_ref(),
+                                    &t!("vault.done_title"),
+                                    &t!("vault.already_there"),
+                                );
+                            }
+                        }
                         Err(e) => ctx2.mostrar_erro(&e),
                     },
                 );
@@ -897,7 +933,12 @@ impl ContextoUi {
             let ctx_ui = ctx2.clone_ctx();
             let dicas = [t!("vault.passphrase_file").to_string()];
             ctx2.dialogo_senha(&t!("vault.import_pass"), &dicas, move |senhas| {
-                let pass = senhas.into_iter().next().unwrap_or_default();
+                // Sem o campo (ou sem nada digitado) não há o que tentar: não vai um pedido de senha vazia ao daemon.
+                let Some(pass) = senhas.into_iter().next().filter(|p| !p.expose().is_empty())
+                else {
+                    ctx_ui.mostrar_erro(&t!("vault.error_pass_empty"));
+                    return;
+                };
                 em_fundo(
                     move || {
                         let (a, s) = cli.importar(&path, pass).map_err(|e| mensagem_erro(&e))?;
@@ -1048,6 +1089,8 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
         candidatos: candidatos.clone(),
         revelado: revelado.clone(),
         timer_revelar: Rc::new(RefCell::new(None)),
+        ger_estado: Geracao::default(),
+        ger_revelar: Geracao::default(),
     });
 
     btn_criar.connect_clicked({
@@ -1058,6 +1101,7 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
     });
     btn_des.connect_clicked({
         let ctx = ctx.clone();
+        let senha_u = senha_u.clone();
         move |_| ctx.destravar(&senha_u)
     });
     btn_travar.connect_clicked({
@@ -1088,7 +1132,13 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
     let ctx_refresh = ctx.clone();
     page.connect_map(move |_| ctx_refresh.recarregar());
     let ctx_unmap = ctx.clone();
-    page.connect_unmap(move |_| ctx_unmap.esconder_revelado());
+    page.connect_unmap(move |_| {
+        ctx_unmap.esconder_revelado();
+        // Quem digitou a senha e saiu da aba sem confirmar não a deixa guardada no campo até voltar.
+        limpar_senha(&senha1);
+        limpar_senha(&senha2);
+        limpar_senha(&senha_u);
+    });
 
     let cfg = Config::load().unwrap_or_default();
     let g_auto = adw::PreferencesGroup::new();
@@ -1096,11 +1146,30 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
     let spin = gtk::SpinButton::with_range(0.0, 24.0 * 60.0, 1.0);
     spin.set_value(cfg.vault.auto_lock_minutes as f64);
     spin.set_valign(gtk::Align::Center);
-    spin.connect_value_changed(|s| {
-        let v = s.value() as u32;
-        if let Ok(mut c) = Config::load() {
-            c.vault.auto_lock_minutes = v;
-            let _ = c.save();
+    // O «trava em N s» do status vem do daemon, que lê a configuração a cada consulta: depois de mudar o tempo
+    // pede o status de novo (uma vez só, esperando a pessoa parar de clicar nas setas).
+    let timer_status: Rc<RefCell<Option<gtk::glib::SourceId>>> = Rc::new(RefCell::new(None));
+    spin.connect_value_changed({
+        let ctx = ctx.clone();
+        move |s| {
+            let v = s.value() as u32;
+            if let Ok(mut c) = Config::load() {
+                c.vault.auto_lock_minutes = v;
+                let _ = c.save();
+            }
+            if let Some(id) = timer_status.borrow_mut().take() {
+                id.remove();
+            }
+            let ctx = ctx.clone();
+            let guardado = timer_status.clone();
+            let id = gtk::glib::timeout_add_local_once(
+                std::time::Duration::from_millis(600),
+                move || {
+                    guardado.borrow_mut().take();
+                    ctx.recarregar();
+                },
+            );
+            *timer_status.borrow_mut() = Some(id);
         }
     });
     let bloco_auto = gtk::Box::new(gtk::Orientation::Vertical, 6);
