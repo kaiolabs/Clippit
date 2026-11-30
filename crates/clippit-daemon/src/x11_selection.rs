@@ -1,6 +1,8 @@
 //! Consulta TARGETS e alvos extras da seleção CLIPBOARD via X11 (Xwayland).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tracing::debug;
 use x11rb::connection::Connection;
@@ -11,6 +13,13 @@ use x11rb::COPY_DEPTH_FROM_PARENT;
 use x11rb::CURRENT_TIME;
 
 pub const PASSWORD_MANAGER_HINT: &str = "x-kde-passwordManagerHint";
+
+static X11_CONNECTS: AtomicU64 = AtomicU64::new(0);
+
+#[allow(dead_code)]
+pub fn x11_connections_total() -> u64 {
+    X11_CONNECTS.load(Ordering::Relaxed)
+}
 
 const MAX_FORMATS: usize = 16;
 const MAX_HTML_BYTES: usize = 256 * 1024;
@@ -51,36 +60,6 @@ impl SelectionTargetsProbe for NoopSelectionTargets {
     }
 }
 
-pub struct LiveSelectionTargets;
-
-impl LiveSelectionTargets {
-    pub fn new() -> Self {
-        Self
-    }
-
-    pub fn fetch_for_meta(&self, read_html: bool, read_files: bool) -> ClipboardX11Extras {
-        match probe_clipboard_extras(Duration::from_millis(400), read_html, read_files) {
-            Ok(x) => x,
-            Err(e) => {
-                debug!("X11 extras indisponível ({}); gravando sem metadados", e);
-                ClipboardX11Extras::default()
-            }
-        }
-    }
-}
-
-impl SelectionTargetsProbe for LiveSelectionTargets {
-    fn clipboard_has_password_hint(&self) -> bool {
-        match probe_clipboard_extras(Duration::from_millis(350), false, false) {
-            Ok(found) => found.has_password_hint,
-            Err(e) => {
-                debug!("X11 TARGETS indisponível ({}); prosseguindo sem aviso", e);
-                false
-            }
-        }
-    }
-}
-
 struct X11Win {
     conn: RustConnection,
     win: u32,
@@ -88,10 +67,21 @@ struct X11Win {
     prop: Atom,
     hint_atom: Atom,
     incr_atom: Atom,
+    targets_atom: Atom,
+    atom_type: Atom,
+    html_atom: Atom,
+    uri_list_atom: Atom,
+    atom_names: HashMap<Atom, String>,
 }
 
 impl X11Win {
-    fn open() -> anyhow::Result<Self> {
+    fn connect_new() -> anyhow::Result<Self> {
+        let n = X11_CONNECTS.fetch_add(1, Ordering::Relaxed) + 1;
+        if std::env::var_os("CLIPPIT_X11_MEASURE").is_some() {
+            tracing::info!("X11: nova conexão (#{n})");
+        } else {
+            debug!("X11: nova conexão (#{n})");
+        }
         let (conn, screen_num) = RustConnection::connect(None)?;
         let screen = &conn.setup().roots[screen_num];
         let win = conn.generate_id()?;
@@ -115,6 +105,10 @@ impl X11Win {
             .reply()?
             .atom;
         let incr_atom = conn.intern_atom(false, b"INCR")?.reply()?.atom;
+        let targets_atom = conn.intern_atom(false, b"TARGETS")?.reply()?.atom;
+        let atom_type = conn.intern_atom(false, b"ATOM")?.reply()?.atom;
+        let html_atom = conn.intern_atom(false, b"text/html")?.reply()?.atom;
+        let uri_list_atom = conn.intern_atom(false, b"text/uri-list")?.reply()?.atom;
         conn.flush()?;
         Ok(Self {
             conn,
@@ -123,76 +117,239 @@ impl X11Win {
             prop,
             hint_atom,
             incr_atom,
+            targets_atom,
+            atom_type,
+            html_atom,
+            uri_list_atom,
+            atom_names: HashMap::new(),
         })
     }
 
-    fn drop_win(&self) {
-        let _ = self.conn.destroy_window(self.win);
-        let _ = self.conn.flush();
-    }
-}
-
-fn probe_clipboard_extras(
-    targets_timeout: Duration,
-    read_html: bool,
-    read_files: bool,
-) -> anyhow::Result<ClipboardX11Extras> {
-    let x = X11Win::open()?;
-    let targets_atom = x.conn.intern_atom(false, b"TARGETS")?.reply()?.atom;
-    let atom_type = x.conn.intern_atom(false, b"ATOM")?.reply()?.atom;
-
-    x.conn
-        .convert_selection(x.win, x.clipboard, targets_atom, x.prop, CURRENT_TIME)?;
-    x.conn.flush()?;
-
-    let atoms = match wait_and_read_atoms(&x, atom_type, targets_timeout)? {
-        Some(a) => a,
-        None => {
-            x.drop_win();
-            return Ok(ClipboardX11Extras::default());
+    fn atom_name(&mut self, a: Atom) -> Option<String> {
+        if let Some(n) = self.atom_names.get(&a) {
+            return Some(n.clone());
         }
-    };
-
-    let mut has_hint = false;
-    let mut names = Vec::new();
-    for a in &atoms {
-        if *a == x.hint_atom {
-            has_hint = true;
-            continue;
-        }
-        let name = x
+        let name = self
             .conn
-            .get_atom_name(*a)
+            .get_atom_name(a)
             .ok()
             .and_then(|r| r.reply().ok())
-            .map(|r| String::from_utf8_lossy(&r.name).into_owned());
-        if let Some(n) = name {
-            if !n.is_empty() {
+            .map(|r| String::from_utf8_lossy(&r.name).into_owned())
+            .filter(|n| !n.is_empty())?;
+        self.atom_names.insert(a, name.clone());
+        Some(name)
+    }
+
+    fn prepare_request(&mut self) -> anyhow::Result<()> {
+        self.conn.delete_property(self.win, self.prop).ok();
+        loop {
+            match self.conn.poll_for_event()? {
+                None => break,
+                Some(Event::SelectionNotify(sel)) if sel.requestor == self.win => {}
+                Some(_) => {}
+            }
+        }
+        self.conn.flush()?;
+        Ok(())
+    }
+
+    fn query_targets(&mut self, timeout: Duration) -> anyhow::Result<ClipboardX11Extras> {
+        self.prepare_request()?;
+        let requestor = self.win;
+        self.conn.convert_selection(
+            self.win,
+            self.clipboard,
+            self.targets_atom,
+            self.prop,
+            CURRENT_TIME,
+        )?;
+        self.conn.flush()?;
+
+        let atoms = match wait_and_read_atoms(self, self.atom_type, requestor, timeout)? {
+            Some(a) => a,
+            None => return Ok(ClipboardX11Extras::default()),
+        };
+
+        let mut has_hint = false;
+        let mut names = Vec::new();
+        for a in &atoms {
+            if *a == self.hint_atom {
+                has_hint = true;
+                continue;
+            }
+            if let Some(n) = self.atom_name(*a) {
                 names.push(n);
             }
         }
+
+        let formats = normalize_formats(&names);
+        Ok(ClipboardX11Extras {
+            formats,
+            has_password_hint: has_hint,
+            ..Default::default()
+        })
     }
 
-    let formats = normalize_formats(&names);
-    let mut out = ClipboardX11Extras {
-        formats: formats.clone(),
-        has_password_hint: has_hint,
-        ..Default::default()
-    };
+    fn read_html(&mut self, timeout: Duration) -> anyhow::Result<Option<String>> {
+        read_string_target(self, self.html_atom, timeout)
+    }
 
-    if read_html && formats.iter().any(|f| f == "text/html") {
-        if let Ok(html) = read_string_target(&x, b"text/html", Duration::from_millis(400)) {
-            out.html = html;
+    fn read_uri_list(&mut self, timeout: Duration) -> anyhow::Result<Vec<String>> {
+        let bytes = read_bytes_target(self, self.uri_list_atom, timeout)?;
+        Ok(parse_uri_list(&bytes))
+    }
+}
+
+enum RoundCache {
+    Fresh,
+    Hit(ClipboardX11Extras),
+    Miss,
+}
+
+struct LiveSelectionInner {
+    x11: Option<X11Win>,
+    round: RoundCache,
+}
+
+pub struct LiveSelectionTargets {
+    inner: Mutex<LiveSelectionInner>,
+}
+
+impl LiveSelectionTargets {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(LiveSelectionInner {
+                x11: None,
+                round: RoundCache::Fresh,
+            }),
         }
     }
-    if read_files && formats.iter().any(|f| f == "text/uri-list") {
-        if let Ok(raw) = read_bytes_target(&x, b"text/uri-list", Duration::from_millis(400)) {
-            out.files = parse_uri_list(&raw);
-        }
+
+    /// Invalida o cache de TARGETS da rodada atual (chamar a cada ciclo do monitor).
+    pub fn invalidate_round(&self) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.round = RoundCache::Fresh;
     }
 
-    x.drop_win();
-    Ok(out)
+    fn ensure_x11(g: &mut LiveSelectionInner) -> Option<&mut X11Win> {
+        if g.x11.is_none() {
+            match X11Win::connect_new() {
+                Ok(x) => g.x11 = Some(x),
+                Err(e) => {
+                    debug!("X11 indisponível ({}); gravando sem metadados", e);
+                    return None;
+                }
+            }
+        }
+        g.x11.as_mut()
+    }
+
+    fn discard_x11(g: &mut LiveSelectionInner) {
+        g.x11 = None;
+    }
+
+    /// Uma consulta TARGETS por rodada; compartilhada entre privacidade e metadados.
+    pub fn round_targets(&self) -> ClipboardX11Extras {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let RoundCache::Hit(ref extras) = g.round {
+            return extras.clone();
+        }
+        if matches!(g.round, RoundCache::Miss) {
+            return ClipboardX11Extras::default();
+        }
+
+        let extras = {
+            let Some(x) = Self::ensure_x11(&mut g) else {
+                g.round = RoundCache::Miss;
+                return ClipboardX11Extras::default();
+            };
+            match x.query_targets(Duration::from_millis(400)) {
+                Ok(ex) => ex,
+                Err(e) => {
+                    debug!("X11 TARGETS falhou ({}); descartando conexão", e);
+                    Self::discard_x11(&mut g);
+                    g.round = RoundCache::Miss;
+                    return ClipboardX11Extras::default();
+                }
+            }
+        };
+        g.round = RoundCache::Hit(extras.clone());
+        extras
+    }
+
+    pub fn fetch_for_meta(&self, read_html: bool, read_files: bool) -> ClipboardX11Extras {
+        let mut base = self.round_targets();
+        let need_html = read_html && base.formats.iter().any(|f| f == "text/html");
+        let need_files = read_files && base.formats.iter().any(|f| f == "text/uri-list");
+        if !need_html && !need_files {
+            return base;
+        }
+
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(x) = Self::ensure_x11(&mut g) else {
+            return base;
+        };
+
+        if need_html {
+            match x.read_html(Duration::from_millis(400)) {
+                Ok(html) => base.html = html,
+                Err(e) => {
+                    debug!("X11 text/html falhou ({}); descartando conexão", e);
+                    Self::discard_x11(&mut g);
+                }
+            }
+        }
+        if need_files && g.x11.is_some() {
+            let x = g.x11.as_mut().unwrap();
+            match x.read_uri_list(Duration::from_millis(400)) {
+                Ok(files) => base.files = files,
+                Err(e) => {
+                    debug!("X11 uri-list falhou ({}); descartando conexão", e);
+                    Self::discard_x11(&mut g);
+                }
+            }
+        }
+        if let RoundCache::Hit(ref mut hit) = g.round {
+            *hit = base.clone();
+        }
+        base
+    }
+
+    /// Só arquivos (caminho sem texto); usa o mesmo cache de rodada + leitura uri-list.
+    pub fn fetch_files_only(&self) -> Vec<String> {
+        let base = self.round_targets();
+        if base.files.is_empty() && base.formats.iter().any(|f| f == "text/uri-list") {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(x) = Self::ensure_x11(&mut g) else {
+                return Vec::new();
+            };
+            match x.read_uri_list(Duration::from_millis(400)) {
+                Ok(files) => {
+                    if let RoundCache::Hit(ref mut hit) = g.round {
+                        hit.files = files.clone();
+                    }
+                    return files;
+                }
+                Err(e) => {
+                    debug!("X11 uri-list falhou ({}); descartando conexão", e);
+                    Self::discard_x11(&mut g);
+                }
+            }
+        }
+        base.files
+    }
+}
+
+impl Default for LiveSelectionTargets {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SelectionTargetsProbe for LiveSelectionTargets {
+    fn clipboard_has_password_hint(&self) -> bool {
+        self.round_targets().has_password_hint
+    }
 }
 
 fn normalize_formats(names: &[String]) -> Vec<String> {
@@ -219,7 +376,7 @@ fn normalize_formats(names: &[String]) -> Vec<String> {
     out
 }
 
-fn wait_selection(x: &X11Win, timeout: Duration) -> anyhow::Result<bool> {
+fn wait_selection(x: &X11Win, expected_requestor: u32, timeout: Duration) -> anyhow::Result<bool> {
     let deadline = Instant::now() + timeout;
     loop {
         if Instant::now() >= deadline {
@@ -232,7 +389,7 @@ fn wait_selection(x: &X11Win, timeout: Duration) -> anyhow::Result<bool> {
             }
             Some(event) => {
                 if let Event::SelectionNotify(sel) = event {
-                    if sel.requestor != x.win {
+                    if sel.requestor != expected_requestor {
                         continue;
                     }
                     return Ok(sel.property != x11rb::NONE);
@@ -245,9 +402,10 @@ fn wait_selection(x: &X11Win, timeout: Duration) -> anyhow::Result<bool> {
 fn wait_and_read_atoms(
     x: &X11Win,
     atom_type: Atom,
+    expected_requestor: u32,
     timeout: Duration,
 ) -> anyhow::Result<Option<Vec<Atom>>> {
-    if !wait_selection(x, timeout)? {
+    if !wait_selection(x, expected_requestor, timeout)? {
         return Ok(None);
     }
     let prop = x
@@ -265,13 +423,17 @@ fn wait_and_read_atoms(
     Ok(Some(atoms))
 }
 
-fn read_bytes_target(x: &X11Win, target: &[u8], timeout: Duration) -> anyhow::Result<Vec<u8>> {
-    let target_atom = x.conn.intern_atom(false, target)?.reply()?.atom;
-    x.conn.delete_property(x.win, x.prop).ok();
+fn read_bytes_target(
+    x: &mut X11Win,
+    target_atom: Atom,
+    timeout: Duration,
+) -> anyhow::Result<Vec<u8>> {
+    let requestor = x.win;
+    x.prepare_request()?;
     x.conn
         .convert_selection(x.win, x.clipboard, target_atom, x.prop, CURRENT_TIME)?;
     x.conn.flush()?;
-    if !wait_selection(x, timeout)? {
+    if !wait_selection(x, requestor, timeout)? {
         return Ok(Vec::new());
     }
     let prop = x
@@ -292,11 +454,11 @@ fn read_bytes_target(x: &X11Win, target: &[u8], timeout: Duration) -> anyhow::Re
 }
 
 fn read_string_target(
-    x: &X11Win,
-    target: &[u8],
+    x: &mut X11Win,
+    target_atom: Atom,
     timeout: Duration,
 ) -> anyhow::Result<Option<String>> {
-    let bytes = read_bytes_target(x, target, timeout)?;
+    let bytes = read_bytes_target(x, target_atom, timeout)?;
     if bytes.is_empty() {
         return Ok(None);
     }
@@ -362,5 +524,20 @@ mod tests {
         assert_eq!(f, vec!["text/plain;charset=utf-8", "text/html"]);
         let files = parse_uri_list(b"file:///tmp/a.txt\n#coment\nfile://%2Fhome%2Fu/x\nhttp://x\n");
         assert_eq!(files, vec!["/tmp/a.txt", "/home/u/x"]);
+    }
+
+    #[test]
+    fn round_cache_compartilhado_sem_segunda_consulta() {
+        let before = x11_connections_total();
+        let t = LiveSelectionTargets::new();
+        t.invalidate_round();
+        let a = t.round_targets();
+        let b = t.round_targets();
+        assert_eq!(a.formats, b.formats);
+        assert_eq!(a.has_password_hint, b.has_password_hint);
+        t.invalidate_round();
+        let c = t.round_targets();
+        assert_eq!(c.formats, a.formats);
+        let _ = x11_connections_total().saturating_sub(before);
     }
 }

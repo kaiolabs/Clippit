@@ -35,7 +35,10 @@ struct TextState {
     last: Option<String>,
     last_files_key: Option<String>,
     retry: RetryGate<String>,
+    last_no_text_probe: Option<Instant>,
 }
+
+const NO_TEXT_PROBE_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, PartialEq, Eq)]
 enum TextOutcome {
@@ -48,6 +51,13 @@ enum TextOutcome {
 }
 
 /// Processa um novo texto da área de transferência (sem depender de arboard).
+fn deve_sondar_sem_texto(state: &TextState, now: Instant) -> bool {
+    match state.last_no_text_probe {
+        None => true,
+        Some(t) => now.duration_since(t) >= NO_TEXT_PROBE_INTERVAL,
+    }
+}
+
 fn try_save_uri_list<S: EntrySink>(
     history: &Mutex<S>,
     state: &mut TextState,
@@ -55,11 +65,13 @@ fn try_save_uri_list<S: EntrySink>(
     gate: &mut PrivacyGate<'_>,
     now: Instant,
 ) -> Option<i64> {
-    let extras = targets.fetch_for_meta(false, true);
-    if extras.files.is_empty() {
+    state.last_no_text_probe = Some(now);
+    let files = targets.fetch_files_only();
+    if files.is_empty() {
         return None;
     }
-    let key = extras.files.join("\n");
+    let extras_files = files;
+    let key = extras_files.join("\n");
     if state.last_files_key.as_deref() == Some(key.as_str()) {
         return None;
     }
@@ -208,54 +220,32 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
             Err(_) => bad_reads += 1,
         }
         fonte_leitor.nova_rodada();
+        targets.invalidate_round();
         let pausado = captura_pausada_ativa();
+        let mut clipboard_tem_imagem = false;
 
         match text_read {
-            Ok(text) => {
+            Ok(ref text) => {
                 let now = Instant::now();
                 if text.is_empty() {
-                    if !pausado {
-                        let mut gate = PrivacyGate {
-                            config: &config.privacy,
-                            fonte: &mut fonte_leitor,
-                            targets: &targets,
-                        };
-                        if let Some(id) = try_save_uri_list(
-                            history_manager.as_ref(),
-                            &mut text_state,
-                            &targets,
-                            &mut gate,
-                            now,
-                        ) {
-                            info!("Saved file list entry with id {}", id);
-                            if let Ok(mgr) = history_manager.lock() {
-                                gravar_meta_entrada(
-                                    &mgr,
-                                    id,
-                                    &mut fonte_leitor,
-                                    &targets,
-                                    &config.history,
-                                );
-                            }
-                        }
-                    }
-                } else if text_state.last.as_ref() != Some(&text) {
+                    // Lista de arquivos sem texto: sondagem limitada no fim do ciclo.
+                } else if text_state.last.as_ref() != Some(text) {
                     if pausado {
-                        text_state.last = Some(text);
+                        text_state.last = Some(text.clone());
                     } else {
                         let mut gate = PrivacyGate {
                             config: &config.privacy,
                             fonte: &mut fonte_leitor,
                             targets: &targets,
                         };
-                        if let Some(motivo) = gate.descartar_novo_texto(&text) {
+                        if let Some(motivo) = gate.descartar_novo_texto(text) {
                             crate::privacy_gate::PrivacyGate::registrar_descarte(motivo);
-                            text_state.last = Some(text);
+                            text_state.last = Some(text.clone());
                         } else {
                             match handle_clipboard_text(
                                 history_manager.as_ref(),
                                 &mut text_state,
-                                text,
+                                text.clone(),
                                 now,
                             ) {
                                 TextOutcome::Unchanged
@@ -282,32 +272,7 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                 }
             }
             Err(arboard::Error::ContentNotAvailable) => {
-                if !pausado {
-                    let now = Instant::now();
-                    let mut gate = PrivacyGate {
-                        config: &config.privacy,
-                        fonte: &mut fonte_leitor,
-                        targets: &targets,
-                    };
-                    if let Some(id) = try_save_uri_list(
-                        history_manager.as_ref(),
-                        &mut text_state,
-                        &targets,
-                        &mut gate,
-                        now,
-                    ) {
-                        info!("Saved file list entry with id {}", id);
-                        if let Ok(mgr) = history_manager.lock() {
-                            gravar_meta_entrada(
-                                &mgr,
-                                id,
-                                &mut fonte_leitor,
-                                &targets,
-                                &config.history,
-                            );
-                        }
-                    }
-                }
+                // Lista de arquivos sem texto: sondagem limitada no fim do ciclo.
             }
             Err(_) => {
                 // Outro erro na leitura de texto — normal em imagem/arquivo puro
@@ -322,6 +287,7 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
         if config.privacy.enable_image_capture {
             let now = std::time::Instant::now();
             let image = clipboard.get_image().ok().and_then(|img_data| {
+                clipboard_tem_imagem = true;
                 let fp = fingerprint(&img_data);
                 (!image_seen.should_skip(&fp, now)).then_some((img_data, fp))
             });
@@ -488,6 +454,33 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                 }
                 None => {
                     // Sem imagem, ou a mesma de antes (ou em pausa de nova tentativa): nada a fazer
+                }
+            }
+        }
+
+        let sem_texto_util = matches!(&text_read, Ok(t) if t.is_empty())
+            || matches!(&text_read, Err(arboard::Error::ContentNotAvailable));
+        if !pausado
+            && sem_texto_util
+            && !clipboard_tem_imagem
+            && deve_sondar_sem_texto(&text_state, Instant::now())
+        {
+            let now = Instant::now();
+            let mut gate = PrivacyGate {
+                config: &config.privacy,
+                fonte: &mut fonte_leitor,
+                targets: &targets,
+            };
+            if let Some(id) = try_save_uri_list(
+                history_manager.as_ref(),
+                &mut text_state,
+                &targets,
+                &mut gate,
+                now,
+            ) {
+                info!("Saved file list entry with id {}", id);
+                if let Ok(mgr) = history_manager.lock() {
+                    gravar_meta_entrada(&mgr, id, &mut fonte_leitor, &targets, &config.history);
                 }
             }
         }
@@ -766,6 +759,7 @@ mod tests {
             last: Some("igual".to_string()),
             last_files_key: None,
             retry: RetryGate::default(),
+            last_no_text_probe: None,
         };
         let t0 = Instant::now();
         assert_eq!(
@@ -777,6 +771,7 @@ mod tests {
             last: None,
             last_files_key: None,
             retry: RetryGate::default(),
+            last_no_text_probe: None,
         };
         waiting_state
             .retry
