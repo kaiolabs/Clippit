@@ -4594,6 +4594,36 @@ def transcribe(path):
     return re.sub(r"\[[^\]]*\]|\([^)]*\)", "", text).strip()  # tira [música], (risos)…
 
 
+def limpar_ditado_texto(text):
+    """Pontuação e hesitações no texto ditado; sem inventar. Falha → texto original."""
+    text = (text or "").strip()
+    if not text:
+        return ""
+    if not ai_on("chat") and not ai_on("acoes"):
+        return text
+    IA.preparar("chat")
+    instr = (
+        "Você recebe uma transcrição de ditado. Corrija pontuação e hesitações "
+        "(tipo, não, éh). Não invente conteúdo nem mude o sentido. "
+        "Responda só com o texto corrigido, no mesmo idioma."
+    )
+    try:
+        out = chat_stream({
+            "messages": [
+                {"role": "system", "content": instr},
+                {"role": "user", "content": text[:8000]},
+            ],
+            "temperature": 0.2,
+            "max_tokens": min(1200, len(text) + 200),
+            "chat_template_kwargs": {"enable_thinking": False},
+            "id_slot": 1,
+        }, lambda _t: None, tarefa="chat", timeout=25)
+        cleaned = (out.get("content") or "").strip()
+        return cleaned or text
+    except Exception:
+        return text
+
+
 TRANSFORMS = {
     "resumir": "Resuma o texto em português do Brasil, em poucos tópicos curtos. Só o resumo.",
     "traduzir": "Traduza o texto. Se estiver em português, para inglês; se estiver em outra língua, para "
@@ -6255,6 +6285,8 @@ def main():
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
             sys.stderr.write(str(e))
             sys.exit(2)
+    elif arg == "--limpar-ditado":
+        sys.stdout.write(limpar_ditado_texto(sys.stdin.read()))
     elif arg == "--transformar":
         sys.stdout.write(correct(sys.stdin.read(), cfg, "/transform"))
     elif arg == "--perguntar":
