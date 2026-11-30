@@ -6,6 +6,7 @@ import re
 import stat
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
 from clippit_ia import documentos, redacao_documentos, vetores_util
@@ -34,6 +35,87 @@ class ExtracaoTest(unittest.TestCase):
             f.write("# Titulo\n\nParagrafo sobre financas.")
         texto, _ = documentos.extrair_texto_arquivo(p)
         self.assertIn("financas", texto)
+
+
+class DocumentosEmZipTest(unittest.TestCase):
+    """docx/odt/epub: lê o texto, mas recusa o que descomprime além do limite (zip bomb)."""
+
+    NS_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.pasta = tmp.name
+
+    def _zip(self, nome, partes):
+        caminho = os.path.join(self.pasta, nome)
+        with zipfile.ZipFile(caminho, "w", zipfile.ZIP_DEFLATED) as z:
+            for parte, conteudo in partes.items():
+                z.writestr(parte, conteudo)
+        return caminho
+
+    def _docx(self, nome, repeticoes):
+        corpo = "<w:p><w:r><w:t>palavra</w:t></w:r></w:p>" * repeticoes
+        xml = f'<w:document xmlns:w="{self.NS_W}"><w:body>{corpo}</w:body></w:document>'
+        return self._zip(nome, {"word/document.xml": xml})
+
+    def test_docx_odt_e_epub_normais_continuam_lendo(self):
+        docx = self._docx("a.docx", 3)
+        texto, motivo = documentos.extrair_texto_arquivo(docx)
+        self.assertIsNone(motivo)
+        self.assertEqual(texto.split(), ["palavra"] * 3)
+
+        odt = self._zip(
+            "a.odt",
+            {"content.xml": "<office:document-content xmlns:office='o'><p>ola mundo</p></office:document-content>"},
+        )
+        texto, motivo = documentos.extrair_texto_arquivo(odt)
+        self.assertIsNone(motivo)
+        self.assertIn("ola mundo", texto)
+
+        epub = self._zip("a.epub", {"c1.xhtml": "<html><body><p>capitulo um</p></body></html>"})
+        texto, motivo = documentos.extrair_texto_arquivo(epub)
+        self.assertIsNone(motivo)
+        self.assertIn("capitulo um", texto)
+
+    def test_docx_que_descomprime_alem_do_limite_e_recusado(self):
+        docx = self._docx("bomba.docx", 400)  # ~17 KB de XML, poucas centenas de bytes no zip
+        self.assertLess(os.path.getsize(docx), 1024)
+        with mock.patch.object(documentos, "_MAX_TEXTO_ARQUIVO", 2048):
+            texto, motivo = documentos.extrair_texto_arquivo(docx)
+        self.assertEqual((texto, motivo), ("", "muito_grande"))
+
+    def test_odt_que_descomprime_alem_do_limite_e_recusado(self):
+        xml = "<c xmlns:o='o'>" + "<p>texto repetido</p>" * 400 + "</c>"
+        odt = self._zip("bomba.odt", {"content.xml": xml})
+        with mock.patch.object(documentos, "_MAX_TEXTO_ARQUIVO", 2048):
+            texto, motivo = documentos.extrair_texto_arquivo(odt)
+        self.assertEqual((texto, motivo), ("", "muito_grande"))
+
+    def test_epub_respeita_o_limite_de_cada_parte_e_o_total(self):
+        parte = "<html><body>" + "<p>linha de livro</p>" * 60 + "</body></html>"  # ~1,2 KB
+        epub = self._zip("livro.epub", {f"c{i}.xhtml": parte for i in range(4)})
+        # Cada parte cabe, e a soma também.
+        with mock.patch.object(documentos, "_MAX_TEXTO_ARQUIVO", 2048), mock.patch.object(
+            documentos, "_MAX_TOTAL_ZIP", 8192
+        ):
+            texto, motivo = documentos.extrair_texto_arquivo(epub)
+        self.assertIsNone(motivo)
+        self.assertEqual(texto.count("linha de livro"), 240)
+        # Cada parte cabe, mas a soma passa do total: o livro inteiro é recusado.
+        with mock.patch.object(documentos, "_MAX_TEXTO_ARQUIVO", 2048), mock.patch.object(
+            documentos, "_MAX_TOTAL_ZIP", 3000
+        ):
+            self.assertEqual(documentos.extrair_texto_arquivo(epub), ("", "muito_grande"))
+        # Uma única parte maior que o limite por parte.
+        with mock.patch.object(documentos, "_MAX_TEXTO_ARQUIVO", 1000):
+            self.assertEqual(documentos.extrair_texto_arquivo(epub), ("", "muito_grande"))
+
+    def test_arquivo_que_nao_e_zip_continua_sem_texto_e_sem_erro(self):
+        quebrado = os.path.join(self.pasta, "quebrado.docx")
+        with open(quebrado, "wb") as f:
+            f.write(b"isto nao e um zip")
+        self.assertEqual(documentos.extrair_texto_arquivo(quebrado), ("", None))
 
 
 class RedacaoTest(unittest.TestCase):
