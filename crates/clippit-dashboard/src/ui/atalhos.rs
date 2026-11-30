@@ -76,6 +76,18 @@ pub const SHORTCUTS: &[(&str, &str, &str, &str)] = &[
         "Colar o próximo da fila",
         "Cola o item do topo da fila e remove",
     ),
+    (
+        "ditado_global",
+        "<Control><Shift>v",
+        "Ditado global",
+        "Fala em qualquer app; aperte de novo para terminar ou Esc para cancelar",
+    ),
+    (
+        "ditar_ia",
+        "desligado",
+        "Ditar para a IA",
+        "Atalho extra: a fala vira pergunta no chat (só se estiver ligado)",
+    ),
 ];
 
 /// Atalhos de dentro do lançador (só valem com ele aberto): mesma troca, mesmo arquivo.
@@ -244,6 +256,7 @@ pub const INNER: &[(&str, &str, &str, &str)] = &[
 /// Todo id de `INNER` precisa estar em exatamente um grupo, senão o atalho existe mas não dá para
 /// trocar pela tela (o teste `todo_atalho_interno_aparece_em_um_grupo` confere).
 pub const INNER_GROUPS: &[(&str, &[&str])] = &[
+    ("Ditado global", &["ditado_global", "ditar_ia"]),
     (
         "Dentro do lançador",
         &["fechar", "voltar", "lado", "copiar", "menu_acoes"],

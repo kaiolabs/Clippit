@@ -6,6 +6,14 @@
 #
 # Se o texto da pergunta tiver PRECISA_APROVAR, a resposta pede aprovação, como um agente faria.
 case "${1:-}" in
+  --transcrever)
+    sleep 0.2
+    printf '%s' 'texto ditado de teste'
+    ;;
+  --limpar-ditado)
+    corpo="$(cat)"
+    printf '%s' "$corpo"
+    ;;
   --perguntar)
     corpo="$(cat)"
     sleep 3

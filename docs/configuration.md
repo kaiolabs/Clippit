@@ -290,6 +290,9 @@ name is the `id`). Point `auth.arquivo` at a secret path — the key itself stay
 | `pastas_projetos` | — | Extra folders (comma-separated) where the AI looks for your git projects; your home folder is always searched. |
 | `voz_modelo` | `small` | faster-whisper model for dictation (`tiny`, `base`, `small`, `medium`…). |
 | `voz_idioma` | `pt` | Dictation language. |
+| `ditado_global` | `false` | Opt-in global dictation: system shortcut records locally and pastes in the focused field (or sends to the AI chat when `ditado_modo=ia` or when using `atalho_ditar_ia`). Microphone only while active; audio lives only under `$XDG_RUNTIME_DIR/clippit-corretor/` (`0600`) and is deleted after use or cancel. |
+| `ditado_modo` | `texto` | Default action for `atalho_ditado_global`: `texto` = paste in the focused app; `ia` = open the AI chat and send the transcription as the question. |
+| `ditado_limpar` | `false` | Before pasting/sending, run a short local AI pass (punctuation, remove hesitations; no inventing). On failure, the raw transcription is used. With a **cloud** chat provider, the transcribed text is sent to that provider for cleanup. |
 | `brave_api_key` | — | Optional Brave Search key for fuller web results (otherwise DuckDuckGo). Store here or in the app, **not** in `programs.clippit.settings` on Nix. |
 
 ### Shortcuts
@@ -310,6 +313,8 @@ format; `desligado` disables a shortcut. Easier: **Settings → Atalhos → Troc
 | `atalho_emoji` | `<Alt>e` | Open the emoji picker |
 | `atalho_fila_modo` | `<Alt>q` | Toggle collect mode: each new copy goes to the paste queue |
 | `atalho_fila_proximo` | `<Alt>n` | Paste the next item from the queue |
+| `atalho_ditado_global` | `<Control><Shift>v` | Global dictation (only when `ditado_global=true`). Press again to transcribe; Esc cancels and deletes the recording (90 s max). |
+| `atalho_ditar_ia` | `desligado` | Optional extra shortcut: always sends the transcription to the AI chat (only when `ditado_global=true`). |
 | `atalho_snippets` | `<Alt>semicolon` | Open the snippets list |
 | `atalho_historico` | `<Alt>c` | Open the clipboard history (read by the Quickshell interface; GNOME uses its own custom shortcut) |
 | `atalhos_globais` | `true` | Quickshell interface only: `false` leaves the always-on shortcuts (launcher, AI, actions, history, assistant, game mode) to the compositor config, which calls `clippit-shell <function>` |

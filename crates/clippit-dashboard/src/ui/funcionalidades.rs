@@ -179,6 +179,16 @@ const GRUPOS: &[(&str, &[Feature])] = &[
             passos: &["No chat da IA, aperte {ditado}, fale e aperte de novo. A voz vira texto no seu computador."],
         },
         Feature {
+            titulo: "Ditado global",
+            resumo: "Atalho de sistema: fala vira texto onde você estiver",
+            teclas: &["{ditado_global}", "{ditar_ia}"],
+            passos: &[
+                "Ligue em Atalhos → Ditado global (desligado por padrão).",
+                "{ditado_global}: grava até 90 s; aperte de novo para transcrever ou Esc para cancelar (o áudio é apagado).",
+                "Por padrão cola no campo em foco; no modo IA (ou {ditar_ia}) vira pergunta no chat.",
+            ],
+        },
+        Feature {
             titulo: "Perguntar aos documentos",
             resumo: "Respostas com trechos das suas pastas, tudo local",
             teclas: &[],
