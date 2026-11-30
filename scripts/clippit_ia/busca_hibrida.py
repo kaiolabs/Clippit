@@ -17,6 +17,11 @@ _EMBED_INSTRUCT = (
     "Instruct: Dada a mensagem de uma conversa, encontre mensagens parecidas já respondidas\nQuery: "
 )
 
+_EMBED_INSTRUCT_HISTORICO = (
+    "Instruct: Dada uma busca, encontre textos copiados da área de transferência "
+    "com o mesmo significado\nQuery: "
+)
+
 
 def normalizar_palavra(w: str) -> str:
     w = unicodedata.normalize("NFD", w.lower())
@@ -75,6 +80,36 @@ def cosseno(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b))
 
 
+def normalizar_vetor(v: list[float]) -> list[float]:
+    n = math.sqrt(sum(x * x for x in v)) or 1.0
+    return [x / n for x in v]
+
+
+def centroide(vetores: list[list[float]]) -> list[float] | None:
+    if not vetores:
+        return None
+    dim = len(vetores[0])
+    acc = [0.0] * dim
+    n = 0
+    for v in vetores:
+        if not v or len(v) != dim:
+            continue
+        for i, x in enumerate(v):
+            acc[i] += x
+        n += 1
+    if n == 0:
+        return None
+    return [x / n for x in acc]
+
+
+def centralizar(v: list[float], centro: list[float] | None) -> list[float]:
+    if not v:
+        return v
+    if not centro or len(v) != len(centro):
+        return normalizar_vetor(v)
+    return normalizar_vetor([x - y for x, y in zip(v, centro)])
+
+
 def ranking_hibrido(
     consulta: str,
     textos: list[str],
@@ -84,6 +119,9 @@ def ranking_hibrido(
     peso_sem: float = 0.75,
     limiar_sem: float = 0.4,
     limiar_score: float = 0.1,
+    piso_norm_sem: float = 0.3,
+    piso_sem: float | None = None,
+    limiar_sem_relativo: float | None = None,
 ) -> list[tuple[float, int]]:
     """Devolve (score, índice) ordenado do melhor para o pior."""
     if not textos:
@@ -95,8 +133,14 @@ def ranking_hibrido(
     saida = []
     for i, _ in enumerate(textos):
         if best_sem > 0:
-            s_norm = max(0.0, sem[i] - 0.3) / max(1e-6, best_sem - 0.3)
+            denom = max(1e-6, best_sem - piso_norm_sem)
+            s_norm = max(0.0, sem[i] - piso_norm_sem) / denom
             score = peso_sem * s_norm + (1 - peso_sem) * bm25[i] / top_bm
+            if limiar_sem_relativo is not None and best_sem > 0:
+                if sem[i] < best_sem * limiar_sem_relativo and bm25[i] == 0:
+                    continue
+            if piso_sem is not None and sem[i] < piso_sem and bm25[i] == 0:
+                continue
             if sem[i] < limiar_sem and bm25[i] == 0:
                 continue
         else:
@@ -110,3 +154,7 @@ def ranking_hibrido(
 
 def prefixo_embed_consulta() -> str:
     return _EMBED_INSTRUCT
+
+
+def prefixo_embed_consulta_historico() -> str:
+    return _EMBED_INSTRUCT_HISTORICO
