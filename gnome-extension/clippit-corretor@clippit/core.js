@@ -135,6 +135,7 @@ const SHORTCUTS = {
     lancador: '<Alt>space', ia: '<Alt>i', acoes: '<Alt>a', assistente: '<Alt>k', modo_jogo: '<Control><Shift>e',
     sugestoes: '<Alt>o', aplicar: '<Alt>s', ajuste: '<Alt>f', emoji: '<Alt>e', snippets: '<Alt>semicolon',
     fila_modo: '<Alt>q', fila_proximo: '<Alt>n',
+    ditado_global: '<Control><Shift>v', ditar_ia: 'desligado',
 };
 // Atalhos de dentro do lançador (só valem com ele aberto). Mesmo arquivo, mesma troca no painel.
 // Formato do GTK; "desligado" tira o atalho. Em `copiar` só os modificadores contam (Enter + eles).
@@ -3388,6 +3389,236 @@ async function pasteViaClipboard(text, restore = true) {
     }
 }
 
+// @ditado:begin (scripts/test-ditado.mjs)
+const DITADO_MAX_S = 90;
+
+function ditadoDirAnexos() {
+    return GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit-corretor', 'anexos']);
+}
+
+function ditadoCaminhoNovo() {
+    const dir = ditadoDirAnexos();
+    GLib.mkdir_with_parents(dir, 0o700);
+    return GLib.build_filenamev([dir, `voz-${Date.now()}.wav`]);
+}
+
+function ditadoProtegerArquivo(caminho) {
+    try {
+        Gio.File.new_for_path(caminho).set_attribute_uint32('unix::mode', 0o600,
+            Gio.FileQueryInfoFlags.NONE, null);
+    } catch (_e) {}
+}
+
+function ditadoAtivoGlobal() {
+    return confOn('ditado_global', false);
+}
+
+function ditadoModoResolvido(forcarIa) {
+    if (forcarIa)
+        return 'ia';
+    const m = String(confValue('ditado_modo', 'texto')).trim().toLowerCase();
+    return m === 'ia' ? 'ia' : 'texto';
+}
+
+function ditadoLimparAtivo() {
+    return confOn('ditado_limpar', false);
+}
+
+function ditadoEspacoAntes(texto, pos) {
+    return pos > 0 && !/\s$/.test(texto.slice(0, pos)) ? ' ' : '';
+}
+
+function ditadoRotuloAtalho(id) {
+    const accel = keyOf(id);
+    return accel === 'desligado' ? '—' : keyLabel(id, '+');
+}
+// @ditado:end
+
+// Ditado global (atalho de sistema): grava, transcreve e cola ou manda para o chat.
+class DitadoGlobal {
+    constructor(corretor, lancador) {
+        this._c = corretor;
+        this._l = lancador;
+        this._grabs = new Map();
+        this._rec = null;
+        this._busy = false;
+        this._watchIds = [];
+    }
+
+    enable() {
+        const cur = {}, warned = {};
+        const atalhos = () => {
+            const list = [['ditado_global', false]];
+            if (ditadoAtivoGlobal() && keyOf('ditar_ia') !== 'desligado')
+                list.push(['ditar_ia', true]);
+            return list;
+        };
+        const apply = () => {
+            if (!this._c._im)
+                return GLib.SOURCE_REMOVE;
+            if (!ditadoAtivoGlobal() && this._rec)
+                void this._cancelar(true);
+            for (const [id, forcaIa] of atalhos()) {
+                const want = ditadoAtivoGlobal() ? keyOf(id) : 'desligado';
+                if (cur[id] === want)
+                    continue;
+                if (cur[id] && cur[id] !== 'desligado')
+                    this._setKey(cur[id], false, undefined, id);
+                const fn = () => this._onAtalho(forcaIa ? 'ia' : undefined, id);
+                if (want !== 'desligado' && !this._setKey(want, true, fn, id, warned[id] === want)) {
+                    warned[id] = want;
+                    cur[id] = undefined;
+                    continue;
+                }
+                cur[id] = want;
+            }
+            for (const id of Object.keys(cur)) {
+                if (atalhos().some(([a]) => a === id))
+                    continue;
+                if (cur[id] && cur[id] !== 'desligado')
+                    this._setKey(cur[id], false, undefined, id);
+                delete cur[id];
+            }
+            return GLib.SOURCE_CONTINUE;
+        };
+        apply();
+        this._watchIds.push(GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, apply));
+    }
+
+    disable() {
+        for (const id of this._watchIds)
+            GLib.source_remove(id);
+        this._watchIds = [];
+        void this._cancelar(true);
+        for (const accel of [...this._grabs.keys()])
+            this._setKey(accel, false);
+        if (this._accelId) {
+            global.display.disconnect(this._accelId);
+            this._accelId = 0;
+        }
+    }
+
+    _setKey(accel, want, fn, id = null, quiet = false) {
+        return setGrab(this, '_grabs', accel, want, fn, id, 'ditado: ', quiet);
+    }
+
+    _grabEsc(want) {
+        this._setKey('Escape', want, () => this._cancelar(false), 'ditado-esc');
+    }
+
+    async _onAtalho(forcaModo, atalhoId = 'ditado_global') {
+        if (this._busy)
+            return;
+        if (this._rec)
+            return this._parar(true, forcaModo);
+        return this._iniciar(atalhoId);
+    }
+
+    async _iniciar(atalhoId) {
+        if (this._rec)
+            return;
+        const path = ditadoCaminhoNovo();
+        let proc;
+        try {
+            proc = Gio.Subprocess.new(['pw-record', '--rate', '16000', '--channels', '1', '--format', 's16', path],
+                Gio.SubprocessFlags.STDERR_SILENCE);
+        } catch (e) {
+            Main.notify('Clippit', `Ditado: não consegui usar o microfone (${e.message}).`);
+            return;
+        }
+        ditadoProtegerArquivo(path);
+        const rec = this._rec = {proc, path, t0: GLib.get_monotonic_time(), atalhoId};
+        Indicador?.definir?.('ditando', true);
+        this._grabEsc(true);
+        Main.notify('Clippit',
+            `Ouvindo… fale e aperte ${ditadoRotuloAtalho(atalhoId)} para terminar ou Esc para cancelar.`);
+        rec.tick = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
+            if (this._rec !== rec)
+                return GLib.SOURCE_REMOVE;
+            const secs = Math.floor((GLib.get_monotonic_time() - rec.t0) / 1e6);
+            if (secs >= DITADO_MAX_S) {
+                this._parar(true);
+                return GLib.SOURCE_REMOVE;
+            }
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    async _cancelar(silencioso) {
+        await this._parar(false, undefined, silencioso);
+    }
+
+    async _parar(transcrever, forcaModo, silencioso = false) {
+        const rec = this._rec;
+        if (!rec)
+            return;
+        this._rec = null;
+        Indicador?.definir?.('ditando', false);
+        this._grabEsc(false);
+        if (rec.tick)
+            GLib.source_remove(rec.tick);
+        try {
+            rec.proc.send_signal(2);
+            await new Promise(r => rec.proc.wait_async(null, () => r()));
+        } catch (_e) {}
+        ditadoProtegerArquivo(rec.path);
+        if (!transcrever) {
+            GLib.unlink(rec.path);
+            if (!silencioso)
+                Main.notify('Clippit', 'Ditado cancelado.');
+            return;
+        }
+        if (this._busy)
+            return;
+        this._busy = true;
+        if (!silencioso)
+            Main.notify('Clippit', 'Transcrevendo…');
+        let text;
+        try {
+            text = (await runProcess([CORRECTOR_CMD, '--transcrever', rec.path], null, 180)).trim();
+        } catch (e) {
+            Main.notify('Clippit', `Ditado: ${e.message.replace(/^.*?:\s*/, '')}`);
+            return;
+        } finally {
+            GLib.unlink(rec.path);
+            this._busy = false;
+        }
+        if (!text) {
+            Main.notify('Clippit', `Não entendi nada. Tente de novo (${ditadoRotuloAtalho(rec.atalhoId)}).`);
+            return;
+        }
+        if (ditadoLimparAtivo()) {
+            try {
+                const limpo = (await runProcess([CORRECTOR_CMD, '--limpar-ditado'], text, 35)).trim();
+                if (limpo)
+                    text = limpo;
+            } catch (_e) {}
+        }
+        const modo = ditadoModoResolvido(forcaModo === 'ia');
+        if (modo === 'ia') {
+            if (!aiOn('chat')) {
+                aiOffNotice('O chat com a IA');
+                return;
+            }
+            this._l.toggleView('ia');
+            await sleep(300);
+            if (!this._l._panel) {
+                Main.notify('Clippit', 'Não consegui abrir o chat da IA.');
+                return;
+            }
+            await this._l._send(text);
+            return;
+        }
+        try {
+            await pasteViaClipboard(text);
+            if (!silencioso)
+                Main.notify('Clippit', 'Texto ditado colado.');
+        } catch (e) {
+            Main.notify('Clippit', `Não consegui colar: ${e.message}`);
+        }
+    }
+}
+
 // ---- Transformações de texto (área de transferência e Alt+A) ----------------
 const TEXT_TRANSFORMS = [
     {id: 'maiusculas', title: 'MAIÚSCULAS', icon: 'format-text-bold-symbolic', fn: t => t.toLocaleUpperCase('pt-BR')},
@@ -4432,9 +4663,7 @@ class Lancador {
             await this._stopDictation(true);
             return;
         }
-        const dir = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit-corretor', 'anexos']);
-        GLib.mkdir_with_parents(dir, 0o700);
-        const path = GLib.build_filenamev([dir, `voz-${Date.now()}.wav`]);
+        const path = ditadoCaminhoNovo();
         let proc;
         try {
             proc = Gio.Subprocess.new(['pw-record', '--rate', '16000', '--channels', '1', '--format', 's16', path],
@@ -4443,7 +4672,9 @@ class Lancador {
             this._setFixState('error', `Não consegui usar o microfone: ${e.message}`);
             return;
         }
+        ditadoProtegerArquivo(path);
         const rec = this._rec = {proc, path, t0: GLib.get_monotonic_time()};
+        Indicador?.definir?.('ditando', true);
         this._setFixState('rec', `Ouvindo… fale e aperte ${keyLabel('ditado', '+')} para terminar`);
         rec.tick = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
             if (this._rec !== rec)
@@ -4451,7 +4682,7 @@ class Lancador {
             const secs = Math.floor((GLib.get_monotonic_time() - rec.t0) / 1e6);
             if (this._fixLabel)
                 this._fixLabel.text = `Ouvindo… ${secs} s · ${keyLabel('ditado', '+')} para terminar`;
-            if (secs >= 90) { // limite de segurança
+            if (secs >= DITADO_MAX_S) { // limite de segurança
                 this._stopDictation(true);
                 return GLib.SOURCE_REMOVE;
             }
@@ -4464,26 +4695,47 @@ class Lancador {
         if (!rec)
             return;
         this._rec = null;
+        Indicador?.definir?.('ditando', false);
         if (rec.tick)
             GLib.source_remove(rec.tick);
         try {
             rec.proc.send_signal(2); // SIGINT: o pw-record fecha o arquivo direito
             await new Promise(r => rec.proc.wait_async(null, () => r()));
         } catch (_e) {}
+        ditadoProtegerArquivo(rec.path);
         if (!transcribe || !this._panel) {
             GLib.unlink(rec.path);
             return;
         }
         this._setFixState('checking', 'Transcrevendo…');
+        let text;
         try {
-            const text = (await runProcess([CORRECTOR_CMD, '--transcrever', rec.path], null, 180)).trim();
+            text = (await runProcess([CORRECTOR_CMD, '--transcrever', rec.path], null, 180)).trim();
+        } catch (e) {
+            if (this._panel)
+                this._setFixState('error', `Ditado: ${e.message.replace(/^.*?:\s*/, '')}`);
+            GLib.unlink(rec.path);
+            return;
+        } finally {
+            GLib.unlink(rec.path);
+        }
+        if (!this._panel)
+            return;
+        if (ditadoLimparAtivo() && text) {
+            try {
+                const limpo = (await runProcess([CORRECTOR_CMD, '--limpar-ditado'], text, 35)).trim();
+                if (limpo)
+                    text = limpo;
+            } catch (_e) {}
             if (!this._panel)
                 return;
+        }
+        try {
             if (text) {
                 const ct = this._entry.clutter_text;
                 const cur = this._entry.text;
                 const pos = ct.get_cursor_position() < 0 ? cur.length : ct.get_cursor_position();
-                const piece = (pos > 0 && !/\s$/.test(cur.slice(0, pos)) ? ' ' : '') + text;
+                const piece = ditadoEspacoAntes(cur, pos) + text;
                 ct.insert_text(piece, pos);
                 this._setFixState(null);
             } else {
@@ -4492,8 +4744,6 @@ class Lancador {
         } catch (e) {
             if (this._panel)
                 this._setFixState('error', `Ditado: ${e.message.replace(/^.*?:\s*/, '')}`);
-        } finally {
-            GLib.unlink(rec.path);
         }
     }
 
@@ -9317,6 +9567,8 @@ export class Corretor {
         this._assistente.enable();
         this._lancador = new Lancador(this);
         this._lancador.enable();
+        this._ditadoGlobal = new DitadoGlobal(this, this._lancador);
+        this._ditadoGlobal.enable();
         global.display.connectObject('notify::focus-window', () => this._reset(), this);
         this._fonteCopia = new FonteCopiaRastreador();
         this._fonteCopia.enable();
@@ -9364,6 +9616,8 @@ export class Corretor {
         indicadorRemover(this._indicadorBtn, this._fonteCopia);
         this._indicadorBtn = null;
         this._fonteCopia = null;
+        this._ditadoGlobal?.disable();
+        this._ditadoGlobal = null;
         this._lancador?.disable();
         this._lancador = null;
         this._assistente?.disable();
