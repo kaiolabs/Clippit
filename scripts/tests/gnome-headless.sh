@@ -15,6 +15,8 @@
 #   GNOME_HEADLESS_SMOKE_CONTINUAR=1 — a fumaça não para na primeira seção que falha: roda as seguintes e lista todas
 #     as que falharam no fim (continua saindo com erro). Para os canários, que querem saber o que funciona em cada
 #     versão do GNOME.
+#   GNOME_HEADLESS_GDB=1 — sobe o Shell sob o gdb em lote (precisa do gdb), que imprime no shell.log como ele terminou e
+#     a pilha de quem caiu. Só para investigar um Shell que morre sem dizer por quê.
 #
 # SEGURANÇA — leia antes de mexer. Cada base sobe um GNOME Shell inteiro mais as dezenas de serviços que ele ativa
 # (gvfs, evolution, goa, tracker, ibus...). Testes interrompidos que deixaram isso vivo esgotaram a memória de uma
@@ -416,8 +418,15 @@ KF
     echo "$major" > "$BASE/shell-major.txt"
     # O bash do meio grava o próprio pid e vira o Shell (exec): shell.pid é o pid de verdade, com ou sem bwrap.
     _preparar_sem_gpu
+    # GNOME_HEADLESS_GDB=1: só para investigar um Shell que morre sem dizer por quê (o canário do GNOME 47). Roda sob o
+    # gdb em lote, que imprime no shell.log como o Shell terminou e a pilha da thread que caiu.
+    local depurador=()
+    if [ "${GNOME_HEADLESS_GDB:-}" = 1 ]; then
+      depurador=(gdb -q -batch -ex 'set pagination off' -ex 'set confirm off' -ex run -ex 'bt 30' --args)
+    fi
     setsid nohup ${_SEM_GPU[@]+"${_SEM_GPU[@]}"} bash -c 'echo $$ >"$1"; shift; exec "$@"' _ "$BASE/shell.pid" \
-      stdbuf -oL -eL "$GNOME_SHELL_BIN" --wayland --headless --no-x11 --unsafe-mode --virtual-monitor 1280x800 \
+      stdbuf -oL -eL ${depurador[@]+"${depurador[@]}"} "$GNOME_SHELL_BIN" --wayland --headless --no-x11 --unsafe-mode \
+      --virtual-monitor 1280x800 \
       > "$BASE/shell.log" 2>&1 &
   )
   if [ -z "${GNOME_HEADLESS_DENTRO_DO_ESCOPO:-}" ]; then
@@ -449,11 +458,46 @@ KF
       tail -35 "$BASE/shell.log" >&2
       return 1
     fi
+    # Um Shell que já morreu não vai ficar pronto: não espera os minutos todos (no GNOME 47 do CI ele morria e a
+    # espera era de 3 minutos para nada).
+    if _shell_morreu "$BASE"; then
+      echo "shell: o processo do Shell morreu antes de a extensão carregar ($(_shell_motivo_da_morte "$BASE")); fim do log:" >&2
+      tail -60 "$BASE/shell.log" >&2
+      return 1
+    fi
   done
   echo "shell NÃO ficou pronto; fim do log:" >&2
   tail -30 "$BASE/shell.log" >&2
   _diagnostico_sem_pronto "$BASE" >&2 || true
   return 1
+}
+
+# O Shell já morreu (zumbi ou sumido)? Se ainda não há arquivo de pid (acabou de subir), considera vivo.
+_shell_morreu() {
+  local pid estado
+  pid="$(cat "$1/shell.pid" 2>/dev/null || true)"
+  [ -n "$pid" ] || return 1
+  [ -d "/proc/$pid" ] || return 0
+  estado="$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | awk '{print $1}')"
+  [ "$estado" = Z ]
+}
+
+# Como o Shell morreu: o código de saída que o kernel guarda no zumbi (campo 52 do /proc/<pid>/stat).
+_shell_motivo_da_morte() {
+  local pid cod
+  pid="$(cat "$1/shell.pid" 2>/dev/null || true)"
+  if [ -z "$pid" ] || [ ! -d "/proc/$pid" ]; then
+    echo "o processo sumiu sem deixar o código de saída"
+    return 0
+  fi
+  cod="$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | awk '{print $50}')"
+  if [ -z "$cod" ]; then
+    echo "código de saída desconhecido"
+  elif [ $((cod & 127)) -ne 0 ]; then
+    echo "morto pelo sinal $((cod & 127))"
+  else
+    echo "saiu com o código $((cod >> 8))"
+  fi
 }
 
 # O Shell subiu mas a extensão não carregou: o que ele diz de si (se ainda responder) e quem está vivo na base.

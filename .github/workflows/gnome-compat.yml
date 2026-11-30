@@ -78,11 +78,17 @@ jobs:
           dnf -y install gnome-shell mutter dbus-daemon python3-dbusmock dbus-x11 dbus-libs \
             glib2 gjs nodejs mesa-dri-drivers mesa-libEGL mesa-libGL coreutils dbus-tools
 
+      # No Fedora 41 (GNOME 47) o Shell morre depois de subir, sem dizer por quê: sob o gdb o log mostra a causa.
+      - name: Depurador (só GNOME 47)
+        if: matrix.image == 'fedora:41'
+        run: dnf -y install gdb
+
       - name: Fumaça headless (experimental)
         env:
           GNOME_HEADLESS_BASE: /var/tmp/gs-test-ci
           # Não para na primeira seção que falha: o canário existe para dizer o que funciona em cada versão.
           GNOME_HEADLESS_SMOKE_CONTINUAR: '1'
+          GNOME_HEADLESS_GDB: ${{ matrix.image == 'fedora:41' && '1' || '' }}
         run: |
           gnome-shell --version
           bash scripts/tests/gnome-headless.sh start gnome-extension/clippit-corretor@clippit "$GNOME_HEADLESS_BASE" || {
