@@ -204,7 +204,30 @@ def _dentro_pastas(caminho: str, pastas: list[str]) -> bool:
     return False
 
 
-def _deve_ignorar_arquivo(caminho: str, secret_re, pastas: list[str]) -> bool:
+def _bases(pastas: list[str]) -> list[str]:
+    """Pastas escolhidas, normalizadas (sem barra final), para comparar caminhos sem tocar no disco."""
+    return [os.path.normpath(os.path.expanduser(p.strip())) for p in pastas if p and p.strip()]
+
+
+def _sob_pastas(caminho: str, bases: list[str]) -> bool:
+    """Filtro LEXICAL (sem realpath): os caminhos guardados no índice já foram validados ao indexar.
+    Serve para esconder o que sobrou de pastas que o usuário tirou da lista; é barato para listas grandes."""
+    c = os.path.normpath(caminho or "")
+    return any(c == b or c.startswith(b.rstrip(os.sep) + os.sep) for b in bases)
+
+
+def _relativo(caminho: str, raiz: str | None) -> str:
+    """Caminho abaixo da pasta que o usuário escolheu: o nome das pastas ACIMA dela não conta como sensível
+    (quem escolheu `~/privado/docs` quer ler `docs`; só o que há dentro é avaliado pelo nome)."""
+    if raiz:
+        try:
+            return os.path.relpath(caminho, raiz)
+        except ValueError:
+            pass
+    return caminho
+
+
+def _deve_ignorar_arquivo(caminho: str, secret_re, pastas: list[str], raiz: str | None = None) -> bool:
     partes = caminho.split(os.sep)
     if any(p.startswith(".") and p not in (".", "..") for p in partes):
         return True
@@ -219,8 +242,10 @@ def _deve_ignorar_arquivo(caminho: str, secret_re, pastas: list[str]) -> bool:
             return True
         if not _dentro_pastas(destino, pastas):
             return True
-        caminho = destino
-    if not redacao_documentos.caminho_indexavel(caminho):
+        # O nome do alvo também conta: um link com nome inocente para `senhas.txt` não pode passar.
+        if not redacao_documentos.caminho_indexavel(os.path.basename(destino)):
+            return True
+    if not redacao_documentos.caminho_indexavel(_relativo(caminho, raiz)):
         return True
     return False
 
@@ -242,6 +267,7 @@ class IndiceDocumentos:
         self._lock = threading.Lock()
         self._indexando = False
         self._vetores: dict[str, list[float]] = {}
+        self._bases = _bases(self.pastas)
         self._db_inicializado = False
         self._ao_progredir: Callable[[], None] | None = None
         if os.path.isfile(self.db_path):
@@ -313,7 +339,7 @@ class IndiceDocumentos:
                     caminho = os.path.join(raiz, nome)
                     if not _dentro_pastas(caminho, self.pastas):
                         continue
-                    if _deve_ignorar_arquivo(caminho, self.secret_re, self.pastas):
+                    if _deve_ignorar_arquivo(caminho, self.secret_re, self.pastas, pasta):
                         continue
                     saida.append(caminho)
                     if len(saida) >= _MAX_ARQUIVOS:
@@ -341,11 +367,11 @@ class IndiceDocumentos:
         try:
             with sqlite3.connect(self.db_path) as con:
                 for (path,) in con.execute("SELECT path FROM arquivos WHERE status='ok'"):
-                    if _dentro_pastas(path, self.pastas):
+                    if _sob_pastas(path, self._bases):
                         arquivos += 1
-                for (path,) in con.execute("SELECT path FROM trechos"):
-                    if _dentro_pastas(path, self.pastas):
-                        trechos += 1
+                for path, n in con.execute("SELECT path, COUNT(*) FROM trechos GROUP BY path"):
+                    if _sob_pastas(path, self._bases):
+                        trechos += n
         except sqlite3.Error:
             return 0, 0
         return arquivos, trechos
@@ -557,7 +583,7 @@ class IndiceDocumentos:
             if not row:
                 continue
             texto, path = row
-            if not _dentro_pastas(path, self.pastas):
+            if not _sob_pastas(path, self._bases):
                 continue
             saida[tid] = {"arquivo": path, "trecho": texto, "bm25": 0.3, "sem": score}
         return saida
@@ -582,7 +608,7 @@ class IndiceDocumentos:
                             "ORDER BY bm25(trechos_fts) LIMIT ?",
                             (fts_q, limite * 8),
                         ):
-                            if _dentro_pastas(path, self.pastas):
+                            if _sob_pastas(path, self._bases):
                                 candidatos[rowid] = {"arquivo": path, "trecho": texto, "bm25": 1.0}
                     except sqlite3.OperationalError:
                         pass
@@ -590,7 +616,7 @@ class IndiceDocumentos:
                     "SELECT id, texto, path FROM trechos WHERE texto LIKE ? LIMIT ?",
                     (f"%{consulta[:200]}%", limite * 8),
                 ):
-                    if not _dentro_pastas(path, self.pastas):
+                    if not _sob_pastas(path, self._bases):
                         continue
                     candidatos.setdefault(rowid, {"arquivo": path, "trecho": texto, "bm25": 0.5})
                 emb = self.embed_fn([consulta[-600:]])
@@ -604,7 +630,7 @@ class IndiceDocumentos:
         except sqlite3.Error:
             return []
         candidatos = {
-            k: v for k, v in candidatos.items() if _dentro_pastas(v["arquivo"], self.pastas)
+            k: v for k, v in candidatos.items() if _sob_pastas(v["arquivo"], self._bases)
         }
         ids = list(candidatos)
         textos = [candidatos[i]["trecho"] for i in ids]
@@ -625,7 +651,7 @@ class IndiceDocumentos:
         return saida
 
     def montar_prompt(self, pergunta: str, trechos: list[dict]) -> list[dict]:
-        trechos = [t for t in trechos if _dentro_pastas(t.get("arquivo", ""), self.pastas)]
+        trechos = [t for t in trechos if _sob_pastas(t.get("arquivo", ""), self._bases)]
         if not trechos:
             bloco = "(Nenhum trecho relevante foi encontrado nos seus documentos.)"
         else:
