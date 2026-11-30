@@ -3,6 +3,7 @@ import Quickshell
 import "../services"
 import "../lib/busca.js" as Busca
 import "../lib/aprovacao.js" as Aprov
+import "../lib/arquivos.js" as Arquivos
 import "../lib/compat.js" as Compat
 
 // Launcher (Alt+Space), the same as the GNOME extension: a search bar in the
@@ -1849,6 +1850,13 @@ Scope {
         } else if (lastA && ctrl && lastA.sources && lastA.sources.length && Busca.isWebUrl(lastA.sources[0])) {
             Sys.openUri(lastA.sources[0]);
             close();
+        } else if (lastA && ctrl && !(lastA.sources && lastA.sources.length) && Arquivos.imagensDaResposta(lastA).length) {
+            // A reply with an image the agent made (and no sources): Ctrl+Enter copies the image itself.
+            Sys.copyImage(Arquivos.imagensDaResposta(lastA)[0].caminho).then(() => {
+                consumed = true;
+                close();
+                Sys.notify("Clippit", "Imagem copiada.");
+            }).catch(e => Sys.notify("Clippit", (e && e.message) || "Não consegui copiar a imagem."));
         } else if (lastA && lastA.text) {
             consumed = true;
             Sys.copy(lastA.text);

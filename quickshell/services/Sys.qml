@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../lib/arquivos.js" as Arquivos
 
 // Everything that talks to the outside: programs, files, clipboard,
 // notifications. Each call returns a Promise.
@@ -157,6 +158,15 @@ Singleton {
     // Clipboard (wl-clipboard).
     function copy(text) {
         return run(["wl-copy", "--", String(text)], null, 5).catch(() => {});
+    }
+
+    // An image to the clipboard with its own type (wl-copy reads the file itself: the path never goes through the shell
+    // as text).
+    function copyImage(path) {
+        const mime = Arquivos.mimePorCaminho(path);
+        if (!mime)
+            return Promise.reject(new Error("Esse formato de imagem não dá para copiar."));
+        return run(["sh", "-c", "exec wl-copy --type \"$1\" < \"$2\"", "sh", mime, path], null, 8);
     }
 
     function clipboard(primary) {
