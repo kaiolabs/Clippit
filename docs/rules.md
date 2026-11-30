@@ -53,6 +53,14 @@ In **Settings → Regras**, you can add, reorder, enable, edit, and delete rules
 
 Save uses an atomic write (temporary file + rename) with mode `0600`; the `clippit` config directory stays `0700`.
 
+## Invalid file in the daemon
+
+The daemon reloads `regras.toml` when its modification time changes. If the new content cannot be read or parsed
+(for example, a half-edited TOML file), it logs a warning and **keeps the rules that were already active** instead of
+dropping all of them: dropping them would also switch off discard rules. A rule that is individually invalid (bad
+regex) is ignored on its own. Deleting the file removes all rules. If the file is invalid when the daemon starts, it
+starts with no rules until the file becomes valid.
+
 ## Testing
 
 Use **Settings → Regras → Testar…** with sample text and an app id. Results update as you type. The in-memory list (including unsaved edits) uses the same `MotorRegras` engine as the daemon.
