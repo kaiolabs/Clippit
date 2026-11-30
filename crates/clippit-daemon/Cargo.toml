@@ -25,3 +25,8 @@ image.workspace = true
 tesseract.workspace = true
 x11rb = "0.13"
 chrono.workspace = true
+libc.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

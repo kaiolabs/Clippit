@@ -41,6 +41,45 @@ pub fn ids_fixados_no_banco() -> HashSet<i64> {
     }
 }
 
+/// Um fixado de texto (o que o cofre precisa para sugerir e mover segredos).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixadoTexto {
+    /// Id do fixado (`p<número>`), o mesmo que `clippit-busca` usa.
+    pub id: String,
+    pub texto: String,
+    /// Linha do histórico de onde ele veio, se souber.
+    pub origem_id: Option<i64>,
+}
+
+fn fixados_de_texto_em(raw: &str) -> Vec<FixadoTexto> {
+    let items: Vec<Value> = serde_json::from_str(raw).unwrap_or_default();
+    items
+        .iter()
+        .filter_map(|item| {
+            let id = item.get("id").and_then(Value::as_str)?;
+            let texto = item.get("texto").and_then(Value::as_str)?;
+            // Imagem fixada guarda o texto do OCR em `ocr`, não em `texto`; só texto de verdade entra.
+            let tipo = item.get("tipo").and_then(Value::as_str).unwrap_or("text");
+            if tipo != "text" || texto.trim().is_empty() {
+                return None;
+            }
+            Some(FixadoTexto {
+                id: id.to_string(),
+                texto: texto.to_string(),
+                origem_id: id_no_banco(item),
+            })
+        })
+        .collect()
+}
+
+/// Fixados que são texto, na ordem do arquivo (`fixados.json`).
+pub fn fixados_de_texto() -> Vec<FixadoTexto> {
+    match std::fs::read_to_string(fixados_path()) {
+        Ok(raw) => fixados_de_texto_em(&raw),
+        Err(_) => Vec::new(),
+    }
+}
+
 fn fixados_dir() -> PathBuf {
     let mut data = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
     data.push("clippit");
@@ -149,6 +188,26 @@ mod tests {
     fn item_estranho_nao_derruba_os_outros() {
         let raw = r#"[{"id":"p1","origem_id":1},"lixo",{"id":"p3","origem_id":"texto"},{"id":"p4","origem_id":4}]"#;
         assert_eq!(ids_de_json(raw), HashSet::from([1, 4]));
+    }
+
+    #[test]
+    fn fixados_de_texto_ignora_imagem_e_itens_estranhos() {
+        let raw = r#"[
+            {"id":"p1","tipo":"text","texto":"um segredo","origem_id":7},
+            {"id":"p2","tipo":"image","texto":"","ocr":"texto do ocr"},
+            {"id":"p3","texto":"sem tipo conta como texto"},
+            {"id":"p4","tipo":"text","texto":"   "},
+            "lixo",
+            {"tipo":"text","texto":"sem id"},
+            {"id":"p6","tipo":"text","texto":"antigo","origem":12}
+        ]"#;
+        let itens = fixados_de_texto_em(raw);
+        let ids: Vec<&str> = itens.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec!["p1", "p3", "p6"]);
+        assert_eq!(itens[0].origem_id, Some(7));
+        assert_eq!(itens[1].origem_id, None);
+        assert_eq!(itens[2].origem_id, Some(12));
+        assert!(fixados_de_texto_em("não é json").is_empty());
     }
 
     #[test]

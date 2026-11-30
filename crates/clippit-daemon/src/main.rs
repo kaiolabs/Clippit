@@ -33,6 +33,9 @@ async fn main() -> Result<()> {
         .with_env_filter("clippit_daemon=info")
         .init();
 
+    // Antes de qualquer segredo entrar na memória: outros programas da conta não podem anexar ao daemon.
+    cofre::proteger_memoria_do_processo();
+
     info!(
         "Starting Clippit daemon v{} (Wayland-native)...",
         env!("CARGO_PKG_VERSION")
@@ -102,7 +105,8 @@ async fn main() -> Result<()> {
     let history_clone = Arc::clone(&history_manager);
 
     // Cofre do histórico: a chave só existe na memória deste processo e some ao travar.
-    let cofre = Arc::new(cofre::CofreServico::new());
+    let cofre = Arc::new(cofre::CofreServico::novo(Arc::clone(&history_manager)));
+    cofre::iniciar_trava_automatica(Arc::clone(&cofre));
 
     // Start IPC server
     let server = IpcServer::new(Box::new(move |message| {

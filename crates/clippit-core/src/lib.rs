@@ -7,6 +7,7 @@ pub mod storage;
 pub mod tools;
 pub mod types;
 pub mod validator;
+pub mod vault;
 
 pub use config::{Config, HistoryConfig, PrivacyConfig};
 pub use history::HistoryManager;

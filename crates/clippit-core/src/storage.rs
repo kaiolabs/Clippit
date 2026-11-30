@@ -30,6 +30,10 @@ impl Storage {
         self.conn.pragma_update(None, "journal_mode", "WAL")?;
         self.conn.busy_timeout(Duration::from_secs(5))?; // Wait up to 5s for locks
 
+        // Apagar de verdade: sem isto o SQLite só marca as páginas como livres e o texto apagado continua
+        // legível no arquivo do banco (quem rouba o disco ou um backup lê o que a pessoa já apagou).
+        self.conn.pragma_update(None, "secure_delete", "ON")?;
+
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS clipboard_history (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -113,6 +117,8 @@ impl Storage {
             [],
         );
 
+        self.ligar_secure_delete_do_fts();
+
         // Trigger to keep FTS5 table synchronized on INSERT (includes ocr_text)
         // COALESCE ensures NULL is converted to empty string (FTS5 doesn't support NULL)
         let _ = self.conn.execute(
@@ -190,6 +196,28 @@ impl Storage {
         )?;
 
         Ok(())
+    }
+
+    /// O índice de busca (FTS5) guarda uma cópia do texto: sem o `secure-delete` dele, apagar a linha do
+    /// histórico deixa o texto nos blocos do índice. A opção fica gravada no banco (SQLite 3.42 ou mais novo);
+    /// numa versão que não conhece a opção o comando falha e o resto segue como antes.
+    fn ligar_secure_delete_do_fts(&self) {
+        let ja_ligado = self
+            .conn
+            .query_row(
+                "SELECT v FROM clipboard_history_fts_config WHERE k = 'secure-delete'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|v| v == 1)
+            .unwrap_or(false);
+        if ja_ligado {
+            return;
+        }
+        let _ = self.conn.execute(
+            "INSERT INTO clipboard_history_fts(clipboard_history_fts, rank) VALUES('secure-delete', 1)",
+            [],
+        );
     }
 
     pub fn insert_meta(&self, entry_id: i64, meta: &ClipboardMetaInsert) -> Result<()> {
@@ -748,6 +776,87 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn contem(bytes: &[u8], agulha: &str) -> bool {
+        bytes
+            .windows(agulha.len())
+            .any(|janela| janela == agulha.as_bytes())
+    }
+
+    /// Lê o banco e o `-wal` (onde as gravações recentes ficam até o checkpoint).
+    fn bytes_do_banco(caminho: &Path) -> Vec<u8> {
+        let mut tudo = std::fs::read(caminho).unwrap_or_default();
+        let mut wal = caminho.as_os_str().to_owned();
+        wal.push("-wal");
+        tudo.extend(std::fs::read(std::path::PathBuf::from(wal)).unwrap_or_default());
+        tudo
+    }
+
+    /// Apagar uma entrada tem de tirar o texto do arquivo do banco e do índice de busca, não só marcar a
+    /// página como livre. O texto também fica indexado em `clipboard_history_fts`.
+    #[test]
+    fn apagar_tira_o_texto_do_banco_e_do_indice_de_busca() {
+        let pasta =
+            std::env::temp_dir().join(format!("clippit-storage-secure-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&pasta);
+        std::fs::create_dir_all(&pasta).unwrap();
+        let banco = pasta.join("historico.db");
+
+        let marca = "marcaunicasecuredelete7f3a91c2";
+        let storage = Storage::new(&banco).unwrap();
+        let id = storage
+            .insert(&ClipboardEntry::new_text(format!("antes {marca} depois")))
+            .unwrap();
+        // Entradas vizinhas: o apagamento não pode levar nada além do item pedido.
+        let vizinho = storage
+            .insert(&ClipboardEntry::new_text(
+                "texto vizinho que deve ficar".into(),
+            ))
+            .unwrap();
+        assert!(
+            contem(&bytes_do_banco(&banco), marca),
+            "o teste não prova nada se o texto nem chegou ao arquivo"
+        );
+        assert_eq!(storage.search(marca).unwrap().len(), 1);
+
+        assert!(storage.delete_by_id(id).unwrap());
+        storage
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+            .unwrap();
+
+        let depois = bytes_do_banco(&banco);
+        assert!(
+            !contem(&depois, marca),
+            "o texto apagado continua legível no arquivo do banco"
+        );
+        assert!(storage.search(marca).unwrap().is_empty());
+        assert!(storage.get_by_id(vizinho).unwrap().is_some());
+        assert!(contem(&depois, "texto vizinho que deve ficar"));
+
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
+
+    #[test]
+    fn secure_delete_fica_ligado_na_conexao_e_no_indice() {
+        let storage = Storage::in_memory().unwrap();
+        let ligado: i64 = storage
+            .conn
+            .query_row("PRAGMA secure_delete", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(ligado, 1);
+        let fts: i64 = storage
+            .conn
+            .query_row(
+                "SELECT v FROM clipboard_history_fts_config WHERE k = 'secure-delete'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(fts, 1);
+        // Inicializar de novo (próxima partida do daemon) não estraga nada.
+        storage.initialize().unwrap();
+    }
 
     #[test]
     fn test_storage_creation() {

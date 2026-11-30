@@ -17,14 +17,14 @@ pub use derivados::{
     apagar_vetores_historico_em, podar_vetores_historico, podar_vetores_historico_em,
     vetores_historico_cache_presente,
 };
-pub use fixados::{fixar_texto_do_historico, ids_fixados_no_banco};
+pub use fixados::{fixados_de_texto, fixar_texto_do_historico, ids_fixados_no_banco, FixadoTexto};
 pub use fonte_copia::{ler_fonte_recente, FonteCopia, FonteCopiaLeitor};
 pub use ignored_apps::{app_deve_ser_ignorado, default_ignored_apps};
 pub use permissoes::{
     criar_pasta_privada, escrever_arquivo_privado, escrever_arquivo_privado_atomico,
     restringir_dados, RelatorioPermissoes,
 };
-pub use secrets::texto_parece_segredo;
+pub use secrets::{motivo_de_segredo, texto_parece_segredo};
 
 /// Trava compartilhada pelos testes que alteram `XDG_RUNTIME_DIR` (variável de ambiente é global do processo).
 #[cfg(test)]
