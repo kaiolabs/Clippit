@@ -21,6 +21,8 @@ assert.deepEqual(passoAmigavel({ferramenta: 'comando', titulo: 'Rodando comando'
 assert.equal(passoAmigavel({ferramenta: 'web', titulo: 'Pesquisando na web', detalhe: 'x'}).icone, 'globe');
 assert.equal(passoAmigavel({ferramenta: 'info', titulo: 'Usou x', resumo: 'Ferramenta liberada.'}).detalhe, 'Ferramenta liberada.');
 assert.equal(passoAmigavel({}).icone, 'sparkles', 'sem tipo: ícone padrão');
+assert.equal(passoAmigavel({ferramenta: 'imagem', titulo: 'Gerando imagem'}).icone, 'image');
+assert.equal(passoAmigavel({ferramenta: 'espera', titulo: 'Aguardando'}).icone, 'clock');
 
 // Toda ferramenta do servidor com nome amigável tem ícone e frase.
 for (const [nome, [icone, frase]] of Object.entries(PASSO_FERRAMENTA)) {
