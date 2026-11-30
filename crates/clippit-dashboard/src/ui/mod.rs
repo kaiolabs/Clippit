@@ -4,6 +4,7 @@ mod backend;
 mod conf;
 mod corretor;
 mod corretor_conf;
+mod documentos;
 mod esforco;
 mod funcionalidades;
 mod general;
@@ -104,6 +105,11 @@ pub fn create_content() -> gtk::Widget {
             "Assistente",
             "mail-reply-sender-symbolic",
             assistente::create_page,
+        ),
+        (
+            "Documentos",
+            "folder-documents-symbolic",
+            documentos::create_page,
         ),
         ("Atalhos", "input-keyboard-symbolic", hotkeys::create_page),
     ];

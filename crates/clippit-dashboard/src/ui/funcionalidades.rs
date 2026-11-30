@@ -89,6 +89,35 @@ const GRUPOS: &[(&str, &[Feature])] = &[
             ],
         },
         Feature {
+            titulo: "Histórico com cara de produto",
+            resumo: "Origem, arquivos, cores, links, código com prévia e coleções",
+            teclas: &["{menu_acoes}"],
+            passos: &[
+                "Cada item mostra de onde veio, tipo de conteúdo e prévia rica (links, código, cores, arquivos).",
+                "Coleções: Hoje, Imagens, Links, Cores, Arquivos, Código, E-mails e apps que você mais usa.",
+                "{menu_acoes} abre o painel de ações do item selecionado.",
+            ],
+        },
+        Feature {
+            titulo: "Fila de colagem",
+            resumo: "Coleta vários itens do histórico e cola na ordem",
+            teclas: &["{fila_modo}", "{fila_proximo}", "{fila_adicionar}"],
+            passos: &[
+                "{fila_modo} liga o modo de coleta: cada cópia entra na fila em vez de colar na hora.",
+                "{fila_adicionar} manda o item do histórico para a fila.",
+                "{fila_proximo} cola o próximo da fila na janela de trás.",
+            ],
+        },
+        Feature {
+            titulo: "Busca por significado no histórico",
+            resumo: "Acha cópias antigas pelo sentido, não só pela palavra exata",
+            teclas: &[],
+            passos: &[
+                "No lançador, digite o que procura: entradas parecidas sobem mesmo sem o texto igual.",
+                "Liga em Documentos → Histórico (precisa da IA e do modelo de busca). O índice guarda só números, nunca o texto copiado.",
+            ],
+        },
+        Feature {
             titulo: "Prints pesquisáveis",
             resumo: "O texto dos prints e imagens copiadas é lido sozinho",
             teclas: &[],
@@ -148,6 +177,16 @@ const GRUPOS: &[(&str, &[Feature])] = &[
             resumo: "Fale em vez de digitar",
             teclas: &["{ditado}"],
             passos: &["No chat da IA, aperte {ditado}, fale e aperte de novo. A voz vira texto no seu computador."],
+        },
+        Feature {
+            titulo: "Perguntar aos documentos",
+            resumo: "Respostas com trechos das suas pastas, tudo local",
+            teclas: &[],
+            passos: &[
+                "No lançador, use “Perguntar aos documentos” ou o comando equivalente.",
+                "Escolha as pastas e ligue o índice em Documentos no painel do Clippit.",
+                "A busca é por significado; a resposta cita os arquivos de onde veio cada trecho.",
+            ],
         },
     ]),
     ("Escrita", &[
