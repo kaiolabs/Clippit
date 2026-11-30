@@ -9012,7 +9012,7 @@ class OcrRegiao {
     }
 
     _moverSelecao(x1, y1) {
-        if (!this._monAtual)
+        if (!this._ativo || !this._layers?.length || !this._monAtual)
             return;
         let rect = ocrRegiaoNormalizar(this._origem.x, this._origem.y, x1, y1);
         rect = ocrRegiaoLimitar(rect, this._monAtual);
