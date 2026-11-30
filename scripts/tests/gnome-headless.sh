@@ -11,7 +11,12 @@
 #   GNOME_SHELL_BIN, SMOKE_WAIT_SEC (padrão 60)
 #   GNOME_HEADLESS_LOGIND_MOCK=1 — sobe mock logind (containers GNOME ≥47)
 #   GNOME_HEADLESS_BASE — base padrão se omitida
+#   GNOME_HEADLESS_LC_ALL — locale do harness e do Shell (padrão C.UTF-8)
 set -euo pipefail
+
+# Locale fixo: o log do Shell sai na codificação do ambiente e, num container sem locale (Fedora no CI), as letras
+# acentuadas viram "?" no log: um grep por "região" ou "não" nunca acharia. GNOME_HEADLESS_LC_ALL=C reproduz isso.
+export LC_ALL="${GNOME_HEADLESS_LC_ALL:-C.UTF-8}"
 
 GNOME_SHELL_BIN="${GNOME_SHELL_BIN:-gnome-shell}"
 SMOKE_WAIT_SEC="${SMOKE_WAIT_SEC:-60}"
@@ -335,7 +340,7 @@ _ditado_ocr() {
   _exigir_ok "$BASE" ditado-iniciar.js || return 1
   sleep 0.5
   _exigir_ok "$BASE" ditado-cancelar.js || return 1
-  _esperar_log "$log" "$mark" 'ditado: o gravador não obedeceu ao SIGINT' 30 || return 1
+  _esperar_log "$log" "$mark" 'ditado: o gravador n[^ ]* obedeceu ao SIGINT' 30 || return 1
   rm -f "$BASE/runtime/clippit-corretor/pw-record-teimoso"
   _esperar_log "$log" "$mark" 'ditado: cancelado' || return 1
   for i in $(seq 1 10); do
@@ -369,7 +374,7 @@ _ditado_ocr() {
   mark="$(_marca "$log")"
   rm -f "$BASE/runtime/clippit-corretor/ocr-png-modo"
   _exigir_ok "$BASE" ocr-regiao-arrastar.js || return 1
-  _esperar_log "$log" "$mark" 'ocr região: 18 caracteres copiados (300x150+200+200)' 40 || return 1
+  _esperar_log "$log" "$mark" 'ocr r[^ ]*: 18 caracteres copiados (300x150+200+200)' 40 || return 1
   _exigir_ok "$BASE" ocr-regiao-estado.js || return 1
   sleep 0.5
   _exigir_ok "$BASE" ocr-regiao-area.js || return 1
@@ -381,7 +386,7 @@ _ditado_ocr() {
   _exigir_ok "$BASE" ocr-regiao-esc.js || return 1
   sleep 1
   _exigir_ok "$BASE" ocr-regiao-fechado.js || return 1
-  if tail -n +"$mark" "$log" | grep -q 'ocr região:'; then
+  if tail -n +"$mark" "$log" | grep -q 'ocr r[^ ]*:'; then
     echo "smoke: o Esc da seleção não podia ler a tela" >&2
     return 1
   fi
