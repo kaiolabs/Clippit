@@ -1,3 +1,4 @@
+use crate::meta::{ClipboardMeta, ClipboardMetaInsert};
 use crate::types::{ClipboardEntry, ContentType};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -169,7 +170,97 @@ impl Storage {
             }
         }
 
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS clipboard_meta (
+                entry_id        INTEGER PRIMARY KEY,
+                source_app_id   TEXT,
+                source_wm_class TEXT,
+                source_title    TEXT,
+                formats         TEXT,
+                files           TEXT,
+                html            TEXT
+            )",
+            [],
+        )?;
+
+        self.conn.execute(
+            "CREATE TRIGGER IF NOT EXISTS clipboard_meta_ad AFTER DELETE ON clipboard_history
+             BEGIN DELETE FROM clipboard_meta WHERE entry_id = old.id; END",
+            [],
+        )?;
+
         Ok(())
+    }
+
+    pub fn insert_meta(&self, entry_id: i64, meta: &ClipboardMetaInsert) -> Result<()> {
+        let formats = if meta.formats.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(&meta.formats)?)
+        };
+        let files = if meta.files.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(&meta.files)?)
+        };
+        self.conn.execute(
+            "INSERT OR REPLACE INTO clipboard_meta
+             (entry_id, source_app_id, source_wm_class, source_title, formats, files, html)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                entry_id,
+                meta.source_app_id,
+                meta.source_wm_class,
+                meta.source_title,
+                formats,
+                files,
+                meta.html,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_meta(&self, entry_id: i64) -> Result<Option<ClipboardMeta>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT source_app_id, source_wm_class, source_title, formats, files, html
+             FROM clipboard_meta WHERE entry_id = ?1",
+        )?;
+        let mut rows = stmt.query([entry_id])?;
+        if let Some(row) = rows.next()? {
+            let formats_raw: Option<String> = row.get(3)?;
+            let files_raw: Option<String> = row.get(4)?;
+            let formats: Vec<String> = formats_raw
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?
+                .unwrap_or_default();
+            let files: Vec<String> = files_raw
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?
+                .unwrap_or_default();
+            Ok(Some(ClipboardMeta {
+                source_app_id: row.get(0)?,
+                source_wm_class: row.get(1)?,
+                source_title: row.get(2)?,
+                formats,
+                files,
+                html: row.get(5)?,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn has_meta_table(&self) -> bool {
+        self.conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='clipboard_meta'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|n| n > 0)
+            .unwrap_or(false)
     }
 
     pub fn insert(&self, entry: &ClipboardEntry) -> Result<i64> {
@@ -715,6 +806,101 @@ mod tests {
         assert_eq!(n, 1);
         assert_eq!(storage.count().unwrap(), 1);
         assert!(storage.get_by_id(recente).unwrap().is_some());
+    }
+
+    #[test]
+    fn clipboard_meta_tabela_nova_e_antiga() {
+        let storage = Storage::in_memory().unwrap();
+        assert!(storage.has_meta_table());
+        let id = storage
+            .insert(&ClipboardEntry::new_text("x".to_string()))
+            .unwrap();
+        storage
+            .insert_meta(
+                id,
+                &ClipboardMetaInsert {
+                    formats: vec!["text/plain".to_string()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let m = storage.get_meta(id).unwrap().unwrap();
+        assert_eq!(m.formats, vec!["text/plain"]);
+    }
+
+    #[test]
+    fn clipboard_meta_apagada_com_entrada() {
+        let storage = Storage::in_memory().unwrap();
+        let id = storage
+            .insert(&ClipboardEntry::new_text("x".to_string()))
+            .unwrap();
+        storage
+            .insert_meta(id, &ClipboardMetaInsert::default())
+            .unwrap();
+        assert!(storage.delete_by_id(id).unwrap());
+        assert!(storage.get_meta(id).unwrap().is_none());
+    }
+
+    #[test]
+    fn clipboard_meta_clear_except() {
+        use std::collections::HashSet;
+        let storage = Storage::in_memory().unwrap();
+        let a = storage
+            .insert(&ClipboardEntry::new_text("manter".to_string()))
+            .unwrap();
+        let b = storage
+            .insert(&ClipboardEntry::new_text("apagar".to_string()))
+            .unwrap();
+        storage
+            .insert_meta(a, &ClipboardMetaInsert::default())
+            .unwrap();
+        storage
+            .insert_meta(b, &ClipboardMetaInsert::default())
+            .unwrap();
+        let mut manter = HashSet::new();
+        manter.insert(a);
+        storage.clear_except(&manter).unwrap();
+        assert!(storage.get_meta(b).unwrap().is_none());
+        assert!(storage.get_meta(a).unwrap().is_some());
+    }
+
+    #[test]
+    fn clipboard_meta_delete_older_than() {
+        use chrono::{Duration, Utc};
+        use std::collections::HashSet;
+        let storage = Storage::in_memory().unwrap();
+        let recente = storage
+            .insert(&ClipboardEntry::new_text("novo".to_string()))
+            .unwrap();
+        let mut velho = ClipboardEntry::new_text("antigo".to_string());
+        velho.timestamp = Utc::now() - Duration::days(40);
+        let antigo = storage.insert(&velho).unwrap();
+        storage
+            .insert_meta(antigo, &ClipboardMetaInsert::default())
+            .unwrap();
+        storage
+            .insert_meta(recente, &ClipboardMetaInsert::default())
+            .unwrap();
+        storage.delete_older_than(30, &HashSet::new()).unwrap();
+        assert!(storage.get_meta(antigo).unwrap().is_none());
+        assert!(storage.get_meta(recente).unwrap().is_some());
+    }
+
+    #[test]
+    fn clipboard_meta_delete_since() {
+        use chrono::{Duration, Utc};
+        use std::collections::HashSet;
+        let storage = Storage::in_memory().unwrap();
+        let mut velho = ClipboardEntry::new_text("antigo".to_string());
+        velho.timestamp = Utc::now() - Duration::minutes(30);
+        let id = storage.insert(&velho).unwrap();
+        storage
+            .insert_meta(id, &ClipboardMetaInsert::default())
+            .unwrap();
+        storage
+            .delete_since(Utc::now() - Duration::hours(1), &HashSet::new())
+            .unwrap();
+        assert!(storage.get_meta(id).unwrap().is_none());
     }
 
     #[test]

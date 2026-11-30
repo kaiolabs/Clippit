@@ -108,6 +108,8 @@
     "general.max_image_size",
     "general.max_text_size",
     "general.poll_interval_ms",
+    "history.store_html",
+    "history.store_source_title",
     "hotkeys.show_history_alt_key",
     "hotkeys.show_history_alt_modifier",
     "hotkeys.show_history_key",

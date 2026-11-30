@@ -10,11 +10,31 @@ pub struct Config {
     pub search: SearchConfig,
     pub features: FeaturesConfig,
     pub privacy: PrivacyConfig,
+    #[serde(default)]
+    pub history: HistoryConfig,
     pub advanced: AdvancedConfig,
     #[serde(default)]
     pub autocomplete: AutocompleteConfig,
     #[serde(default)]
     pub ocr: OCRConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HistoryConfig {
+    #[serde(default = "default_true")]
+    pub store_source_title: bool,
+
+    #[serde(default = "default_true")]
+    pub store_html: bool,
+}
+
+impl Default for HistoryConfig {
+    fn default() -> Self {
+        Self {
+            store_source_title: default_true(),
+            store_html: default_true(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -419,6 +439,10 @@ impl Default for Config {
                 enable_image_capture: default_enable_image_capture(),
                 max_image_size_mb: default_max_image_size_mb(),
             },
+            history: HistoryConfig {
+                store_source_title: true,
+                store_html: true,
+            },
             advanced: AdvancedConfig {
                 log_level: default_log_level(),
                 database_path: None,
@@ -585,6 +609,8 @@ mod tests {
         assert_eq!(config.general.max_history_items, 100);
         assert_eq!(config.hotkeys.show_history_modifier, "super");
         assert_eq!(config.hotkeys.show_history_key, "v");
+        assert!(config.history.store_source_title);
+        assert!(config.history.store_html);
     }
 
     #[test]
