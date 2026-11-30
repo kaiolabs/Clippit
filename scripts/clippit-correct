@@ -132,9 +132,21 @@ RUN_DIR = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "clippit-corre
 PID_FILE = os.path.join(RUN_DIR, "server.pid")
 READY_FILE = os.path.join(RUN_DIR, "ready")
 LAST_USE = os.path.join(RUN_DIR, "last-use")
-LLAMA_PORT = 18089
-PIPE_PORT = 18088
-EMBED_PORT = 18087
+def _porta_env(nome: str, padrao: int) -> int:
+    """CLIPPIT_PORT / CLIPPIT_EMBED_PORT / CLIPPIT_LLAMA_PORT para testes isolados."""
+    raw = os.environ.get(nome)
+    if not raw:
+        return padrao
+    try:
+        p = int(raw)
+    except (TypeError, ValueError):
+        return padrao
+    return p if 1 <= p <= 65535 else padrao
+
+
+PIPE_PORT = _porta_env("CLIPPIT_PORT", 18088)
+EMBED_PORT = _porta_env("CLIPPIT_EMBED_PORT", 18087)
+LLAMA_PORT = _porta_env("CLIPPIT_LLAMA_PORT", 18089)
 EMBED_URL = f"http://127.0.0.1:{EMBED_PORT}"
 LLAMA_URL = f"http://127.0.0.1:{LLAMA_PORT}"
 PIPE_URL = f"http://127.0.0.1:{PIPE_PORT}"
@@ -2104,7 +2116,7 @@ def _data_dir():
 
 
 def _embed_docs_sem():
-    """Embeddings para semântica/documentos: servidor real ou falso (testes)."""
+    """Embeddings para semântica/documentos: servidor, HTTP, ausente ou falso (só testes)."""
     if os.environ.get("CLIPPIT_SEMANTICA_FALSO") == "1":
         return vetores_util.embed_falso
     if RT is not None and RT.ensure_embedder():
@@ -2112,7 +2124,8 @@ def _embed_docs_sem():
     url = os.environ.get("CLIPPIT_EMBED_URL", "").strip()
     if url:
         return vetores_util.fabrica_embedder(url)
-    return vetores_util.embed_falso
+    # Sem embedder: não inventar vetores; busca cai em palavras-chave.
+    return lambda _textos: None
 
 
 def _modelo_embed_existe():
@@ -2126,6 +2139,7 @@ def _hist_semantico_ligado(cfg):
 
 def rota_semantica_historico(d, cfg):
     fn = _embed_docs_sem()
+    ao = touch if RT is not None else None
     return ia_semantica.semantica_historico(
         d.get("q", ""),
         int(d.get("limite", 20) or 20),
@@ -2135,7 +2149,65 @@ def rota_semantica_historico(d, cfg):
         ia_ligada=ai_on(),
         historico_semantico=_hist_semantico_ligado(cfg),
         modelo_embed_existe=_modelo_embed_existe(),
+        ao_progredir=ao,
     )
+
+
+def _modo_semantica_falso():
+    return os.environ.get("CLIPPIT_SEMANTICA_FALSO") == "1"
+
+
+def _servidor_pronto():
+    return os.path.exists(READY_FILE) and healthy()
+
+
+def _motivo_erro_servidor(exc: BaseException) -> str:
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code}"
+    if isinstance(exc, RuntimeError):
+        s = str(exc)
+        if s:
+            return s[:240]
+    return type(exc).__name__
+
+
+def _erro_rota_cli(caminho: str, exc: BaseException) -> dict:
+    msg = _motivo_erro_servidor(exc)
+    if caminho == "/semantica/historico":
+        return {"pronto": False, "motivo": "erro", "itens": [], "detalhe": msg}
+    if caminho == "/documentos/status":
+        return {
+            "ativo": False,
+            "pastas": [],
+            "arquivos": 0,
+            "trechos": 0,
+            "indexando": False,
+            "ultima": None,
+            "motivo": "erro",
+            "detalhe": msg,
+        }
+    if caminho == "/documentos/indexar":
+        return {"ok": False, "motivo": "erro", "detalhe": msg}
+    if caminho == "/documentos/buscar":
+        return {"itens": [], "motivo": "erro", "detalhe": msg}
+    if caminho == "/documentos/perguntar":
+        return {
+            "resposta": f"Não consegui falar com a IA: {msg}",
+            "fontes": [],
+            "modelo": "",
+            "nuvem": False,
+        }
+    return {"ok": False, "motivo": "erro", "detalhe": msg}
+
+
+def _rota_cli(caminho, payload, cfg, local_fn, *, usar_servidor=True, timeout=300):
+    """CLI: processo curto fala com o servidor; testes (CLIPPIT_SEMANTICA_FALSO) ficam in-process."""
+    if _modo_semantica_falso() or not usar_servidor:
+        return local_fn(payload, cfg)
+    try:
+        return api_json_post(caminho, payload, cfg, timeout=timeout)
+    except Exception as exc:
+        return _erro_rota_cli(caminho, exc)
 
 
 def _completar_chat_documentos(mensagens):
@@ -5912,31 +5984,56 @@ def main():
             payload = json.loads(sys.stdin.read() or "{}")
         except ValueError:
             payload = {}
-        print(json.dumps(rota_semantica_historico(payload, cfg), ensure_ascii=False))
+        usar_srv = ai_on() and _hist_semantico_ligado(cfg) and _modelo_embed_existe()
+        out = _rota_cli(
+            "/semantica/historico", payload, cfg, rota_semantica_historico,
+            usar_servidor=usar_srv, timeout=90,
+        )
+        print(json.dumps(out, ensure_ascii=False))
     elif arg == "--documentos-status":
         try:
             payload = json.loads(sys.stdin.read() or "{}")
         except ValueError:
             payload = {}
-        print(json.dumps(rota_documentos_status(payload, cfg), ensure_ascii=False))
+        pastas = ia_documentos.docs_pastas_de_cfg(cfg)
+        usar_srv = ia_documentos.docs_ativo(cfg) and bool(pastas) and _servidor_pronto()
+        out = _rota_cli(
+            "/documentos/status", payload, cfg, rota_documentos_status, usar_servidor=usar_srv,
+        )
+        print(json.dumps(out, ensure_ascii=False))
     elif arg == "--documentos-indexar":
         try:
             payload = json.loads(sys.stdin.read() or "{}")
         except ValueError:
             payload = {}
-        print(json.dumps(rota_documentos_indexar(payload, cfg), ensure_ascii=False))
+        pastas = ia_documentos.docs_pastas_de_cfg(cfg)
+        usar_srv = ia_documentos.docs_ativo(cfg) and bool(pastas)
+        out = _rota_cli(
+            "/documentos/indexar", payload, cfg, rota_documentos_indexar, usar_servidor=usar_srv,
+        )
+        print(json.dumps(out, ensure_ascii=False))
     elif arg == "--documentos-buscar":
         try:
             payload = json.loads(sys.stdin.read() or "{}")
         except ValueError:
             payload = {}
-        print(json.dumps(rota_documentos_buscar(payload, cfg), ensure_ascii=False))
+        pastas = ia_documentos.docs_pastas_de_cfg(cfg)
+        usar_srv = ia_documentos.docs_ativo(cfg) and bool(pastas)
+        out = _rota_cli(
+            "/documentos/buscar", payload, cfg, rota_documentos_buscar, usar_servidor=usar_srv,
+        )
+        print(json.dumps(out, ensure_ascii=False))
     elif arg == "--documentos-perguntar":
         try:
             payload = json.loads(sys.stdin.read() or "{}")
         except ValueError:
             payload = {}
-        print(json.dumps(rota_documentos_perguntar(payload, cfg), ensure_ascii=False))
+        pastas = ia_documentos.docs_pastas_de_cfg(cfg)
+        usar_srv = ia_documentos.docs_ativo(cfg) and bool(pastas)
+        out = _rota_cli(
+            "/documentos/perguntar", payload, cfg, rota_documentos_perguntar, usar_servidor=usar_srv,
+        )
+        print(json.dumps(out, ensure_ascii=False))
     elif arg == "--learn":
         data = json.loads(sys.stdin.read())
         remember(data)

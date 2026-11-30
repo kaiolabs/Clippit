@@ -5,6 +5,7 @@ extensão usam (HTTP 502 + "[IA] motivo")."""
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -54,15 +55,10 @@ class ClippitCorrectNuvemTest(unittest.TestCase):
         cls.nuvem = ServidorFalso().__enter__()
         # Uma cópia com portas livres: o servidor de verdade do usuário pode estar rodando nas portas de sempre.
         llama, pipe, embed = portas_livres(3)
-        with open(ORIGINAL, encoding="utf-8") as f:
-            codigo = f.read()
-        for nome, porta in (("LLAMA_PORT", llama), ("PIPE_PORT", pipe), ("EMBED_PORT", embed)):
-            codigo, trocas = re.subn(rf"^{nome} = \d+", f"{nome} = {porta}", codigo, flags=re.M)
-            assert trocas == 1, nome
+        cls.llama_port, cls.pipe_port, cls.embed_port = llama, pipe, embed
         cls.script = os.path.join(base, "bin", "clippit-correct")
         os.makedirs(os.path.dirname(cls.script))
-        with open(cls.script, "w", encoding="utf-8") as f:
-            f.write(codigo)
+        shutil.copy2(ORIGINAL, cls.script)
         # PATH sem nada: nem secret-tool (o chaveiro de verdade do usuário), nem nvidia-smi, nem llama-server.
         vazio = os.path.join(base, "vazio")
         os.makedirs(vazio)
@@ -70,6 +66,7 @@ class ClippitCorrectNuvemTest(unittest.TestCase):
             "PATH": vazio, "HOME": os.path.join(base, "home"), "XDG_CONFIG_HOME": os.path.join(base, "config"),
             "XDG_STATE_HOME": os.path.join(base, "state"), "XDG_CACHE_HOME": os.path.join(base, "cache"),
             "XDG_RUNTIME_DIR": os.path.join(base, "run"), "CLIPPIT_IA_DIR": SCRIPTS,
+            "CLIPPIT_PORT": str(pipe), "CLIPPIT_EMBED_PORT": str(embed), "CLIPPIT_LLAMA_PORT": str(llama),
         }
         if cls.chave_no_ambiente:
             cls.env["NUVEM_KEY"] = CHAVE

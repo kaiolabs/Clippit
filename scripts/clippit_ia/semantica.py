@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 import threading
+import time
 from typing import Callable
 
 from clippit_ia import busca_hibrida, vetores_util
@@ -16,6 +17,7 @@ _MAX_BYTES_CACHE = 40 * 1024 * 1024
 _LOTE_EMBED = 12
 _INDEX_LOCK = threading.Lock()
 _INDEX_POR_DB: dict[str, "HistoricoSemantico"] = {}
+_INTERVALO_FLUSH_S = 5.0
 
 
 def _texto_item(texto: str, ocr: str) -> str:
@@ -40,6 +42,10 @@ def apagar_cache_historico(aprendizado_dir: str) -> None:
         for chave in list(_INDEX_POR_DB):
             if chave.split("\0", 1)[-1] == cache:
                 _INDEX_POR_DB.pop(chave, None)
+
+
+def _embed_sem_modelo(_textos: list[str]) -> None:
+    return None
 
 
 class HistoricoSemantico:
@@ -75,6 +81,27 @@ class HistoricoSemantico:
                 if isinstance(v, dict) and v.get("h") and v.get("v"):
                     self._itens[i] = {"hash": v["h"], "vector": v["v"]}
 
+    def _dados_cache(self) -> dict:
+        return {str(i): {"h": it["hash"], "v": it["vector"]} for i, it in self._itens.items()}
+
+    def _podar_bytes_uma_vez(self, dados: dict) -> dict:
+        bruto = json.dumps(dados, ensure_ascii=False).encode()
+        if len(bruto) <= _MAX_BYTES_CACHE:
+            return dados
+        ids_ord = sorted(int(k) for k in dados)
+        n = len(ids_ord)
+        if n <= 1:
+            return dados
+        tam = len(bruto)
+        alvo = _MAX_BYTES_CACHE
+        proporcao = alvo / tam
+        manter = max(1, int(n * proporcao * 0.92))
+        cortar = ids_ord[: n - manter]
+        for i in cortar:
+            dados.pop(str(i), None)
+            self._itens.pop(i, None)
+        return dados
+
     def _salvar_cache(self) -> None:
         if not self._itens:
             try:
@@ -85,14 +112,8 @@ class HistoricoSemantico:
         if len(self._itens) > _MAX_ITENS_CACHE:
             manter = sorted(self._itens)[- _MAX_ITENS_CACHE :]
             self._itens = {i: self._itens[i] for i in manter}
-        dados = {str(i): {"h": it["hash"], "v": it["vector"]} for i, it in self._itens.items()}
-        bruto = json.dumps(dados, ensure_ascii=False)
-        if len(bruto.encode()) > _MAX_BYTES_CACHE:
-            for i in sorted(self._itens):
-                if len(json.dumps(dados, ensure_ascii=False).encode()) <= _MAX_BYTES_CACHE:
-                    break
-                dados.pop(str(i), None)
-                self._itens.pop(i, None)
+        dados = self._dados_cache()
+        dados = self._podar_bytes_uma_vez(dados)
         if not dados:
             try:
                 os.unlink(self.cache_path)
@@ -166,17 +187,28 @@ class HistoricoSemantico:
             self._salvar_cache()
         return mudou
 
-    def sincronizar(self, *, segundo_plano: bool = True) -> None:
+    def sincronizar(
+        self,
+        *,
+        segundo_plano: bool = True,
+        ao_progredir: Callable[[], None] | None = None,
+    ) -> None:
         self.podar_com_banco()
         if segundo_plano:
-            if self._indexando:
-                return
-            self._indexando = True
-            threading.Thread(target=self._sincronizar_corpo, daemon=True).start()
+            with self._lock:
+                if self._indexando:
+                    return
+                self._indexando = True
+            threading.Thread(
+                target=self._sincronizar_corpo,
+                args=(ao_progredir,),
+                daemon=True,
+            ).start()
             return
-        self._sincronizar_corpo()
+        self._sincronizar_corpo(ao_progredir)
 
-    def _sincronizar_corpo(self) -> None:
+    def _sincronizar_corpo(self, ao_progredir: Callable[[], None] | None = None) -> None:
+        ultimo_flush = 0.0
         try:
             registros = self._ler_db()
             if not registros:
@@ -207,6 +239,15 @@ class HistoricoSemantico:
                     for (i, _texto, h), v in zip(lote, vecs):
                         self._itens[i] = {"hash": h, "vector": [round(x, 5) for x in v]}
                     mudou = True
+                agora = time.monotonic()
+                if mudou and (agora - ultimo_flush >= _INTERVALO_FLUSH_S or off + _LOTE_EMBED >= len(pendentes)):
+                    self._salvar_cache()
+                    ultimo_flush = agora
+                if ao_progredir:
+                    try:
+                        ao_progredir()
+                    except Exception:
+                        pass
             if mudou:
                 self._salvar_cache()
         finally:
@@ -261,29 +302,40 @@ def obter_indexador(
         return _INDEX_POR_DB[chave]
 
 
+def _resolver_embed_fn(
+    embed_fn: Callable[[list[str]], list[list[float]] | None] | None,
+) -> Callable[[list[str]], list[list[float]] | None]:
+    if embed_fn is not None:
+        return embed_fn
+    if os.environ.get("CLIPPIT_SEMANTICA_FALSO") == "1":
+        return vetores_util.embed_falso
+    return _embed_sem_modelo
+
+
 def semantica_historico(
     consulta: str,
     limite: int,
     *,
     data_dir: str,
     aprendizado_dir: str,
-    embed_fn: Callable[[list[str]], list[list[float]] | None],
+    embed_fn: Callable[[list[str]], list[list[float]] | None] | None,
     ia_ligada: bool,
     historico_semantico: bool,
     modelo_embed_existe: bool,
+    ao_progredir: Callable[[], None] | None = None,
 ) -> dict:
     if not ia_ligada or not historico_semantico:
         apagar_cache_historico(aprendizado_dir)
         motivo = "ia_desligada"
         return {"pronto": False, "motivo": motivo, "itens": []}
     if os.environ.get("CLIPPIT_SEMANTICA_FALSO") != "1" and not modelo_embed_existe:
-        idx = obter_indexador(data_dir, aprendizado_dir, embed_fn or vetores_util.embed_falso)
+        idx = obter_indexador(data_dir, aprendizado_dir, _embed_sem_modelo)
         idx.podar_com_banco()
         return {"pronto": False, "motivo": "sem_modelo", "itens": []}
-    fn = embed_fn or vetores_util.embed_falso
+    fn = _resolver_embed_fn(embed_fn)
     idx = obter_indexador(data_dir, aprendizado_dir, fn)
     idx.podar_com_banco()
-    idx.sincronizar(segundo_plano=True)
+    idx.sincronizar(segundo_plano=True, ao_progredir=ao_progredir)
     indexados, total, indexando = idx.status_indexacao()
     if not consulta.strip():
         return {

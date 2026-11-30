@@ -53,16 +53,12 @@ class AgenteServidorBase(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         base = cls.tmp.name
         llama, pipe, embed = portas_livres(3)
-        with open(ORIGINAL, encoding="utf-8") as f:
-            codigo = f.read()
-        for nome, porta in (("LLAMA_PORT", llama), ("PIPE_PORT", pipe), ("EMBED_PORT", embed)):
-            codigo, trocas = re.subn(rf"^{nome} = \d+", f"{nome} = {porta}", codigo, flags=re.M)
-            assert trocas == 1, nome
+        import shutil
+
         cls.pipe_port = pipe
         cls.script = os.path.join(base, "bin", "clippit-correct")
         os.makedirs(os.path.dirname(cls.script))
-        with open(cls.script, "w", encoding="utf-8") as f:
-            f.write(codigo)
+        shutil.copy2(ORIGINAL, cls.script)
         bin_dir = os.path.join(base, "bin")
         cls.fake_log = os.path.join(base, "fake.log")
         cmd = "codex" if cls.provedor == "cli-codex" else "claude"
@@ -97,6 +93,9 @@ esac
             "XDG_CACHE_HOME": os.path.join(base, "cache"),
             "XDG_RUNTIME_DIR": os.path.join(base, "run"),
             "CLIPPIT_IA_DIR": SCRIPTS,
+            "CLIPPIT_PORT": str(pipe),
+            "CLIPPIT_EMBED_PORT": str(embed),
+            "CLIPPIT_LLAMA_PORT": str(llama),
             "CLIPPIT_FAKE_CENARIO": cls.cenario,
             "CLIPPIT_FAKE_LENTO_SEC": cls.lento_sec,
             # Onde o cenário "imagem" do Codex falso diz que salvou a imagem que gerou.

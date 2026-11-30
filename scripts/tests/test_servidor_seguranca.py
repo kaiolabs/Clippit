@@ -14,11 +14,15 @@ from tests.test_clippit_correct import ClippitCorrectNuvemTest, completa
 from tests.test_correct_status import carregar_correct
 
 
-def _porta_do_script(caminho):
+def _porta_do_script(caminho, env=None):
+    if env and env.get("CLIPPIT_PORT"):
+        return int(env["CLIPPIT_PORT"])
     with open(caminho, encoding="utf-8") as f:
         for linha in f:
             if linha.startswith("PIPE_PORT = "):
-                return int(linha.split("=", 1)[1].strip())
+                parte = linha.split("=", 1)[1].strip()
+                if parte.isdigit():
+                    return int(parte)
     raise AssertionError("PIPE_PORT não encontrado")
 
 
@@ -45,7 +49,7 @@ class ServidorSegurancaNuvemTest(ClippitCorrectNuvemTest):
     def setUp(self):
         super().setUp()
         self.nuvem.rota("POST", "/v1/chat/completions", completa('{"resposta":"oi"}'))
-        self.porta = _porta_do_script(self.script)
+        self.porta = _porta_do_script(self.script, self.env)
         self.executar("--warm")
 
     def test_ask_com_origin_bloqueia_e_nao_chama_nuvem(self):
