@@ -19,6 +19,10 @@ on:
       - 'scripts/tests/test-gnome-smoke-regression.sh'
       - '.github/workflows/gnome-compat.yml'
 
+# Nenhum passo publica nada: só lê o repositório.
+permissions:
+  contents: read
+
 concurrency:
   group: gnome-compat-${{ github.ref }}
   cancel-in-progress: true
@@ -45,7 +49,14 @@ jobs:
           gnome-shell --version
           bash scripts/tests/gnome-headless.sh start gnome-extension/clippit-corretor@clippit "$GNOME_HEADLESS_BASE"
           bash scripts/tests/gnome-headless.sh smoke "$GNOME_HEADLESS_BASE"
-          bash scripts/tests/gnome-headless.sh stop "$GNOME_HEADLESS_BASE"
+
+      # Num passo à parte e com `always()`: se a fumaça falhar o Shell de teste (e o dbus e os serviços dele) não pode
+      # ficar vivo, o que importa num runner que dura mais que o job.
+      - name: Derruba o Shell de teste
+        if: always()
+        env:
+          GNOME_HEADLESS_BASE: /tmp/gs-test/ci-ubuntu
+        run: bash scripts/tests/gnome-headless.sh stop "$GNOME_HEADLESS_BASE"
 
       # Cada caso quebra a extensão de propósito (orientation, segredo do cofre, busca com texto do cofre…) e exige que a
       # fumaça reprove pelo motivo certo; um caso que reprova por outro motivo também falha.
@@ -55,8 +66,9 @@ jobs:
   smoke-fedora:
     # GNOME 47+ no Fedora em container, com o logind, o upower e o localed simulados (scripts/tests/gnome/logind-mock.sh).
     # Fedora 41 = GNOME 47, 42 = 48, 43 = 49, 44 = 50. O que passa aqui é o que o metadata.json da extensão declara:
-    # vermelho num destes jobs é uma regressão naquela versão. Não bloqueia o merge só para uma falha de infraestrutura
-    # (espelho do dnf, imagem) não travar o PR; quem revisa olha a cor.
+    # vermelho num destes jobs é uma regressão naquela versão. NUNCA bloqueia o merge (`continue-on-error`), nem por
+    # regressão nem por falha de infraestrutura (espelho do dnf, imagem) travar o PR: o workflow fica verde mesmo com
+    # estes jobs vermelhos, então quem revisa tem que olhar a cor de cada um.
     name: headless canário (${{ matrix.image }})
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -91,4 +103,9 @@ jobs:
             exit 1
           }
           bash scripts/tests/gnome-headless.sh smoke "$GNOME_HEADLESS_BASE"
-          bash scripts/tests/gnome-headless.sh stop "$GNOME_HEADLESS_BASE"
+
+      - name: Derruba o Shell de teste
+        if: always()
+        env:
+          GNOME_HEADLESS_BASE: /var/tmp/gs-test-ci
+        run: bash scripts/tests/gnome-headless.sh stop "$GNOME_HEADLESS_BASE"

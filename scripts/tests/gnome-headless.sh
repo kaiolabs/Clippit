@@ -117,6 +117,14 @@ _normalizar_base() {
   printf '%s' "$b"
 }
 
+# `_normalizar_base` resolveu os links na hora de validar. Antes do `rm -rf` o caminho tem que continuar sendo o mesmo:
+# se agora ele resolve para outro lugar (um prefixo virou link para uma pasta de verdade, por exemplo a da casa), o
+# `rm -rf` apagaria fora de /tmp. Também recusa uma base que é, ela mesma, um link.
+_base_ainda_vale() {
+  local b="$1"
+  [ ! -L "$b" ] && [ "$(realpath -m -- "$b" 2>/dev/null || true)" = "$b" ]
+}
+
 # Nome do escopo do systemd desta base (só [A-Za-z0-9-]).
 _unidade_da_base() {
   local limpo
@@ -287,12 +295,18 @@ _cmd() {
             nice -n 10 env GNOME_HEADLESS_DENTRO_DO_ESCOPO=1 bash "$0" start "$EXT" "$BASE"
         fi
       fi
+      # Ctrl+C (ou kill) durante a subida, que espera até 3 minutos o Shell ficar pronto: derruba a base em vez de
+      # deixar o Shell, o dbus e os serviços dele (pesados) vivos até o vigia vencer.
+      # Depois de pronto o Shell fica vivo de propósito (o `smoke` e o `stop` vêm em outro comando).
+      trap 'trap - INT TERM; GNOME_HEADLESS_DENTRO_DO_ESCOPO= _stop "$BASE" >/dev/null 2>&1 || true; exit 130' INT TERM
       # Falhou no meio: não deixa nada vivo (o log da base continua lá para diagnóstico).
       _start "$EXT" "$BASE" || {
         local rc=$?
+        trap - INT TERM
         GNOME_HEADLESS_DENTRO_DO_ESCOPO= _stop "$BASE" >/dev/null 2>&1 || true
         exit "$rc"
       }
+      trap - INT TERM
       ;;
     smoke)
       local BASE
@@ -319,6 +333,10 @@ _cmd() {
       ;;
     _vigia)
       _vigia "$2" "$3" "$4"
+      ;;
+    _base-confere)
+      # Só para os testes das guardas (sem subir nada): sai com 0 se a base ainda é a que foi validada.
+      _base_ainda_vale "${2:?base}"
       ;;
     *)
       echo "uso: $0 start|smoke|eval|stop|limpar-tudo ..." >&2
@@ -350,6 +368,10 @@ _start() {
       ;;
   esac
   bash "$0" stop "$BASE" >/dev/null 2>&1 || true
+  if ! _base_ainda_vale "$BASE"; then
+    echo "gnome-headless: o caminho da base ($BASE) mudou para outro lugar (link?) desde que foi conferido; não apaguei nada." >&2
+    return 1
+  fi
   rm -rf "$BASE"
   mkdir -p "$BASE/runtime" "$BASE/data/gnome-shell/extensions" "$BASE/config/glib-2.0/settings" "$BASE/cache"
   chmod 700 "$BASE/runtime"

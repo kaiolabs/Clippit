@@ -5,6 +5,10 @@ on:
     branches: [master]
   pull_request:
 
+# Nenhum passo publica nada: checkout, cache, compilação e testes só precisam ler o repositório.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -16,6 +20,8 @@ jobs:
   rust:
     name: Rust (fmt, clippy, test, build)
     runs-on: ubuntu-24.04
+    # Uma CI normal leva de 3 a 6 minutos (uns 15 com o cache frio): um teste pendurado não ocupa o runner por horas.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -48,6 +54,7 @@ jobs:
   scripts:
     name: Scripts and GNOME extension
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -157,9 +164,11 @@ jobs:
           node scripts/check-gnome-api.mjs
           node scripts/test-check-gnome-api.mjs
 
-      - name: Sintaxe do harness gnome-headless
+      - name: Sintaxe e guardas do harness gnome-headless
         run: |
           bash -n scripts/tests/gnome-headless.sh
+          # Sem subir GNOME: a base trocada por um link não pode ser apagada, e o start derruba a base no Ctrl+C.
+          bash scripts/tests/test-gnome-headless-guardas.sh
           for f in scripts/tests/gnome/pw-record-falso.py scripts/tests/gnome/clippit-cofre-falso.py; do
             python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$f"
           done

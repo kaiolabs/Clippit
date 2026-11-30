@@ -171,9 +171,10 @@ Observações no Nix:
 
 - O motor da IA é o `llama-cpp` do nixpkgs (no processador, por padrão). Não use "instalar llama.cpp" nas
   Configurações: ele baixa uma versão do Ubuntu que não roda no NixOS. Os modelos baixam normalmente.
-- A extensão declara o **GNOME Shell 46–50** no `metadata.json`, as versões em que a fumaça headless passa na CI
-  (só o 46 foi usado numa sessão real). Numa versão mais nova o GNOME pode recusar carregar a extensão, salvo
-  desativar a validação de versão.
+- A extensão declara o **GNOME Shell 46–50** no `metadata.json`. A fumaça headless roda no 46 na CI e, como
+  canário que não bloqueia, no 47–50 (um canário vermelho não derruba o workflow: olhe a cor dele); só o 46 foi
+  usado numa sessão real. Numa versão mais nova o GNOME pode recusar carregar a extensão, salvo desativar a
+  validação de versão.
 - O ditado por voz precisa do `faster-whisper`, que não vem no pacote.
 
 ## Provedores de IA

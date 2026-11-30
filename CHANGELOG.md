@@ -82,10 +82,11 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 - **GNOME Shell 46–50 groundwork:** the extension detects APIs instead of versions (`St.BoxLayout` orientation,
   window maximize) and `scripts/check-gnome-api.mjs` fails the CI when the extension uses an API that a newer
   GNOME Shell removed. A headless Shell smoke test (it drives the launcher, the top bar menu, a background AI
-  turn, dictation, region OCR and the vault screen, and fails on any `JS ERROR`) is required in CI on Ubuntu 24.04
-  / GNOME 46 and runs as a non-blocking canary on Fedora 41–44 (GNOME 47–50). It passes on all five, so the
-  extension metadata now lists GNOME 46–50. Only 46 has been used in a real session; 47–50 are verified by the
-  headless test alone (software rendering, fake tools).
+  turn, dictation, region OCR and the vault screen, and fails on any `JS ERROR`) runs in CI on Ubuntu 24.04 /
+  GNOME 46 and as non-blocking canaries on Fedora 41–44 (GNOME 47–50). It passed on all five when this was added,
+  so the extension metadata lists GNOME 46–50. The canaries never block a merge (the workflow stays green even
+  when one is red), so whoever reviews a PR has to look at their colour. Only 46 has been used in a real session;
+  47–50 are verified by the headless test alone (software rendering, fake tools).
 - **Rich clipboard history:** each item now remembers where it came from (the app, and the window title unless
   `history.store_source_title` is off), which formats the clipboard offered, the HTML (`history.store_html`,
   paste with formatting), copied files, colors and links. In the launcher: filter chips (today, this week, pinned,
