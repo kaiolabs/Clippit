@@ -42,7 +42,13 @@ fn handle_clipboard_text(
             TextOutcome::Duplicate
         }
         Err(e) => {
-            error!("Failed to save entry: {}", e);
+            // A falha também é lembrada: sem isso o mesmo texto seria tentado de novo a cada poll (80 ms) e o
+            // journal se encheria de erros. Texto inválido (vazio, grande demais) nunca passaria; numa falha de
+            // armazenamento basta copiar de novo.
+            error!(
+                "Failed to save entry (not retried until the clipboard changes): {}",
+                e
+            );
             *last_text = Some(text);
             TextOutcome::Failed
         }
