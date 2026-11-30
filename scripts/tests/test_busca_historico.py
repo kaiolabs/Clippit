@@ -75,7 +75,11 @@ class TestBuscaHistorico(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.data = self.tmp.name
         self.db = os.path.join(self.data, "history.db")
-        os.environ["CLIPPIT_DATA_DIR"] = self.data
+        # `patch.dict` devolve o ambiente como estava, inclusive variáveis que um teste definir depois
+        # (CLIPPIT_APRENDIZADO), sem apagar uma CLIPPIT_DATA_DIR que já existisse fora do teste.
+        patcher = mock.patch.dict(os.environ, {"CLIPPIT_DATA_DIR": self.data})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         schema_novo(self.db)
         self.busca = load_busca()
         self.busca.DATA = self.data
@@ -115,7 +119,6 @@ class TestBuscaHistorico(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
-        os.environ.pop("CLIPPIT_DATA_DIR", None)
         self.busca._nome_app.cache_clear()
         self.busca._desktop_name.cache_clear()
 

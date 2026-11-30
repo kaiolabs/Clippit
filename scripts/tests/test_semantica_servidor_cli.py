@@ -146,16 +146,29 @@ class CorridaIndexandoTest(unittest.TestCase):
         con.close()
 
     def test_apenas_uma_thread_indexando(self):
-        inicios = []
+        liberar = threading.Event()
+        threads = []
         orig = threading.Thread.start
 
         def espia(self_th, *a, **kw):
-            inicios.append(time.time())
+            threads.append(self_th)
             return orig(self_th, *a, **kw)
 
-        idx = semantica.HistoricoSemantico(self.db, self.cache, vetores_util.embed_falso)
-        with mock.patch.object(threading.Thread, "start", espia):
-            idx.sincronizar(segundo_plano=True)
-            idx.sincronizar(segundo_plano=True)
-            idx.sincronizar(segundo_plano=True)
-        self.assertEqual(len(inicios), 1)
+        def embed_preso(textos):
+            # A primeira indexação só termina depois dos três pedidos: sem isso o resultado dependeria
+            # da velocidade da máquina (e a thread ainda escreveria na pasta temporária ao apagá-la).
+            liberar.wait(timeout=10)
+            return vetores_util.embed_falso(textos)
+
+        idx = semantica.HistoricoSemantico(self.db, self.cache, embed_preso)
+        try:
+            with mock.patch.object(threading.Thread, "start", espia):
+                idx.sincronizar(segundo_plano=True)
+                idx.sincronizar(segundo_plano=True)
+                idx.sincronizar(segundo_plano=True)
+            self.assertEqual(len(threads), 1)
+        finally:
+            liberar.set()
+            for th in threads:
+                th.join(timeout=10)
+        self.assertFalse(idx._indexando, "a indexação deveria ter terminado antes de apagar a pasta temporária")

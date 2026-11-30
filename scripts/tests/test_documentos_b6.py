@@ -136,18 +136,26 @@ class IndicePrivacidadeBuscaTest(unittest.TestCase):
     def test_indexar_uma_thread(self):
         idx = self._idx()
         chamadas = []
+        liberar = threading.Event()
         orig = idx._indexar_corpo
 
-        def lento():
+        def preso():
+            chamadas.append(1)
+            # Segura a primeira indexação até o segundo pedido chegar (sem depender de sleep).
+            liberar.wait(timeout=10)
             orig()
 
-        idx._indexar_corpo = lento
-        idx.indexar(segundo_plano=True)
-        time.sleep(0.05)
-        idx.indexar(segundo_plano=True)
-        time.sleep(0.3)
-        # Se duas threads correrem, o segundo indexar não deveria ter efeito duplicado imediato
-        self.assertFalse(idx._indexando)
+        idx._indexar_corpo = preso
+        try:
+            idx.indexar(segundo_plano=True)
+            idx.indexar(segundo_plano=True)  # ignorado: já existe uma indexação em andamento
+        finally:
+            liberar.set()
+            limite = time.monotonic() + 10
+            while idx._indexando and time.monotonic() < limite:
+                time.sleep(0.01)
+        self.assertEqual(len(chamadas), 1)
+        self.assertFalse(idx._indexando, "a indexação deveria ter terminado antes de apagar a pasta temporária")
 
 
 class VetoresResilienciaTest(unittest.TestCase):

@@ -24,6 +24,9 @@ redigir_segredos = redacao_documentos.redigir_segredos
 
 _DOCS_DIRNAME = "docs"
 _MAX_TEXTO_ARQUIVO = 5 * 1024 * 1024
+# Documentos em zip (docx/odt/epub): cada parte descomprimida vale o mesmo que um arquivo de texto, e um
+# livro inteiro (todas as partes de HTML somadas) no máximo isto. Zip bomb de poucos KB pede GB na memória.
+_MAX_TOTAL_ZIP = 32 * 1024 * 1024
 _MAX_PROFUNDIDADE = 10
 _MAX_ARQUIVOS = 8000
 _TAMANHO_TRECHO = 800
@@ -74,10 +77,29 @@ def extrair_html(bruto: bytes) -> str:
     return p.texto()
 
 
+class _MuitoGrande(Exception):
+    """Uma parte do zip descomprimida passa do limite: o arquivo não é indexado."""
+
+
+def _ler_parte_zip(z: zipfile.ZipFile, nome: str, limite: int | None = None) -> bytes:
+    """Lê uma parte do zip sem nunca descomprimir mais que `limite` bytes (padrão: o de arquivo de texto)."""
+    limite = _MAX_TEXTO_ARQUIVO if limite is None else limite
+    info = z.getinfo(nome)
+    # O tamanho do cabeçalho já recusa o óbvio sem descomprimir nada…
+    if info.file_size > limite:
+        raise _MuitoGrande(nome)
+    # …e a leitura é limitada de qualquer jeito, caso o cabeçalho minta.
+    with z.open(info) as f:
+        dados = f.read(limite + 1)
+    if len(dados) > limite:
+        raise _MuitoGrande(nome)
+    return dados
+
+
 def extrair_docx(caminho: str) -> str:
     try:
         with zipfile.ZipFile(caminho) as z:
-            xml = z.read("word/document.xml")
+            xml = _ler_parte_zip(z, "word/document.xml")
         root = ET.fromstring(xml)
         ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
         partes = []
@@ -85,6 +107,8 @@ def extrair_docx(caminho: str) -> str:
             if t.text:
                 partes.append(t.text)
         return " ".join(partes)
+    except _MuitoGrande:
+        raise
     except Exception:
         return ""
 
@@ -92,9 +116,11 @@ def extrair_docx(caminho: str) -> str:
 def extrair_odt(caminho: str) -> str:
     try:
         with zipfile.ZipFile(caminho) as z:
-            xml = z.read("content.xml")
+            xml = _ler_parte_zip(z, "content.xml")
         root = ET.fromstring(xml)
         return " ".join(root.itertext())
+    except _MuitoGrande:
+        raise
     except Exception:
         return ""
 
@@ -103,10 +129,15 @@ def extrair_epub(caminho: str) -> str:
     try:
         with zipfile.ZipFile(caminho) as z:
             partes = []
+            restante = _MAX_TOTAL_ZIP
             for nome in z.namelist():
                 if nome.lower().endswith((".xhtml", ".html", ".htm")):
-                    partes.append(extrair_html(z.read(nome)))
+                    bruto = _ler_parte_zip(z, nome, min(_MAX_TEXTO_ARQUIVO, restante))
+                    restante -= len(bruto)
+                    partes.append(extrair_html(bruto))
             return "\n".join(partes)
+    except _MuitoGrande:
+        raise
     except Exception:
         return ""
 
@@ -132,12 +163,15 @@ def extrair_texto_arquivo(caminho: str) -> tuple[str, str | None]:
         if ext in _EXT_PDF:
             return extrair_pdf(caminho)
         if ext in _EXT_ZIP:
-            if ext == ".docx":
-                return extrair_docx(caminho), None
-            if ext == ".odt":
-                return extrair_odt(caminho), None
-            if ext == ".epub":
-                return extrair_epub(caminho), None
+            try:
+                if ext == ".docx":
+                    return extrair_docx(caminho), None
+                if ext == ".odt":
+                    return extrair_odt(caminho), None
+                if ext == ".epub":
+                    return extrair_epub(caminho), None
+            except _MuitoGrande:
+                return "", "muito_grande"
         if ext in _EXT_TEXTO or ext == "":
             with open(caminho, "rb") as f:
                 bruto = f.read(_MAX_TEXTO_ARQUIVO + 1)
