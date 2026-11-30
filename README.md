@@ -37,11 +37,13 @@ The settings app also has a **Funcionalidades** page that explains each feature.
 
 ## Requirements
 
-- **GNOME Shell 46 on Wayland** (tested in a real session on Zorin OS 18, based on Ubuntu 24.04; also exercised
-  in CI with an isolated headless Shell). The extension code includes compatibility shims for GNOME 47–50, but
-  `metadata.json` only lists versions verified by that headless smoke test (today: **46**). On newer GNOME you
-  may need `disable-extension-version-validation` until a version is added there, or **Hyprland / Sway / niri** with
-  the Quickshell interface (see below).
+- **GNOME Shell 46–50 on Wayland.** 46 is the one used day to day (a real session on Zorin OS 18, based on
+  Ubuntu 24.04). 47, 48, 49 and 50 (Fedora 41–44) are verified **only** by a headless smoke test in CI: an isolated
+  GNOME Shell with software rendering and fake tools that drives the launcher, the top bar menu, a background AI
+  turn, dictation, region OCR and the vault screen. Nobody has used them in a real session yet. `metadata.json`
+  lists exactly the versions that pass that test, so on anything newer you may need
+  `disable-extension-version-validation`, or use **Hyprland / Sway / niri** with the Quickshell interface (see
+  below).
 - Debian/Ubuntu packages (the installer lists the missing ones).
 - [Rust](https://rustup.rs) to build.
 - For the AI: about 4 GB of disk. A GPU with Vulkan (NVIDIA, AMD or Intel) makes it fast; it also runs on
@@ -173,9 +175,9 @@ Notes for Nix:
 
 - The AI engine is the `llama-cpp` from nixpkgs (CPU by default). Don't use "install llama.cpp" in the
   settings app: it downloads an Ubuntu build that doesn't run on NixOS. Models are downloaded as usual.
-- The GNOME extension declares only **GNOME Shell 46** in `metadata.json` (headless-smoke verified). Compatibility
-  code targets 47–50, but newer shells are not listed until the same smoke test passes in CI; without that,
-  GNOME may refuse to load the extension unless validation is disabled.
+- The GNOME extension declares **GNOME Shell 46–50** in `metadata.json`, the versions the headless smoke test
+  passes on in CI (only 46 has been used in a real session). On a newer shell GNOME may refuse to load the
+  extension unless version validation is disabled.
 - Voice dictation needs `faster-whisper`, which is not in the package.
 
 ## AI providers

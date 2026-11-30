@@ -53,9 +53,10 @@ jobs:
         run: bash scripts/tests/test-gnome-smoke-regression.sh
 
   smoke-fedora:
-    # GNOME 47+ no Fedora em container, com o logind simulado (scripts/tests/gnome/logind-mock.sh).
-    # Fedora 41 = GNOME 47 (o Shell não termina de subir no container), 42 = 48, 43 = 49, 44 = 50.
-    # Canário: o resultado é informação para a extensão declarar mais versões, não bloqueia o merge.
+    # GNOME 47+ no Fedora em container, com o logind, o upower e o localed simulados (scripts/tests/gnome/logind-mock.sh).
+    # Fedora 41 = GNOME 47, 42 = 48, 43 = 49, 44 = 50. O que passa aqui é o que o metadata.json da extensão declara:
+    # vermelho num destes jobs é uma regressão naquela versão. Não bloqueia o merge só para uma falha de infraestrutura
+    # (espelho do dnf, imagem) não travar o PR; quem revisa olha a cor.
     name: headless canário (${{ matrix.image }})
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -78,17 +79,11 @@ jobs:
           dnf -y install gnome-shell mutter dbus-daemon python3-dbusmock dbus-x11 dbus-libs \
             glib2 gjs nodejs mesa-dri-drivers mesa-libEGL mesa-libGL coreutils dbus-tools
 
-      # No Fedora 41 (GNOME 47) o Shell morre depois de subir, sem dizer por quê: sob o gdb o log mostra a causa.
-      - name: Depurador (só GNOME 47)
-        if: matrix.image == 'fedora:41'
-        run: dnf -y install gdb
-
-      - name: Fumaça headless (experimental)
+      - name: Fumaça headless (GNOME 47–50)
         env:
           GNOME_HEADLESS_BASE: /var/tmp/gs-test-ci
           # Não para na primeira seção que falha: o canário existe para dizer o que funciona em cada versão.
           GNOME_HEADLESS_SMOKE_CONTINUAR: '1'
-          GNOME_HEADLESS_GDB: ${{ matrix.image == 'fedora:41' && '1' || '' }}
         run: |
           gnome-shell --version
           bash scripts/tests/gnome-headless.sh start gnome-extension/clippit-corretor@clippit "$GNOME_HEADLESS_BASE" || {

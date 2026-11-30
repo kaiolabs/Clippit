@@ -35,11 +35,12 @@ Todos os atalhos podem ser trocados em **Configurações → Atalhos**, e os mod
 
 ## Requisitos
 
-- **GNOME Shell 46 no Wayland** (testado numa sessão real no Zorin OS 18, base Ubuntu 24.04; e na CI com Shell
-  headless isolado). O código da extensão tem camadas de compatibilidade para o GNOME 47–50, mas o
-  `metadata.json` só lista versões que passaram nessa fumaça headless (hoje: **46**). Em GNOME mais novo pode
-  ser preciso `disable-extension-version-validation` até incluir a versão ali, ou use **Hyprland / Sway / niri**
-  com a interface Quickshell (abaixo).
+- **GNOME Shell 46–50 no Wayland.** O 46 é o de uso diário (sessão real no Zorin OS 18, base Ubuntu 24.04). O 47,
+  48, 49 e 50 (Fedora 41–44) só foram verificados por uma fumaça headless na CI: um GNOME Shell isolado, com
+  renderização por software e ferramentas de mentira, que usa o lançador, o menu da barra, um turno da IA em
+  segundo plano, o ditado, o OCR por região e a tela do cofre. Ninguém usou essas versões numa sessão real ainda. O
+  `metadata.json` lista exatamente as versões que passam nesse teste; numa versão mais nova pode ser preciso
+  `disable-extension-version-validation`, ou use **Hyprland / Sway / niri** com a interface Quickshell (abaixo).
 - Pacotes do Debian/Ubuntu (o instalador diz quais faltam).
 - [Rust](https://rustup.rs) para compilar.
 - Para a IA: uns 4 GB de disco. Placa de vídeo com Vulkan (NVIDIA, AMD ou Intel) deixa rápido; também
@@ -170,9 +171,9 @@ Observações no Nix:
 
 - O motor da IA é o `llama-cpp` do nixpkgs (no processador, por padrão). Não use "instalar llama.cpp" nas
   Configurações: ele baixa uma versão do Ubuntu que não roda no NixOS. Os modelos baixam normalmente.
-- A extensão declara só o **GNOME Shell 46** no `metadata.json` (fumaça headless verificada). Há compat para
-  47–50 no código, mas versões novas só entram no metadata quando a mesma fumaça passar na CI; caso contrário o
-  GNOME pode recusar carregar, salvo desativar a validação de versão.
+- A extensão declara o **GNOME Shell 46–50** no `metadata.json`, as versões em que a fumaça headless passa na CI
+  (só o 46 foi usado numa sessão real). Numa versão mais nova o GNOME pode recusar carregar a extensão, salvo
+  desativar a validação de versão.
 - O ditado por voz precisa do `faster-whisper`, que não vem no pacote.
 
 ## Provedores de IA
