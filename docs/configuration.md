@@ -308,8 +308,8 @@ format; `desligado` disables a shortcut. Easier: **Settings → Atalhos → Troc
 | `atalho_aplicar` | `<Alt>s` | Apply all corrections |
 | `atalho_ajuste` | `<Alt>f` | Type an adjustment in the reply assistant |
 | `atalho_emoji` | `<Alt>e` | Open the emoji picker |
-| `atalho_fila_modo` | `<Control><Shift>y` | Toggle collect mode: each new copy goes to the paste queue |
-| `atalho_fila_proximo` | `<Control><Shift>u` | Paste the next item from the queue |
+| `atalho_fila_modo` | `<Alt>q` | Toggle collect mode: each new copy goes to the paste queue |
+| `atalho_fila_proximo` | `<Alt>n` | Paste the next item from the queue |
 | `atalho_snippets` | `<Alt>semicolon` | Open the snippets list |
 | `atalho_historico` | `<Alt>c` | Open the clipboard history (read by the Quickshell interface; GNOME uses its own custom shortcut) |
 | `atalhos_globais` | `true` | Quickshell interface only: `false` leaves the always-on shortcuts (launcher, AI, actions, history, assistant, game mode) to the compositor config, which calls `clippit-shell <function>` |

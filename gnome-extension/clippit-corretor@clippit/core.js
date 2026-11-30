@@ -134,7 +134,7 @@ function confValue(key, fallback) {
 const SHORTCUTS = {
     lancador: '<Alt>space', ia: '<Alt>i', acoes: '<Alt>a', assistente: '<Alt>k', modo_jogo: '<Control><Shift>e',
     sugestoes: '<Alt>o', aplicar: '<Alt>s', ajuste: '<Alt>f', emoji: '<Alt>e', snippets: '<Alt>semicolon',
-    fila_modo: '<Control><Shift>y', fila_proximo: '<Control><Shift>u',
+    fila_modo: '<Alt>q', fila_proximo: '<Alt>n',
 };
 // Atalhos de dentro do lançador (só valem com ele aberto). Mesmo arquivo, mesma troca no painel.
 // Formato do GTK; "desligado" tira o atalho. Em `copiar` só os modificadores contam (Enter + eles).
