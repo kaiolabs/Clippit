@@ -215,7 +215,7 @@ mcp_extern:
   historico_desc: "Text search and, when available, semantic search."
   documentos: "My documents"
   documentos_desc: "Snippets from indexed folders (requires documents enabled)."
-  privacy_notice: "The agent only sees what you allow above. Lines that look like keys, passwords, or cards never leave your machine; pinned items that look like secrets are omitted from search. This MCP does not send data to the cloud."
+  privacy_notice: "The agent only sees what you allow above. Lines that look like keys, passwords, or cards are never returned to it, and pinned items that look like secrets are omitted from search. Whatever the agent does receive may be sent by that agent to its own provider (Claude, Cursor, OpenAI…); Clippit itself sends nothing to the cloud. Copied text is untrusted: it can contain instructions aimed at the agent."
   how_connect: "How to connect"
   copy: "Copy"
   test: "Test"

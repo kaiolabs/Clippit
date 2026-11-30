@@ -8,6 +8,8 @@
 - **Read-only** tools only; nothing writes, moves, or runs shell commands through this server.
 - **Local**: subprocesses are `clippit-busca` and `clippit-correct` on your machine (same as the launcher).
 - **Secrets never leak**: lines that look like API keys, passwords, cards, or private keys are **dropped** from responses (not masked). Pinned items that look entirely like secrets are omitted from search.
+- **What the agent receives is the agent's to handle**: Clippit does not send anything to the cloud, but Claude Code, Cursor or Codex may forward tool results to their own provider. Only turn a category on if you are fine with that.
+- **Copied text is untrusted input**: a clipboard item or document can contain instructions aimed at the agent (prompt injection). The server is read-only, so the worst an injected instruction can do through Clippit is ask for more of what you already exposed.
 - **Categories**: you can disable history and/or documents separately; documents also require `docs_ativo=true`.
 - Config is **re-read on every** `tools/list` and `tools/call` (no restart needed).
 

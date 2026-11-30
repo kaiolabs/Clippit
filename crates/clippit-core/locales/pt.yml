@@ -215,7 +215,7 @@ mcp_extern:
   historico_desc: "Busca por texto e, se disponível, por significado."
   documentos: "Meus documentos"
   documentos_desc: "Trechos das pastas indexadas (exige documentos ligados)."
-  privacy_notice: "O agente vê só o que você liberar acima. Linhas que parecem chaves, senhas ou cartões nunca saem; itens fixados que parecem segredo somem das buscas. Nada vai para a nuvem por causa deste MCP."
+  privacy_notice: "O agente vê só o que você liberar acima. Linhas que parecem chaves, senhas ou cartões nunca são devolvidas a ele, e itens fixados que parecem segredo somem das buscas. O que o agente receber pode ser enviado por ele ao provedor dele (Claude, Cursor, OpenAI…); o próprio Clippit não envia nada para a nuvem. O texto copiado não é confiável: pode conter instruções dirigidas ao agente."
   how_connect: "Como conectar"
   copy: "Copiar"
   test: "Testar"
