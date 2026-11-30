@@ -1,14 +1,97 @@
 use anyhow::Result;
 use arboard::{Clipboard, ImageData};
-use clippit_core::{ClipboardEntry, Config, HistoryManager};
+use clippit_core::{ClipboardEntry, ContentValidator, HistoryManager};
 use image::{self, DynamicImage, ImageFormat};
 use std::io::Cursor;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::time::sleep;
 use tracing::{error, info, warn};
 
+use crate::config_cache::ConfigCache;
+use crate::image_seen::{fingerprint, ImageSeen};
 use crate::ocr_processor;
+use crate::retry::{RetryGate, SAVE_RETRY_DELAY};
+
+/// Abstração do histórico para permitir injetar falhas de armazenamento nos testes.
+trait EntrySink {
+    fn add_entry(&mut self, entry: ClipboardEntry) -> Result<Option<i64>>;
+}
+
+impl EntrySink for HistoryManager {
+    fn add_entry(&mut self, entry: ClipboardEntry) -> Result<Option<i64>> {
+        HistoryManager::add_entry(self, entry)
+    }
+}
+
+/// Estado do último texto processado e da pausa entre novas tentativas de gravação.
+#[derive(Default)]
+struct TextState {
+    last: Option<String>,
+    retry: RetryGate<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum TextOutcome {
+    Unchanged,
+    Waiting,
+    Saved(i64),
+    Duplicate,
+    Rejected,
+    Failed,
+}
+
+/// Processa um novo texto da área de transferência (sem depender de arboard).
+fn handle_clipboard_text<S: EntrySink>(
+    history: &Mutex<S>,
+    state: &mut TextState,
+    text: String,
+    now: Instant,
+) -> TextOutcome {
+    if state.last.as_ref() == Some(&text) {
+        return TextOutcome::Unchanged;
+    }
+
+    if state.retry.should_wait(&text, now) {
+        return TextOutcome::Waiting;
+    }
+
+    info!("Clipboard text changed, saving to history");
+
+    let entry = ClipboardEntry::new_text(text.clone());
+    let mut manager = history.lock().unwrap();
+    match manager.add_entry(entry) {
+        Ok(Some(id)) => {
+            state.last = Some(text);
+            state.retry.clear();
+            TextOutcome::Saved(id)
+        }
+        Ok(None) => {
+            state.last = Some(text);
+            state.retry.clear();
+            TextOutcome::Duplicate
+        }
+        Err(e) => {
+            if ContentValidator::validate_text(&text).is_err() {
+                // Texto inválido nunca passará; não repetir a cada poll nem a cada 5 s.
+                error!(
+                    "Failed to save entry: text was rejected and will not be retried until the clipboard changes: {}",
+                    e
+                );
+                state.last = Some(text);
+                state.retry.clear();
+                TextOutcome::Rejected
+            } else {
+                error!(
+                    "Failed to save entry (will retry in {:?}): {}",
+                    SAVE_RETRY_DELAY, e
+                );
+                state.retry.failed(text, now, SAVE_RETRY_DELAY);
+                TextOutcome::Failed
+            }
+        }
+    }
+}
 
 pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Result<()> {
     info!("Starting clipboard monitor (Wayland-native with arboard)...");
@@ -46,18 +129,20 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
         )
     })?;
 
-    let mut last_text: Option<String> = None;
+    let mut text_state = TextState::default();
     let mut last_image_hash: Option<String> = None;
+    let mut image_seen = ImageSeen::default();
     // No GNOME o arboard lê pelo Xwayland. Se a sessão cai, o Xwayland
     // reinicia e a conexão antiga morre calada: todo get_text vira erro e
     // nada mais é gravado. Erros seguidos (fora "vazio") ou a cada 5 min:
     // abre uma conexão nova.
     let mut bad_reads: u32 = 0;
     let mut opened_at = std::time::Instant::now();
+    let mut config_cache = ConfigCache::new();
 
     loop {
-        // Load config for each iteration (to respect runtime changes)
-        let config = Config::load().unwrap_or_default();
+        // Respeita mudanças em tempo de execução com um único stat por poll.
+        let config = config_cache.get();
 
         if bad_reads >= 12 || opened_at.elapsed() >= Duration::from_secs(300) {
             if bad_reads >= 12 {
@@ -84,24 +169,15 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
         }
         match text_read {
             Ok(text) => {
-                // Check if content changed
-                if last_text.as_ref() != Some(&text) {
-                    info!("Clipboard text changed, saving to history");
-
-                    let entry = ClipboardEntry::new_text(text.clone());
-                    let mut manager = history_manager.lock().unwrap();
-
-                    match manager.add_entry(entry) {
-                        Ok(Some(id)) => {
-                            info!("Saved text entry with id {}", id);
-                            last_text = Some(text);
-                        }
-                        Ok(None) => {
-                            // Duplicate, skip
-                        }
-                        Err(e) => {
-                            error!("Failed to save entry: {}", e);
-                        }
+                let now = Instant::now();
+                match handle_clipboard_text(history_manager.as_ref(), &mut text_state, text, now) {
+                    TextOutcome::Unchanged
+                    | TextOutcome::Waiting
+                    | TextOutcome::Duplicate
+                    | TextOutcome::Rejected
+                    | TextOutcome::Failed => {}
+                    TextOutcome::Saved(id) => {
+                        info!("Saved text entry with id {}", id);
                     }
                 }
             }
@@ -111,9 +187,18 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
         }
 
         // Try to get image if enabled
+        image_seen.settings_changed(
+            config.privacy.enable_image_capture,
+            config.privacy.max_image_size_mb,
+        );
         if config.privacy.enable_image_capture {
-            match clipboard.get_image() {
-                Ok(img_data) => {
+            let now = std::time::Instant::now();
+            let image = clipboard.get_image().ok().and_then(|img_data| {
+                let fp = fingerprint(&img_data);
+                (!image_seen.should_skip(&fp, now)).then_some((img_data, fp))
+            });
+            match image {
+                Some((img_data, fp)) => {
                     // Convert arboard::ImageData to Vec<u8> (PNG format)
                     match convert_image_data_to_png(&img_data) {
                         Ok(png_bytes) => {
@@ -165,6 +250,7 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                                             info!("✅ Saved image entry with id {} (with thumbnail)", id);
                                                             last_image_hash =
                                                                 Some(current_hash.clone());
+                                                            image_seen.remember(fp);
 
                                                             // Disparar OCR em background se habilitado
                                                             if config.features.enable_ocr {
@@ -200,29 +286,32 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                                             // Update hash even for duplicates to avoid loop
                                                             last_image_hash =
                                                                 Some(current_hash.clone());
+                                                            image_seen.remember(fp);
                                                         }
                                                         Err(e) => {
                                                             error!(
                                                                 "❌ Failed to save image entry: {}",
                                                                 e
                                                             );
+                                                            image_seen.storage_failed(fp, now);
                                                         }
                                                     }
                                                 }
                                                 Err(e) => {
                                                     error!("❌ Failed to save image file: {}", e);
+                                                    image_seen.storage_failed(fp, now);
                                                 }
                                             }
                                         }
                                         Err(e) => {
                                             error!("❌ Failed to optimize image: {}", e);
+                                            image_seen.remember(fp);
                                         }
                                     }
                                 } else {
-                                    // CRITICAL: Update hash even for duplicates to avoid infinite loop!
-                                    // Without this, daemon keeps processing same image forever
-                                    // Use trace level to avoid log spam (clipboard has same image constantly)
+                                    // Mesmo PNG do último: a impressão digital bruta evita reprocessar depois.
                                     last_image_hash = Some(current_hash);
+                                    image_seen.remember(fp);
                                 }
                             } else {
                                 warn!(
@@ -230,15 +319,17 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                     png_bytes.len() / 1024 / 1024,
                                     config.privacy.max_image_size_mb
                                 );
+                                image_seen.remember(fp);
                             }
                         }
                         Err(e) => {
                             warn!("Failed to convert image data to PNG: {}", e);
+                            image_seen.remember(fp);
                         }
                     }
                 }
-                Err(_) => {
-                    // No image in clipboard - this is normal
+                None => {
+                    // Sem imagem, ou a mesma de antes (ou em pausa de nova tentativa): nada a fazer
                 }
             }
         }
@@ -390,4 +481,295 @@ pub fn set_clipboard_content(entry: &ClipboardEntry) -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::retry::SAVE_RETRY_DELAY;
+    use std::collections::VecDeque;
+
+    struct ScriptedSink {
+        results: VecDeque<Result<Option<i64>>>,
+        call_count: usize,
+    }
+
+    impl ScriptedSink {
+        fn new(results: impl IntoIterator<Item = Result<Option<i64>>>) -> Self {
+            Self {
+                results: results.into_iter().collect(),
+                call_count: 0,
+            }
+        }
+    }
+
+    impl EntrySink for ScriptedSink {
+        fn add_entry(&mut self, _entry: ClipboardEntry) -> Result<Option<i64>> {
+            self.call_count += 1;
+            self.results
+                .pop_front()
+                .unwrap_or_else(|| Ok(Some(self.call_count as i64)))
+        }
+    }
+
+    #[test]
+    fn new_text_saved_and_last_text_updated() {
+        let manager = Mutex::new(HistoryManager::new_in_memory(100).unwrap());
+        let mut state = TextState::default();
+        let t0 = Instant::now();
+
+        let outcome = handle_clipboard_text(&manager, &mut state, "hello".to_string(), t0);
+        assert_eq!(outcome, TextOutcome::Saved(1));
+        assert_eq!(state.last, Some("hello".to_string()));
+
+        let outcome = handle_clipboard_text(&manager, &mut state, "hello".to_string(), t0);
+        assert_eq!(outcome, TextOutcome::Unchanged);
+    }
+
+    #[test]
+    fn duplicate_in_history_updates_last_text_regression() {
+        let manager = Mutex::new(HistoryManager::new_in_memory(100).unwrap());
+        manager
+            .lock()
+            .unwrap()
+            .add_entry(ClipboardEntry::new_text("already".to_string()))
+            .unwrap();
+
+        let mut state = TextState::default();
+        let t0 = Instant::now();
+        assert_eq!(
+            handle_clipboard_text(&manager, &mut state, "already".to_string(), t0),
+            TextOutcome::Duplicate
+        );
+        assert_eq!(state.last, Some("already".to_string()));
+
+        assert_eq!(
+            handle_clipboard_text(&manager, &mut state, "already".to_string(), t0),
+            TextOutcome::Unchanged
+        );
+    }
+
+    #[test]
+    fn after_duplicate_new_text_still_saved() {
+        let manager = Mutex::new(HistoryManager::new_in_memory(100).unwrap());
+        manager
+            .lock()
+            .unwrap()
+            .add_entry(ClipboardEntry::new_text("dup".to_string()))
+            .unwrap();
+
+        let mut state = TextState::default();
+        let t0 = Instant::now();
+        assert_eq!(
+            handle_clipboard_text(&manager, &mut state, "dup".to_string(), t0),
+            TextOutcome::Duplicate
+        );
+
+        let outcome = handle_clipboard_text(&manager, &mut state, "fresh".to_string(), t0);
+        assert!(matches!(outcome, TextOutcome::Saved(_)));
+    }
+
+    #[test]
+    fn rejected_text_then_unchanged() {
+        let manager = Mutex::new(HistoryManager::new_in_memory(100).unwrap());
+        let mut state = TextState::default();
+        let t0 = Instant::now();
+
+        assert_eq!(
+            handle_clipboard_text(&manager, &mut state, String::new(), t0),
+            TextOutcome::Rejected
+        );
+        assert_eq!(state.last, Some(String::new()));
+
+        assert_eq!(
+            handle_clipboard_text(
+                &manager,
+                &mut state,
+                String::new(),
+                t0 + Duration::from_secs(3600)
+            ),
+            TextOutcome::Unchanged
+        );
+    }
+
+    /// Texto igual ao último visto, ou em espera pelo retry, não pode tocar no mutex do histórico.
+    /// Com o mutex envenenado, qualquer `lock().unwrap()` entraria em pânico.
+    #[test]
+    fn unchanged_and_waiting_never_touch_the_history_mutex() {
+        let manager = Mutex::new(HistoryManager::new_in_memory(100).unwrap());
+        let envenenado = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = manager.lock().unwrap();
+            panic!("envenenando o mutex de propósito");
+        }));
+        assert!(envenenado.is_err());
+        assert!(manager.is_poisoned());
+
+        let mut state = TextState {
+            last: Some("igual".to_string()),
+            retry: RetryGate::default(),
+        };
+        let t0 = Instant::now();
+        assert_eq!(
+            handle_clipboard_text(&manager, &mut state, "igual".to_string(), t0),
+            TextOutcome::Unchanged
+        );
+
+        let mut waiting_state = TextState {
+            last: None,
+            retry: RetryGate::default(),
+        };
+        waiting_state
+            .retry
+            .failed("falhou".to_string(), t0, SAVE_RETRY_DELAY);
+        assert_eq!(
+            handle_clipboard_text(
+                &manager,
+                &mut waiting_state,
+                "falhou".to_string(),
+                t0 + Duration::from_secs(1)
+            ),
+            TextOutcome::Waiting
+        );
+    }
+
+    #[test]
+    fn sequence_a_b_a_yields_two_history_entries() {
+        let manager = Mutex::new(HistoryManager::new_in_memory(100).unwrap());
+        let mut state = TextState::default();
+        let t0 = Instant::now();
+
+        handle_clipboard_text(&manager, &mut state, "A".to_string(), t0);
+        handle_clipboard_text(&manager, &mut state, "B".to_string(), t0);
+        assert_eq!(
+            handle_clipboard_text(&manager, &mut state, "A".to_string(), t0),
+            TextOutcome::Duplicate
+        );
+
+        let recent = manager.lock().unwrap().get_recent(10).unwrap();
+        assert_eq!(recent.len(), 2);
+        let texts: Vec<_> = recent
+            .iter()
+            .filter_map(|e| e.content_text.as_deref())
+            .collect();
+        assert!(texts.contains(&"A"));
+        assert!(texts.contains(&"B"));
+    }
+
+    #[test]
+    fn storage_failure_waits_five_seconds_before_retry() {
+        let sink = Mutex::new(ScriptedSink::new([
+            Err(anyhow::anyhow!("disk full")),
+            Ok(Some(7)),
+        ]));
+        let mut state = TextState::default();
+        let t0 = Instant::now();
+        let text = "persist-me".to_string();
+
+        assert_eq!(
+            handle_clipboard_text(&sink, &mut state, text.clone(), t0),
+            TextOutcome::Failed
+        );
+        assert_eq!(state.last, None);
+        assert_eq!(sink.lock().unwrap().call_count, 1);
+
+        assert_eq!(
+            handle_clipboard_text(&sink, &mut state, text.clone(), t0 + Duration::from_secs(1)),
+            TextOutcome::Waiting
+        );
+        assert_eq!(sink.lock().unwrap().call_count, 1);
+
+        assert_eq!(
+            handle_clipboard_text(&sink, &mut state, text.clone(), t0 + SAVE_RETRY_DELAY),
+            TextOutcome::Saved(7)
+        );
+        assert_eq!(state.last, Some(text.clone()));
+        assert_eq!(sink.lock().unwrap().call_count, 2);
+
+        assert_eq!(
+            handle_clipboard_text(&sink, &mut state, text, t0 + SAVE_RETRY_DELAY),
+            TextOutcome::Unchanged
+        );
+        assert_eq!(sink.lock().unwrap().call_count, 2);
+    }
+
+    #[test]
+    fn different_text_after_storage_failure_clears_retry_gate() {
+        let sink = Mutex::new(ScriptedSink::new([
+            Err(anyhow::anyhow!("disk full")),
+            Ok(Some(2)),
+        ]));
+        let mut state = TextState::default();
+        let t0 = Instant::now();
+
+        assert_eq!(
+            handle_clipboard_text(&sink, &mut state, "old".to_string(), t0),
+            TextOutcome::Failed
+        );
+        assert_eq!(
+            handle_clipboard_text(
+                &sink,
+                &mut state,
+                "new".to_string(),
+                t0 + Duration::from_secs(1)
+            ),
+            TextOutcome::Saved(2)
+        );
+        assert_eq!(state.last, Some("new".to_string()));
+
+        assert_eq!(
+            handle_clipboard_text(
+                &sink,
+                &mut state,
+                "old".to_string(),
+                t0 + Duration::from_secs(1)
+            ),
+            TextOutcome::Saved(3)
+        );
+        assert_eq!(sink.lock().unwrap().call_count, 3);
+    }
+
+    #[test]
+    fn second_storage_failure_restarts_retry_delay() {
+        let sink = Mutex::new(ScriptedSink::new([
+            Err(anyhow::anyhow!("disk full")),
+            Err(anyhow::anyhow!("still full")),
+            Ok(Some(9)),
+        ]));
+        let mut state = TextState::default();
+        let t0 = Instant::now();
+        let text = "retry-twice".to_string();
+
+        assert_eq!(
+            handle_clipboard_text(&sink, &mut state, text.clone(), t0),
+            TextOutcome::Failed
+        );
+
+        let t_second_fail = t0 + SAVE_RETRY_DELAY;
+        assert_eq!(
+            handle_clipboard_text(&sink, &mut state, text.clone(), t_second_fail),
+            TextOutcome::Failed
+        );
+        assert_eq!(sink.lock().unwrap().call_count, 2);
+
+        assert_eq!(
+            handle_clipboard_text(
+                &sink,
+                &mut state,
+                text.clone(),
+                t_second_fail + Duration::from_secs(4)
+            ),
+            TextOutcome::Waiting
+        );
+
+        assert_eq!(
+            handle_clipboard_text(
+                &sink,
+                &mut state,
+                text.clone(),
+                t_second_fail + SAVE_RETRY_DELAY
+            ),
+            TextOutcome::Saved(9)
+        );
+        assert_eq!(sink.lock().unwrap().call_count, 3);
+    }
 }

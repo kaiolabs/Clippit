@@ -73,11 +73,19 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   (ler arquivos, rodar comandos, pesquisar), com aprovações no chat e níveis de acesso (`perguntar`, `leitura`,
   `edicoes` no Claude Code, `total`). Modo **Conversa** (resposta no chat) ou **Terminal** (abre o programa com a
   pergunta). As outras funções continuam só com texto; avisos do catálogo e da tela vazia foram corrigidos.
+- The clipboard daemon reads `config.toml` again only when the file changes (one `stat` per 80 ms poll instead of
+  reading and parsing it every time). An invalid file keeps the last good settings instead of falling back to the
+  defaults.
 
 ### Fixed
 - GNOME chat: Enter on a **Run** command card now respects the same 0.6 s guard as agent approvals (no accidental run).
 - Extension and Quickshell: `off`, `desligado` and `no` in `corretor.conf` now turn boolean keys off like Python/Rust.
 - Clipboard history stopped recording after the GNOME session crashed (daemon now reconnects).
+- Clipboard daemon: a text that is already in the history is no longer re-processed every 80 ms until the next
+  copy, which flooded the journal with ~700 lines per minute. A save that fails (disk full, locked database) is
+  retried after 5 s instead of every 80 ms, and text that can never be saved (empty, over 10 MiB) is not retried.
+- Clipboard daemon, images: one that is too large or cannot be converted is reported once instead of every 80 ms,
+  and an image that stays on the clipboard is no longer copied and re-encoded to PNG on every poll.
 - A question to a cloud model (Codex, Claude Code…) could be cut off a couple of seconds after it started. A
   `llama-server` left behind by a crash kept Clippit's own from starting, and Clippit shut itself down in the
   middle of the answer; the question was then sent a second time, spending twice the quota. Clippit now ends its

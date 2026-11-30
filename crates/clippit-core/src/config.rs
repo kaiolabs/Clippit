@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -460,8 +460,12 @@ impl Config {
             return Ok(config);
         }
 
-        let contents =
-            std::fs::read_to_string(&config_path).context("Failed to read config file")?;
+        Self::load_from(&config_path)
+    }
+
+    /// Lê e interpreta o `config.toml` em `path`. Falha se o arquivo não existir.
+    pub fn load_from(path: &Path) -> Result<Self> {
+        let contents = std::fs::read_to_string(path).context("Failed to read config file")?;
 
         Self::parse(&contents)
     }
@@ -581,5 +585,27 @@ mod tests {
         let toml_str = toml::to_string(&config).unwrap();
         let parsed: Config = toml::from_str(&toml_str).unwrap();
         assert_eq!(parsed.general.max_history_items, 100);
+    }
+
+    #[test]
+    fn load_from_reads_existing_file() {
+        let path =
+            std::env::temp_dir().join(format!("clippit-config-load-from-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        std::fs::write(&path, "[general]\nmax_history_items = 42\n").unwrap();
+
+        let config = Config::load_from(&path).unwrap();
+        assert_eq!(config.general.max_history_items, 42);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn load_from_errors_when_file_missing() {
+        let path =
+            std::env::temp_dir().join(format!("clippit-config-missing-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+
+        assert!(Config::load_from(&path).is_err());
     }
 }
