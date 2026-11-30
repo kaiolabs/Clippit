@@ -7,13 +7,14 @@ import { fileURLToPath } from 'node:url';
 const aqui = dirname(fileURLToPath(import.meta.url));
 const fonte = readFileSync(join(aqui, '..', 'gnome-extension', 'clippit-corretor@clippit', 'core.js'), 'utf8');
 let bloco = fonte.split('// @cofre:begin')[1]?.split('// @cofre:end')[0];
+assert.ok(bloco?.trim(), 'trecho @cofre não encontrado no core.js');
 bloco = bloco.replace(/^\s*\([^)]*\)\s*\n?/, '');
 const api = new Function(`${bloco}
 return {
   cofreValidarCriacao, cofreFaseDoEstado, cofreFormatarQuando, cofreRotuloOrigem,
   cofreFiltrarItens, cofreDeveLimparClipboard, cofreParseJsonResposta, cofreInterpretarResposta,
   cofreMensagemErro, cofreModoSenha, cofreModoTextoClaro, cofreModoConfirmacao, cofreRefHistorico,
-  cofreRotuloPadraoManual, cofreRotuloPadraoHistorico, cofreProximoModoCriar,
+  cofreRotuloPadraoManual, cofreRotuloPadraoHistorico, cofreProximoModoCriar, cofreExclusivo,
 };`)();
 const fns = api;
 
@@ -68,4 +69,49 @@ assert.equal(fns.cofreDeveLimparClipboard('outra coisa', 'segredo', 30), false);
 assert.equal(fns.cofreDeveLimparClipboard('segredo', 'segredo', 0), false);
 assert.equal(fns.cofreDeveLimparClipboard(null, 'segredo', 30), false);
 assert.equal(fns.cofreDeveLimparClipboard('segredo', '', 30), false);
+
+// Uma ação do cofre por vez: o segundo Enter (ou o clique que vem junto) não repete o pedido ao daemon.
+{
+    const trava = {ocupado: false};
+    let pedidos = 0;
+    let liberar;
+    const espera = new Promise(r => { liberar = r; });
+    const acao = async () => { pedidos++; await espera; return 'feito'; };
+
+    // Se a trava falhar, a segunda ação ficaria esperando `espera`: o prazo curto transforma isso numa falha clara.
+    const logo = p => Promise.race([p, new Promise(r => setTimeout(() => r('não voltou na hora'), 100))]);
+
+    const primeira = fns.cofreExclusivo(trava, acao);
+    assert.equal(trava.ocupado, true);
+    // Enquanto a primeira não terminou, as outras são ignoradas (devolvem undefined) e não chamam a ação.
+    assert.equal(await logo(fns.cofreExclusivo(trava, acao)), undefined);
+    assert.equal(await logo(fns.cofreExclusivo(trava, acao)), undefined);
+    assert.equal(pedidos, 1);
+    liberar();
+    assert.equal(await primeira, 'feito');
+    assert.equal(trava.ocupado, false);
+    // Terminou: a próxima vale de novo.
+    assert.equal(await fns.cofreExclusivo(trava, async () => 'outra'), 'outra');
+}
+
+// Se a ação falha, a trava é solta mesmo assim (senão o cofre ficaria mudo até reiniciar a extensão).
+{
+    const trava = {ocupado: false};
+    await assert.rejects(fns.cofreExclusivo(trava, async () => { throw new Error('daemon fora do ar'); }), /daemon fora do ar/);
+    assert.equal(trava.ocupado, false);
+    assert.equal(await fns.cofreExclusivo(trava, async () => 'de novo'), 'de novo');
+}
+
+// Travas diferentes não se bloqueiam.
+{
+    const a = {ocupado: false};
+    const b = {ocupado: false};
+    let liberar;
+    const espera = new Promise(r => { liberar = r; });
+    const lenta = fns.cofreExclusivo(a, () => espera);
+    assert.equal(await fns.cofreExclusivo(b, async () => 'livre'), 'livre');
+    liberar();
+    await lenta;
+}
+
 console.log('test-cofre.mjs: OK');

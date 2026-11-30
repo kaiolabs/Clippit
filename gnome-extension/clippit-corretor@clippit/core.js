@@ -890,6 +890,20 @@ function cofreProximoModoCriar(atual) {
     return 'lista';
 }
 
+// Uma ação do cofre por vez: um segundo Enter (ou Enter e depois o clique no item) enquanto o daemon ainda responde
+// não repete o pedido (destravar, guardar, importar, apagar, mover). `trava` é um objeto `{ocupado}` que a tela guarda.
+// Devolve o que a ação devolver, ou `undefined` sem rodar nada se já havia outra em andamento.
+async function cofreExclusivo(trava, acao) {
+    if (trava.ocupado)
+        return undefined;
+    trava.ocupado = true;
+    try {
+        return await acao();
+    } finally {
+        trava.ocupado = false;
+    }
+}
+
 // O id de um fixado já é "p<número>" (o que o clippit-busca grava e o daemon devolve nos candidatos);
 // a linha do histórico é só o número, e a referência dela é "h<número>".
 function cofreRefHistorico(h) {
@@ -4276,6 +4290,9 @@ class Lancador {
         this._c = corretor;
         this._grabs = new Map();
         this._usage = this._loadUsage();
+        // Vale para o lançador inteiro, não para cada abertura: uma ação do cofre ainda em andamento ao fechar e
+        // reabrir continua ocupando a trava.
+        this._cofreTrava = {ocupado: false};
     }
 
     enable() {
@@ -6745,14 +6762,22 @@ class Lancador {
     }
 
     async _loadCofreCandidatos() {
+        const gen = this._gen;
+        let lista;
+        let erro = null;
         try {
-            this._cofreCandidatos = await cofreCli(['candidatos'], null, 8);
+            lista = await cofreCli(['candidatos'], null, 8);
         } catch (e) {
-            this._cofreCandidatos = [];
-            this._cofreErro = e.message ?? '';
+            lista = [];
+            erro = e.message ?? '';
         }
-        if (this._panel)
-            this._refresh();
+        // Se o lançador foi fechado (ou reaberto) enquanto a lista vinha, a resposta é de uma tela que já não existe.
+        if (!this._panel || gen !== this._gen || this._view !== 'cofre')
+            return;
+        this._cofreCandidatos = lista;
+        if (erro !== null)
+            this._cofreErro = erro;
+        this._refresh();
     }
 
     _cofreExtrasLista() {
@@ -6908,7 +6933,11 @@ class Lancador {
             this._refresh();
     }
 
-    async _cofreConfirmarEntrada() {
+    _cofreConfirmarEntrada() {
+        return cofreExclusivo(this._cofreTrava, () => this._cofreConfirmarEntradaAgora());
+    }
+
+    async _cofreConfirmarEntradaAgora() {
         if (!this._panel)
             return;
         const texto = this._entry?.text ?? '';
@@ -7104,12 +7133,16 @@ class Lancador {
     async _cofreTravar() {
         try {
             await cofreCli(['travar'], null, 4);
-        } catch (_e) {}
+        } catch (e) {
+            // Não finge que travou: o daemon pode continuar com o cofre aberto, e a tela mostra o que ele disser.
+            Main.notify('Clippit', `Não consegui travar o cofre: ${cofreMensagemErro(e)}`);
+        }
         if (!this._panel)
             return;
         this._cofreEsconderRevelacao();
         this._cofreEstado = null;
-        this._cofreModo = 'desbloquear';
+        // Sem modo fixo: `_loadCofre` escolhe pelo estado de verdade (travado pede a senha; aberto segue na lista).
+        this._cofreModo = null;
         await this._loadCofre(true);
     }
 
