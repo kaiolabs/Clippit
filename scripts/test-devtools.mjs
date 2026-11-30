@@ -12,10 +12,16 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const source = readFileSync(join(root, 'gnome-extension/clippit-corretor@clippit/core.js'), 'utf8');
 const block = source.split('// @devtools:begin')[1].split('\n').slice(1).join('\n').split('// @devtools:end')[0];
-const api = new Function('btoa', 'atob', 'TextEncoder', 'TextDecoder', `${block}
+// O Shell 46 (GJS 1.80) não tem btoa, atob, URL nem URLSearchParams: o trecho roda com esses nomes
+// sombreados por `undefined`, como no Shell. Antes o teste entregava o btoa/atob do Node e escondia a falha.
+const SEM_WEB = ['btoa', 'atob', 'URL', 'URLSearchParams'];
+const api = new Function(...SEM_WEB, 'TextEncoder', 'TextDecoder', `${block}
 return {devtoolsLimitInput,devtoolsJsonFormat,devtoolsJsonMinify,devtoolsBase64Encode,devtoolsBase64Decode,
+devtoolsBase64ParaBytes,devtoolsBytesParaBase64,
 devtoolsUrlEncode,devtoolsUrlDecode,devtoolsTimestampToDate,devtoolsDateToTimestamp,
-devtoolsCase,devtoolsJwtDecode,devtoolsContar,DEVTOOLS_PUROS};`)(globalThis.btoa, globalThis.atob, TextEncoder, TextDecoder);
+devtoolsCase,devtoolsJwtDecode,devtoolsContar,DEVTOOLS_PUROS};`)(...SEM_WEB.map(() => undefined), TextEncoder, TextDecoder);
+const sombreados = new Function(...SEM_WEB, `return [${SEM_WEB.map(n => `typeof ${n}`).join(',')}];`)(...SEM_WEB.map(() => undefined));
+assert.deepEqual(sombreados, SEM_WEB.map(() => 'undefined'));
 
 assert.ok(api.devtoolsJsonFormat('{"a":1}').resultado.includes('"a": 1'));
 assert.equal(api.devtoolsJsonFormat('{bad').ok, false);
@@ -24,6 +30,36 @@ assert.equal(api.devtoolsJsonMinify('{"a":1}').resultado, '{"a":1}');
 assert.equal(api.devtoolsBase64Encode('olá').resultado, Buffer.from('olá', 'utf8').toString('base64'));
 assert.equal(api.devtoolsBase64Decode('b2zDoQ==').resultado, 'olá');
 assert.equal(api.devtoolsBase64Decode('!!!').ok, false);
+
+// Base64 à mão contra o do Node: todos os tamanhos de 0 a 70 bytes (cobre os três tipos de preenchimento).
+for (let n = 0; n <= 70; n++) {
+    const bytes = Uint8Array.from({length: n}, (_, i) => (i * 37 + n * 11) & 0xff);
+    const esperado = Buffer.from(bytes).toString('base64');
+    assert.equal(api.devtoolsBytesParaBase64(bytes), esperado, `codificar ${n} bytes`);
+    assert.deepEqual(Array.from(api.devtoolsBase64ParaBytes(esperado)), Array.from(bytes), `decodificar ${n} bytes`);
+}
+assert.equal(api.devtoolsBase64Encode('').resultado, '');
+assert.equal(api.devtoolsBase64Decode('').resultado, '');
+assert.equal(api.devtoolsBase64Encode('Clippit 🚀 ação').resultado, Buffer.from('Clippit 🚀 ação').toString('base64'));
+assert.equal(api.devtoolsBase64Decode(Buffer.from('Clippit 🚀 ação').toString('base64')).resultado, 'Clippit 🚀 ação');
+// Mesma regra de validade do atob: espaço é ignorado, `=` é opcional, o resto é erro.
+const amostras = ['YQ==', 'YQ=', 'YQ', 'Y', 'YWJj', 'YWJj\nZGVm', ' YW Jj ', 'YWJj=', 'YQ===', 'YQ==YQ==', 'Y=Q=',
+    'YW-j', 'YW_j', 'YWJ', 'YWJjZ', '====', 'é', 'YWJj\u00a0', 'AAAA', '////', '++++', 'a'];
+for (const amostra of amostras) {
+    let ref = null;
+    try {
+        ref = Uint8Array.from(Buffer.from(atob(amostra), 'latin1'));
+    } catch (_e) { /* inválido para o atob */ }
+    const meu = api.devtoolsBase64ParaBytes(amostra);
+    assert.equal(meu === null, ref === null, `validade de ${JSON.stringify(amostra)}`);
+    if (ref)
+        assert.deepEqual(Array.from(meu), Array.from(ref), `bytes de ${JSON.stringify(amostra)}`);
+}
+// Um texto grande (600 KiB; o Base64 dele ainda cabe no limite de 1 MiB) passa pelo laço e volta igual.
+const grande = 'á'.repeat(300 * 1024);
+const grandeB64 = api.devtoolsBase64Encode(grande);
+assert.equal(grandeB64.ok, true);
+assert.equal(api.devtoolsBase64Decode(grandeB64.resultado).resultado, grande);
 
 assert.equal(api.devtoolsUrlEncode('a b').resultado, 'a%20b');
 assert.equal(api.devtoolsUrlDecode('a%20b').resultado, 'a b');
@@ -47,6 +83,17 @@ const jw = api.devtoolsJwtDecode(jwt);
 assert.match(jw.resultado, /HS256/);
 assert.match(jw.resultado, /não verificada/);
 assert.equal(api.devtoolsJwtDecode('só.um').ok, false);
+// JWT de verdade: base64url sem preenchimento, com `-` e `_`, e UTF-8 na carga (o atob estragava os acentos).
+const b64url = obj => Buffer.from(JSON.stringify(obj)).toString('base64url');
+const cabeca = b64url({alg: 'HS256', typ: 'JWT'});
+const carga = b64url({nome: 'José ação', filtro: '???>>>', ok: true});
+assert.match(carga, /[-_]/, 'a carga de teste precisa exercitar o alfabeto da URL');
+const jw2 = api.devtoolsJwtDecode(`${cabeca}.${carga}.assinatura`);
+assert.equal(jw2.ok, true);
+assert.match(jw2.resultado, /"nome": "José ação"/);
+assert.match(jw2.resultado, /"filtro": "\?\?\?>>>"/);
+assert.equal(api.devtoolsJwtDecode(`${cabeca}.não-é-base64!.x`).ok, false);
+assert.equal(api.devtoolsJwtDecode(`${cabeca}.${b64url('texto').slice(0, 5)}.x`).ok, false);
 
 assert.match(api.devtoolsContar('a\nb\n').resultado, /Linhas: 3/);
 

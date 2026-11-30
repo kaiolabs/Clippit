@@ -2714,15 +2714,62 @@ function devtoolsJsonMinify(text) {
     }
 }
 
+// Base64 feito à mão: o Shell 46 (GJS 1.80) não tem `btoa` nem `atob`, e a ferramenta falhava sem aviso.
+const DEVTOOLS_B64_ALFABETO = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const DEVTOOLS_B64_INDICE = (() => {
+    const t = new Uint8Array(128);
+    for (let i = 0; i < DEVTOOLS_B64_ALFABETO.length; i++)
+        t[DEVTOOLS_B64_ALFABETO.charCodeAt(i)] = i;
+    return t;
+})();
+
+function devtoolsBytesParaBase64(bytes) {
+    const partes = [];
+    for (let i = 0; i < bytes.length; i += 3) {
+        const b0 = bytes[i];
+        const tem1 = i + 1 < bytes.length;
+        const tem2 = i + 2 < bytes.length;
+        const b1 = tem1 ? bytes[i + 1] : 0;
+        const b2 = tem2 ? bytes[i + 2] : 0;
+        partes.push(
+            DEVTOOLS_B64_ALFABETO[b0 >> 2],
+            DEVTOOLS_B64_ALFABETO[((b0 & 3) << 4) | (b1 >> 4)],
+            tem1 ? DEVTOOLS_B64_ALFABETO[((b1 & 15) << 2) | (b2 >> 6)] : '=',
+            tem2 ? DEVTOOLS_B64_ALFABETO[b2 & 63] : '=');
+    }
+    return partes.join('');
+}
+
+// Mesmas regras do `atob` (forgiving-base64): espaços são ignorados, o preenchimento `=` é opcional
+// e sobrar 1 caractere ou ter caractere fora do alfabeto é erro. Devolve null quando é inválido.
+function devtoolsBase64ParaBytes(texto) {
+    let s = String(texto ?? '').replace(/[\t\n\f\r ]+/g, '');
+    if (s.length % 4 === 0)
+        s = s.replace(/={1,2}$/, '');
+    if (s.length % 4 === 1 || /[^A-Za-z0-9+/]/.test(s))
+        return null;
+    const out = new Uint8Array(Math.floor(s.length * 3 / 4));
+    let acc = 0;
+    let bits = 0;
+    let n = 0;
+    for (let i = 0; i < s.length; i++) {
+        acc = (acc << 6) | DEVTOOLS_B64_INDICE[s.charCodeAt(i)];
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out[n++] = (acc >> bits) & 0xff;
+            acc &= (1 << bits) - 1;
+        }
+    }
+    return out;
+}
+
 function devtoolsBase64Encode(text) {
     const lim = devtoolsLimitInput(text);
     if (!lim.ok)
         return lim;
     try {
-        const bytes = new TextEncoder().encode(lim.text);
-        let bin = '';
-        bytes.forEach(b => { bin += String.fromCharCode(b); });
-        return {ok: true, resultado: btoa(bin)};
+        return {ok: true, resultado: devtoolsBytesParaBase64(new TextEncoder().encode(lim.text))};
     } catch (_e) {
         return {ok: false, erro: 'Não consegui codificar em Base64.'};
     }
@@ -2732,9 +2779,10 @@ function devtoolsBase64Decode(text) {
     const lim = devtoolsLimitInput(text);
     if (!lim.ok)
         return lim;
+    const bytes = devtoolsBase64ParaBytes(lim.text);
+    if (!bytes)
+        return {ok: false, erro: 'Base64 inválido.'};
     try {
-        const bin = atob(lim.text.trim().replace(/\s/g, ''));
-        const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
         return {ok: true, resultado: new TextDecoder().decode(bytes)};
     } catch (_e) {
         return {ok: false, erro: 'Base64 inválido.'};
@@ -2838,7 +2886,13 @@ function devtoolsJwtDecode(text) {
     if (parts.length < 2)
         return {ok: false, erro: 'JWT malformado: esperava cabeçalho.carga…'};
     try {
-        const dec = p => JSON.parse(atob(devtoolsB64UrlPad(p)));
+        const dec = p => {
+            const bytes = devtoolsBase64ParaBytes(devtoolsB64UrlPad(p));
+            if (!bytes)
+                throw new Error('base64 inválido');
+            // UTF-8 de verdade: `atob` devolvia só Latin-1 e estragava os acentos da carga.
+            return JSON.parse(new TextDecoder().decode(bytes));
+        };
         const head = dec(parts[0]);
         const body = dec(parts[1]);
         return {ok: true, resultado: `${JSON.stringify(head, null, 2)}\n---\n${JSON.stringify(body, null, 2)}\n\n(Só leitura local; assinatura não verificada.)`};
@@ -2944,29 +2998,43 @@ function navegadorBuscaOn() {
 // @navegador:begin (scripts/test-navegador.mjs)
 const _NAVEGADOR_PARAMS = /^(token|access_token|api_key|apikey|password|passwd|code|key|secret|session|auth|credential)$/i;
 
+// O Shell 46 (GJS 1.80) não tem `URL` nem `URLSearchParams`: com eles o filtro recusava toda página, então
+// a URL é lida à mão. Quando a forma da URL foge do comum, a resposta é "não".
 function navegadorUrlPermitida(url) {
     const u = String(url ?? '').trim();
     if (!u)
         return false;
+    // Espaço, caractere de controle e barra invertida: cada programa lê a URL de um jeito.
+    if (/[\s\u0000-\u001f\u007f\\]/.test(u))
+        return false;
+    // Só páginas da web: favoritos podem ser bookmarklets (javascript:), arquivos locais, chrome://, data:…
+    const m = /^https?:\/\/([^/?#]*)([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/i.exec(u);
+    if (!m)
+        return false;
+    const [, autoridade, , consulta = '', fragmento = ''] = m;
+    // Usuário e senha na URL (https://usuario:senha@host/): qualquer `@` antes do caminho já recusa.
+    if (!autoridade || autoridade.includes('@'))
+        return false;
+    const h = /^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._~-]+)(?::(\d*))?$/.exec(autoridade);
+    if (!h || (h[2] && Number(h[2]) > 65535))
+        return false;
     try {
-        const p = new URL(u);
-        // Só páginas da web: favoritos podem ser bookmarklets (javascript:), arquivos locais, chrome://, data:…
-        if (p.protocol !== 'http:' && p.protocol !== 'https:')
+        if (/(?:^|&)(access_token|token|api_key)=/i.test(decodeURIComponent(fragmento)))
             return false;
-        if (p.username || p.password)
-            return false;
-        if (/@/.test(p.host) && /^[^/]+:[^/]+@/.test(p.host + p.pathname))
-            return false;
-        const frag = decodeURIComponent(p.hash.replace(/^#/, ''));
-        if (/(?:^|&)(access_token|token|api_key)=/i.test(frag))
-            return false;
-        for (const [k] of new URLSearchParams(p.search))
-            if (_NAVEGADOR_PARAMS.test(k.trim()))
-                return false;
-        return true;
     } catch (_e) {
         return false;
     }
+    for (const par of consulta.split('&')) {
+        let nome = par.split('=')[0].replace(/\+/g, ' ');
+        try {
+            nome = decodeURIComponent(nome);
+        } catch (_e) {
+            // sequência % inválida: o nome fica como veio e não combina com nenhuma chave
+        }
+        if (_NAVEGADOR_PARAMS.test(nome.trim()))
+            return false;
+    }
+    return true;
 }
 // @navegador:end
 

@@ -88,6 +88,23 @@ const RULES = [
         allow: /Clutter\.(Click|Tap)Gesture/,
         hint: 'Use Clutter.ClickGesture / Clutter.TapGesture.',
     },
+    // GNOME 46 (GJS 1.80) — o Shell não define as APIs de navegador. Usá-las lança ReferenceError dentro do
+    // Shell e, em try/catch, a função falha sem aviso (foi assim com o Base64 e o filtro de URL do Navegador).
+    {
+        id: 'web_api_ausente',
+        shell: 46,
+        pattern: /(?<![.\w$'"`])(?:btoa|atob|structuredClone|queueMicrotask|fetch)\s*\(|\bnew\s+(?:URL|URLSearchParams|AbortController|Blob|FormData|Headers|Request|Response|WebSocket|Worker)\b/g,
+        allow: null,
+        hint: 'O Shell 46 (GJS 1.80) não define btoa/atob/URL/URLSearchParams/structuredClone/fetch: use GLib/Gio ou código próprio.',
+    },
+    // GNOME 46 — SpiderMonkey 115 não tem estes recursos de ECMAScript mais novos
+    {
+        id: 'es_novo_demais',
+        shell: 46,
+        pattern: /\b(?:Promise\.withResolvers|Object\.groupBy|Map\.groupBy|Array\.fromAsync)\b/g,
+        allow: null,
+        hint: 'O SpiderMonkey 115 do Shell 46 não tem este recurso: escreva a versão manual.',
+    },
     // GNOME 50 — Meta.is_wayland_compositor removido
     {
         id: 'is_wayland_compositor',
