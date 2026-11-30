@@ -1,0 +1,226 @@
+"""Busca semântica incremental no histórico da área de transferência."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sqlite3
+import threading
+import time
+from typing import Callable
+
+from clippit_ia import busca_hibrida, vetores_util
+
+_MAX_ITENS_CACHE = 20_000
+_MAX_BYTES_CACHE = 40 * 1024 * 1024
+_LOTE_EMBED = 12
+_INDEX_LOCK = threading.Lock()
+_INDEX_POR_DB: dict[str, "HistoricoSemantico"] = {}
+
+
+def _texto_item(texto: str, ocr: str) -> str:
+    t = (texto or "").strip()
+    o = (ocr or "").strip()
+    if o and o not in t:
+        return f"{t}\n{o}" if t else o
+    return t or o
+
+
+class HistoricoSemantico:
+    def __init__(
+        self,
+        db_path: str,
+        cache_path: str,
+        embed_fn: Callable[[list[str]], list[list[float]] | None],
+        *,
+        query_prefix: str | None = None,
+    ):
+        self.db_path = db_path
+        self.cache_path = cache_path
+        self.embed_fn = embed_fn
+        self.query_prefix = query_prefix or busca_hibrida.prefixo_embed_consulta()
+        self._lock = threading.Lock()
+        self._indexando = False
+        self._itens: dict[int, dict] = {}
+        self._carregar_cache()
+
+    def _carregar_cache(self) -> None:
+        try:
+            with open(self.cache_path, encoding="utf-8") as f:
+                raw = json.load(f)
+        except (OSError, ValueError, TypeError):
+            raw = {}
+        if isinstance(raw, dict):
+            for k, v in raw.items():
+                try:
+                    i = int(k)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(v, dict) and v.get("h") and v.get("v"):
+                    self._itens[i] = {"hash": v["h"], "vector": v["v"], "texto": v.get("t", "")}
+
+    def _salvar_cache(self) -> None:
+        if len(self._itens) > _MAX_ITENS_CACHE:
+            # Mantém os ids maiores (mais recentes no histórico).
+            manter = sorted(self._itens)[- _MAX_ITENS_CACHE :]
+            self._itens = {i: self._itens[i] for i in manter}
+        dados = {
+            str(i): {"h": it["hash"], "v": it["vector"], "t": it.get("texto", "")[:500]}
+            for i, it in self._itens.items()
+        }
+        bruto = json.dumps(dados, ensure_ascii=False)
+        if len(bruto.encode()) > _MAX_BYTES_CACHE:
+            # Corta os mais antigos até caber.
+            for i in sorted(self._itens):
+                if len(json.dumps(dados, ensure_ascii=False).encode()) <= _MAX_BYTES_CACHE:
+                    break
+                dados.pop(str(i), None)
+                self._itens.pop(i, None)
+        vetores_util.gravar_json_atomico(self.cache_path, dados)
+
+    def _ler_db(self) -> list[tuple[int, str]]:
+        if not os.path.exists(self.db_path):
+            return []
+        try:
+            con = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, timeout=5)
+        except sqlite3.Error:
+            return []
+        try:
+            rows = con.execute(
+                "SELECT id, content_text, ocr_text FROM clipboard_history "
+                "WHERE (content_text IS NOT NULL AND TRIM(content_text) != '') "
+                "OR (ocr_text IS NOT NULL AND TRIM(ocr_text) != '') "
+                "ORDER BY id DESC LIMIT 5000"
+            ).fetchall()
+        except sqlite3.Error:
+            return []
+        finally:
+            con.close()
+        out = []
+        for i, texto, ocr in rows:
+            t = _texto_item(texto or "", ocr or "")
+            if len(t) >= 3:
+                out.append((int(i), t))
+        return out
+
+    def _hash_texto(self, texto: str) -> str:
+        return hashlib.sha1(texto.encode()).hexdigest()[:16]
+
+    def sincronizar(self, *, segundo_plano: bool = True) -> None:
+        if segundo_plano:
+            if self._indexando:
+                return
+            self._indexando = True
+            threading.Thread(target=self._sincronizar_corpo, daemon=True).start()
+            return
+        self._sincronizar_corpo()
+
+    def _sincronizar_corpo(self) -> None:
+        try:
+            registros = self._ler_db()
+            ids_vivos = {i for i, _ in registros}
+            mudou = False
+            with self._lock:
+                for apagado in list(self._itens):
+                    if apagado not in ids_vivos:
+                        del self._itens[apagado]
+                        mudou = True
+            pendentes = []
+            for i, texto in registros:
+                h = self._hash_texto(texto)
+                ant = self._itens.get(i)
+                if ant and ant.get("hash") == h and ant.get("vector"):
+                    continue
+                pendentes.append((i, texto, h))
+            for off in range(0, len(pendentes), _LOTE_EMBED):
+                lote = pendentes[off : off + _LOTE_EMBED]
+                textos = [t[:4000] for _, t, _ in lote]
+                vecs = self.embed_fn(textos)
+                if vecs is None:
+                    break
+                with self._lock:
+                    for (i, texto, h), v in zip(lote, vecs):
+                        self._itens[i] = {
+                            "hash": h,
+                            "vector": [round(x, 5) for x in v],
+                            "texto": texto[:2000],
+                        }
+                    mudou = True
+            if mudou:
+                self._salvar_cache()
+        finally:
+            self._indexando = False
+
+    def status_indexacao(self) -> tuple[int, int, bool]:
+        total = len(self._ler_db())
+        with self._lock:
+            indexados = sum(1 for i in self._itens if self._itens[i].get("vector"))
+        return indexados, total, self._indexando
+
+    def buscar(self, consulta: str, limite: int = 20) -> list[dict]:
+        consulta = (consulta or "").strip()
+        if not consulta:
+            return []
+        with self._lock:
+            pares = [(i, self._itens[i]["texto"]) for i in sorted(self._itens, reverse=True) if self._itens[i].get("texto")]
+            vetores = [self._itens[i].get("vector") for i, _ in pares]
+        ids = [i for i, _ in pares]
+        textos = [t for _, t in pares]
+        qv = None
+        if self.embed_fn:
+            emb = self.embed_fn([self.query_prefix + consulta[-600:]])
+            if emb:
+                qv = emb[0]
+        ranking = busca_hibrida.ranking_hibrido(consulta, textos, vetores, qv)
+        return [{"id": ids[i], "score": round(s, 4)} for s, i in ranking[: max(1, min(limite, 60))]]
+
+
+def obter_indexador(
+    data_dir: str,
+    aprendizado_dir: str,
+    embed_fn: Callable[[list[str]], list[list[float]] | None],
+    *,
+    db_path: str | None = None,
+) -> HistoricoSemantico:
+    db = db_path or os.path.join(data_dir, "history.db")
+    cache = os.path.join(aprendizado_dir, "vetores-historico.json")
+    chave = f"{db}\0{cache}"
+    with _INDEX_LOCK:
+        if chave not in _INDEX_POR_DB:
+            _INDEX_POR_DB[chave] = HistoricoSemantico(db, cache, embed_fn)
+        return _INDEX_POR_DB[chave]
+
+
+def semantica_historico(
+    consulta: str,
+    limite: int,
+    *,
+    data_dir: str,
+    aprendizado_dir: str,
+    embed_fn: Callable[[list[str]], list[list[float]] | None],
+    ia_ligada: bool,
+    historico_semantico: bool,
+    modelo_embed_existe: bool,
+) -> dict:
+    if not ia_ligada:
+        return {"pronto": False, "motivo": "ia_desligada", "itens": []}
+    if not historico_semantico:
+        return {"pronto": False, "motivo": "ia_desligada", "itens": []}
+    if os.environ.get("CLIPPIT_SEMANTICA_FALSO") != "1" and not modelo_embed_existe:
+        return {"pronto": False, "motivo": "sem_modelo", "itens": []}
+    fn = embed_fn or vetores_util.embed_falso
+    idx = obter_indexador(data_dir, aprendizado_dir, fn)
+    idx.sincronizar(segundo_plano=True)
+    indexados, total, indexando = idx.status_indexacao()
+    try:
+        itens = idx.buscar(consulta, limite)
+    except Exception:
+        return {"pronto": False, "motivo": "erro", "itens": [], "indexados": indexados, "total": total}
+    return {
+        "pronto": True,
+        "itens": itens,
+        "indexados": indexados,
+        "total": total,
+        "indexando": indexando,
+    }

@@ -117,6 +117,9 @@ from clippit_ia.agente import conversa as agente_conversa  # noqa: E402
 from clippit_ia.agente import acesso as agente_acesso, limites as agente_limites  # noqa: E402
 from clippit_ia.agente import utilitario as agente_utilitario  # noqa: E402
 from clippit_ia import projetos as ia_projetos  # noqa: E402
+from clippit_ia import documentos as ia_documentos  # noqa: E402
+from clippit_ia import semantica as ia_semantica  # noqa: E402
+from clippit_ia import vetores_util  # noqa: E402
 
 HOME = os.path.expanduser("~")
 DATA = os.path.join(HOME, ".local/share/clippit")
@@ -2096,6 +2099,111 @@ def tool_data_hora(_args):
     return time.strftime(f"{dias[t.tm_wday]}-feira, %d/%m/%Y %H:%M (fuso %Z)", t).replace("sábado-feira", "sábado").replace("domingo-feira", "domingo")
 
 
+def _data_dir():
+    return os.path.expanduser(os.environ.get("CLIPPIT_DATA_DIR", DATA))
+
+
+def _embed_docs_sem():
+    """Embeddings para semântica/documentos: servidor real ou falso (testes)."""
+    if os.environ.get("CLIPPIT_SEMANTICA_FALSO") == "1":
+        return vetores_util.embed_falso
+    if RT is not None and RT.ensure_embedder():
+        return embed
+    url = os.environ.get("CLIPPIT_EMBED_URL", "").strip()
+    if url:
+        return vetores_util.fabrica_embedder(url)
+    return vetores_util.embed_falso
+
+
+def _modelo_embed_existe():
+    embed = os.path.expanduser(load_config().get("model_embed", "") or "") or EMBED_MODEL
+    return os.path.exists(embed)
+
+
+def _hist_semantico_ligado(cfg):
+    return config_on(cfg, "historico_semantico", default=True)
+
+
+def rota_semantica_historico(d, cfg):
+    fn = _embed_docs_sem()
+    return ia_semantica.semantica_historico(
+        d.get("q", ""),
+        int(d.get("limite", 20) or 20),
+        data_dir=_data_dir(),
+        aprendizado_dir=LEARN_DIR,
+        embed_fn=fn,
+        ia_ligada=ai_on(),
+        historico_semantico=_hist_semantico_ligado(cfg),
+        modelo_embed_existe=_modelo_embed_existe(),
+    )
+
+
+def _completar_chat_documentos(mensagens):
+    IA.preparar("chat")
+    out = chat_stream({
+        "messages": mensagens,
+        "temperature": 0.2,
+        "max_tokens": 1200,
+        "chat_template_kwargs": {"enable_thinking": False},
+        "id_slot": 1,
+    }, tarefa="chat")
+    return (out.get("content") or "").strip()
+
+
+def rota_documentos_status(_d, cfg):
+    return ia_documentos.documentos_status(_data_dir(), cfg, _embed_docs_sem(), SECRET_PATH)
+
+
+def rota_documentos_indexar(_d, cfg):
+    return ia_documentos.documentos_indexar(_data_dir(), cfg, _embed_docs_sem(), SECRET_PATH)
+
+
+def rota_documentos_buscar(d, cfg):
+    return ia_documentos.documentos_buscar(
+        _data_dir(), cfg, d.get("q", ""), int(d.get("limite", 8) or 8), _embed_docs_sem(), SECRET_PATH
+    )
+
+
+def rota_documentos_perguntar(d, cfg):
+    return ia_documentos.documentos_perguntar(
+        _data_dir(),
+        cfg,
+        d.get("pergunta", ""),
+        _embed_docs_sem(),
+        SECRET_PATH,
+        ia_ligada=ai_on("chat"),
+        completar_chat=_completar_chat_documentos,
+    )
+
+
+def tool_buscar_documentos(args):
+    cfg = load_config()
+    if not ia_documentos.docs_ativo(cfg):
+        return "Documentos desligados (docs_ativo = false)."
+    limite = int(args.get("limite") or 8)
+    res = ia_documentos.documentos_buscar(
+        _data_dir(), cfg, args.get("consulta") or args.get("pergunta") or "", limite, _embed_docs_sem(), SECRET_PATH
+    )
+    itens = res.get("itens") or []
+    if not itens:
+        return "Nenhum trecho encontrado."
+    linhas = []
+    for it in itens:
+        linhas.append(f"- {it['arquivo']} (score {it.get('score', 0)})\n  {it.get('trecho', '')[:400]}")
+    return "\n".join(linhas)
+
+
+def api_json_post(path, body_dict, cfg, timeout=300):
+    ensure_server(cfg)
+    req = urllib.request.Request(
+        f"{PIPE_URL}{path}",
+        json.dumps(body_dict, ensure_ascii=False).encode(),
+        {"Content-Type": "application/json; charset=utf-8"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode())
+
+
 def tool_buscar_arquivos(args):
     out = _run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "clippit-busca"), "arquivos",
                 args.get("nome", "")])
@@ -3928,6 +4036,9 @@ TOOLS = {
     "data_hora": (tool_data_hora, "Vendo a data e a hora", "Data, dia da semana e hora agora.", {}),
     "buscar_arquivos": (tool_buscar_arquivos, "Procurando arquivos",
                         "Procura arquivos do usuário pelo nome.", {"nome": {"type": "string"}}),
+    "buscar_documentos": (tool_buscar_documentos, "Procurando nos seus documentos",
+                        "Busca por significado nos arquivos das pastas em docs_pastas (só leitura local).",
+                        {"consulta": {"type": "string"}, "limite": {"type": "number"}}),
     "area_de_transferencia": (tool_area_de_transferencia, "Lendo o que você copiou",
                               "Texto que o usuário copiou por último (área de transferência).", {}),
     "apps_mais_usados": (tool_apps_mais_usados, "Vendo os apps que você mais usa",
@@ -5228,6 +5339,14 @@ def serve(cfg):
             self.end_headers()
             self.wfile.write(corpo)
 
+        def _responder_json(self, codigo, obj):
+            corpo = json.dumps(obj, ensure_ascii=False).encode()
+            self.send_response(codigo)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(corpo)))
+            self.end_headers()
+            self.wfile.write(corpo)
+
         def do_GET(self):
             permitido, motivo, codigo = _pedido_local_permitido(self.headers)
             if not permitido:
@@ -5250,6 +5369,27 @@ def serve(cfg):
             text = self.rfile.read(tam).decode()
             mexer_busy(+1)  # pedido em andamento: não desliga por ociosidade
             try:
+                if self.path in ("/semantica/historico", "/documentos/status", "/documentos/indexar",
+                                 "/documentos/buscar", "/documentos/perguntar"):
+                    touch()
+                    try:
+                        payload = json.loads(text) if text.strip() else {}
+                    except ValueError:
+                        self._responder_json(400, {"ok": False, "erro": "JSON inválido"})
+                        return
+                    if self.path == "/semantica/historico":
+                        result = rota_semantica_historico(payload, cfg)
+                    elif self.path == "/documentos/status":
+                        result = rota_documentos_status(payload, cfg)
+                    elif self.path == "/documentos/indexar":
+                        result = rota_documentos_indexar(payload, cfg)
+                    elif self.path == "/documentos/buscar":
+                        result = rota_documentos_buscar(payload, cfg)
+                    else:
+                        result = rota_documentos_perguntar(payload, cfg)
+                    touch()
+                    self._responder_json(200, result)
+                    return
                 if self.path == "/tool":
                     touch()
                     corpo, codigo = _responder_post_tool(self.headers, text)
@@ -5751,6 +5891,36 @@ def main():
         sys.stdout.write(correct(sys.stdin.read(), cfg, "/diagnose"))
     elif arg == "--assist":
         sys.stdout.write(correct(sys.stdin.read(), cfg, "/assist"))
+    elif arg == "--semantica-historico":
+        try:
+            payload = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            payload = {}
+        print(json.dumps(rota_semantica_historico(payload, cfg), ensure_ascii=False))
+    elif arg == "--documentos-status":
+        try:
+            payload = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            payload = {}
+        print(json.dumps(rota_documentos_status(payload, cfg), ensure_ascii=False))
+    elif arg == "--documentos-indexar":
+        try:
+            payload = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            payload = {}
+        print(json.dumps(rota_documentos_indexar(payload, cfg), ensure_ascii=False))
+    elif arg == "--documentos-buscar":
+        try:
+            payload = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            payload = {}
+        print(json.dumps(rota_documentos_buscar(payload, cfg), ensure_ascii=False))
+    elif arg == "--documentos-perguntar":
+        try:
+            payload = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            payload = {}
+        print(json.dumps(rota_documentos_perguntar(payload, cfg), ensure_ascii=False))
     elif arg == "--learn":
         data = json.loads(sys.stdin.read())
         remember(data)

@@ -38,6 +38,7 @@ CLASSES = {
     "abrir_pagina": LEITURA,
     "data_hora": LEITURA,
     "buscar_arquivos": LEITURA,
+    "buscar_documentos": LEITURA,
     "area_de_transferencia": LEITURA,
     "apps_mais_usados": LEITURA,
     "git": LEITURA,
