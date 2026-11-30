@@ -1,6 +1,6 @@
 use anyhow::Result;
 use arboard::{Clipboard, ImageData};
-use clippit_core::{ClipboardEntry, Config, ContentValidator, HistoryManager};
+use clippit_core::{ClipboardEntry, ContentValidator, HistoryManager};
 use image::{self, DynamicImage, ImageFormat};
 use std::io::Cursor;
 use std::sync::{Arc, Mutex};
@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use tokio::time::sleep;
 use tracing::{error, info, warn};
 
+use crate::config_cache::ConfigCache;
 use crate::image_seen::{fingerprint, ImageSeen};
 use crate::ocr_processor;
 use crate::retry::{RetryGate, SAVE_RETRY_DELAY};
@@ -137,10 +138,11 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
     // abre uma conexão nova.
     let mut bad_reads: u32 = 0;
     let mut opened_at = std::time::Instant::now();
+    let mut config_cache = ConfigCache::new();
 
     loop {
-        // Load config for each iteration (to respect runtime changes)
-        let config = Config::load().unwrap_or_default();
+        // Respeita mudanças em tempo de execução com um único stat por poll.
+        let config = config_cache.get();
 
         if bad_reads >= 12 || opened_at.elapsed() >= Duration::from_secs(300) {
             if bad_reads >= 12 {

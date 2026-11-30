@@ -1,3 +1,4 @@
+mod config_cache;
 mod hotkey;
 mod image_seen;
 mod monitor;
