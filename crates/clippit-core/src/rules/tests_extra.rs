@@ -76,7 +76,8 @@ mod extra {
 
     #[test]
     fn arquivo_ausente_motor_vazio() {
-        let path = std::env::temp_dir().join("clippit-regras-ausente-xyz");
+        let path =
+            std::env::temp_dir().join(format!("clippit-regras-ausente-{}", std::process::id()));
         let _ = fs::remove_file(&path);
         let (motor, avisos) = super::super::io::carregar_arquivo(&path);
         assert!(motor.regras().is_empty());

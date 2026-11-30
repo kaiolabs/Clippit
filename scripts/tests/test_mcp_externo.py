@@ -47,25 +47,38 @@ def mcp_env(tmp, cfg_lines, correct_stub: Path | None = None):
     os.makedirs(data, exist_ok=True)
     env = {
         "XDG_CONFIG_HOME": os.path.join(tmp, "config"),
+        "XDG_DATA_HOME": os.path.join(tmp, "xdg-data"),
         "CLIPPIT_DATA_DIR": data,
         "CLIPPIT_BUSCA_CMD": str(BUSCA),
         "CLIPPIT_IA_DIR": str(ROOT),
+        # Sem stub, o corretor é um comando que só falha: o teste nunca chega ao clippit-correct instalado
+        # nem a um servidor de IA de verdade.
+        "CLIPPIT_CORRECT_CMD": str(correct_stub) if correct_stub else "/bin/false",
+        # `~` do filho é a pasta temporária: `~/.local/bin/clippit-*` do usuário não é encontrado.
+        "HOME": tmp,
     }
-    if correct_stub:
-        env["CLIPPIT_CORRECT_CMD"] = str(correct_stub)
     return env, data
+
+
+def ambiente_do_filho(env):
+    """Ambiente do processo MCP: só o necessário para rodar mais o que o teste definiu.
+
+    Nada do ambiente de quem roda os testes (HOME, XDG_*, CLIPPIT_*) vaza para o filho.
+    """
+    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8", **env}
 
 
 class McpSession:
     def __init__(self, env):
         self._seq = 0
+        self._fechada = False
         self.proc = subprocess.Popen(
             [sys.executable, str(MCP)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            env={**os.environ, **env},
+            env=ambiente_do_filho(env),
         )
         self._init()
 
@@ -88,6 +101,9 @@ class McpSession:
         return self.call("tools/call", {"name": name, "arguments": arguments or {}})
 
     def close(self):
+        if self._fechada:
+            return
+        self._fechada = True
         try:
             if self.proc.stdin:
                 self.proc.stdin.close()
@@ -107,10 +123,22 @@ def secret_like_line():
 
 
 class TestMcpExterno(unittest.TestCase):
+    @staticmethod
+    def _matar(proc):
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=3)
+
+    def sessao(self, env):
+        """Abre o servidor e garante que ele fecha mesmo se uma asserção falhar no meio."""
+        s = McpSession(env)
+        self.addCleanup(s.close)
+        return s
+
     def test_handshake_e_lista_vazia_desligado(self):
         with tempfile.TemporaryDirectory() as tmp:
             env, _ = mcp_env(tmp, ["mcp_externo = false"])
-            s = McpSession(env)
+            s = self.sessao(env)
             resp = s.call("tools/list")
             self.assertEqual(resp["result"]["tools"], [])
             s.close()
@@ -126,7 +154,7 @@ class TestMcpExterno(unittest.TestCase):
                     "docs_ativo = true",
                 ],
             )
-            s = McpSession(env)
+            s = self.sessao(env)
             tools = s.call("tools/list")["result"]["tools"]
             self.assertEqual(len(tools), 4)
             names = {t["name"] for t in tools}
@@ -139,7 +167,7 @@ class TestMcpExterno(unittest.TestCase):
     def test_call_recusado_desligado(self):
         with tempfile.TemporaryDirectory() as tmp:
             env, _ = mcp_env(tmp, ["mcp_externo = false"])
-            s = McpSession(env)
+            s = self.sessao(env)
             r = s.tool("historico_buscar", {"consulta": "foo"})
             self.assertTrue(r["result"]["isError"])
             self.assertIn("Agentes externos", r["result"]["content"][0]["text"])
@@ -183,7 +211,7 @@ class TestMcpExterno(unittest.TestCase):
                     "INSERT INTO clipboard_history (content_type, content_text, timestamp) VALUES (?,?,?)",
                     ("text", f"normal\\n{seg}", now),
                 )
-            s = McpSession(env)
+            s = self.sessao(env)
             r = s.tool("historico_buscar", {"consulta": "gatos", "limite": 5})
             self.assertFalse(r["result"]["isError"])
             payload = json.loads(r["result"]["content"][0]["text"])
@@ -216,7 +244,7 @@ class TestMcpExterno(unittest.TestCase):
                     ],
                     f,
                 )
-            s = McpSession(env)
+            s = self.sessao(env)
             r = s.tool("historico_buscar", {"consulta": "api", "limite": 10})
             payload = json.loads(r["result"]["content"][0]["text"])
             self.assertEqual(payload["itens"], [])
@@ -225,7 +253,7 @@ class TestMcpExterno(unittest.TestCase):
     def test_argumentos_invalidos(self):
         with tempfile.TemporaryDirectory() as tmp:
             env, _ = mcp_env(tmp, ["mcp_externo = true"])
-            s = McpSession(env)
+            s = self.sessao(env)
             r = s.tool("historico_buscar", {})
             self.assertTrue(r["result"]["isError"])
             r2 = s.tool("historico_item", {"id": "nao-int"})
@@ -240,8 +268,9 @@ class TestMcpExterno(unittest.TestCase):
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 text=True,
-                env={**os.environ, **env},
+                env=ambiente_do_filho(env),
             )
+            self.addCleanup(self._matar, proc)
             assert proc.stdin and proc.stdout
             proc.stdin.write("lixo\n")
             proc.stdin.write("{\n")
@@ -267,7 +296,7 @@ class TestMcpExterno(unittest.TestCase):
     def test_metodo_desconhecido(self):
         with tempfile.TemporaryDirectory() as tmp:
             env, _ = mcp_env(tmp, ["mcp_externo = true"])
-            s = McpSession(env)
+            s = self.sessao(env)
             s._seq += 1
             msg = {"jsonrpc": "2.0", "id": s._seq, "method": "foo/bar", "params": {}}
             assert s.proc.stdin
@@ -281,8 +310,7 @@ class TestMcpExterno(unittest.TestCase):
     def test_mensagens_estranhas_nao_derrubam_o_servidor(self):
         with tempfile.TemporaryDirectory() as tmp:
             env, _ = mcp_env(tmp, ["mcp_externo = true"])
-            s = McpSession(env)
-            self.addCleanup(s.close)
+            s = self.sessao(env)
             assert s.proc.stdin and s.proc.stdout
             for linha in [
                 "[1, 2, 3]",
@@ -352,8 +380,7 @@ class TestMcpExterno(unittest.TestCase):
                         "INSERT INTO clipboard_history (content_type, content_text, timestamp) VALUES (?,?,?)",
                         ("text", texto, quando.isoformat()),
                     )
-            s = McpSession(env)
-            self.addCleanup(s.close)
+            s = self.sessao(env)
             r = s.tool("historico_buscar", {"consulta": "--limite=1", "limite": 5})
             self.assertFalse(r["result"]["isError"])
             itens = json.loads(r["result"]["content"][0]["text"])["itens"]
@@ -365,9 +392,10 @@ class TestMcpExterno(unittest.TestCase):
             env, _ = mcp_env(tmp, ["mcp_externo = true"])
             r = subprocess.run(
                 [sys.executable, str(MCP), "--testar"],
-                env={**os.environ, **env},
+                env=ambiente_do_filho(env),
                 capture_output=True,
                 text=True,
+                timeout=30,
             )
             self.assertIn("ligado", r.stdout)
             self.assertEqual(r.returncode, 0)
@@ -403,7 +431,7 @@ class TestMcpExterno(unittest.TestCase):
                     "INSERT INTO clipboard_history (id, content_type, content_text, timestamp) VALUES (1, 'text', ?, ?)",
                     ("alpha beta", now),
                 )
-            s = McpSession(env)
+            s = self.sessao(env)
             r = s.tool("historico_buscar", {"consulta": "xyz", "significado": True, "limite": 5})
             payload = json.loads(r["result"]["content"][0]["text"])
             self.assertTrue(any(i.get("por_significado") for i in payload["itens"]))
