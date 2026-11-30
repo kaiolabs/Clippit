@@ -82,6 +82,9 @@ jobs:
       - name: Chat step snippets in the extension
         run: node scripts/test-passos.mjs
 
+      - name: Chat step files (the extension and Quickshell compute the same)
+        run: node scripts/test-arquivos.mjs
+
       - name: Hunspell and dictionaries for the corrector tests
         run: |
           sudo apt-get update \
