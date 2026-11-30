@@ -15,6 +15,11 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 BUSCA = SCRIPTS / "clippit-busca"
 
 
+def _ambiente_base():
+    """Ambiente mínimo do processo filho: nada do usuário (HOME, XDG_*, CLIPPIT_*) vaza para o teste."""
+    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8"}
+
+
 def _firefox_db(pasta: Path) -> None:
     db = pasta / "places.sqlite"
     con = sqlite3.connect(db)
@@ -97,7 +102,7 @@ class NavegadorBuscaTests(unittest.TestCase):
 
     def _env(self):
         return {
-            **os.environ,
+            **_ambiente_base(),
             "CLIPPIT_NAVEGADOR_RAIZ": str(self.raiz),
             "XDG_CONFIG_HOME": str(self.conf.parent),
             "HOME": str(self.raiz),
@@ -106,13 +111,15 @@ class NavegadorBuscaTests(unittest.TestCase):
     def test_desligado_por_padrao(self):
         vazio = Path(self.tmp.name) / "config-sem-clippit"
         vazio.mkdir()
-        env = {**os.environ, "XDG_CONFIG_HOME": str(vazio), "CLIPPIT_NAVEGADOR_RAIZ": str(self.raiz)}
+        env = {**_ambiente_base(), "XDG_CONFIG_HOME": str(vazio), "CLIPPIT_NAVEGADOR_RAIZ": str(self.raiz),
+               "HOME": self.tmp.name}
         r = subprocess.run(
             [sys.executable, str(BUSCA), "navegador", "python"],
             capture_output=True,
             text=True,
             env=env,
             check=False,
+            timeout=30,
         )
         self.assertEqual(json.loads(r.stdout.strip()), [])
 
@@ -123,6 +130,7 @@ class NavegadorBuscaTests(unittest.TestCase):
             text=True,
             env=self._env(),
             check=False,
+            timeout=30,
         )
         self.assertEqual(r.returncode, 0)
         itens = json.loads(r.stdout.strip())
@@ -165,13 +173,13 @@ class SoPaginasWebTest(unittest.TestCase):
             fx = Path(tmp) / ".mozilla" / "firefox" / "perfil.default"
             fx.mkdir(parents=True)
             _firefox_db(fx)
-            env = {**os.environ, "CLIPPIT_NAVEGADOR_RAIZ": tmp, "XDG_RUNTIME_DIR": tmp}
+            env = {**_ambiente_base(), "CLIPPIT_NAVEGADOR_RAIZ": tmp, "XDG_RUNTIME_DIR": tmp, "HOME": tmp}
             conf = Path(tmp) / "config" / "clippit"
             conf.mkdir(parents=True)
             (conf / "corretor.conf").write_text("navegador_busca = true\n", encoding="utf-8")
             env["XDG_CONFIG_HOME"] = str(conf.parent)
             r = subprocess.run([sys.executable, str(BUSCA), "navegador", "perigoso"],
-                               capture_output=True, text=True, env=env, check=False)
+                               capture_output=True, text=True, env=env, check=False, timeout=30)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(json.loads(r.stdout.strip()), [])
 
@@ -213,14 +221,15 @@ class CopiaTemporariaTest(unittest.TestCase):
         self.assertEqual(sobras, [], "nenhuma cópia pode sobrar depois da consulta")
 
     def test_limite_invalido_nao_derruba_a_busca(self):
-        env = {**os.environ, "CLIPPIT_NAVEGADOR_RAIZ": str(self.raiz), "XDG_RUNTIME_DIR": str(self.runtime)}
+        env = {**_ambiente_base(), "CLIPPIT_NAVEGADOR_RAIZ": str(self.raiz), "XDG_RUNTIME_DIR": str(self.runtime),
+               "HOME": str(self.raiz)}
         conf = Path(self.tmp.name) / "config" / "clippit"
         conf.mkdir(parents=True)
         (conf / "corretor.conf").write_text("navegador_busca = true\n", encoding="utf-8")
         env["XDG_CONFIG_HOME"] = str(conf.parent)
         r = subprocess.run(
             [sys.executable, str(BUSCA), "navegador", "python", "--limite", "abc"],
-            capture_output=True, text=True, env=env, check=False,
+            capture_output=True, text=True, env=env, check=False, timeout=30,
         )
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(json.loads(r.stdout.strip()))
