@@ -152,9 +152,19 @@ impl IpcServer {
             return Ok(());
         }
 
-        // Em caso de erro só o contexto vai para o log (o do serde pode repetir o valor recebido).
-        let message: IpcMessage =
-            serde_json::from_str(&line).context("Failed to deserialize message")?;
+        // Pedido que não é um `IpcMessage`: quem chamou recebe um erro curto (em vez de ficar esperando até o tempo
+        // limite) e nada do que ele mandou vai para a resposta nem para o log (o erro do serde pode repetir o valor).
+        let message: IpcMessage = match serde_json::from_str(&line) {
+            Ok(message) => message,
+            Err(_) => {
+                warn!("IPC: pedido inválido recusado");
+                let resposta = serde_json::to_string(&IpcResponse::Error {
+                    message: "invalid request".to_string(),
+                })?;
+                writeln!(stream, "{}", resposta)?;
+                return Ok(());
+            }
+        };
 
         // Só o tipo: o conteúdo (busca, texto digitado, senha) nunca vai para o log.
         debug!("Received message: {}", message.kind());
@@ -293,10 +303,32 @@ mod tests {
             let mut s = LocalSocketStream::connect(name).unwrap();
             writeln!(s, "isto nao e json").unwrap();
             let mut resp = String::new();
-            let _ = BufReader::new(&s).read_line(&mut resp);
+            BufReader::new(&s).read_line(&mut resp).unwrap();
+            // Quem mandou lixo recebe um erro curto e que não repete o que mandou.
+            let resposta: IpcResponse =
+                serde_json::from_str(&resp).expect("a resposta é um IpcResponse");
+            match resposta {
+                IpcResponse::Error { message } => {
+                    assert_eq!(message, "invalid request");
+                    assert!(!message.contains("json"));
+                }
+                _ => panic!("esperava um erro"),
+            }
         }
         // O servidor continua vivo para o próximo cliente.
         let r = IpcClient::send_message_to(&nome, IpcMessage::Ping).unwrap();
         assert!(matches!(r, IpcResponse::Pong));
+    }
+
+    #[test]
+    fn nome_ocupado_nao_deixa_subir_outro_servidor() {
+        // É isto que faz o daemon sair com erro (main.rs) em vez de seguir sem IPC quando outra instância - ou um
+        // impostor - já ocupa o nome.
+        let nome = nome_unico();
+        let primeiro = IpcServer::new(Box::new(|_| IpcResponse::Pong)).with_path(&nome);
+        let _listener = primeiro.bind().expect("o primeiro bind funciona");
+
+        let segundo = IpcServer::new(Box::new(|_| IpcResponse::Pong)).with_path(&nome);
+        assert!(segundo.bind().is_err(), "o nome já está ocupado");
     }
 }

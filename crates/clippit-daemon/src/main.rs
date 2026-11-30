@@ -113,10 +113,22 @@ async fn main() -> Result<()> {
         handle_ipc_message(message, &history_clone, &cofre)
     }));
 
+    // Sem o socket o painel, o cofre e o launcher ficam sem daemon, e quem ocupou o nome (outra instância ou um
+    // programa de outro usuário) passa a receber os pedidos deles. Seguir só com o monitor do clipboard esconderia o
+    // problema: sai com erro e deixa o systemd tentar de novo, como o monitor faz.
+    let listener = match server.bind() {
+        Ok(listener) => listener,
+        Err(e) => {
+            error!("FATAL: IPC server could not start: {:#}", e);
+            error!("Another process may be using the Clippit socket; exiting so systemd can restart the service");
+            std::process::exit(1);
+        }
+    };
+
     info!("All components started successfully");
 
     // Run IPC server (blocks)
-    if let Err(e) = server.start().await {
+    if let Err(e) = server.serve(listener) {
         error!("IPC server error: {}", e);
     }
 
