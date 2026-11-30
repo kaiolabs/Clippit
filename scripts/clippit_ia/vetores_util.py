@@ -53,9 +53,29 @@ def fabrica_embedder(url: str | None = None):
     return embed_falso
 
 
+def _garantir_pasta_privada(pasta: str) -> None:
+    if not pasta:
+        return
+    os.makedirs(pasta, mode=0o700, exist_ok=True)
+    try:
+        if os.stat(pasta).st_mode & 0o777 != 0o700:
+            os.chmod(pasta, 0o700)
+    except OSError:
+        pass
+
+
 def gravar_json_atomico(caminho: str, dados) -> None:
-    os.makedirs(os.path.dirname(caminho), exist_ok=True)
+    pasta = os.path.dirname(caminho) or "."
+    _garantir_pasta_privada(pasta)
     tmp = f"{caminho}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(dados, f, ensure_ascii=False)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(dados, f, ensure_ascii=False)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     os.replace(tmp, caminho)

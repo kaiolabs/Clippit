@@ -1299,6 +1299,13 @@ function docsAtivo() {
     const v = (confValue('docs_ativo', 'false') ?? '').toLowerCase();
     return ['true', '1', 'sim', 'ligado', 'on', 'yes'].includes(v);
 }
+
+function _docsIconeArquivo(caminho) {
+    const nome = (caminho ?? '').split('/').pop() ?? '';
+    const ext = nome.includes('.') ? nome.split('.').pop().toLowerCase() : '';
+  const porExt = {md: 'file-text', txt: 'file-text', docx: 'file-text', pdf: 'file', py: 'file-code', json: 'file-json'};
+    return porExt[ext] ?? 'file';
+}
 // @documentos:end
 
 // "clippit-correct: [IA] a chave foi recusada…" → "a chave foi recusada…": o motivo que a IA (nuvem ou modelo
@@ -4071,6 +4078,10 @@ class Lancador {
             this._docsResposta = '';
             this._docsFontes = [];
             this._docsBusy = false;
+            this._docsMeta = null;
+            this._docsIndexPedido = false;
+            this._docsSt = null;
+            this._sel = 0;
             this._refreshDocsStatus();
         }
         if (view === 'historico') {
@@ -6166,6 +6177,15 @@ class Lancador {
             this._moveChoice(this._pendingChoice(), sym === Clutter.KEY_Down ? 1 : -1);
             return Clutter.EVENT_STOP;
         }
+        if (this._view === 'docs' && !this._entry.text.trim()) {
+            const nFontes = this._docsFontes?.length ?? 0;
+            if (nFontes && (sym === Clutter.KEY_Down || sym === Clutter.KEY_Up)) {
+                const step = sym === Clutter.KEY_Down ? 1 : -1;
+                this._sel = Math.max(0, Math.min(nFontes - 1, this._sel + step));
+                this._renderDocs();
+                return Clutter.EVENT_STOP;
+            }
+        }
         if (sym === Clutter.KEY_Down || sym === Clutter.KEY_Up || sym === Clutter.KEY_Page_Down || sym === Clutter.KEY_Page_Up) {
             const step = sym === Clutter.KEY_Down ? 1 : sym === Clutter.KEY_Up ? -1 : sym === Clutter.KEY_Page_Down ? 5 : -5;
             const n = this._shown?.length ?? 0;
@@ -6181,12 +6201,22 @@ class Lancador {
                 return Clutter.EVENT_STOP;
             }
             if (this._view === 'docs') {
-                if (this._entry.text.trim())
+                const q = this._entry.text.trim();
+                if (q) {
                     this._perguntarDocs();
-                else if (this._docsFontes?.[this._sel]) {
-                    const f = this._docsFontes[this._sel];
-                    Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(f.arquivo).get_uri(),
-                        global.create_app_launch_context(0, -1));
+                } else {
+                    const desligado = !docsAtivo() || !((this._docsSt?.pastas ?? []).filter(Boolean).length);
+                    if (desligado) {
+                        try {
+                            Gio.Subprocess.new([clippitTool('clippit-dashboard')], Gio.SubprocessFlags.NONE);
+                        } catch (e) {
+                            console.log(`${TAG} dashboard: ${e.message}`);
+                        }
+                    } else if (this._docsFontes?.[this._sel]) {
+                        const f = this._docsFontes[this._sel];
+                        Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(f.arquivo).get_uri(),
+                            global.create_app_launch_context(0, -1));
+                    }
                 }
                 return Clutter.EVENT_STOP;
             }
@@ -7509,18 +7539,21 @@ class Lancador {
 
     async _refreshDocsStatus() {
         if (!docsAtivo()) {
-            this._docsStatus = 'Desligado: em corretor.conf use docs_ativo = true e docs_pastas = /pasta1:/pasta2';
+            this._docsSt = {ativo: false, pastas: [], arquivos: 0, trechos: 0, indexando: false, ultima: null};
             this._renderDocs();
             return;
         }
         try {
             const st = JSON.parse(await runProcess([CORRECTOR_CMD, '--documentos-status'], '{}', 30));
-            const idx = st.indexando ? ' · indexando…' : '';
-            this._docsStatus = `${st.arquivos ?? 0} arquivos, ${st.trechos ?? 0} trechos${idx}`;
-            if (!(st.trechos > 0) && !st.indexando)
+            this._docsSt = st;
+            const pastas = (st.pastas ?? []).filter(p => String(p ?? '').trim());
+            const nunca = st.ativo !== false && pastas.length && !st.ultima && !st.indexando && !this._docsIndexPedido;
+            if (nunca) {
+                this._docsIndexPedido = true;
                 runProcess([CORRECTOR_CMD, '--documentos-indexar'], '{}', 15).catch(() => {});
+            }
         } catch (e) {
-            this._docsStatus = `Erro ao ler o índice: ${e.message}`;
+            this._docsSt = {erro: e.message, arquivos: 0, trechos: 0, indexando: false};
         }
         if (this._view === 'docs')
             this._renderDocs();
@@ -7530,13 +7563,16 @@ class Lancador {
         const q = this._entry?.text?.trim() ?? '';
         if (!q || this._docsBusy)
             return;
-        if (!docsAtivo()) {
-            Main.notify('Clippit', 'Ative docs_ativo e docs_pastas no corretor.conf.');
+        if (!docsAtivo())
             return;
-        }
+        const pastas = (this._docsSt?.pastas ?? []).filter(p => String(p ?? '').trim());
+        if (!pastas.length)
+            return;
         this._docsBusy = true;
-        this._docsResposta = 'Pensando…';
+        this._docsResposta = '';
         this._docsFontes = [];
+        this._docsMeta = null;
+        this._sel = 0;
         this._renderDocs();
         this._entry.text = '';
         try {
@@ -7544,6 +7580,7 @@ class Lancador {
                 JSON.stringify({pergunta: q}), 300));
             this._docsResposta = out.resposta ?? 'Sem resposta.';
             this._docsFontes = out.fontes ?? [];
+            this._docsMeta = {modelo: out.modelo ?? 'IA local', nuvem: !!out.nuvem};
         } catch (e) {
             this._docsResposta = iaReason(e) || e.message || 'Falha ao perguntar.';
         } finally {
@@ -7562,36 +7599,129 @@ class Lancador {
         this._modeLabel.text = 'Documentos';
         this._chatBox?.destroy_all_children();
         const box = this._chatBox ?? compat.box({vertical: true, style: LSTYLE.chat});
-        const status = new St.Label({
-            text: this._docsStatus ?? '',
-            style: `color: ${T.muted}; font-size: 12px; padding: 8px 12px 4px;`,
-        });
-        box.add_child(status);
-        if (!docsAtivo()) {
+        const ativo = docsAtivo();
+        const st = this._docsSt ?? {};
+        const pastas = (st.pastas ?? []).filter(p => String(p ?? '').trim());
+        const footActs = [];
+
+        if (!ativo) {
+            box.add_child(emptyState('file-text', '#6b7280', 'Documentos desligados',
+                'Escolha as pastas em Configurações → Documentos. Tudo fica no seu computador.'));
+            footActs.push({label: 'Abrir configurações', key: 'Return'});
+            footActs.push({label: 'fechar', key: 'Escape'});
+            this._foot.set('Documentos', 'file-text', footActs);
+            return;
+        }
+        if (!pastas.length) {
+            box.add_child(emptyState('folder', '#6b7280', 'Nenhuma pasta configurada',
+                'Escolha as pastas em Configurações → Documentos. Tudo fica no seu computador.'));
+            footActs.push({label: 'Abrir configurações', key: 'Return'});
+            footActs.push({label: 'fechar', key: 'Escape'});
+            this._foot.set('Documentos', 'file-text', footActs);
+            return;
+        }
+        if (st.erro) {
             box.add_child(new St.Label({
-                text: 'Ligue docs_ativo e aponte docs_pastas no painel do Clippit (corretor.conf).',
-                style: `color: ${T.text}; padding: 8px 12px;`,
+                text: `Erro ao ler o índice: ${st.erro}`,
+                style: `${TX.small} color: ${T.text2}; padding: 4px 0;`,
+            }));
+        } else if (st.indexando) {
+            const n = st.arquivos ?? 0;
+            box.add_child(new St.Label({
+                text: `Indexando… ${n} arquivo${n === 1 ? '' : 's'}`,
+                style: `${TX.body} color: ${T.text}; padding: 12px 0;`,
+            }));
+        } else if (!this._docsBusy && !(this._docsResposta ?? '').trim()) {
+            box.add_child(new St.Label({
+                text: 'Pergunte aos seus documentos no campo acima.',
+                style: `${TX.small} color: ${T.text2}; padding: 8px 0 4px;`,
+            }));
+            const arq = st.arquivos ?? 0;
+            const tre = st.trechos ?? 0;
+            box.add_child(new St.Label({
+                text: `${arq} arquivo${arq === 1 ? '' : 's'} · ${tre} trecho${tre === 1 ? '' : 's'}`,
+                style: `${TX.small} color: ${T.text2}; padding: 0 0 8px;`,
             }));
         }
-        const resp = new St.Label({
-            style: `color: ${T.text}; padding: 8px 12px;`,
-        });
-        resp.clutter_text.set_line_wrap(true);
-        resp.clutter_text.set_text(this._docsResposta ?? '');
-        box.add_child(resp);
-        (this._docsFontes ?? []).forEach((f, i) => {
-            const row = new St.BoxLayout({style: LSTYLE.row, reactive: true, track_hover: true});
-            const nome = f.arquivo?.split('/').pop() ?? f.arquivo;
-            const lbl = new St.Label({text: `${i + 1}. ${nome}`, style: LSTYLE.title, x_expand: true});
-            row.add_child(lbl);
-            row.connect('button-release-event', () => {
-                const gioFile = Gio.File.new_for_path(f.arquivo);
-                Gio.AppInfo.launch_default_for_uri(gioFile.get_uri(), global.create_app_launch_context(0, -1));
-                return Clutter.EVENT_STOP;
+
+        if (this._docsBusy) {
+            box.add_child(new St.Label({
+                text: 'Pensando…',
+                style: `${TX.body} color: ${T.text}; font-style: italic; padding: 12px 0;`,
+            }));
+        } else if ((this._docsResposta ?? '').trim()) {
+            box.add_child(new St.Label({text: 'Resposta', style: `${TX.label} padding: 4px 0 6px;`}));
+            const respWrap = new St.BoxLayout({vertical: true, style: ASTYLE.reply, x_expand: true});
+            const resp = new St.Label({style: `${TX.body} color: ${T.text};`});
+            resp.clutter_text.set_line_wrap(true);
+            resp.clutter_text.set_text(this._docsResposta ?? '');
+            respWrap.add_child(resp);
+            box.add_child(respWrap);
+            const meta = this._docsMeta;
+            if (meta?.modelo) {
+                const aviso = meta.nuvem
+                    ? `Trechos enviados para ${meta.modelo}`
+                    : `Respondido por ${meta.modelo} (no seu computador)`;
+                box.add_child(new St.Label({
+                    text: aviso,
+                    style: `${TX.small} color: ${T.text2}; padding: 6px 0 4px;`,
+                }));
+            }
+            const fontes = this._docsFontes ?? [];
+            if (fontes.length)
+                box.add_child(new St.Label({text: 'Fontes', style: `${TX.label} padding: 10px 0 6px;`}));
+            fontes.forEach((f, i) => {
+                const on = i === this._sel;
+                const row = new St.BoxLayout({
+                    style: on ? LSTYLE.rowOn : LSTYLE.row,
+                    reactive: true,
+                    track_hover: true,
+                    vertical: true,
+                });
+                const linha = new St.BoxLayout({spacing: 8});
+                linha.add_child(new St.Icon({
+                    gicon: lucide(_docsIconeArquivo(f.arquivo), on ? 'acc' : 'g'),
+                    icon_size: 16,
+                    y_align: Clutter.ActorAlign.CENTER,
+                }));
+                const nome = f.arquivo?.split('/').pop() ?? f.arquivo ?? '';
+                const pasta = f.arquivo ? GLib.path_get_dirname(f.arquivo) : '';
+                const col = compat.box({vertical: true, x_expand: true});
+                const tLbl = new St.Label({text: nome, style: on ? `${TX.bodyStrong} color: ${C.accent};` : LSTYLE.title});
+                tLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+                col.add_child(tLbl);
+                if (pasta) {
+                    const pLbl = new St.Label({text: pasta, style: `${TX.tiny} color: ${T.text3};`});
+                    pLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+                    col.add_child(pLbl);
+                }
+                linha.add_child(col);
+                row.add_child(linha);
+                const prev = (f.trecho ?? '').replace(/\s+/g, ' ').slice(0, 120);
+                if (prev) {
+                    const pLbl = new St.Label({
+                        text: prev,
+                        style: `${TX.small} color: ${T.text2}; padding: 2px 0 4px 24px;`,
+                    });
+                    pLbl.clutter_text.set_line_wrap(true);
+                    pLbl.clutter_text.set_max_length(160);
+                    row.add_child(pLbl);
+                }
+                row.connect('button-release-event', () => {
+                    this._sel = i;
+                    Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(f.arquivo).get_uri(),
+                        global.create_app_launch_context(0, -1));
+                    return Clutter.EVENT_STOP;
+                });
+                box.add_child(row);
             });
-            box.add_child(row);
-        });
-        this._foot.set('Documentos', 'file-text', [{label: 'Enter envia', key: 'Return'}, {label: 'Esc fecha', key: 'Escape'}]);
+        }
+
+        footActs.push({label: 'pergunta', key: 'Return'});
+        if ((this._docsFontes?.length ?? 0) > 0 && !this._docsBusy)
+            footActs.push({label: 'fontes', key: '↑↓'}, {label: 'abre', key: 'Return'});
+        footActs.push({label: 'fecha', key: 'Escape'});
+        this._foot.set('Documentos', 'file-text', footActs);
     }
 
     _render() {

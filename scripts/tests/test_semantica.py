@@ -4,6 +4,7 @@
 import json
 import os
 import sqlite3
+import stat
 import tempfile
 import unittest
 from unittest import mock
@@ -47,6 +48,7 @@ class HistoricoSemanticoTest(unittest.TestCase):
         con.commit()
         con.close()
         self.cache = os.path.join(data, "vetores-historico.json")
+        self.aprend = os.path.join(data, "aprend")
 
     def test_indexacao_e_busca(self):
         idx = semantica.HistoricoSemantico(self.db, self.cache, vetores_util.embed_falso)
@@ -54,15 +56,53 @@ class HistoricoSemanticoTest(unittest.TestCase):
         itens = idx.buscar("bolo", 5)
         self.assertTrue(any(i["id"] in (1, 2) for i in itens))
 
+    def test_cache_sem_texto_sentinela(self):
+        sentinela = "TEXTO-SECRETO-SENTINELA-B3B-UNICO"
+        con = sqlite3.connect(self.db)
+        con.execute("INSERT INTO clipboard_history VALUES (99,'text',?,'','','t')", (sentinela,))
+        con.commit()
+        con.close()
+        idx = semantica.HistoricoSemantico(self.db, self.cache, vetores_util.embed_falso)
+        idx.sincronizar(segundo_plano=False)
+        bruto = open(self.cache, encoding="utf-8").read()
+        self.assertNotIn(sentinela, bruto)
+        self.assertNotIn('"t"', bruto)
+
+    def test_cache_modo_600(self):
+        idx = semantica.HistoricoSemantico(self.db, self.cache, vetores_util.embed_falso)
+        idx.sincronizar(segundo_plano=False)
+        self.assertEqual(stat.S_IMODE(os.stat(self.cache).st_mode), 0o600)
+
     def test_remove_apagados(self):
         idx = semantica.HistoricoSemantico(self.db, self.cache, vetores_util.embed_falso)
         idx.sincronizar(segundo_plano=False)
+        self.assertIn(1, idx._itens)
         con = sqlite3.connect(self.db)
         con.execute("DELETE FROM clipboard_history WHERE id=1")
         con.commit()
         con.close()
         idx.sincronizar(segundo_plano=False)
         self.assertNotIn(1, idx._itens)
+        with open(self.cache, encoding="utf-8") as f:
+            dados = json.load(f)
+        self.assertNotIn("1", dados)
+
+    def test_feature_desligada_apaga_cache(self):
+        cache_aprend = os.path.join(self.aprend, "vetores-historico.json")
+        os.makedirs(self.aprend, exist_ok=True)
+        idx = semantica.HistoricoSemantico(self.db, cache_aprend, vetores_util.embed_falso)
+        idx.sincronizar(segundo_plano=False)
+        self.assertTrue(os.path.exists(cache_aprend))
+        semantica.semantica_historico(
+            "", 20,
+            data_dir=self.tmp.name,
+            aprendizado_dir=self.aprend,
+            embed_fn=vetores_util.embed_falso,
+            ia_ligada=True,
+            historico_semantico=False,
+            modelo_embed_existe=True,
+        )
+        self.assertFalse(os.path.exists(cache_aprend))
 
 
 class RotaSemanticaTest(unittest.TestCase):

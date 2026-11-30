@@ -2150,6 +2150,21 @@ def _completar_chat_documentos(mensagens):
     return (out.get("content") or "").strip()
 
 
+def _meta_chat_documentos() -> tuple[str, bool]:
+    """Rótulo curto e se trechos saíram para provedor remoto (nuvem ligada)."""
+    r = IA.rotulo("chat")
+    modelo = r.get("curto") or "IA local"
+    try:
+        alvo = IA.alvo("chat")
+        remoto = not alvo.local and bool(alvo.provedor.nuvem)
+    except Exception:
+        remoto = bool(r.get("nuvem"))
+    nuvem = remoto and IA.guarda.nuvem_ligada()
+    if not r.get("valido"):
+        nuvem = False
+    return modelo, nuvem
+
+
 def rota_documentos_status(_d, cfg):
     return ia_documentos.documentos_status(_data_dir(), cfg, _embed_docs_sem(), SECRET_PATH)
 
@@ -2173,6 +2188,7 @@ def rota_documentos_perguntar(d, cfg):
         SECRET_PATH,
         ia_ligada=ai_on("chat"),
         completar_chat=_completar_chat_documentos,
+        meta_chat=_meta_chat_documentos,
     )
 
 

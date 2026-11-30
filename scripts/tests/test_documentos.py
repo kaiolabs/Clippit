@@ -3,11 +3,12 @@
 
 import os
 import re
+import stat
 import tempfile
 import unittest
 from unittest import mock
 
-from clippit_ia import documentos, vetores_util
+from clippit_ia import documentos, redacao_documentos, vetores_util
 
 SECRET = re.compile(r"/\.ssh/")
 
@@ -35,6 +36,16 @@ class ExtracaoTest(unittest.TestCase):
         self.assertIn("financas", texto)
 
 
+class RedacaoTest(unittest.TestCase):
+    def test_trecho_aws_runtime(self):
+        chave = "".join(["AK", "IA", "0123456789ABCDEX"])
+        self.assertTrue(redacao_documentos.trecho_tem_segredo(f"export AWS={chave}"))
+
+    def test_arquivo_env_ignorado(self):
+        self.assertFalse(redacao_documentos.arquivo_indexavel(".env"))
+        self.assertFalse(redacao_documentos.arquivo_indexavel(".env.local"))
+
+
 class IndiceDocumentosTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -60,6 +71,23 @@ class IndiceDocumentosTest(unittest.TestCase):
         itens = idx.buscar("fuba bolo", 4)
         self.assertTrue(any("fuba" in it["trecho"] for it in itens))
 
+    def test_trecho_com_chave_nao_indexa(self):
+        chave = "".join(["AK", "IA", "9876543210ZYXWVU"])
+        with open(os.path.join(self.pasta, "c.txt"), "w", encoding="utf-8") as f:
+            f.write(f"Chave: {chave}\n\nReceita publica de bolo.")
+        idx = documentos.IndiceDocumentos(self.base, [self.pasta], vetores_util.embed_falso, SECRET)
+        idx.indexar(segundo_plano=False)
+        st = idx.status()
+        self.assertGreaterEqual(st.get("trechos_ignorados", 0), 1)
+        with open(os.path.join(self.base, "vetores-trechos.json")) as f:
+            self.assertNotIn(chave, f.read())
+
+    def test_indice_modo_600(self):
+        idx = documentos.IndiceDocumentos(self.base, [self.pasta], vetores_util.embed_falso, SECRET)
+        idx.indexar(segundo_plano=False)
+        self.assertEqual(stat.S_IMODE(os.stat(idx.db_path).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(idx.vec_path).st_mode), 0o600)
+
     def test_fora_das_pastas(self):
         fora = os.path.join(self.tmp.name, "fora.txt")
         with open(fora, "w", encoding="utf-8") as f:
@@ -76,8 +104,10 @@ class IndiceDocumentosTest(unittest.TestCase):
         out = documentos.documentos_perguntar(
             self.tmp.name, self.cfg, "oi", vetores_util.embed_falso, SECRET,
             ia_ligada=False, completar_chat=lambda m: "x",
+            meta_chat=lambda: ("IA local", False),
         )
         self.assertIn("desligada", out["resposta"])
+        self.assertIn("modelo", out)
 
     def test_perguntar_mock_chat(self):
         documentos.obter_indice(self.tmp.name, [self.pasta], vetores_util.embed_falso, SECRET).indexar(segundo_plano=False)
@@ -86,9 +116,12 @@ class IndiceDocumentosTest(unittest.TestCase):
             vetores_util.embed_falso, SECRET,
             ia_ligada=True,
             completar_chat=lambda m: "Resposta [1]",
+            meta_chat=lambda: ("IA local", False),
         )
         self.assertTrue(out["fontes"])
         self.assertIn("Resposta", out["resposta"])
+        self.assertEqual(out["modelo"], "IA local")
+        self.assertFalse(out["nuvem"])
 
 
 class RotaHandlerTest(unittest.TestCase):

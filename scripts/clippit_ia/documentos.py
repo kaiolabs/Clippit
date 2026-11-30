@@ -16,7 +16,10 @@ import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from typing import Callable
 
-from clippit_ia import busca_hibrida, vetores_util
+from clippit_ia import busca_hibrida, redacao_documentos, vetores_util
+
+trecho_tem_segredo = redacao_documentos.trecho_tem_segredo
+redigir_segredos = redacao_documentos.redigir_segredos
 
 _DOCS_DIRNAME = "docs"
 _MAX_TEXTO_ARQUIVO = 5 * 1024 * 1024
@@ -205,6 +208,9 @@ def _deve_ignorar(caminho: str, secret_re) -> bool:
         return True
     if secret_re and secret_re.search(caminho):
         return True
+    nome = os.path.basename(caminho)
+    if not redacao_documentos.arquivo_indexavel(nome):
+        return True
     return False
 
 
@@ -230,6 +236,7 @@ class IndiceDocumentos:
         self._carregar_vetores()
 
     def _init_db(self) -> None:
+        novato = not os.path.exists(self.db_path)
         with sqlite3.connect(self.db_path) as con:
             con.execute(
                 "CREATE TABLE IF NOT EXISTS arquivos ("
@@ -243,7 +250,19 @@ class IndiceDocumentos:
                 "CREATE VIRTUAL TABLE IF NOT EXISTS trechos_fts USING fts5("
                 "texto, content='trechos', content_rowid='id', tokenize='unicode61')"
             )
+            con.execute(
+                "CREATE TABLE IF NOT EXISTS meta (chave TEXT PRIMARY KEY, valor INTEGER)"
+            )
             con.commit()
+        try:
+            os.chmod(self.db_path, 0o600)
+        except OSError:
+            pass
+        if novato:
+            try:
+                os.chmod(self.db_path, 0o600)
+            except OSError:
+                pass
 
     def _carregar_vetores(self) -> None:
         try:
@@ -279,17 +298,37 @@ class IndiceDocumentos:
                         return saida
         return saida
 
+    def _ler_meta(self, chave: str) -> int:
+        with sqlite3.connect(self.db_path) as con:
+            row = con.execute("SELECT valor FROM meta WHERE chave=?", (chave,)).fetchone()
+            return int(row[0]) if row else 0
+
+    def _gravar_meta(self, chave: str, valor: int) -> None:
+        with sqlite3.connect(self.db_path) as con:
+            con.execute(
+                "INSERT INTO meta(chave,valor) VALUES(?,?) "
+                "ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor",
+                (chave, valor),
+            )
+            con.commit()
+
     def status(self) -> dict:
         with sqlite3.connect(self.db_path) as con:
             arquivos = con.execute("SELECT COUNT(*) FROM arquivos WHERE status='ok'").fetchone()[0]
             trechos = con.execute("SELECT COUNT(*) FROM trechos").fetchone()[0]
+            ignorados = con.execute("SELECT valor FROM meta WHERE chave='trechos_ignorados'").fetchone()
+            trechos_ignorados = int(ignorados[0]) if ignorados else 0
+        ultima = self._mtime_indice()
         return {
             "ativo": True,
             "pastas": self.pastas,
             "arquivos": arquivos,
             "trechos": trechos,
+            "trechos_ignorados": trechos_ignorados,
             "indexando": self._indexando,
-            "ultima": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(self._mtime_indice())),
+            "ultima": (
+                time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(ultima)) if ultima > 0 else None
+            ),
             "pdftotext": bool(shutil.which("pdftotext")),
         }
 
@@ -309,6 +348,7 @@ class IndiceDocumentos:
 
     def _indexar_corpo(self) -> None:
         self._indexando = True
+        ignorados_nesta = 0
         try:
             vivos = set(self._listar_arquivos())
             with self._lock, sqlite3.connect(self.db_path) as con:
@@ -322,8 +362,11 @@ class IndiceDocumentos:
                         con.execute("DELETE FROM arquivos WHERE path=?", (apagado,))
                 con.commit()
             for caminho in vivos:
-                self._indexar_arquivo(caminho)
+                ignorados_nesta += self._indexar_arquivo(caminho)
             self._salvar_vetores()
+            if ignorados_nesta:
+                total_ign = self._ler_meta("trechos_ignorados") + ignorados_nesta
+                self._gravar_meta("trechos_ignorados", total_ign)
             ids_validos = set()
             with sqlite3.connect(self.db_path) as con:
                 for (tid,) in con.execute("SELECT id FROM trechos"):
@@ -333,17 +376,18 @@ class IndiceDocumentos:
         finally:
             self._indexando = False
 
-    def _indexar_arquivo(self, caminho: str) -> None:
+    def _indexar_arquivo(self, caminho: str) -> int:
+        """Devolve quantos trechos foram descartados por conterem segredo."""
         try:
             st = os.stat(caminho)
         except OSError:
-            return
+            return 0
         with sqlite3.connect(self.db_path) as con:
             ant = con.execute(
                 "SELECT mtime, size FROM arquivos WHERE path=?", (caminho,)
             ).fetchone()
             if ant and ant[0] == st.st_mtime and ant[1] == st.st_size:
-                return
+                return 0
         texto, motivo = extrair_texto_arquivo(caminho)
         status = "ok" if texto else "ignorado"
         with sqlite3.connect(self.db_path) as con:
@@ -360,10 +404,14 @@ class IndiceDocumentos:
             )
             if not texto:
                 con.commit()
-                return
+                return 0
             trechos = dividir_trechos(texto)
             novos_ids = []
+            ignorados = 0
             for ordem, pedaco in enumerate(trechos):
+                if trecho_tem_segredo(pedaco):
+                    ignorados += 1
+                    continue
                 h = hashlib.sha1(pedaco.encode()).hexdigest()[:12]
                 cur = con.execute(
                     "INSERT INTO trechos(path,ordem,texto,hash) VALUES(?,?,?,?)",
@@ -386,6 +434,7 @@ class IndiceDocumentos:
                 break
             for (chave, _), v in zip(lote, vecs):
                 self._vetores[chave] = [round(x, 5) for x in v]
+        return ignorados
 
     def buscar(self, consulta: str, limite: int = 8) -> list[dict]:
         consulta = (consulta or "").strip()
@@ -529,27 +578,60 @@ def documentos_perguntar(
     *,
     ia_ligada: bool,
     completar_chat: Callable[[list[dict]], str],
+    meta_chat: Callable[[], tuple[str, bool]] | None = None,
 ) -> dict:
+    def _meta():
+        if meta_chat:
+            try:
+                return meta_chat()
+            except Exception:
+                pass
+        return "IA local", False
+
     if not docs_ativo(cfg):
-        return {"resposta": "Os documentos estão desligados (docs_ativo = false no corretor.conf).", "fontes": []}
+        return {
+            "resposta": "Os documentos estão desligados (docs_ativo = false no corretor.conf).",
+            "fontes": [],
+            "modelo": _meta()[0],
+            "nuvem": False,
+        }
     if not ia_ligada:
-        return {"resposta": "A IA está desligada nas configurações.", "fontes": []}
+        return {
+            "resposta": "A IA está desligada nas configurações.",
+            "fontes": [],
+            "modelo": _meta()[0],
+            "nuvem": False,
+        }
     pastas = docs_pastas_de_cfg(cfg)
     if not pastas:
+        modelo, _ = _meta()
         return {
             "resposta": "Defina docs_pastas no corretor.conf (pastas separadas por dois pontos).",
             "fontes": [],
+            "modelo": modelo,
+            "nuvem": False,
         }
     idx = obter_indice(data_dir, pastas, embed_fn, secret_re)
     trechos = idx.buscar(pergunta, 8)
     fontes = [{"arquivo": t["arquivo"], "trecho": t["trecho"], "pagina": t.get("pagina")} for t in trechos]
+    modelo, nuvem = _meta()
     if not trechos:
-        return {"resposta": "Não encontrei isso nos seus documentos.", "fontes": []}
+        return {
+            "resposta": "Não encontrei isso nos seus documentos.",
+            "fontes": [],
+            "modelo": modelo,
+            "nuvem": nuvem,
+        }
     mensagens = idx.montar_prompt(pergunta, trechos)
     try:
         resposta = completar_chat(mensagens)
     except Exception as e:
-        return {"resposta": f"Não consegui falar com a IA: {e}", "fontes": fontes}
+        return {
+            "resposta": f"Não consegui falar com a IA: {e}",
+            "fontes": fontes,
+            "modelo": modelo,
+            "nuvem": nuvem,
+        }
     if not (resposta or "").strip():
         resposta = "Não encontrei isso nos seus documentos."
-    return {"resposta": resposta.strip(), "fontes": fontes}
+    return {"resposta": resposta.strip(), "fontes": fontes, "modelo": modelo, "nuvem": nuvem}
