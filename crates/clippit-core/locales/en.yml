@@ -124,6 +124,23 @@ popup:
   copy_paste_tooltip: "Copy and paste"
   image_item: "🖼️ Image - {timestamp}"
   
+mcp_extern:
+  group_main: "MCP for external agents"
+  group_main_desc: "Lets your own Claude Code, Cursor, or Codex read local clipboard history and indexed documents."
+  master: "Allow external agents"
+  master_desc: "Off by default. Nothing is exposed until you turn this on."
+  group_categories: "What they may read"
+  historico: "Clipboard history"
+  historico_desc: "Text search and, when available, semantic search."
+  documentos: "My documents"
+  documentos_desc: "Snippets from indexed folders (requires documents enabled)."
+  privacy_notice: "The agent only sees what you allow above. Lines that look like keys, passwords, or cards never leave your machine; pinned items that look like secrets are omitted from search. This MCP does not send data to the cloud."
+  how_connect: "How to connect"
+  copy: "Copy"
+  test: "Test"
+  test_empty: "The test command produced no output."
+  test_fail: "Could not run the test"
+
 # Messages
 messages:
   saved: "Settings saved!"

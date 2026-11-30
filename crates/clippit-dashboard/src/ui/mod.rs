@@ -1,3 +1,4 @@
+mod agentes_externos;
 mod assistente;
 mod atalhos;
 mod backend;
@@ -110,6 +111,11 @@ pub fn create_content() -> gtk::Widget {
             "Documentos",
             "folder-documents-symbolic",
             documentos::create_page,
+        ),
+        (
+            "Agentes externos",
+            "applications-engineering-symbolic",
+            agentes_externos::create_page,
         ),
         ("Atalhos", "input-keyboard-symbolic", hotkeys::create_page),
     ];

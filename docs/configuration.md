@@ -362,6 +362,18 @@ pastas_projetos = ~/dev
 atalho_ia = <Super>i
 ```
 
+### External agents (MCP)
+
+Read-only stdio MCP server (`clippit-mcp`) for **your own** Claude Code, Cursor, or Codex — not the agent launched from Clippit chat. Off by default.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `mcp_externo` | `false` | Master switch. While `false`, `tools/list` is empty and `tools/call` is refused. **Settings → Agentes externos.** |
+| `mcp_externo_historico` | `true` | Allow clipboard history tools (`historico_buscar`, `historico_item`) when `mcp_externo` is on. |
+| `mcp_externo_documentos` | `true` | Allow `documentos_buscar` when `mcp_externo` is on (also requires `docs_ativo=true`). |
+
+See [mcp.md](mcp.md) for tools, client setup, and limits. Test locally with `clippit-mcp --testar`. For automated tests only: `CLIPPIT_BUSCA_CMD`, `CLIPPIT_CORRECT_CMD` override script paths; respect `CLIPPIT_DATA_DIR` and `XDG_*`.
+
 ## `config.toml` — history (daemon and popup)
 
 Created on first run. The settings app edits the useful parts (**Geral**). The daemon reads it on
