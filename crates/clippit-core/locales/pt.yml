@@ -124,6 +124,23 @@ popup:
   copy_paste_tooltip: "Copiar e colar"
   image_item: "🖼️ Imagem - {timestamp}"
   
+mcp_extern:
+  group_main: "MCP para agentes externos"
+  group_main_desc: "Permite que Claude Code, Cursor ou Codex instalados por você leiam o histórico e documentos locais."
+  master: "Permitir agentes externos"
+  master_desc: "Desligado por padrão. Nada é exposto até você ligar."
+  group_categories: "O que pode ler"
+  historico: "Histórico da área de transferência"
+  historico_desc: "Busca por texto e, se disponível, por significado."
+  documentos: "Meus documentos"
+  documentos_desc: "Trechos das pastas indexadas (exige documentos ligados)."
+  privacy_notice: "O agente vê só o que você liberar acima. Linhas que parecem chaves, senhas ou cartões nunca saem; itens fixados que parecem segredo somem das buscas. Nada vai para a nuvem por causa deste MCP."
+  how_connect: "Como conectar"
+  copy: "Copiar"
+  test: "Testar"
+  test_empty: "Sem saída do comando de teste."
+  test_fail: "Não consegui rodar o teste"
+
 # Messages
 messages:
   saved: "Configurações salvas!"

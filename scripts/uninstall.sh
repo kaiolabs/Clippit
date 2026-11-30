@@ -20,7 +20,7 @@ rm -f "$HOME/.local/share/gnome-shell/extensions/$EXT_UUID"
 
 echo "==> Removing programs"
 for f in clippit-daemon clippit-popup clippit-dashboard clippit-correct clippit-busca clippit-historico \
-         clippit-doutor clippit-jogos-nvidia clippit-shell clippit-wl; do
+         clippit-doutor clippit-jogos-nvidia clippit-shell clippit-mcp clippit-wl; do
     rm -f "${BIN:?}/$f"
 done
 rm -f "$HOME/.local/share/applications/clippit.desktop" "$HOME/.local/share/icons/hicolor/256x256/apps/clippit.png"

@@ -1,0 +1,14 @@
+#!/usr/bin/env -S python3 -I
+"""clippit-mcp — servidor MCP (stdio) para agentes externos ao Clippit."""
+
+import os
+import sys
+
+_dir = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.environ.get("CLIPPIT_IA_DIR") or _dir)
+from clippit_ia import mcp_externo  # noqa: E402
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--testar":
+        raise SystemExit(mcp_externo.cmd_testar())
+    mcp_externo.servir()
