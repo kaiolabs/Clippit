@@ -14,7 +14,8 @@ pub use captura_pausada::{
 };
 pub use derivados::{
     apagar_indice_documentos, apagar_indice_documentos_em, apagar_vetores_historico,
-    apagar_vetores_historico_em,
+    apagar_vetores_historico_em, podar_vetores_historico, podar_vetores_historico_em,
+    vetores_historico_cache_presente,
 };
 pub use fixados::ids_fixados_no_banco;
 pub use fonte_copia::{ler_fonte_recente, FonteCopia, FonteCopiaLeitor};
