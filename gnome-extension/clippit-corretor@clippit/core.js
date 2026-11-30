@@ -133,6 +133,7 @@ function confValue(key, fallback) {
 // @shortcuts:begin (o scripts/test-shortcuts.mjs testa este trecho)
 const SHORTCUTS = {
     lancador: '<Alt>space', ia: '<Alt>i', acoes: '<Alt>a', assistente: '<Alt>k', modo_jogo: '<Control><Shift>e',
+    ocr_regiao: '<Control><Shift>r',
     sugestoes: '<Alt>o', aplicar: '<Alt>s', ajuste: '<Alt>f', emoji: '<Alt>e', snippets: '<Alt>semicolon',
     fila_modo: '<Alt>q', fila_proximo: '<Alt>n',
 };
@@ -8838,6 +8839,314 @@ function indicadorIconeModo(estado) {
 }
 // @indicador:end
 
+// @ocrregiao:begin (scripts/test-ocrregiao.mjs)
+const OCR_REGIAO_MIN = 8;
+
+function ocrRegiaoNormalizar(x0, y0, x1, y1) {
+    const x = Math.min(x0, x1);
+    const y = Math.min(y0, y1);
+    return {x, y, width: Math.abs(x1 - x0), height: Math.abs(y1 - y0)};
+}
+
+function ocrRegiaoMonitorEm(x, y, monitors) {
+    const lista = monitors ?? [];
+    for (const m of lista) {
+        if (x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + m.height)
+            return m;
+    }
+    return lista[0] ?? null;
+}
+
+function ocrRegiaoLimitar(rect, mon) {
+    if (!mon)
+        return rect;
+    const x1 = Math.max(mon.x, rect.x);
+    const y1 = Math.max(mon.y, rect.y);
+    const x2 = Math.min(mon.x + mon.width, rect.x + rect.width);
+    const y2 = Math.min(mon.y + mon.height, rect.y + rect.height);
+    return {x: x1, y: y1, width: Math.max(0, x2 - x1), height: Math.max(0, y2 - y1)};
+}
+
+function ocrRegiaoPequena(rect, min = OCR_REGIAO_MIN) {
+    return !rect || rect.width < min || rect.height < min;
+}
+
+function ocrRegiaoNotificacaoPreview(texto, maxPalavras = 8) {
+    const t = String(texto ?? '').trim().replace(/\s+/g, ' ');
+    if (!t)
+        return '';
+    const parts = t.split(' ');
+    const prev = parts.slice(0, maxPalavras).join(' ');
+    return parts.length > maxPalavras ? `${prev}…` : prev;
+}
+// @ocrregiao:end
+
+class OcrRegiao {
+    constructor(corretor) {
+        this._c = corretor;
+        this._grabs = new Map();
+    }
+
+    enable() {
+        bindShortcuts(this, [['ocr_regiao', () => this._abrirOverlay()]]);
+        const probe = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit-corretor', 'selftest-ocr-regiao']);
+        if (GLib.file_test(probe, GLib.FileTest.EXISTS)) {
+            const dir = new TextDecoder().decode(GLib.file_get_contents(probe)[1]).trim();
+            GLib.unlink(probe);
+            if (dir)
+                this._programarFoto(dir);
+        }
+        const fixa = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit-corretor', 'selftest-ocr-regiao-fixa']);
+        if (GLib.file_test(fixa, GLib.FileTest.EXISTS)) {
+            let spec = {};
+            try {
+                spec = JSON.parse(new TextDecoder().decode(GLib.file_get_contents(fixa)[1]));
+            } catch (_e) {}
+            GLib.unlink(fixa);
+            GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+                this._capturarRegiaoFixa(spec.x ?? 100, spec.y ?? 100, spec.width ?? 200, spec.height ?? 80)
+                    .then(() => {})
+                    .catch(() => {});
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+    }
+
+  _programarFoto(dir) {
+        GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+            if (!confOn('ocr_regiao', false)) {
+                confGravarChave('ocr_regiao', 'true');
+                GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+                    this._abrirOverlay();
+                    return GLib.SOURCE_REMOVE;
+                });
+            } else {
+                this._abrirOverlay();
+            }
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 900, () => {
+                if (!this._ativo || !this._atorSel)
+                    return GLib.SOURCE_CONTINUE;
+                this._moverSelecao(this._origem.x + 40, this._origem.y + 30);
+                if (!this._ativo)
+                    return GLib.SOURCE_REMOVE;
+                shootActor(this._atorSel, `${dir}/ocr-selecao.png`).catch(() => {});
+                return GLib.SOURCE_REMOVE;
+            });
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    disable() {
+        this._destruirOverlay();
+        unbindShortcuts(this);
+        for (const accel of [...this._grabs.keys()])
+            this._setKey(accel, false);
+        if (this._accelId) {
+            global.display.disconnect(this._accelId);
+            this._accelId = 0;
+        }
+    }
+
+    _setKey(accel, want, fn, id = null, quiet = false) {
+        return setGrab(this, '_grabs', accel, want, fn, id, 'ocr: ', quiet);
+    }
+
+    _abrirOverlay() {
+        if (!confOn('ocr_regiao', false)) {
+            Main.notify('Clippit',
+                'OCR por região está desligado. Ligue em Configurações do Clippit → Geral → Imagens.');
+            return;
+        }
+        if (this._ativo)
+            return;
+        this._ativo = true;
+        this._layers = [];
+        this._selPorMonitor = new Map();
+        this._monAtual = null;
+        this._arrastando = false;
+        this._origem = null;
+        const lm = Main.layoutManager;
+        for (const m of lm.monitors) {
+            const layer = new St.Widget({
+                name: 'clippit-ocr-regiao',
+                reactive: true, can_focus: true, track_hover: false,
+                style: 'background-color: rgba(0, 0, 0, 0.35);',
+            });
+            const sel = new St.Widget({
+                visible: false, reactive: false,
+                style: 'border: 2px solid #4c9dff; background-color: rgba(76, 157, 255, 0.15);',
+            });
+            layer.add_child(sel);
+            layer._clippitSel = sel;
+            layer._clippitMon = m;
+            layer.connect('button-press-event', (_a, ev) => this._press(ev, layer));
+            layer.connect('button-release-event', (_a, ev) => this._release(ev));
+            layer.connect('motion-event', (_a, ev) => this._motion(ev));
+            layer.connect('key-press-event', (_a, ev) => this._key(ev));
+            Main.layoutManager.addTopChrome(layer);
+            layer.set_position(m.x, m.y);
+            layer.set_size(m.width, m.height);
+            this._layers.push(layer);
+        }
+        this._grab = Main.pushModal(this._layers[0], {actionMode: Shell.ActionMode.ALL});
+        this._layers[0]?.grab_key_focus();
+    }
+
+    _press(ev, layer) {
+        if (ev.get_button() !== 1)
+            return Clutter.EVENT_PROPAGATE;
+        const [gx, gy] = ev.get_coords();
+        this._arrastando = true;
+        this._origem = {x: gx, y: gy};
+        this._monAtual = layer._clippitMon;
+        this._moverSelecao(gx, gy);
+        return Clutter.EVENT_STOP;
+    }
+
+    _motion(ev) {
+        if (!this._arrastando || !this._origem)
+            return Clutter.EVENT_PROPAGATE;
+        const [gx, gy] = ev.get_coords();
+        this._moverSelecao(gx, gy);
+        return Clutter.EVENT_STOP;
+    }
+
+    _moverSelecao(x1, y1) {
+        if (!this._monAtual)
+            return;
+        let rect = ocrRegiaoNormalizar(this._origem.x, this._origem.y, x1, y1);
+        rect = ocrRegiaoLimitar(rect, this._monAtual);
+        const layer = this._layers.find(l => l._clippitMon === this._monAtual);
+        const sel = layer?._clippitSel;
+        if (!sel)
+            return;
+        sel.visible = rect.width > 0 && rect.height > 0;
+        sel.set_position(rect.x - this._monAtual.x, rect.y - this._monAtual.y);
+        sel.set_size(rect.width, rect.height);
+        this._retangulo = rect;
+        this._atorSel = sel;
+    }
+
+    _release(ev) {
+        if (ev.get_button() !== 1)
+            return Clutter.EVENT_PROPAGATE;
+        if (!this._arrastando) {
+            this._cancelar();
+            return Clutter.EVENT_STOP;
+        }
+        this._arrastando = false;
+        const rect = this._retangulo;
+        this._destruirOverlay();
+        if (!rect || ocrRegiaoPequena(rect)) {
+            console.log(`${TAG} ocr região: cancelado (região pequena demais ou sem arrastar)`);
+            return Clutter.EVENT_STOP;
+        }
+        this._processar(rect).catch(e => console.log(`${TAG} ocr região: ${e.message}`));
+        return Clutter.EVENT_STOP;
+    }
+
+    _key(ev) {
+        if (ev.get_key_symbol() === Clutter.KEY_Escape) {
+            this._cancelar();
+            return Clutter.EVENT_STOP;
+        }
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    _cancelar() {
+        this._destruirOverlay(true);
+    }
+
+    _destruirOverlay() {
+        if (this._grab) {
+            Main.popModal(this._grab);
+            this._grab = null;
+        }
+        for (const layer of this._layers ?? []) {
+            try {
+                Main.layoutManager.removeChrome(layer);
+                layer.destroy();
+            } catch (_e) {}
+        }
+        this._layers = [];
+        this._ativo = false;
+        this._arrastando = false;
+        this._origem = null;
+        this._retangulo = null;
+        this._atorSel = null;
+        this._monAtual = null;
+    }
+
+    _caminhoPng() {
+        const dir = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit-corretor']);
+        GLib.mkdir_with_parents(dir, 0o700);
+        return GLib.build_filenamev([dir, `ocr-regiao-${Date.now()}.png`]);
+    }
+
+    _screenshotArea(rect, path) {
+        return new Promise((resolve, reject) => {
+            const stream = Gio.File.new_for_path(path).replace(null, false, Gio.FileCreateFlags.NONE, null);
+            new Shell.Screenshot().screenshot_area(rect.x, rect.y, rect.width, rect.height, stream, (o, res) => {
+                try {
+                    o.screenshot_area_finish(res);
+                    stream.close(null);
+                    try {
+                        Gio.File.new_for_path(path).set_attribute_uint32('unix::mode', 0o600,
+                            Gio.FileQueryInfoFlags.NONE, null);
+                    } catch (_e) {}
+                    resolve();
+                } catch (e) {
+                    try {
+                        stream.close(null);
+                    } catch (_e2) {}
+                    reject(e);
+                }
+            });
+        });
+    }
+
+    async _processar(rect) {
+        const path = this._caminhoPng();
+        try {
+            await sleep(120);
+            await this._screenshotArea(rect, path);
+            let texto = '';
+            try {
+                texto = (await runProcess([CORRECTOR_CMD, '--ocr-texto', path], null, 90)).trim();
+            } catch (e) {
+                const msg = String(e.message ?? e);
+                if (msg.includes('Tesseract') || msg.includes('tesseract'))
+                    Main.notify('Clippit — OCR', msg);
+                else
+                    Main.notify('Clippit — OCR', `Não consegui ler a região: ${msg}`);
+                return;
+            }
+            if (!texto) {
+                Main.notify('Clippit — OCR', 'Não achei texto nessa região.');
+                return;
+            }
+            St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, texto);
+            const prev = ocrRegiaoNotificacaoPreview(texto);
+            Main.notify('Clippit — OCR', prev ? `Copiado: ${prev}` : 'Texto copiado.');
+            console.log(`${TAG} ocr região: ${texto.length} caracteres copiados`);
+            this._ultimoTextoOcr = texto;
+        } finally {
+            try {
+                if (GLib.file_test(path, GLib.FileTest.EXISTS))
+                    GLib.unlink(path);
+            } catch (_e) {}
+        }
+    }
+
+    async _capturarRegiaoFixa(x, y, width, height) {
+        confGravarChave('ocr_regiao', 'true');
+        const rect = ocrRegiaoLimitar({x, y, width, height}, Main.layoutManager.primaryMonitor);
+        if (ocrRegiaoPequena(rect))
+            throw new Error('regiao pequena');
+        await this._processar(rect);
+    }
+}
+
 function clippitRunGarantir() {
     GLib.mkdir_with_parents(CLIPPIT_RUN, 0o700);
 }
@@ -9320,6 +9629,8 @@ export class Corretor {
         global.display.connectObject('notify::focus-window', () => this._reset(), this);
         this._fonteCopia = new FonteCopiaRastreador();
         this._fonteCopia.enable();
+        this._ocrRegiao = new OcrRegiao(this);
+        this._ocrRegiao.enable();
         this._indicadorBtn = indicadorInstalar(this);
         console.log(`${TAG} habilitada`);
         // Foto do painel do corretor com sugestões de exemplo (só para conferir o visual).
@@ -9368,6 +9679,8 @@ export class Corretor {
         this._lancador = null;
         this._assistente?.disable();
         this._assistente = null;
+        this._ocrRegiao?.disable();
+        this._ocrRegiao = null;
         this._closePanel();
         this._ungrabKeys();
         this._clearTimers();

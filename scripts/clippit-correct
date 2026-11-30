@@ -8,6 +8,7 @@ Uso:
     clippit-correct --modo-jogo [on|off]        → tira o modelo da placa de vídeo até desligar
     clippit-correct --status
     clippit-correct --ocr imagem.png            → texto lido da imagem (Tesseract)
+    clippit-correct --ocr-texto imagem.png      → só o texto plano da região (OCR por região)
     clippit-correct --learned                   → resumo do que foi aprendido
     clippit-correct --prova                     → nota do corretor num conjunto de frases
     clippit-correct --exportar-treino           → junta o aprendido para ajuste fino (LoRA)
@@ -1864,6 +1865,58 @@ ASSIST_SYSTEM = (
     "é o que está mais perto do fim do texto; o resto é tela do sistema e serve só de contexto. "
     "Devolva só a mensagem, sem aspas e sem explicações."
 )
+
+
+def ocr_languages_from_config():
+    """Idiomas do Tesseract em config.toml ([ocr] languages), padrão por+eng."""
+    default = "por+eng"
+    path = os.path.join(CONFIG_DIR, "config.toml")
+    in_ocr = False
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                raw = line.split("#", 1)[0].strip()
+                if not raw:
+                    continue
+                if raw.startswith("[") and raw.endswith("]"):
+                    in_ocr = raw[1:-1].strip().lower() == "ocr"
+                    continue
+                if not in_ocr:
+                    continue
+                if raw.lower().startswith("languages"):
+                    _, _, val = raw.partition("=")
+                    val = val.strip().strip('"').strip("'")
+                    return val or default
+    except OSError:
+        pass
+    return default
+
+
+def ocr_texto_plano(path):
+    """Lê texto de um print com o Tesseract (sem formatar conversa)."""
+    langs = ocr_languages_from_config()
+    try:
+        proc = subprocess.run(
+            ["tesseract", path, "stdout", "-l", langs, "--psm", "6"],
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+    except FileNotFoundError:
+        raise RuntimeError(
+            "O Tesseract não está instalado. Instale com: "
+            "sudo apt install tesseract-ocr tesseract-ocr-por tesseract-ocr-eng"
+        ) from None
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip()
+        low = err.lower()
+        if "not found" in low or "could not find" in low or "failed to load" in low:
+            raise RuntimeError(
+                f"Não achei os pacotes de idioma do Tesseract ({langs}). "
+                "Instale tesseract-ocr-por (e tesseract-ocr-eng se precisar de inglês)."
+            )
+        raise RuntimeError(err or "O Tesseract não conseguiu ler a imagem.")
+    return proc.stdout.strip()
 
 
 def ocr_image(path, my_names=()):
@@ -6249,6 +6302,12 @@ def main():
         print(json.dumps(set_game_mode(on), ensure_ascii=False))
     elif arg == "--ocr":
         sys.stdout.write(ocr_image(sys.argv[2], my_names(cfg)))
+    elif arg == "--ocr-texto":
+        try:
+            sys.stdout.write(ocr_texto_plano(sys.argv[2]))
+        except RuntimeError as e:
+            sys.stderr.write(str(e))
+            sys.exit(2)
     elif arg == "--transcrever":
         try:
             sys.stdout.write(transcribe(sys.argv[2]))
