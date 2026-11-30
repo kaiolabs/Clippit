@@ -17,7 +17,8 @@ pub fn database_path() -> PathBuf {
     }
     let mut path = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
     path.push("clippit");
-    std::fs::create_dir_all(&path).ok();
+    // Mesma regra do daemon: a pasta do histórico nasce 0700, nunca com a máscara padrão do sistema.
+    clippit_core::privacy::criar_pasta_privada(&path).ok();
     path.push("history.db");
     path
 }
