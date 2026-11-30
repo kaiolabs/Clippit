@@ -124,6 +124,7 @@ try:
     from clippit_ia import auditoria as ia_auditoria  # noqa: E402
 except ImportError:
     ia_auditoria = None
+from clippit_ia import agente_sessoes  # noqa: E402
 
 HOME = os.path.expanduser("~")
 DATA = os.path.join(HOME, ".local/share/clippit")
@@ -2327,6 +2328,27 @@ def tool_data_hora(_args):
 
 def _data_dir():
     return os.path.expanduser(os.environ.get("CLIPPIT_DATA_DIR", DATA))
+
+
+def _registro_sessao_agente(conversa_id, ag_uso, titulo, cwd, estado, sessao=None):
+    """Atualiza `<DADOS>/agentes/sessoes.json` (contrato C12). Falha de disco não interrompe o turno."""
+    conversa_id = id_conversa_valido(conversa_id)
+    if not conversa_id or not ag_uso:
+        return
+    try:
+        prov = getattr(getattr(ag_uso, "provedor", None), "id", "") or ""
+        sid = getattr(sessao, "sessao_id", None) if sessao is not None else ""
+        agente_sessoes.atualizar(
+            conversa_id,
+            agente=prov,
+            sessao_id=str(sid or ""),
+            cwd=str(cwd or "")[:512],
+            titulo=str(titulo or "")[:90],
+            estado=str(estado or ""),
+            dados_dir=_data_dir(),
+        )
+    except Exception:
+        pass
 
 
 def _embed_docs_sem():
@@ -4659,9 +4681,10 @@ def _encerrar_sessao_turno(sessao):
         GERENTE.remover_viva(sessao)
 
 
-def _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso):
+def _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso, *, titulo="", cwd=""):
     if res.fim == "aprovacao" and res.aprovacao:
         GERENTE.guardar(sessao, res.aprovacao, {"alvo": ag_uso, "conversa": conversa_id, "assinatura": assinatura})
+        _registro_sessao_agente(conversa_id, ag_uso, titulo, cwd, "aguardando", sessao=sessao)
         return
     if ag_uso:
         IA.registrar_uso_agente(ag_uso, res.uso)
@@ -4670,6 +4693,7 @@ def _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso):
     if conversa_id and res.fim == "completo":
         if getattr(sessao, "retomou", None) is False:
             QUENTES.esquecer(conversa_id)
+            agente_sessoes.remover(conversa_id, _data_dir())
         sid = res.sessao_id or getattr(sessao, "sessao_id", None)
         if ag_uso:
             prov = ag_uso.provedor.id
@@ -4679,8 +4703,10 @@ def _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso):
             prov = ""
         if sid and prov:
             QUENTES.lembrar(conversa_id, prov, sid)
+        _registro_sessao_agente(conversa_id, ag_uso, titulo, cwd, "pronta", sessao=sessao)
         QUENTES.devolver(conversa_id, assinatura, sessao)
         return
+    _registro_sessao_agente(conversa_id, ag_uso, titulo, cwd, "erro", sessao=sessao)
     _encerrar_sessao_turno(sessao)
 
 
@@ -4881,6 +4907,8 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
     ag_uso = None  # de quem contar os tokens no fim (numa retomada vem junto com a sessão parada)
     assinatura = ""
     res = None
+    cwd_registro = ""
+    titulo_registro = str(question or "")[:90]
 
     def publicar(texto_json):
         _status(texto_json)
@@ -4936,6 +4964,7 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
                 passos_prefixo.append(agente_conversa.passo_nivel_indisponivel(ag.nome))
             AGENT["acesso"] = ag.acesso
             pasta_agente = _cwd_do_agente(ag, cwd_proj)
+            cwd_registro = pasta_agente or ""
             instr = agente_conversa.instrucoes(
                 names[0] if names else "",
                 tool_data_hora({}),
@@ -4970,12 +4999,16 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
             if not sessao:
                 if conversa_id:
                     retomar = QUENTES.lembrada(conversa_id, ag.provedor.id)
+                    if not retomar:
+                        retomar = agente_sessoes.sessao_id_para_retomar(conversa_id, ag.provedor.id, _data_dir())
                     if retomar:
                         params.retomar = retomar
                 sessao = criar_sessao(params)
                 assinatura = sessao.assinatura or assinatura
             sessao.manter_viva = bool(conversa_id)
             GERENTE.registrar_viva(sessao)
+            if conversa_id and ag_uso:
+                _registro_sessao_agente(conversa_id, ag_uso, titulo_registro, cwd_registro, "trabalhando", sessao=sessao)
             publicar(json.dumps({"passos": [], "pensando": True, "texto": ""}, ensure_ascii=False))
             try:
                 if executado:
@@ -5025,10 +5058,12 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
             raise RuntimeError("turno do agente sem resultado")
         agente_conversa.publicar_trecho(publicar, trecho, res.passos, False, res.texto or "")
         saida = _json_resultado_agente(res, trecho, passos_prefixo or None)
-        _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso)
+        _depois_turno_agente(sessao, res, conversa_id, assinatura, ag_uso, titulo=titulo_registro, cwd=cwd_registro)
         _status_flush()
         return saida
     except Cancelled:
+        if conversa_id:
+            _registro_sessao_agente(conversa_id, ag_uso, titulo_registro, cwd_registro, "erro", sessao=sessao)
         if sessao:
             try:
                 sessao.interromper()
@@ -5037,6 +5072,8 @@ def _ask_question_agente(question, history=None, attachments=None, aprovacao=Non
             _encerrar_sessao_turno(sessao)
         raise  # o Parar não devolve o pedido: a pergunta já saiu
     except Exception as erro:
+        if conversa_id:
+            _registro_sessao_agente(conversa_id, ag_uso, titulo_registro, cwd_registro, "erro", sessao=sessao)
         _encerrar_sessao_turno(sessao)
         if ag and res is None and agente_conversa.pedido_nao_saiu(erro):
             IA.devolver_agente(ag)
