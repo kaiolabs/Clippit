@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from tests.test_correct_status import carregar_correct
 
@@ -17,9 +18,14 @@ class GanchosAuditoriaTest(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="c3-hook-")
         self.conf = os.path.join(self.tmp, "config", "clippit")
         os.makedirs(self.conf, exist_ok=True)
-        os.environ["CLIPPIT_DATA_DIR"] = self.tmp
-        os.environ["XDG_CONFIG_HOME"] = os.path.join(self.tmp, "config")
-        os.environ["HOME"] = self.tmp
+        # `patch.dict` devolve HOME e as demais variáveis ao valor que tinham, em vez de apagá-las.
+        patcher = mock.patch.dict(os.environ, {
+            "CLIPPIT_DATA_DIR": self.tmp,
+            "XDG_CONFIG_HOME": os.path.join(self.tmp, "config"),
+            "HOME": self.tmp,
+        })
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.correct.DATA = self.tmp
         self.correct.NOTAS = os.path.join(self.tmp, "notas.json")
         with open(os.path.join(self.conf, "corretor.conf"), "w", encoding="utf-8") as f:
@@ -28,11 +34,6 @@ class GanchosAuditoriaTest(unittest.TestCase):
         self.correct.PENDING.clear()
         self.correct.CONFIRMED.clear()
         self.correct.OUTPUTS.clear()
-
-    def tearDown(self):
-        os.environ.pop("CLIPPIT_DATA_DIR", None)
-        os.environ.pop("XDG_CONFIG_HOME", None)
-        os.environ.pop("HOME", None)
 
     def test_organizar_pendente_com_pares(self):
         base = os.path.join(self.tmp, "arq")
@@ -48,6 +49,27 @@ class GanchosAuditoriaTest(unittest.TestCase):
         self.assertEqual(len(self.correct.PENDING), 1)
         cmd = self.correct.PENDING[0]
         self.assertIn(self.correct.ia_auditoria.AUDIT_TAG, cmd)
+
+    def test_pendente_guarda_o_resumo_mas_nao_o_comando(self):
+        # O comando pode ter senha ou chave na linha; o pendente só precisa do que vira o registro.
+        comando = "export SEGREDO_DE_TESTE=valor-que-nao-pode-ir-para-o-disco && ./implantar.sh"
+        saida = self.correct._auditoria_pendente(
+            comando, "comando", "Rodar implantação", desfazer=None, alvo="/tmp/projeto",
+        )
+        self.assertIn(self.correct.ia_auditoria.AUDIT_TAG, saida)
+        caminho = self.correct.ia_auditoria._arquivo_pendentes(self.tmp)
+        with open(caminho, encoding="utf-8") as f:
+            bruto = f.read()
+        pendentes = json.loads(bruto)
+        self.assertEqual(len(pendentes), 1)
+        (meta,) = pendentes.values()
+        self.assertNotIn("cmd", meta)
+        self.assertEqual(meta["resumo"], "Rodar implantação")
+        self.assertNotIn("valor-que-nao-pode-ir-para-o-disco", bruto)
+        # E o ciclo continua fechando: confirmar o comando registra a ação no log.
+        self.correct._auditoria_registrar_pendente(saida, 0)
+        itens = self.correct.ia_auditoria.listar(dados_dir=self.tmp)
+        self.assertTrue(any(i.get("resumo") == "Rodar implantação" for i in itens))
 
     def test_nota_registra(self):
         r = self.correct._invocar_ferramenta(

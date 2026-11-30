@@ -609,7 +609,6 @@ def _auditoria_pendente(cmd, acao, resumo, desfazer=None, alvo=""):
             "resumo": resumo,
             "alvo": alvo,
             "desfazer": desfazer,
-            "cmd": cmd,
         }, dados_dir=_dados_auditoria())
     except Exception:
         return cmd
