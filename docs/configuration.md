@@ -346,6 +346,7 @@ know (`<Hyper>`, `<Mod2>`) disables the shortcut. Two shortcuts can share a key:
 | `atalho_fila_descer` | `<Alt>Down` | Move queue item down (queue view, empty field) |
 | `atalho_fila_limpar` | `<Control><Shift>Delete` | Clear the paste queue |
 | `atalho_fila_colar_todos` | `<Control><Shift>Return` | Paste all queued items in order |
+| `atalho_menu_acoes` | `<Control>k` | Open the full action list for the selected history or queue item |
 
 Alt+C (history) is a GNOME custom shortcut; change it in **Settings → Atalhos** or in GNOME Settings →
 Keyboard.
