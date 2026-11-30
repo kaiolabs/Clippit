@@ -494,6 +494,16 @@ impl Storage {
         Ok(count as usize)
     }
 
+    pub fn all_ids(&self) -> Result<std::collections::HashSet<i64>> {
+        let mut stmt = self.conn.prepare("SELECT id FROM clipboard_history")?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        let mut ids = std::collections::HashSet::new();
+        for row in rows {
+            ids.insert(row?);
+        }
+        Ok(ids)
+    }
+
     pub fn prune_old(&self, keep_count: usize) -> Result<usize> {
         let count = self.count()?;
 

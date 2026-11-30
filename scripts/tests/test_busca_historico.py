@@ -345,6 +345,33 @@ class TestBuscaHistorico(unittest.TestCase):
         st_d = os.stat(self.busca.DATA)
         self.assertEqual(oct(st_d.st_mode & 0o777), oct(0o700))
 
+    def test_apagar_remove_vetor_do_cache(self):
+        aprend = os.path.join(self.data, "aprendizado")
+        os.makedirs(aprend, exist_ok=True)
+        os.environ["CLIPPIT_APRENDIZADO"] = aprend
+        cache = os.path.join(aprend, "vetores-historico.json")
+        now = datetime.now(timezone.utc).isoformat()
+        con = sqlite3.connect(self.db)
+        con.execute("DELETE FROM clipboard_history")
+        con.execute("DELETE FROM clipboard_meta")
+        for i in range(1, 6):
+            con.execute(
+                "INSERT INTO clipboard_history (id, content_type, content_text, timestamp) VALUES (?, 'text', ?, ?)",
+                (i, f"conteudo {i}", now),
+            )
+        con.commit()
+        con.close()
+        with open(cache, "w", encoding="utf-8") as f:
+            json.dump({str(i): {"h": f"h{i}", "v": [0.1 * i]} for i in range(1, 6)}, f)
+        os.chmod(cache, 0o600)
+        self.assertTrue(self.busca.apagar(3))
+        with open(cache, encoding="utf-8") as f:
+            restante = json.load(f)
+        self.assertNotIn("3", restante)
+        for i in (1, 2, 4, 5):
+            self.assertIn(str(i), restante)
+        self.assertEqual(oct(os.stat(cache).st_mode & 0o777), oct(0o600))
+
 
 if __name__ == "__main__":
     unittest.main()

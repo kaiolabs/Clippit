@@ -146,6 +146,10 @@ impl HistoryManager {
         self.storage.count()
     }
 
+    pub fn all_ids(&self) -> Result<std::collections::HashSet<i64>> {
+        self.storage.all_ids()
+    }
+
     pub fn delete_by_id(&self, id: i64) -> Result<bool> {
         self.storage.delete_by_id(id)
     }
@@ -229,5 +233,19 @@ mod tests {
         }
 
         assert_eq!(manager.count().unwrap(), 5);
+    }
+
+    #[test]
+    fn all_ids_coleta_do_banco() {
+        let mut manager = HistoryManager::new_in_memory(100).unwrap();
+        let mut esperados = std::collections::HashSet::new();
+        for i in 0..3 {
+            let id = manager
+                .add_entry(ClipboardEntry::new_text(format!("Item {i}")))
+                .unwrap()
+                .unwrap();
+            esperados.insert(id);
+        }
+        assert_eq!(manager.all_ids().unwrap(), esperados);
     }
 }
