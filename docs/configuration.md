@@ -421,4 +421,4 @@ start: restart it after editing by hand (`systemctl --user restart clippit`).
 
 ### Copy rules
 
-Rules live in **`$XDG_CONFIG_HOME/clippit/regras.toml`** (not in `config.toml`). Edit them in **Settings → Regras** or by hand. The daemon applies them after privacy checks and before writing to history; it reloads the file when its modification time changes (at most one check every 2 seconds). See [rules.md](rules.md) for the schema, actions, and limits. **`reescrever`** (write the transformed text back to the clipboard) is not enabled in the daemon yet.
+Rules live in **`$XDG_CONFIG_HOME/clippit/regras.toml`** (not in `config.toml`). Edit them in **Settings → Regras** (list with summaries, live regex validation, reorder, suggestions, and a test dialog) or by hand. The daemon applies them after privacy checks and before writing to history; it reloads the file when its modification time changes (at most one check every 2 seconds). Rules change what is saved in history only; the clipboard contents stay as copied. See [rules.md](rules.md) for the schema, actions, limits, and invalid-file handling. The optional **`reescrever`** field is not applied by the daemon yet.

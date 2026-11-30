@@ -38,7 +38,7 @@ para = ""
 | `substituir` | Regex replace; set rule-level `de` (pattern) and `para` (replacement, `$1` captures). |
 | `fixar` | Pin the saved entry in the launcher. |
 
-`reescrever = true` would put the transformed text back on the clipboard and mark the copy as owned by Clippit (not implemented in the daemon yet).
+The optional `reescrever` field exists in the file format; the daemon does not apply it yet. Rules only affect what is stored in history, not the live clipboard contents.
 
 ## Limits
 
@@ -47,6 +47,12 @@ para = ""
 - Text larger than **1 MiB** skips all rules.
 - Images never go through rules.
 
+## Settings UI
+
+In **Settings → Regras**, you can add, reorder, enable, edit, and delete rules. Each row shows a readable summary of conditions and actions. Suggested rules are added **disabled**. If `regras.toml` was edited by hand and is invalid TOML, the page shows the parse error and asks for confirmation before the first save replaces the file.
+
+Save uses an atomic write (temporary file + rename) with mode `0600`; the `clippit` config directory stays `0700`.
+
 ## Testing
 
-Use **Settings → Regras → Testar…** with sample text and an app id. The same engine as the daemon is used.
+Use **Settings → Regras → Testar…** with sample text and an app id. Results update as you type. The in-memory list (including unsaved edits) uses the same `MotorRegras` engine as the daemon.
