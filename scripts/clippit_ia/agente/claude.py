@@ -14,10 +14,11 @@ from typing import Callable, Optional
 from .. import base, erros
 from ..adaptadores import cli_modelos
 from ..ferramentas_clippit import nome_qualificado
-from . import acesso, classificar, conta_claude, passos, processo, sessao, sessao_processo
+from . import acesso, arquivos, classificar, conta_claude, passos, processo, sessao, sessao_processo
 from .evento import TIMEOUT_FILA, EfeitoEvento, FimTurno
 
-_EDIT_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
+_ACAO_ARQUIVO = {"Write": "salvo", "Edit": "editado", "MultiEdit": "editado", "NotebookEdit": "editado"}
+_EDIT_TOOLS = frozenset(_ACAO_ARQUIVO)
 _RUN_DIR = os.environ.get("XDG_RUNTIME_DIR", "")
 
 
@@ -182,6 +183,7 @@ class SessaoClaude(sessao_processo.SessaoProcesso):
         self._session_id_fixo: Optional[str] = None
         self._acesso_pedido: str = ""
         self._resume_pendente_verificar = False
+        self._arquivos_do_turno: dict = {}  # id da ferramenta -> (ação, caminho) até o resultado dela chegar
 
     @property
     def assinatura(self) -> str:
@@ -453,6 +455,7 @@ class SessaoClaude(sessao_processo.SessaoProcesso):
         self._limites_turno = None
         self._uso = None  # numa sessão quente o uso do turno anterior não pode ser contado de novo
         self._resume_pendente_verificar = False
+        self._arquivos_do_turno = {}
 
         if self._saudavel():
             self._enviar_mensagem_usuario(texto)
@@ -620,8 +623,11 @@ class SessaoClaude(sessao_processo.SessaoProcesso):
                 usou_ferramenta = True
                 tid = bloco.get("id") or ""
                 nome = bloco.get("name") or ""
+                entrada = bloco.get("input") or {}
+                if nome in _ACAO_ARQUIVO:
+                    self._arquivos_do_turno[tid] = (_ACAO_ARQUIVO[nome], passos.caminho_da_entrada_claude(entrada))
                 ferr, tit = _mapear_ferramenta(nome)
-                det = passos.detalhe_ferramenta_claude(nome, bloco.get("input") or {})
+                det = passos.detalhe_ferramenta_claude(nome, entrada)
                 self._passos.iniciar(tid, ferr, tit, det)
         if usou_ferramenta:
             self._texto_ref[0] = ""
@@ -639,6 +645,10 @@ class SessaoClaude(sessao_processo.SessaoProcesso):
                 estado = "erro" if erro else "feito"
                 resumo = passos.resumo_tool(str(cont))
                 self._passos.concluir(tid, estado=estado, resumo=resumo)
+                acao, caminho = self._arquivos_do_turno.pop(tid, ("", ""))
+                arq = arquivos.arquivo(caminho, acao, base=self._cwd_turno()) if acao and not erro else None
+                if arq:
+                    self._passos.anexar_arquivos(tid, [arq])
         return EfeitoEvento(publicar=True, ferramenta_concluiu=True)
 
     def _falha_retomada(self, texto_erro: str) -> bool:

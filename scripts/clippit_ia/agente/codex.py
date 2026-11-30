@@ -12,7 +12,7 @@ from typing import Callable, Optional
 
 from .. import base, erros, rede
 from ..adaptadores import cli_modelos
-from . import acesso, classificar, conta, mensagens, passos, processo, sessao, sessao_processo
+from . import acesso, arquivos, classificar, conta, mensagens, passos, processo, sessao, sessao_processo
 from .evento import TIMEOUT_FILA, EfeitoEvento, FimTurno
 
 _CLIPPIT_SHARE = os.path.join(os.path.expanduser("~"), ".local", "share", "clippit")
@@ -188,6 +188,115 @@ def _titulo_thread(pergunta: str) -> str:
     palavras = re.findall(r"\S+", (pergunta or "").strip())[:6]
     titulo = "Clippit · " + " ".join(palavras)
     return titulo[:60]
+
+
+# Itens do protocolo que não viram passo: raciocínio e bastidores (o `agentMessage` tem tratamento próprio). Todo
+# outro tipo, inclusive os que ainda não existem, aparece como passo: um trecho mudo deixa a tela parada.
+_ITENS_SILENCIOSOS = frozenset(
+    {
+        "userMessage",
+        "reasoning",
+        "hookPrompt",
+        "functionCallOutput",
+        "plan",
+        "subAgentActivity",
+        "enteredReviewMode",
+        "exitedReviewMode",
+    }
+)
+_TIPOS_CONHECIDOS = (
+    "agentMessage",
+    "commandExecution",
+    "fileChange",
+    "mcpToolCall",
+    "webSearch",
+    "dynamicToolCall",
+    "imageGeneration",
+    "imageView",
+    "sleep",
+    "contextCompaction",
+    "collabAgentToolCall",
+    *_ITENS_SILENCIOSOS,
+)
+_TIPOS_CANONICOS = {passos.normalizar_status(tipo): tipo for tipo in _TIPOS_CONHECIDOS}
+
+
+def _tipo_do_item(item: dict) -> str:
+    """O `type` do item no jeito camelCase do protocolo (aceita também `image_generation` e afins)."""
+    tipo = str(item.get("type") or "").strip()
+    return _TIPOS_CANONICOS.get(passos.normalizar_status(tipo), tipo)
+
+
+def _item_sem_blob(item: dict) -> dict:
+    """O item sem o PNG em base64 (`result`, megabytes) que o `imageGeneration` traz: a imagem já está no disco."""
+    if _tipo_do_item(item) != "imageGeneration":
+        return item
+    return {chave: valor for chave, valor in item.items() if chave != "result"}
+
+
+def _duracao_legivel(milissegundos) -> str:
+    try:
+        segundos = float(milissegundos) / 1000.0
+    except (TypeError, ValueError):
+        return ""
+    return f"{segundos:.1f} s" if segundos else ""
+
+
+def _dados_do_passo(tipo: str, item: dict) -> Optional[tuple]:
+    """(ferramenta, título, detalhe) do passo que um item mostra; None para os que não aparecem."""
+    if tipo in _ITENS_SILENCIOSOS:
+        return None
+    if tipo == "commandExecution":
+        comando = passos.comando_legivel(item.get("command") or "")
+        return "comando", "Rodando comando", passos.texto_passo(comando)
+    if tipo == "fileChange":
+        return "arquivo", "Editando arquivos", passos.caminhos_mudanca(item.get("changes"))
+    if tipo == "mcpToolCall":
+        servidor = item.get("server") or item.get("serverName") or "MCP"
+        return "mcp", f"Usando {servidor}", item.get("tool") or item.get("toolName") or ""
+    if tipo == "webSearch":
+        return "web", "Pesquisando na web", item.get("query") or ""
+    if tipo == "dynamicToolCall":
+        args = item.get("arguments")
+        detalhe = passos.texto_passo(json.dumps(args, ensure_ascii=False) if args else "")
+        return "ferramenta", f"Usando {item.get('tool') or 'ferramenta'}", detalhe
+    if tipo == "imageGeneration":
+        titulo = "Editando imagem" if item.get("inputImages") else "Gerando imagem"
+        return "imagem", titulo, passos.texto_passo(item.get("revisedPrompt") or "")
+    if tipo == "imageView":
+        caminho = item.get("path") or ""
+        return "imagem", "Olhando imagem", os.path.basename(caminho) or caminho
+    if tipo == "sleep":
+        return "espera", "Aguardando", _duracao_legivel(item.get("durationMs"))
+    if tipo == "contextCompaction":
+        return "info", "Compactando a conversa", ""
+    if tipo == "collabAgentToolCall":
+        pedido = passos.texto_passo(item.get("prompt") or "")
+        return "agente", "Subagente", ": ".join(parte for parte in (str(item.get("tool") or ""), pedido) if parte)
+    return "ferramenta", f"Usando {tipo or 'ferramenta'}", ""
+
+
+def _estado_do_item(tipo: str, item: dict) -> tuple:
+    """(estado, resumo) de um item que terminou."""
+    status = item.get("status")
+    if tipo == "commandExecution":
+        saida = passos.saida_para_resumo(str(item.get("aggregatedOutput") or item.get("output") or ""))
+        return passos.concluir_execucao(status, item.get("exitCode"), saida)
+    if tipo == "fileChange":
+        return passos.concluir_arquivo(status)
+    if tipo == "imageGeneration":
+        return passos.concluir_imagem(status, item.get("failure"))
+    return passos.concluir_mcp(status, item.get("error") or "")
+
+
+def _arquivos_do_item(tipo: str, item: dict, base: str) -> list:
+    """Os arquivos que o item deixou no disco: o que o `fileChange` mexeu e a imagem salva pelo Codex."""
+    if tipo == "fileChange":
+        return arquivos.de_mudancas(item.get("changes"), base=base)
+    if tipo == "imageGeneration":
+        salva = arquivos.arquivo(item.get("savedPath") or "", "gerado", base=base)
+        return [salva] if salva else []
+    return []
 
 
 class SessaoCodex(sessao_processo.SessaoProcesso):
@@ -615,13 +724,13 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
         if method in ("item/reasoning/textDelta", "item/reasoning/summaryTextDelta"):
             return EfeitoEvento(pensando=True, publicar=True)
         if method == "item/started":
-            item = params.get("item") or {}
+            item = _item_sem_blob(params.get("item") or {})
             iid = item.get("id") or params.get("itemId") or ""
             if iid:
                 self._itens[iid] = dict(item)
             return self._item_iniciado(iid, item)
         if method == "item/completed":
-            item = params.get("item") or {}
+            item = _item_sem_blob(params.get("item") or {})
             iid = item.get("id") or params.get("itemId") or ""
             if iid:
                 self._itens[iid] = {**(self._itens.get(iid) or {}), **item}
@@ -749,62 +858,36 @@ class SessaoCodex(sessao_processo.SessaoProcesso):
         return EfeitoEvento(fim=FimTurno.COMPLETO)
 
     def _item_iniciado(self, iid: str, item: dict) -> EfeitoEvento:
-        tipo = item.get("type") or ""
+        tipo = _tipo_do_item(item)
         if tipo == "agentMessage":
             self._mensagens.item_iniciado(iid, phase=item.get("phase"), text=item.get("text") or "")
             return EfeitoEvento(publicar=True)
-        ferramenta = False
-        if tipo == "commandExecution":
-            self._passos.iniciar(
-                iid, "comando", "Rodando comando", passos.texto_passo(passos.comando_legivel(item.get("command") or ""))
-            )
-            ferramenta = True
-        elif tipo == "fileChange":
-            det = passos.caminhos_mudanca(item.get("changes"))
-            self._passos.iniciar(iid, "arquivo", "Editando arquivos", det)
-            ferramenta = True
-        elif tipo == "mcpToolCall":
-            srv = item.get("server") or item.get("serverName") or "MCP"
-            self._passos.iniciar(iid, "mcp", f"Usando {srv}", item.get("tool") or item.get("toolName") or "")
-            ferramenta = True
-        elif tipo == "webSearch":
-            self._passos.iniciar(iid, "web", "Pesquisando na web", item.get("query") or "")
-            ferramenta = True
-        elif tipo == "dynamicToolCall":
-            tool = item.get("tool") or "ferramenta"
-            args = item.get("arguments")
-            det = passos.texto_passo(json.dumps(args, ensure_ascii=False) if args else "")
-            self._passos.iniciar(iid, "ferramenta", f"Usando {tool}", det)
-            ferramenta = True
-        if ferramenta:
+        if self._abrir_passo(iid, tipo, item):
             return EfeitoEvento(publicar=True, ferramenta_iniciou=True)
         return EfeitoEvento(publicar=bool(iid))
 
+    def _abrir_passo(self, iid: str, tipo: str, item: dict) -> bool:
+        dados = _dados_do_passo(tipo, item)
+        if dados is not None:
+            self._passos.iniciar(iid, *dados)
+        return dados is not None
+
     def _item_concluido(self, iid: str, item: dict) -> EfeitoEvento:
-        tipo = item.get("type") or ""
-        ferramenta = False
+        tipo = _tipo_do_item(item)
         if tipo == "agentMessage":
             self._mensagens.item_concluido(iid, text=item.get("text") or "", phase=item.get("phase"))
             return EfeitoEvento(publicar=True)
-        if tipo == "commandExecution":
-            saida = passos.saida_para_resumo(str(item.get("aggregatedOutput") or item.get("output") or ""))
-            est, res = passos.concluir_execucao(item.get("status"), item.get("exitCode"), saida)
-            self._passos.concluir(iid, estado=est, resumo=res)
-            ferramenta = True
-        elif tipo == "fileChange":
-            est, res = passos.concluir_arquivo(item.get("status"))
-            self._passos.concluir(iid, estado=est, resumo=res)
-            ferramenta = True
-        elif tipo == "mcpToolCall":
-            est, res = passos.concluir_mcp(item.get("status"), item.get("error") or "")
-            self._passos.concluir(iid, estado=est, resumo=res)
-            ferramenta = True
-        elif self._passos.obter(iid):
-            self._passos.concluir(iid, estado="feito")
-            ferramenta = True
-        if ferramenta:
-            return EfeitoEvento(publicar=True, ferramenta_concluiu=True)
-        return EfeitoEvento(publicar=bool(iid))
+        if tipo in _ITENS_SILENCIOSOS:
+            return EfeitoEvento(publicar=bool(iid))
+        if self._passos.obter(iid) is None:  # o `started` não veio: o passo nasce já com o item completo
+            self._abrir_passo(iid, tipo, item)
+        estado, resumo = _estado_do_item(tipo, item)
+        # O `started` da imagem ainda não sabe o prompt revisado: o detalhe é refeito com o item completo.
+        detalhe = _dados_do_passo(tipo, item)[2] or None
+        self._passos.concluir(iid, estado=estado, resumo=resumo, detalhe=detalhe)
+        if estado == "feito":
+            self._passos.anexar_arquivos(iid, _arquivos_do_item(tipo, item, self._cwd_turno()))
+        return EfeitoEvento(publicar=True, ferramenta_concluiu=True)
 
     def interromper(self) -> None:
         self._interrompido_por_nos = True
