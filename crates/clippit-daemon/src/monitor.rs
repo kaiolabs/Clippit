@@ -496,6 +496,25 @@ mod tests {
         );
     }
 
+    /// O texto igual ao último visto (o caso de 12 em cada 12 polls) não pode nem tocar no mutex do histórico.
+    /// Com o mutex envenenado, qualquer `lock().unwrap()` entraria em pânico.
+    #[test]
+    fn unchanged_text_never_touches_the_history_mutex() {
+        let manager = Mutex::new(HistoryManager::new_in_memory(100).unwrap());
+        let envenenado = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = manager.lock().unwrap();
+            panic!("envenenando o mutex de propósito");
+        }));
+        assert!(envenenado.is_err());
+        assert!(manager.is_poisoned());
+
+        let mut last_text = Some("igual".to_string());
+        assert_eq!(
+            handle_clipboard_text(&manager, &mut last_text, "igual".to_string()),
+            TextOutcome::Unchanged
+        );
+    }
+
     #[test]
     fn sequence_a_b_a_yields_two_history_entries() {
         let manager = Mutex::new(HistoryManager::new_in_memory(100).unwrap());

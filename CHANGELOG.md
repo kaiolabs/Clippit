@@ -78,9 +78,9 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 - GNOME chat: Enter on a **Run** command card now respects the same 0.6 s guard as agent approvals (no accidental run).
 - Extension and Quickshell: `off`, `desligado` and `no` in `corretor.conf` now turn boolean keys off like Python/Rust.
 - Clipboard history stopped recording after the GNOME session crashed (daemon now reconnects).
-- Daemon do histórico: deixa de reprocessar a cada 80 ms um texto da área de transferência que já está no
-  histórico ou cuja gravação falhou (enchia o journal com ~700 linhas/min); o mesmo vale para falhas ao
-  processar imagem.
+- Clipboard daemon: a text that is already in the history (or whose save failed) is no longer re-processed every
+  80 ms until the next copy, which flooded the journal with ~700 lines per minute; images that fail to process
+  are not retried every 80 ms either.
 - A question to a cloud model (Codex, Claude Code…) could be cut off a couple of seconds after it started. A
   `llama-server` left behind by a crash kept Clippit's own from starting, and Clippit shut itself down in the
   middle of the answer; the question was then sent a second time, spending twice the quota. Clippit now ends its
