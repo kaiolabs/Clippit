@@ -100,6 +100,18 @@ pub fn create_page() -> gtk::Widget {
         config.privacy.detect_secrets,
         |c, v| c.privacy.detect_secrets = v,
     ));
+    protecao.add(&switch_row(
+        &t!("privacy.store_source_title"),
+        &t!("privacy.store_source_title_desc"),
+        config.history.store_source_title,
+        |c, v| c.history.store_source_title = v,
+    ));
+    protecao.add(&switch_row(
+        &t!("privacy.store_html"),
+        &t!("privacy.store_html_desc"),
+        config.history.store_html,
+        |c, v| c.history.store_html = v,
+    ));
     page.add(&protecao);
 
     let retencao = adw::PreferencesGroup::new();
