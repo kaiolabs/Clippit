@@ -221,6 +221,8 @@ mcp_extern:
   test: "Testar"
   test_empty: "Sem saída do comando de teste."
   test_fail: "Não consegui rodar o teste"
+  test_running: "Testando…"
+  test_timeout: "O teste demorou demais e foi interrompido."
 
 # Messages
 messages:

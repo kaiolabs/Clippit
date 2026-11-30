@@ -9,6 +9,9 @@ use rust_i18n::t;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// Quanto tempo o botão Testar espera pelo `clippit-mcp --testar` antes de encerrá-lo.
+const PRAZO_TESTE_MCP_S: u32 = 20;
+
 fn switch_conf(key: &'static str, default: bool) -> gtk::Switch {
     let sw = gtk::Switch::new();
     sw.set_active(conf::get_bool(key, default));
@@ -134,24 +137,54 @@ command = "{mcp_path}""#
     btn_test.set_margin_start(18);
 
     let resultado_rc = Rc::new(RefCell::new(resultado.clone()));
-    btn_test.connect_clicked(move |_| {
+    btn_test.connect_clicked(move |btn| {
         let exe = tools::tool("clippit-mcp");
-        let output = std::process::Command::new(exe).arg("--testar").output();
-        let label = resultado_rc.borrow();
-        match output {
-            Ok(o) => {
-                let txt = String::from_utf8_lossy(&o.stdout);
-                let mut linha = txt.to_string();
-                if !o.stderr.is_empty() {
-                    linha.push_str(&String::from_utf8_lossy(&o.stderr));
-                }
-                if linha.trim().is_empty() {
-                    linha = t!("mcp_extern.test_empty").to_string();
-                }
-                label.set_text(&linha);
+        let label = resultado_rc.borrow().clone();
+        let argv: [&std::ffi::OsStr; 2] = [exe.as_os_str(), std::ffi::OsStr::new("--testar")];
+        // Fora da thread da interface: um `clippit-mcp` travado não pode congelar o painel inteiro.
+        let proc = match gtk::gio::Subprocess::newv(
+            &argv,
+            gtk::gio::SubprocessFlags::STDOUT_PIPE | gtk::gio::SubprocessFlags::STDERR_PIPE,
+        ) {
+            Ok(p) => p,
+            Err(e) => {
+                label.set_text(&format!("{}: {}", t!("mcp_extern.test_fail"), e));
+                return;
             }
-            Err(e) => label.set_text(&format!("{}: {}", t!("mcp_extern.test_fail"), e)),
+        };
+        btn.set_sensitive(false);
+        label.set_text(&t!("mcp_extern.test_running"));
+        let encerrado_pelo_prazo = Rc::new(std::cell::Cell::new(false));
+        {
+            let proc = proc.clone();
+            let marca = encerrado_pelo_prazo.clone();
+            gtk::glib::timeout_add_seconds_local_once(PRAZO_TESTE_MCP_S, move || {
+                // Se o processo já terminou, `force_exit` não faz nada.
+                marca.set(true);
+                proc.force_exit();
+            });
         }
+        let btn = btn.clone();
+        proc.communicate_utf8_async(None::<String>, gtk::gio::Cancellable::NONE, move |r| {
+            btn.set_sensitive(true);
+            match r {
+                Ok((stdout, stderr)) => {
+                    let mut linha = stdout.map(|g| g.to_string()).unwrap_or_default();
+                    if let Some(erro) = stderr {
+                        linha.push_str(&erro);
+                    }
+                    if linha.trim().is_empty() {
+                        linha = if encerrado_pelo_prazo.get() {
+                            t!("mcp_extern.test_timeout").to_string()
+                        } else {
+                            t!("mcp_extern.test_empty").to_string()
+                        };
+                    }
+                    label.set_text(&linha);
+                }
+                Err(e) => label.set_text(&format!("{}: {}", t!("mcp_extern.test_fail"), e)),
+            }
+        });
     });
     g_test.add(&btn_test);
     g_test.add(&resultado);
