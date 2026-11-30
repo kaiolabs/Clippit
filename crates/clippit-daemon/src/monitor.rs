@@ -36,9 +36,20 @@ impl EntrySink for HistoryManager {
 #[derive(Default)]
 struct TextState {
     last: Option<String>,
+    /// Último texto BRUTO da área de transferência que já foi avaliado (privacidade + regras). `last` guarda o que
+    /// foi para o histórico, e uma regra pode mudá-lo (aparar, limpar URL…): sem esta marca, o texto original
+    /// seria avaliado de novo a cada volta do monitor enquanto continuasse copiado.
+    bruto_tratado: Option<String>,
     last_files_key: Option<String>,
     retry: RetryGate<String>,
     last_no_text_probe: Option<Instant>,
+}
+
+impl TextState {
+    /// O texto bruto lido da área de transferência já foi tratado (salvo, descartado ou ignorado por regra)?
+    fn bruto_ja_tratado(&self, bruto: &str) -> bool {
+        self.last.as_deref() == Some(bruto) || self.bruto_tratado.as_deref() == Some(bruto)
+    }
 }
 
 const NO_TEXT_PROBE_INTERVAL: Duration = Duration::from_secs(1);
@@ -146,6 +157,22 @@ fn handle_clipboard_text<S: EntrySink>(
     }
 }
 
+/// Grava o texto que saiu das regras e, se o caso não vai precisar de nova tentativa, marca o texto bruto como
+/// tratado (ver `TextState::bruto_tratado`).
+fn salvar_texto_das_regras<S: EntrySink>(
+    history: &Mutex<S>,
+    state: &mut TextState,
+    bruto: &str,
+    salvar: String,
+    now: Instant,
+) -> TextOutcome {
+    let resultado = handle_clipboard_text(history, state, salvar, now);
+    if !matches!(resultado, TextOutcome::Waiting | TextOutcome::Failed) {
+        state.bruto_tratado = Some(bruto.to_string());
+    }
+    resultado
+}
+
 pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Result<()> {
     info!("Starting clipboard monitor (Wayland-native with arboard)...");
 
@@ -234,7 +261,7 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                 let now = Instant::now();
                 if text.is_empty() {
                     // Lista de arquivos sem texto: sondagem limitada no fim do ciclo.
-                } else if text_state.last.as_ref() != Some(text) {
+                } else if !text_state.bruto_ja_tratado(text) {
                     if pausado {
                         text_state.last = Some(text.clone());
                     } else {
@@ -256,9 +283,10 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                 text_state.last = Some(text.clone());
                             } else {
                                 let salvar = reg.texto;
-                                match handle_clipboard_text(
+                                match salvar_texto_das_regras(
                                     history_manager.as_ref(),
                                     &mut text_state,
+                                    text,
                                     salvar.clone(),
                                     now,
                                 ) {
@@ -786,9 +814,7 @@ mod tests {
 
         let mut state = TextState {
             last: Some("igual".to_string()),
-            last_files_key: None,
-            retry: RetryGate::default(),
-            last_no_text_probe: None,
+            ..TextState::default()
         };
         let t0 = Instant::now();
         assert_eq!(
@@ -796,12 +822,7 @@ mod tests {
             TextOutcome::Unchanged
         );
 
-        let mut waiting_state = TextState {
-            last: None,
-            last_files_key: None,
-            retry: RetryGate::default(),
-            last_no_text_probe: None,
-        };
+        let mut waiting_state = TextState::default();
         waiting_state
             .retry
             .failed("falhou".to_string(), t0, SAVE_RETRY_DELAY);
@@ -814,6 +835,48 @@ mod tests {
             ),
             TextOutcome::Waiting
         );
+    }
+
+    /// Uma regra que mexe no texto (aparar, limpar URL…) faz o texto salvo diferir do que está copiado. O texto
+    /// original não pode voltar a ser avaliado a cada volta do monitor só por ser diferente de `last`.
+    #[test]
+    fn texto_reescrito_por_regra_nao_e_reavaliado() {
+        let manager = Mutex::new(HistoryManager::new_in_memory(100).unwrap());
+        let mut state = TextState::default();
+        let t0 = Instant::now();
+        let bruto = "  https://a.com/?id=1&utm_source=x  ";
+        let salvo = "https://a.com/?id=1".to_string();
+
+        assert!(!state.bruto_ja_tratado(bruto));
+        let outcome = salvar_texto_das_regras(&manager, &mut state, bruto, salvo.clone(), t0);
+        assert!(matches!(outcome, TextOutcome::Saved(_)));
+        assert_eq!(state.last, Some(salvo));
+        // a próxima volta vê o mesmo texto bruto na área de transferência e o pula
+        assert!(state.bruto_ja_tratado(bruto));
+        // copiar outra coisa volta a ser avaliado
+        assert!(!state.bruto_ja_tratado("outra coisa"));
+    }
+
+    #[test]
+    fn falha_ao_gravar_nao_marca_o_bruto_como_tratado() {
+        let sink = Mutex::new(ScriptedSink::new([Err(anyhow::anyhow!("disco cheio"))]));
+        let mut state = TextState::default();
+        let t0 = Instant::now();
+
+        let outcome = salvar_texto_das_regras(&sink, &mut state, "  oi  ", "oi".to_string(), t0);
+        assert_eq!(outcome, TextOutcome::Failed);
+        // falhou por motivo passageiro: tem que tentar de novo, não dar o texto por tratado
+        assert!(!state.bruto_ja_tratado("  oi  "));
+    }
+
+    #[test]
+    fn bruto_igual_ao_ultimo_salvo_conta_como_tratado() {
+        let state = TextState {
+            last: Some("igual".to_string()),
+            ..TextState::default()
+        };
+        assert!(state.bruto_ja_tratado("igual"));
+        assert!(!state.bruto_ja_tratado("diferente"));
     }
 
     #[test]
