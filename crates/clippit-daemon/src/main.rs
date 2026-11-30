@@ -1,4 +1,5 @@
 mod hotkey;
+mod image_seen;
 mod monitor;
 mod ocr_processor;
 mod retry;

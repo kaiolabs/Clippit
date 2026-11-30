@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use tokio::time::sleep;
 use tracing::{error, info, warn};
 
+use crate::image_seen::{fingerprint, ImageSeen};
 use crate::ocr_processor;
 use crate::retry::{RetryGate, SAVE_RETRY_DELAY};
 
@@ -129,6 +130,7 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
 
     let mut text_state = TextState::default();
     let mut last_image_hash: Option<String> = None;
+    let mut image_seen = ImageSeen::default();
     // No GNOME o arboard lê pelo Xwayland. Se a sessão cai, o Xwayland
     // reinicia e a conexão antiga morre calada: todo get_text vira erro e
     // nada mais é gravado. Erros seguidos (fora "vazio") ou a cada 5 min:
@@ -183,9 +185,18 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
         }
 
         // Try to get image if enabled
+        image_seen.settings_changed(
+            config.privacy.enable_image_capture,
+            config.privacy.max_image_size_mb,
+        );
         if config.privacy.enable_image_capture {
-            match clipboard.get_image() {
-                Ok(img_data) => {
+            let now = std::time::Instant::now();
+            let image = clipboard.get_image().ok().and_then(|img_data| {
+                let fp = fingerprint(&img_data);
+                (!image_seen.should_skip(&fp, now)).then_some((img_data, fp))
+            });
+            match image {
+                Some((img_data, fp)) => {
                     // Convert arboard::ImageData to Vec<u8> (PNG format)
                     match convert_image_data_to_png(&img_data) {
                         Ok(png_bytes) => {
@@ -237,6 +248,7 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                                             info!("✅ Saved image entry with id {} (with thumbnail)", id);
                                                             last_image_hash =
                                                                 Some(current_hash.clone());
+                                                            image_seen.remember(fp);
 
                                                             // Disparar OCR em background se habilitado
                                                             if config.features.enable_ocr {
@@ -272,33 +284,32 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                                             // Update hash even for duplicates to avoid loop
                                                             last_image_hash =
                                                                 Some(current_hash.clone());
+                                                            image_seen.remember(fp);
                                                         }
                                                         Err(e) => {
                                                             error!(
                                                                 "❌ Failed to save image entry: {}",
                                                                 e
                                                             );
-                                                            last_image_hash =
-                                                                Some(current_hash.clone());
+                                                            image_seen.storage_failed(fp, now);
                                                         }
                                                     }
                                                 }
                                                 Err(e) => {
                                                     error!("❌ Failed to save image file: {}", e);
-                                                    last_image_hash = Some(current_hash.clone());
+                                                    image_seen.storage_failed(fp, now);
                                                 }
                                             }
                                         }
                                         Err(e) => {
                                             error!("❌ Failed to optimize image: {}", e);
-                                            last_image_hash = Some(current_hash.clone());
+                                            image_seen.remember(fp);
                                         }
                                     }
                                 } else {
-                                    // CRITICAL: Update hash even for duplicates to avoid infinite loop!
-                                    // Without this, daemon keeps processing same image forever
-                                    // Use trace level to avoid log spam (clipboard has same image constantly)
+                                    // Mesmo PNG do último: a impressão digital bruta evita reprocessar depois.
                                     last_image_hash = Some(current_hash);
+                                    image_seen.remember(fp);
                                 }
                             } else {
                                 warn!(
@@ -306,15 +317,17 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                     png_bytes.len() / 1024 / 1024,
                                     config.privacy.max_image_size_mb
                                 );
+                                image_seen.remember(fp);
                             }
                         }
                         Err(e) => {
                             warn!("Failed to convert image data to PNG: {}", e);
+                            image_seen.remember(fp);
                         }
                     }
                 }
-                Err(_) => {
-                    // No image in clipboard - this is normal
+                None => {
+                    // Sem imagem, ou a mesma de antes (ou em pausa de nova tentativa): nada a fazer
                 }
             }
         }
