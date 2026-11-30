@@ -15,6 +15,7 @@ mod modelos;
 mod privacy;
 mod provedores;
 mod regras;
+mod regras_form;
 pub mod style;
 
 use gtk::prelude::*;
