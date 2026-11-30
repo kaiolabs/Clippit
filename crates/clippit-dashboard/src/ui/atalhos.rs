@@ -64,6 +64,18 @@ pub const SHORTCUTS: &[(&str, &str, &str, &str)] = &[
         "Abrir os snippets",
         "Direto na lista de textos prontos (é o mesmo que digitar ;)",
     ),
+    (
+        "fila_modo",
+        "<Alt>q",
+        "Modo coleta da fila",
+        "Cada cópia nova entra na fila de colagem",
+    ),
+    (
+        "fila_proximo",
+        "<Alt>n",
+        "Colar o próximo da fila",
+        "Cola o item do topo da fila e remove",
+    ),
 ];
 
 /// Atalhos de dentro do lançador (só valem com ele aberto): mesma troca, mesmo arquivo.
@@ -135,6 +147,90 @@ pub const INNER: &[(&str, &str, &str, &str)] = &[
         "<Control>space",
         "Ampliar a prévia",
         "No histórico",
+    ),
+    (
+        "colar_texto",
+        "<Control><Shift>t",
+        "Colar só texto",
+        "No histórico: cola sem HTML",
+    ),
+    (
+        "colar_html",
+        "<Control><Shift>h",
+        "Colar com formatação",
+        "No histórico: cola o HTML guardado",
+    ),
+    (
+        "cor_hex",
+        "<Control>1",
+        "Copiar cor (hex)",
+        "No histórico, em itens de cor",
+    ),
+    (
+        "cor_rgb",
+        "<Control>2",
+        "Copiar cor (RGB)",
+        "No histórico, em itens de cor",
+    ),
+    (
+        "cor_hsl",
+        "<Control>3",
+        "Copiar cor (HSL)",
+        "No histórico, em itens de cor",
+    ),
+    (
+        "copiar_caminhos",
+        "<Control><Shift>c",
+        "Copiar caminhos",
+        "No histórico, em itens de arquivos",
+    ),
+    (
+        "fila_adicionar",
+        "<Control><Shift>q",
+        "Adicionar à fila",
+        "No histórico",
+    ),
+    (
+        "colecao_ant",
+        "<Control>bracketleft",
+        "Coleção anterior",
+        "No histórico: chip de coleção",
+    ),
+    (
+        "colecao_prox",
+        "<Control>bracketright",
+        "Coleção seguinte",
+        "No histórico: chip de coleção",
+    ),
+    (
+        "fila_subir",
+        "<Alt>Up",
+        "Subir na fila",
+        "Na fila, com o campo vazio",
+    ),
+    (
+        "fila_descer",
+        "<Alt>Down",
+        "Descer na fila",
+        "Na fila, com o campo vazio",
+    ),
+    (
+        "fila_limpar",
+        "<Control><Shift>Delete",
+        "Limpar a fila",
+        "Na fila",
+    ),
+    (
+        "fila_colar_todos",
+        "<Control><Shift>Return",
+        "Colar todos",
+        "Na fila: junta os textos e cola uma vez",
+    ),
+    (
+        "menu_acoes",
+        "<Control>k",
+        "Painel de ações",
+        "No histórico e na fila: lista todas as ações do item",
     ),
 ];
 

@@ -27,7 +27,7 @@ Singleton {
         copiar_caminhos: "<Control><Shift>c", fila_adicionar: "<Control><Shift>q",
         colecao_ant: "<Control>bracketleft", colecao_prox: "<Control>bracketright",
         fila_subir: "<Alt>Up", fila_descer: "<Alt>Down", fila_limpar: "<Control><Shift>Delete",
-        fila_colar_todos: "<Control><Shift>Return",
+        fila_colar_todos: "<Control><Shift>Return", menu_acoes: "<Control>k",
     })
 
     function value(key, fallback) {
