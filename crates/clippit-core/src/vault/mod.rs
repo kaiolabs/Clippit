@@ -1097,4 +1097,52 @@ mod tests {
         let aberto = Cofre::abrir(&arq, SENHA).unwrap();
         assert_eq!(aberto.quantidade(), 2);
     }
+
+    // ---- Arquivo de referência (formato v1) -------------------------------------------------------------------------
+    // `tests/fixtures/cofre-v1.bin` foi gravado por este código e é lido também por
+    // `scripts/tests/test_cofre_interop.py`, que o abre com outra implementação (libsodium): o formato não é
+    // um acordo só da nossa cabeça. Se o formato mudar de propósito, grave outro arquivo e uma versão nova.
+    const SENHA_REF: &str = "interop-senha-1";
+    const TEXTO_REF_1: &str = "segredo-de-interop-001";
+    const ROTULO_REF_1: &str = "Chave de referência";
+    const TEXTO_REF_2: &str = "ação-ü-日本語-002";
+    const ROTULO_REF_2: &str = "Acentuação e outros alfabetos";
+
+    #[test]
+    fn abre_o_arquivo_de_referencia_v1() {
+        let dir = pasta();
+        let arq = dir.caminho().join("cofre.bin");
+        fs::write(&arq, include_bytes!("../../tests/fixtures/cofre-v1.bin")).unwrap();
+        fs::set_permissions(&arq, fs::Permissions::from_mode(0o600)).unwrap();
+        let c = Cofre::abrir(&arq, SENHA_REF).unwrap();
+        assert_eq!(c.quantidade(), 2);
+        let lista = c.listar();
+        let achar = |rotulo: &str| {
+            lista
+                .iter()
+                .find(|i| i.rotulo == rotulo)
+                .unwrap()
+                .id
+                .clone()
+        };
+        assert_eq!(c.obter(&achar(ROTULO_REF_1)).unwrap().texto, TEXTO_REF_1);
+        assert_eq!(c.obter(&achar(ROTULO_REF_2)).unwrap().texto, TEXTO_REF_2);
+        assert!(matches!(
+            Cofre::abrir(&arq, "interop-senha-2"),
+            Err(ErroCofre::SenhaIncorreta)
+        ));
+    }
+
+    /// Grava o arquivo de referência. Só à mão, e só se o formato mudar de propósito:
+    /// `CLIPPIT_GERAR_FIXTURE=/caminho/cofre-v1.bin cargo test -p clippit-core gerar_arquivo_de_referencia -- --ignored`
+    #[test]
+    #[ignore = "grava o arquivo de referência; rode à mão"]
+    fn gerar_arquivo_de_referencia_v1() {
+        let destino = std::env::var("CLIPPIT_GERAR_FIXTURE").expect("defina CLIPPIT_GERAR_FIXTURE");
+        let destino = Path::new(&destino);
+        let _ = fs::remove_file(destino);
+        let mut c = Cofre::criar(destino, SENHA_REF, KDF).unwrap();
+        c.adicionar(TEXTO_REF_1, ROTULO_REF_1, "manual").unwrap();
+        c.adicionar(TEXTO_REF_2, ROTULO_REF_2, "historico").unwrap();
+    }
 }

@@ -121,6 +121,16 @@ const GRUPOS: &[(&str, &[Feature])] = &[
             ],
         },
         Feature {
+            titulo: "Cofre",
+            resumo: "Textos secretos cifrados, fora do histórico copiável",
+            teclas: &["{cofre}"],
+            passos: &[
+                "Guarde chaves de API, senhas e tokens; mover do histórico apaga o original de verdade.",
+                "Não é criptografia do histórico inteiro; não guarda imagens; não impede malware com o cofre aberto.",
+                "Trava sozinha após inatividade, ao bloquear a tela ou ao suspender.",
+            ],
+        },
+        Feature {
             titulo: "Fila de colagem",
             resumo: "Coleta vários itens do histórico e cola na ordem",
             teclas: &["{fila_modo}", "{fila_proximo}", "{fila_adicionar}"],
@@ -366,6 +376,17 @@ pub fn create_page() -> gtk::Widget {
     let page = adw::PreferencesPage::new();
     // Textos com atalho: refeitos toda vez que a tela aparece (pega trocas feitas em Atalhos).
     let live: Live = Rc::new(RefCell::new(Vec::new()));
+
+    let g_cofre = adw::PreferencesGroup::new();
+    g_cofre.set_title(&t!("func.vault_group"));
+    g_cofre.set_description(Some(&t!("func.vault_group_desc")));
+    g_cofre.add(&row_switch(
+        &t!("func.vault_title"),
+        &t!("func.vault_desc"),
+        "cofre",
+        true,
+    ));
+    page.add(&g_cofre);
 
     let g_priv = adw::PreferencesGroup::new();
     g_priv.set_title(&t!("func.privacy_group"));

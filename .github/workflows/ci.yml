@@ -120,7 +120,8 @@ jobs:
           sudo apt-get update \
             -o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" \
             -o Dir::Etc::sourceparts="-"
-          sudo apt-get install -y libhunspell-1.7-0 hunspell-pt-br hunspell-en-us
+          # python3-nacl: o teste de interoperabilidade abre o arquivo do cofre com libsodium.
+          sudo apt-get install -y libhunspell-1.7-0 hunspell-pt-br hunspell-en-us python3-nacl
 
       - name: Provider layer unit tests
         run: python3 -W error -m unittest discover -s scripts/tests -t scripts

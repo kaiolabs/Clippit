@@ -22,6 +22,7 @@ para a nuvem — só quando você pede uma pesquisa na web ou liga um provedor e
 | **Ler texto da tela** *(opcional)* — arraste um retângulo e o texto dele é lido aqui mesmo (OCR) e copiado | `Ctrl+Alt+R` |
 | **Caixa de ferramentas do dev** — JSON, Base64, URL, hashes, UUID, timestamps, JWT e trocas de caixa, direto no lançador | `>` no lançador |
 | **Favoritos e histórico do navegador** *(opcional)* — favoritos (e histórico) do Firefox e dos navegadores baseados em Chromium na busca do lançador | — |
+| **Cofre do histórico** — chaves de API e senhas num arquivo cifrado, fora do histórico; mover uma cópia para lá apaga todas as cópias; trava sozinho parado, ao bloquear a tela e ao suspender | comando **Cofre** (`atalho_cofre` opcional) |
 | **Chat com a IA** — modelo local com 38 ferramentas: pesquisar na web, abrir apps, mexer em janelas, volume e brilho, ler e organizar arquivos, converter PDF e imagens, git, tarefas no fundo, notas, lembretes… | `Alt+I` |
 | **Ações no texto** — resumir, traduzir, explicar ou reescrever o texto selecionado | `Alt+A` |
 | **Corretor** — um selo ao lado de qualquer campo de texto; uma tecla corrige tudo | `Alt+O` / `Alt+S` |
@@ -207,6 +208,13 @@ existir). A nuvem vem **desligada** até você consentir.
 - A **busca no navegador** fica desligada até você ligar; ela só lê seus favoritos (e o histórico, se você
   escolher), descarta endereços com credenciais ou tokens e nunca copia nada para o histórico da área de
   transferência.
+- O **cofre do histórico** guarda chaves de API e senhas num arquivo cifrado, fora do histórico da área de
+  transferência (XChaCha20-Poly1305, chave derivada da sua senha com Argon2id). Protege contra quem lê o seu disco
+  ou um backup dele. **Não** é criptografia do histórico inteiro, guarda só texto, não há recuperação da senha e,
+  com o cofre aberto, outro programa rodando como você ainda consegue pedir o conteúdo ao daemon (ele trava sozinho
+  parado, ao bloquear a tela e ao suspender). **Mover para o cofre** apaga o original em todo o Clippit (fixados e
+  linhas do histórico) com *secure delete* do SQLite, que é o melhor possível em SSD e em sistemas de arquivos
+  copy-on-write. Existe na extensão do GNOME e em **Configurações → Cofre**.
 
 ## Documentação
 

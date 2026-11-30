@@ -94,6 +94,12 @@ pub const SHORTCUTS: &[(&str, &str, &str, &str)] = &[
         "Ditar para a IA",
         "Atalho extra: a fala vira pergunta no chat (só se estiver ligado)",
     ),
+    (
+        "cofre",
+        "desligado",
+        "Abrir o cofre",
+        "Segredos cifrados fora do histórico (desligado até você escolher uma tecla)",
+    ),
 ];
 
 /// Atalhos de dentro do lançador (só valem com ele aberto): mesma troca, mesmo arquivo.

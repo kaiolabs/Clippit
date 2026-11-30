@@ -22,7 +22,10 @@
 #   - recusa subir shells demais, ou com a máquina sem memória/swap (fora do CI);
 #   - renderiza por software (nunca a GPU de verdade) e usa um barramento de sistema só dele (nunca o D-Bus de
 #     sistema real: antes cada shell ativava PackageKit e GeoClue na máquina);
-#   - só aceita base em /tmp ou /var/tmp (o `start` faz rm -rf da base).
+#   - só aceita base em /tmp ou /var/tmp (o `start` faz rm -rf da base);
+#   - o PATH do Shell de teste não tem nada que more na casa de verdade (nem ~/.local/bin com as ferramentas instaladas) e
+#     clippit-busca, clippit-cofre, clippit-correct, pw-record e tesseract são falsos (em scripts/tests/gnome/): nenhum
+#     banco, microfone ou cofre de ninguém é aberto.
 #   GNOME_HEADLESS_MAX_SEC (1500) — prazo de vida de cada base
 #   GNOME_HEADLESS_MEM_MAX (3G) — teto de memória da base (sem swap); GNOME_HEADLESS_CPU_QUOTA (300%)
 #   GNOME_HEADLESS_MAX_INSTANCES (2) — shells de teste vivos ao mesmo tempo

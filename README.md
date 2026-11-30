@@ -22,6 +22,7 @@ only when you ask for a web search or turn on a provider under **AI Providers**.
 | **Read text from the screen** *(opt-in)* — drag a rectangle and the text in it is read locally (OCR) and copied | `Ctrl+Alt+R` |
 | **Developer toolbox** — JSON, Base64, URL, hashes, UUID, timestamps, JWT decode and case conversions, right in the launcher | `>` in the launcher |
 | **Browser bookmarks and history** *(opt-in)* — matching bookmarks (and history) from Firefox and Chromium-based browsers in the launcher search | — |
+| **History vault** — API keys and passwords in an encrypted file, out of the history; moving a clip there erases every copy; it locks itself when idle, on screen lock and on suspend | command **Cofre** (`atalho_cofre` optional) |
 | **AI chat** — a local LLM with 38 tools: web search, open apps, move windows, volume/brightness, read and organize files, convert PDFs and images, git status, background build tasks, notes, reminders… | `Alt+I` |
 | **Text actions** — summarize, translate, explain or rewrite the selected text | `Alt+A` |
 | **Spell checker** — a badge next to any text field; one key fixes everything | `Alt+O` / `Alt+S` |
@@ -210,6 +211,13 @@ opt in.
   browser search exist only in the GNOME extension for now.
 - **Browser search** is off until you turn it on; it only reads your bookmarks (and, if you choose, history),
   drops URLs that carry credentials or tokens, and never copies anything into the clipboard history.
+- The **history vault** keeps API keys and passwords in an encrypted file instead of the clipboard history
+  (XChaCha20-Poly1305, key from your passphrase with Argon2id). It protects against someone reading your disk or a
+  backup of it. It is **not** encryption of the whole history, it holds text only, there is no passphrase recovery,
+  and while it is unlocked another program running as you can still ask the daemon for its contents (it locks
+  itself when idle, when the screen locks and on suspend). **Mover para o cofre** erases the original everywhere in
+  Clippit (pinned items and history rows) with SQLite secure delete, which is best effort on SSDs and
+  copy-on-write filesystems. It exists in the GNOME extension and in **Settings → Cofre**.
 
 ## Documentation
 

@@ -2,6 +2,7 @@ mod agentes_externos;
 mod assistente;
 mod atalhos;
 mod backend;
+mod cofre;
 mod conf;
 mod corretor;
 mod corretor_conf;
@@ -119,6 +120,7 @@ pub fn create_content() -> gtk::Widget {
             "applications-engineering-symbolic",
             agentes_externos::create_page,
         ),
+        ("Cofre", "system-lock-symbolic", cofre::create_page),
         ("Regras", "system-run-symbolic", regras::create_page),
         ("Atalhos", "input-keyboard-symbolic", hotkeys::create_page),
     ];

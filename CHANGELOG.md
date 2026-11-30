@@ -150,8 +150,28 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   history. Read-only and local; nothing is added to the clipboard history or the semantic index, the browser's
   database is read from a private temporary copy that is deleted right after, and URLs that carry credentials or
   sensitive query parameters are dropped. GNOME extension only.
+- **History vault (Cofre):** an encrypted file (`~/.local/share/clippit/cofre.bin`) for API keys, passwords and
+  other secret *texts*, kept out of the clipboard history. XChaCha20-Poly1305 with a key derived from your passphrase
+  (Argon2id, 64 MiB), written atomically and padded; the passphrase is never stored and **cannot be recovered**.
+  Open it from the launcher (command **Cofre**, optional shortcut `atalho_cofre`) or from **Settings → Cofre**:
+  create, unlock, copy or paste (the copy is marked as a secret, so the daemon never records it, and the clipboard
+  is cleared after `cofre_limpar_copia_s` if it still holds the secret), reveal for 10 s, rename, delete, change the
+  passphrase, export and import a backup file protected by its own passphrase. **Mover para o cofre** (from the
+  history, from pinned items, or from a list of clips that look like secrets) stores the text first and then erases
+  *every* copy, the pinned ones and every history row with the same text, using SQLite `secure_delete` and a WAL
+  checkpoint (best effort on SSDs and copy-on-write filesystems). The vault locks by itself after
+  `[vault] auto_lock_minutes` (default 5), when the screen locks, on suspend and when the extension is turned off.
+  What you type in the vault screen is never used as a search query and is not remembered when the launcher closes.
+  On purpose, it is **not** encryption of the whole history, it holds text only (500 items, 128 KiB each), and while
+  it is unlocked another program running as you can still ask the daemon for its contents. GNOME extension and
+  Settings only; Quickshell has no vault screen yet.
 
 ### Changed
+- **GNOME headless test harness** (`scripts/tests/gnome-headless.sh`): runs inside a systemd user scope with memory
+  (no swap), task and CPU limits and a time limit, never touches the real GPU (software Mesa; inside `bwrap` when the
+  machine has a GPU), uses its own empty system bus, and its `PATH` and `clippit-busca` are fakes so no installed tool
+  or database is reached. `test-gnome-smoke-regression.sh` now only passes a case when the extension was really broken,
+  the Shell came up, and the smoke failed for the expected reason (the previous version always passed).
 - **Derived data follows the history:** the vector cache and the document index are erased when you clear the
   history (all, last hour, clear on exit) or switch the feature off, and the vectors of items removed by
   `auto_delete_days`, the history size limit or **Apagar** in the launcher are pruned (at once for a manual
@@ -215,6 +235,13 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 - Codex: the "Reconnecting…" notices (it keeps trying on its own) were treated as a failure, and its error
   message was lost ("{}"). Claude Code: the subscription meter event (`rate_limit_event`, also sent when
   everything is fine) made every answer fail; only a rejected request now counts as a usage limit.
+
+### Security
+- **Daemon socket:** the clipboard daemon listens on an abstract Unix socket, which has no file permissions, so any
+  user of the machine could connect and ask for the history (text, images, searches). Every connection now has its
+  user checked (`SO_PEERCRED`) and anyone but the daemon's owner is refused before anything is read. Requests are
+  capped at 4 MiB with a 10 s deadline per client, the daemon's journal no longer logs what was searched or the
+  word being typed (only the number of results), and copies of requests and responses are wiped from memory.
 
 ### Removed
 - Old autocomplete (IBus, tooltip, Qt bridge), outdated docs and duplicate build scripts.
