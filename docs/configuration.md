@@ -283,6 +283,9 @@ name is the `id`). Point `auth.arquivo` at a secret path — the key itself stay
 | `selo_posicao` | `abaixo` | Badge placement on GNOME: `abaixo` (default, below/to the right of the cursor) or `acima`. Ignored on Hyprland/Sway (see `selo_tamanho`). |
 | `selo_some_ok` | `0` | Seconds after showing “no errors” before hiding the badge (`0` = never hide; up to `60`). |
 | `aprender` | `true` | Learn from accepted fixes and sent replies (stored locally). |
+| `historico_semantico` | `true` | Semantic search in clipboard history (launcher / HTTP `/semantica/historico`). Requires AI on and the embedding model. |
+| `docs_ativo` | `false` | Opt-in local RAG over your files (`/documentos/*` routes and launcher “Perguntar aos documentos”). |
+| `docs_pastas` | — | Colon-separated folders to index (e.g. `~/Documentos:~/notas`). Hidden dirs, `.git`, `node_modules`, and paths matching `SECRET_PATH` are skipped. |
 | `nomes` | — | How you appear in chats, comma-separated (`Maria Silva, Maria`), so the assistant knows which messages are yours. |
 | `pastas_projetos` | — | Extra folders (comma-separated) where the AI looks for your git projects; your home folder is always searched. |
 | `voz_modelo` | `small` | faster-whisper model for dictation (`tiny`, `base`, `small`, `medium`…). |
