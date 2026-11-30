@@ -7,12 +7,16 @@ on:
       - 'gnome-extension/**'
       - 'scripts/check-gnome-api.mjs'
       - 'scripts/tests/gnome-headless.sh'
+      - 'scripts/tests/gnome/**'
+      - 'scripts/tests/test-gnome-smoke-regression.sh'
       - '.github/workflows/gnome-compat.yml'
   pull_request:
     paths:
       - 'gnome-extension/**'
       - 'scripts/check-gnome-api.mjs'
       - 'scripts/tests/gnome-headless.sh'
+      - 'scripts/tests/gnome/**'
+      - 'scripts/tests/test-gnome-smoke-regression.sh'
       - '.github/workflows/gnome-compat.yml'
 
 concurrency:
@@ -32,9 +36,9 @@ jobs:
           sudo apt-get update \
             -o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" \
             -o Dir::Etc::sourceparts="-"
-          sudo apt-get install -y gnome-shell dbus-x11 gdbus gjs libmutter-14-0 mesa-utils
+          sudo apt-get install -y gnome-shell dbus-x11 gdbus gjs libmutter-14-0 nodejs
 
-      - name: Fumaça headless
+      - name: Fumaça headless (lançador + indicador)
         env:
           GNOME_HEADLESS_BASE: /tmp/gs-test/ci-ubuntu
         run: |
@@ -43,13 +47,16 @@ jobs:
           bash scripts/tests/gnome-headless.sh smoke "$GNOME_HEADLESS_BASE"
           bash scripts/tests/gnome-headless.sh stop "$GNOME_HEADLESS_BASE"
 
+      - name: Fumaça reprova regressão orientation (GNOME 46)
+        run: bash scripts/tests/test-gnome-smoke-regression.sh
+
   smoke-fedora:
-    # Fedora 41+ exige logind/session; em container puro o Shell 47+ ainda falha no LoginManager
-    # (evidência local com docker). Mantemos a matriz como canário; não bloqueia o merge.
+    # GNOME 47+ no Fedora em container: logind mock sobe, mas o Shell trava ou dá segfault antes de
+    # carregar extensões (sem session manager/systemd user completo). Canário — não bloqueia merge.
     name: headless canário (${{ matrix.image }})
     runs-on: ubuntu-latest
     continue-on-error: true
-    timeout-minutes: 25
+    timeout-minutes: 22
     strategy:
       fail-fast: false
       matrix:
@@ -61,15 +68,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Dependências
+      - name: Dependências mínimas
         run: |
-          dnf -y install gnome-shell mutter dbus-x11 dbus-libs mesa-dri-drivers gdbus gjs mesa-libEGL mesa-libGL accountsservice
+          dnf -y install gnome-shell mutter dbus-daemon python3-dbusmock dbus-x11 dbus-libs \
+            gdbus gjs mesa-dri-drivers mesa-libEGL mesa-libGL coreutils
 
-      - name: Fumaça headless (pode falhar sem systemd user)
+      - name: Fumaça headless (experimental)
         env:
           GNOME_HEADLESS_BASE: /var/tmp/gs-test-ci
         run: |
-          gnome-shell --version || true
-          bash scripts/tests/gnome-headless.sh start gnome-extension/clippit-corretor@clippit "$GNOME_HEADLESS_BASE"
+          gnome-shell --version
+          bash scripts/tests/gnome-headless.sh start gnome-extension/clippit-corretor@clippit "$GNOME_HEADLESS_BASE" || {
+            tail -25 "$GNOME_HEADLESS_BASE/shell.log" || true
+            exit 1
+          }
           bash scripts/tests/gnome-headless.sh smoke "$GNOME_HEADLESS_BASE"
           bash scripts/tests/gnome-headless.sh stop "$GNOME_HEADLESS_BASE"

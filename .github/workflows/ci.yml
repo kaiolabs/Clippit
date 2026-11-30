@@ -128,3 +128,6 @@ jobs:
         run: |
           node scripts/check-gnome-api.mjs
           node scripts/test-check-gnome-api.mjs
+
+      - name: Sintaxe do harness gnome-headless
+        run: bash -n scripts/tests/gnome-headless.sh
