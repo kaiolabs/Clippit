@@ -12,6 +12,7 @@
     clippit-busca atividade [--limite N]
     clippit-busca desfazer ID
     clippit-busca limpar-atividade [--dias N]
+        sem --dias apaga o registro inteiro; --limite/--dias sem número inteiro >= 1 saem com código 2
     clippit-busca emoji
 
 --ids devolve exatamente esses itens, na ordem dada (fixados pNNN ok); ignora inexistentes.
@@ -921,15 +922,46 @@ def parse_copiar_argv(argv):
     return id_, formato
 
 
-def _atividade_listar(argv):
-    limite = 50
+class OpcaoInvalida(ValueError):
+    """Opção numérica da linha de comando sem valor ou com valor estragado."""
+
+
+def _opcao_inteira(argv, flag, minimo=1):
+    """Valor de `--flag N` ou `--flag=N`; None se a opção não foi dada.
+
+    Opção dada sem número inteiro >= `minimo` levanta OpcaoInvalida. Um valor ausente ou estragado nunca
+    pode virar o padrão: em `limpar-atividade` o padrão é apagar o registro inteiro.
+    """
+    achou = False
+    valor = None
     i = 0
     while i < len(argv):
-        if argv[i] == "--limite" and i + 1 < len(argv):
-            limite = int(argv[i + 1])
+        a = argv[i]
+        if a == flag:
+            achou = True
+            valor = argv[i + 1] if i + 1 < len(argv) else None
             i += 2
+        elif a.startswith(flag + "="):
+            achou = True
+            valor = a.split("=", 1)[1]
+            i += 1
         else:
             i += 1
+    if not achou:
+        return None
+    try:
+        n = int(str(valor).strip())
+    except (TypeError, ValueError):
+        raise OpcaoInvalida(f"{flag} precisa de um número inteiro") from None
+    if n < minimo:
+        raise OpcaoInvalida(f"{flag} precisa ser pelo menos {minimo}")
+    return n
+
+
+def _atividade_listar(argv):
+    limite = _opcao_inteira(argv, "--limite")
+    if limite is None:
+        limite = 50
     try:
         from clippit_ia import auditoria
     except ImportError:
@@ -962,7 +994,13 @@ def main():
         id_, formato = parse_copiar_argv(sys.argv[2:])
         print(json.dumps({"ok": copiar(id_, formato)}))
     elif cmd == "atividade":
-        print(json.dumps(_atividade_listar(sys.argv[2:]), ensure_ascii=False))
+        try:
+            itens = _atividade_listar(sys.argv[2:])
+        except OpcaoInvalida as e:
+            print(f"clippit-busca: {e}", file=sys.stderr)
+            print("[]")
+            sys.exit(2)
+        print(json.dumps(itens, ensure_ascii=False))
     elif cmd == "desfazer":
         eid = sys.argv[2] if len(sys.argv) > 2 else ""
         try:
@@ -971,11 +1009,13 @@ def main():
         except ImportError:
             print(json.dumps({"ok": False, "mensagem": "auditoria indisponível"}))
     elif cmd == "limpar-atividade":
-        dias = None
-        if "--dias" in sys.argv:
-            j = sys.argv.index("--dias") + 1
-            if j < len(sys.argv):
-                dias = int(sys.argv[j])
+        try:
+            dias = _opcao_inteira(sys.argv[2:], "--dias")
+        except OpcaoInvalida as e:
+            # Sem --dias o comando apaga tudo; um --dias estragado não pode cair nesse caso.
+            print(f"clippit-busca: {e}", file=sys.stderr)
+            print(json.dumps({"ok": False, "removidos": 0, "erro": str(e)}, ensure_ascii=False))
+            sys.exit(2)
         try:
             from clippit_ia import auditoria
             n = auditoria.limpar(dias=dias, dados_dir=DATA)
