@@ -7,7 +7,6 @@ import json
 import os
 import sqlite3
 import threading
-import time
 from typing import Callable
 
 from clippit_ia import busca_hibrida, vetores_util
@@ -25,6 +24,22 @@ def _texto_item(texto: str, ocr: str) -> str:
     if o and o not in t:
         return f"{t}\n{o}" if t else o
     return t or o
+
+
+def _nome_cache(aprendizado_dir: str) -> str:
+    return os.path.join(aprendizado_dir, "vetores-historico.json")
+
+
+def apagar_cache_historico(aprendizado_dir: str) -> None:
+    cache = _nome_cache(aprendizado_dir)
+    try:
+        os.unlink(cache)
+    except OSError:
+        pass
+    with _INDEX_LOCK:
+        for chave in list(_INDEX_POR_DB):
+            if chave.split("\0", 1)[-1] == cache:
+                _INDEX_POR_DB.pop(chave, None)
 
 
 class HistoricoSemantico:
@@ -58,25 +73,32 @@ class HistoricoSemantico:
                 except (TypeError, ValueError):
                     continue
                 if isinstance(v, dict) and v.get("h") and v.get("v"):
-                    self._itens[i] = {"hash": v["h"], "vector": v["v"], "texto": v.get("t", "")}
+                    self._itens[i] = {"hash": v["h"], "vector": v["v"]}
 
     def _salvar_cache(self) -> None:
+        if not self._itens:
+            try:
+                os.unlink(self.cache_path)
+            except OSError:
+                pass
+            return
         if len(self._itens) > _MAX_ITENS_CACHE:
-            # Mantém os ids maiores (mais recentes no histórico).
             manter = sorted(self._itens)[- _MAX_ITENS_CACHE :]
             self._itens = {i: self._itens[i] for i in manter}
-        dados = {
-            str(i): {"h": it["hash"], "v": it["vector"], "t": it.get("texto", "")[:500]}
-            for i, it in self._itens.items()
-        }
+        dados = {str(i): {"h": it["hash"], "v": it["vector"]} for i, it in self._itens.items()}
         bruto = json.dumps(dados, ensure_ascii=False)
         if len(bruto.encode()) > _MAX_BYTES_CACHE:
-            # Corta os mais antigos até caber.
             for i in sorted(self._itens):
                 if len(json.dumps(dados, ensure_ascii=False).encode()) <= _MAX_BYTES_CACHE:
                     break
                 dados.pop(str(i), None)
                 self._itens.pop(i, None)
+        if not dados:
+            try:
+                os.unlink(self.cache_path)
+            except OSError:
+                pass
+            return
         vetores_util.gravar_json_atomico(self.cache_path, dados)
 
     def _ler_db(self) -> list[tuple[int, str]]:
@@ -104,10 +126,48 @@ class HistoricoSemantico:
                 out.append((int(i), t))
         return out
 
+    def _textos_por_ids(self, ids: list[int]) -> dict[int, str]:
+        if not ids or not os.path.exists(self.db_path):
+            return {}
+        marcadores = ",".join("?" for _ in ids)
+        try:
+            con = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, timeout=5)
+        except sqlite3.Error:
+            return {}
+        try:
+            rows = con.execute(
+                f"SELECT id, content_text, ocr_text FROM clipboard_history WHERE id IN ({marcadores})",
+                ids,
+            ).fetchall()
+        except sqlite3.Error:
+            return {}
+        finally:
+            con.close()
+        return {int(i): _texto_item(texto or "", ocr or "") for i, texto, ocr in rows}
+
     def _hash_texto(self, texto: str) -> str:
         return hashlib.sha1(texto.encode()).hexdigest()[:16]
 
+    def podar_com_banco(self) -> bool:
+        """Remove ids que sumiram do banco; apaga o cache se o histórico ficou vazio. Devolve True se mudou."""
+        registros = self._ler_db()
+        ids_vivos = {i for i, _ in registros}
+        mudou = False
+        with self._lock:
+            if not ids_vivos:
+                self._itens.clear()
+                mudou = True
+            else:
+                for apagado in list(self._itens):
+                    if apagado not in ids_vivos:
+                        del self._itens[apagado]
+                        mudou = True
+        if mudou:
+            self._salvar_cache()
+        return mudou
+
     def sincronizar(self, *, segundo_plano: bool = True) -> None:
+        self.podar_com_banco()
         if segundo_plano:
             if self._indexando:
                 return
@@ -119,13 +179,16 @@ class HistoricoSemantico:
     def _sincronizar_corpo(self) -> None:
         try:
             registros = self._ler_db()
+            if not registros:
+                with self._lock:
+                    self._itens.clear()
+                self._salvar_cache()
+                return
             ids_vivos = {i for i, _ in registros}
-            mudou = False
             with self._lock:
                 for apagado in list(self._itens):
                     if apagado not in ids_vivos:
                         del self._itens[apagado]
-                        mudou = True
             pendentes = []
             for i, texto in registros:
                 h = self._hash_texto(texto)
@@ -133,6 +196,7 @@ class HistoricoSemantico:
                 if ant and ant.get("hash") == h and ant.get("vector"):
                     continue
                 pendentes.append((i, texto, h))
+            mudou = False
             for off in range(0, len(pendentes), _LOTE_EMBED):
                 lote = pendentes[off : off + _LOTE_EMBED]
                 textos = [t[:4000] for _, t, _ in lote]
@@ -140,12 +204,8 @@ class HistoricoSemantico:
                 if vecs is None:
                     break
                 with self._lock:
-                    for (i, texto, h), v in zip(lote, vecs):
-                        self._itens[i] = {
-                            "hash": h,
-                            "vector": [round(x, 5) for x in v],
-                            "texto": texto[:2000],
-                        }
+                    for (i, _texto, h), v in zip(lote, vecs):
+                        self._itens[i] = {"hash": h, "vector": [round(x, 5) for x in v]}
                     mudou = True
             if mudou:
                 self._salvar_cache()
@@ -163,17 +223,26 @@ class HistoricoSemantico:
         if not consulta:
             return []
         with self._lock:
-            pares = [(i, self._itens[i]["texto"]) for i in sorted(self._itens, reverse=True) if self._itens[i].get("texto")]
-            vetores = [self._itens[i].get("vector") for i, _ in pares]
-        ids = [i for i, _ in pares]
+            ids = sorted((i for i in self._itens if self._itens[i].get("vector")), reverse=True)
+            vetores = [self._itens[i].get("vector") for i in ids]
+        textos_map = self._textos_por_ids(ids)
+        pares: list[tuple[int, str]] = []
+        vetores_ok: list[list[float]] = []
+        for i, v in zip(ids, vetores):
+            t = textos_map.get(i, "")
+            if len(t) < 3:
+                continue
+            pares.append((i, t))
+            vetores_ok.append(v)
+        ids_busca = [i for i, _ in pares]
         textos = [t for _, t in pares]
         qv = None
         if self.embed_fn:
             emb = self.embed_fn([self.query_prefix + consulta[-600:]])
             if emb:
                 qv = emb[0]
-        ranking = busca_hibrida.ranking_hibrido(consulta, textos, vetores, qv)
-        return [{"id": ids[i], "score": round(s, 4)} for s, i in ranking[: max(1, min(limite, 60))]]
+        ranking = busca_hibrida.ranking_hibrido(consulta, textos, vetores_ok, qv)
+        return [{"id": ids_busca[i], "score": round(s, 4)} for s, i in ranking[: max(1, min(limite, 60))]]
 
 
 def obter_indexador(
@@ -184,7 +253,7 @@ def obter_indexador(
     db_path: str | None = None,
 ) -> HistoricoSemantico:
     db = db_path or os.path.join(data_dir, "history.db")
-    cache = os.path.join(aprendizado_dir, "vetores-historico.json")
+    cache = _nome_cache(aprendizado_dir)
     chave = f"{db}\0{cache}"
     with _INDEX_LOCK:
         if chave not in _INDEX_POR_DB:
@@ -203,16 +272,27 @@ def semantica_historico(
     historico_semantico: bool,
     modelo_embed_existe: bool,
 ) -> dict:
-    if not ia_ligada:
-        return {"pronto": False, "motivo": "ia_desligada", "itens": []}
-    if not historico_semantico:
-        return {"pronto": False, "motivo": "ia_desligada", "itens": []}
+    if not ia_ligada or not historico_semantico:
+        apagar_cache_historico(aprendizado_dir)
+        motivo = "ia_desligada"
+        return {"pronto": False, "motivo": motivo, "itens": []}
     if os.environ.get("CLIPPIT_SEMANTICA_FALSO") != "1" and not modelo_embed_existe:
+        idx = obter_indexador(data_dir, aprendizado_dir, embed_fn or vetores_util.embed_falso)
+        idx.podar_com_banco()
         return {"pronto": False, "motivo": "sem_modelo", "itens": []}
     fn = embed_fn or vetores_util.embed_falso
     idx = obter_indexador(data_dir, aprendizado_dir, fn)
+    idx.podar_com_banco()
     idx.sincronizar(segundo_plano=True)
     indexados, total, indexando = idx.status_indexacao()
+    if not consulta.strip():
+        return {
+            "pronto": True,
+            "itens": [],
+            "indexados": indexados,
+            "total": total,
+            "indexando": indexando,
+        }
     try:
         itens = idx.buscar(consulta, limite)
     except Exception:
