@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import heapq
 import html
 import json
 import os
@@ -28,6 +29,9 @@ _MAX_ARQUIVOS = 8000
 _TAMANHO_TRECHO = 800
 _SOBREPOSICAO = 120
 _LOTE_EMBED = 10
+_SALVAR_VETORES_ARQUIVOS = 8
+_SALVAR_VETORES_SEGUNDOS = 5.0
+_VARREDURA_VETORES = 20000
 _IGNORAR_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv"}
 _EXT_TEXTO = {
     ".txt", ".md", ".rst", ".org", ".csv", ".json", ".py", ".js", ".ts", ".jsx", ".tsx",
@@ -200,7 +204,7 @@ def _dentro_pastas(caminho: str, pastas: list[str]) -> bool:
     return False
 
 
-def _deve_ignorar(caminho: str, secret_re) -> bool:
+def _deve_ignorar_arquivo(caminho: str, secret_re, pastas: list[str]) -> bool:
     partes = caminho.split(os.sep)
     if any(p.startswith(".") and p not in (".", "..") for p in partes):
         return True
@@ -208,8 +212,15 @@ def _deve_ignorar(caminho: str, secret_re) -> bool:
         return True
     if secret_re and secret_re.search(caminho):
         return True
-    nome = os.path.basename(caminho)
-    if not redacao_documentos.arquivo_indexavel(nome):
+    if os.path.islink(caminho):
+        try:
+            destino = os.path.realpath(caminho)
+        except OSError:
+            return True
+        if not _dentro_pastas(destino, pastas):
+            return True
+        caminho = destino
+    if not redacao_documentos.caminho_indexavel(caminho):
         return True
     return False
 
@@ -231,12 +242,31 @@ class IndiceDocumentos:
         self._lock = threading.Lock()
         self._indexando = False
         self._vetores: dict[str, list[float]] = {}
-        os.makedirs(base_dir, mode=0o700, exist_ok=True)
-        self._init_db()
-        self._carregar_vetores()
+        self._db_inicializado = False
+        self._ao_progredir: Callable[[], None] | None = None
+        if os.path.isfile(self.db_path):
+            self._garantir_pasta_e_db()
+
+    def _garantir_pasta_e_db(self) -> None:
+        os.makedirs(self.base_dir, mode=0o700, exist_ok=True)
+        if not self._db_inicializado:
+            self._init_db()
+            self._carregar_vetores()
+            self._db_inicializado = True
+
+    def _chmod_arquivos_db(self) -> None:
+        for caminho in (self.db_path, self.db_path + "-wal", self.db_path + "-shm"):
+            if os.path.exists(caminho):
+                try:
+                    os.chmod(caminho, 0o600)
+                except OSError:
+                    pass
 
     def _init_db(self) -> None:
         novato = not os.path.exists(self.db_path)
+        if novato:
+            fd = os.open(self.db_path, os.O_RDWR | os.O_CREAT, 0o600)
+            os.close(fd)
         with sqlite3.connect(self.db_path) as con:
             con.execute(
                 "CREATE TABLE IF NOT EXISTS arquivos ("
@@ -254,15 +284,7 @@ class IndiceDocumentos:
                 "CREATE TABLE IF NOT EXISTS meta (chave TEXT PRIMARY KEY, valor INTEGER)"
             )
             con.commit()
-        try:
-            os.chmod(self.db_path, 0o600)
-        except OSError:
-            pass
-        if novato:
-            try:
-                os.chmod(self.db_path, 0o600)
-            except OSError:
-                pass
+        self._chmod_arquivos_db()
 
     def _carregar_vetores(self) -> None:
         try:
@@ -291,7 +313,7 @@ class IndiceDocumentos:
                     caminho = os.path.join(raiz, nome)
                     if not _dentro_pastas(caminho, self.pastas):
                         continue
-                    if _deve_ignorar(caminho, self.secret_re):
+                    if _deve_ignorar_arquivo(caminho, self.secret_re, self.pastas):
                         continue
                     saida.append(caminho)
                     if len(saida) >= _MAX_ARQUIVOS:
@@ -312,12 +334,34 @@ class IndiceDocumentos:
             )
             con.commit()
 
+    def _contar_visivel(self) -> tuple[int, int]:
+        if not os.path.isfile(self.db_path):
+            return 0, 0
+        arquivos = trechos = 0
+        try:
+            with sqlite3.connect(self.db_path) as con:
+                for (path,) in con.execute("SELECT path FROM arquivos WHERE status='ok'"):
+                    if _dentro_pastas(path, self.pastas):
+                        arquivos += 1
+                for (path,) in con.execute("SELECT path FROM trechos"):
+                    if _dentro_pastas(path, self.pastas):
+                        trechos += 1
+        except sqlite3.Error:
+            return 0, 0
+        return arquivos, trechos
+
     def status(self) -> dict:
-        with sqlite3.connect(self.db_path) as con:
-            arquivos = con.execute("SELECT COUNT(*) FROM arquivos WHERE status='ok'").fetchone()[0]
-            trechos = con.execute("SELECT COUNT(*) FROM trechos").fetchone()[0]
-            ignorados = con.execute("SELECT valor FROM meta WHERE chave='trechos_ignorados'").fetchone()
-            trechos_ignorados = int(ignorados[0]) if ignorados else 0
+        trechos_ignorados = 0
+        if os.path.isfile(self.db_path):
+            try:
+                with sqlite3.connect(self.db_path) as con:
+                    ignorados = con.execute(
+                        "SELECT valor FROM meta WHERE chave='trechos_ignorados'"
+                    ).fetchone()
+                    trechos_ignorados = int(ignorados[0]) if ignorados else 0
+            except sqlite3.Error:
+                pass
+        arquivos, trechos = self._contar_visivel()
         ultima = self._mtime_indice()
         return {
             "ativo": True,
@@ -338,18 +382,55 @@ class IndiceDocumentos:
         except OSError:
             return 0.0
 
-    def indexar(self, *, segundo_plano: bool = True) -> None:
-        if segundo_plano:
+    def _progredir(self) -> None:
+        cb = self._ao_progredir
+        if cb:
+            try:
+                cb()
+            except Exception:
+                pass
+
+    def indexar(self, *, segundo_plano: bool = True, ao_progredir: Callable[[], None] | None = None) -> None:
+        if ao_progredir is not None:
+            self._ao_progredir = ao_progredir
+        with self._lock:
             if self._indexando:
                 return
+            self._indexando = True
+        if segundo_plano:
             threading.Thread(target=self._indexar_corpo, daemon=True).start()
             return
-        self._indexar_corpo()
+        try:
+            self._indexar_corpo()
+        except Exception:
+            self._indexando = False
+            raise
+
+    def _completar_vetores_pendentes(self) -> None:
+        pendentes: list[tuple[str, str]] = []
+        with sqlite3.connect(self.db_path) as con:
+            for tid, texto in con.execute("SELECT id, texto FROM trechos"):
+                chave = str(tid)
+                if chave not in self._vetores:
+                    pendentes.append((chave, texto))
+        if not pendentes:
+            return
+        for off in range(0, len(pendentes), _LOTE_EMBED):
+            lote = pendentes[off : off + _LOTE_EMBED]
+            vecs = self.embed_fn([t[:4000] for _, t in lote])
+            if vecs is None:
+                return
+            for (chave, _), v in zip(lote, vecs):
+                self._vetores[chave] = [round(x, 5) for x in v]
 
     def _indexar_corpo(self) -> None:
-        self._indexando = True
         ignorados_nesta = 0
+        ultimo_salvar = time.monotonic()
+        arquivos_desde_salvar = 0
         try:
+            self._garantir_pasta_e_db()
+            self._completar_vetores_pendentes()
+            self._salvar_vetores()
             vivos = set(self._listar_arquivos())
             with self._lock, sqlite3.connect(self.db_path) as con:
                 for (apagado,) in con.execute("SELECT path FROM arquivos"):
@@ -363,6 +444,15 @@ class IndiceDocumentos:
                 con.commit()
             for caminho in vivos:
                 ignorados_nesta += self._indexar_arquivo(caminho)
+                arquivos_desde_salvar += 1
+                self._progredir()
+                if (
+                    arquivos_desde_salvar >= _SALVAR_VETORES_ARQUIVOS
+                    or time.monotonic() - ultimo_salvar >= _SALVAR_VETORES_SEGUNDOS
+                ):
+                    self._salvar_vetores()
+                    ultimo_salvar = time.monotonic()
+                    arquivos_desde_salvar = 0
             self._salvar_vetores()
             if ignorados_nesta:
                 total_ign = self._ler_meta("trechos_ignorados") + ignorados_nesta
@@ -405,9 +495,10 @@ class IndiceDocumentos:
             if not texto:
                 con.commit()
                 return 0
-            trechos = dividir_trechos(texto)
+            texto_limpo, ign_prep = redacao_documentos.preparar_texto_para_trechos(texto)
+            trechos = dividir_trechos(texto_limpo)
             novos_ids = []
-            ignorados = 0
+            ignorados = ign_prep
             for ordem, pedaco in enumerate(trechos):
                 if trecho_tem_segredo(pedaco):
                     ignorados += 1
@@ -436,34 +527,88 @@ class IndiceDocumentos:
                 self._vetores[chave] = [round(x, 5) for x in v]
         return ignorados
 
+    def _candidatos_por_vetores(
+        self, qv: list[float], limite: int, ja: set[int], con: sqlite3.Connection
+    ) -> dict[int, dict]:
+        if not qv or not self._vetores:
+            return {}
+        pares: list[tuple[int, list[float]]] = []
+        for chave, vec in self._vetores.items():
+            try:
+                tid = int(chave)
+            except ValueError:
+                continue
+            if tid in ja:
+                continue
+            pares.append((tid, vec))
+        pares.sort(key=lambda x: -x[0])
+        pares = pares[:_VARREDURA_VETORES]
+        ranqueados = [
+            (busca_hibrida.cosseno(qv, v), tid) for tid, v in pares
+        ]
+        top = heapq.nlargest(limite * 4, ranqueados)
+        saida: dict[int, dict] = {}
+        for score, tid in top:
+            if score <= 0.05:
+                continue
+            row = con.execute(
+                "SELECT texto, path FROM trechos WHERE id=?", (tid,)
+            ).fetchone()
+            if not row:
+                continue
+            texto, path = row
+            if not _dentro_pastas(path, self.pastas):
+                continue
+            saida[tid] = {"arquivo": path, "trecho": texto, "bm25": 0.3, "sem": score}
+        return saida
+
     def buscar(self, consulta: str, limite: int = 8) -> list[dict]:
         consulta = (consulta or "").strip()
         if not consulta:
             return []
+        if not os.path.isfile(self.db_path):
+            return []
         limite = max(1, min(limite, 30))
         candidatos: dict[int, dict] = {}
-        with sqlite3.connect(self.db_path) as con:
-            try:
+        fts_q = busca_hibrida.consulta_fts5(consulta)
+        qv = None
+        try:
+            with sqlite3.connect(self.db_path) as con:
+                if fts_q:
+                    try:
+                        for rowid, texto, path in con.execute(
+                            "SELECT t.id, t.texto, t.path FROM trechos_fts f "
+                            "JOIN trechos t ON t.id=f.rowid WHERE trechos_fts MATCH ? "
+                            "ORDER BY bm25(trechos_fts) LIMIT ?",
+                            (fts_q, limite * 8),
+                        ):
+                            if _dentro_pastas(path, self.pastas):
+                                candidatos[rowid] = {"arquivo": path, "trecho": texto, "bm25": 1.0}
+                    except sqlite3.OperationalError:
+                        pass
                 for rowid, texto, path in con.execute(
-                    "SELECT t.id, t.texto, t.path FROM trechos_fts f "
-                    "JOIN trechos t ON t.id=f.rowid WHERE trechos_fts MATCH ? LIMIT ?",
-                    (consulta.replace('"', '""'), limite * 4),
+                    "SELECT id, texto, path FROM trechos WHERE texto LIKE ? LIMIT ?",
+                    (f"%{consulta[:200]}%", limite * 8),
                 ):
-                    candidatos[rowid] = {"arquivo": path, "trecho": texto, "bm25": 1.0}
-            except sqlite3.OperationalError:
-                pass
-            for rowid, texto, path in con.execute(
-                "SELECT id, texto, path FROM trechos WHERE texto LIKE ? LIMIT ?",
-                (f"%{consulta[:200]}%", limite * 4),
-            ):
-                candidatos.setdefault(rowid, {"arquivo": path, "trecho": texto, "bm25": 0.5})
+                    if not _dentro_pastas(path, self.pastas):
+                        continue
+                    candidatos.setdefault(rowid, {"arquivo": path, "trecho": texto, "bm25": 0.5})
+                emb = self.embed_fn([consulta[-600:]])
+                if emb:
+                    qv = emb[0]
+                if qv:
+                    for tid, meta in self._candidatos_por_vetores(
+                        qv, limite, set(candidatos), con
+                    ).items():
+                        candidatos.setdefault(tid, meta)
+        except sqlite3.Error:
+            return []
+        candidatos = {
+            k: v for k, v in candidatos.items() if _dentro_pastas(v["arquivo"], self.pastas)
+        }
         ids = list(candidatos)
         textos = [candidatos[i]["trecho"] for i in ids]
         vetores = [self._vetores.get(str(i)) for i in ids]
-        qv = None
-        emb = self.embed_fn([consulta[-600:]])
-        if emb:
-            qv = emb[0]
         ranking = busca_hibrida.ranking_hibrido(consulta, textos, vetores, qv, limiar_score=0.05)
         if not ranking and ids:
             ranking = [(0.5, i) for i in range(min(len(ids), limite))]
@@ -480,6 +625,7 @@ class IndiceDocumentos:
         return saida
 
     def montar_prompt(self, pergunta: str, trechos: list[dict]) -> list[dict]:
+        trechos = [t for t in trechos if _dentro_pastas(t.get("arquivo", ""), self.pastas)]
         if not trechos:
             bloco = "(Nenhum trecho relevante foi encontrado nos seus documentos.)"
         else:
@@ -502,13 +648,22 @@ def obter_indice(
     pastas: list[str],
     embed_fn: Callable[[list[str]], list[list[float]] | None],
     secret_re=None,
+    *,
+    ao_progredir: Callable[[], None] | None = None,
 ) -> IndiceDocumentos:
     base = os.path.join(data_dir, _DOCS_DIRNAME)
     chave = base + "\0".join(pastas)
     with _INDEX_LOCK:
-        if chave not in _INDEX_POR_DIR:
-            _INDEX_POR_DIR[chave] = IndiceDocumentos(base, pastas, embed_fn, secret_re)
-        return _INDEX_POR_DIR[chave]
+        idx = _INDEX_POR_DIR.get(chave)
+        if idx is not None and not os.path.isfile(idx.db_path):
+            del _INDEX_POR_DIR[chave]
+            idx = None
+        if idx is None:
+            idx = IndiceDocumentos(base, pastas, embed_fn, secret_re)
+            _INDEX_POR_DIR[chave] = idx
+        if ao_progredir is not None:
+            idx._ao_progredir = ao_progredir
+        return idx
 
 
 def docs_pastas_de_cfg(cfg: dict) -> list[str]:
@@ -548,14 +703,21 @@ def documentos_status(data_dir: str, cfg: dict, embed_fn, secret_re) -> dict:
     return idx.status()
 
 
-def documentos_indexar(data_dir: str, cfg: dict, embed_fn, secret_re) -> dict:
+def documentos_indexar(
+    data_dir: str,
+    cfg: dict,
+    embed_fn,
+    secret_re,
+    *,
+    ao_progredir: Callable[[], None] | None = None,
+) -> dict:
     if not docs_ativo(cfg):
         return {"ok": False, "motivo": "desligado"}
     pastas = docs_pastas_de_cfg(cfg)
     if not pastas:
         return {"ok": False, "motivo": "sem_pastas"}
-    idx = obter_indice(data_dir, pastas, embed_fn, secret_re)
-    idx.indexar(segundo_plano=True)
+    idx = obter_indice(data_dir, pastas, embed_fn, secret_re, ao_progredir=ao_progredir)
+    idx.indexar(segundo_plano=True, ao_progredir=ao_progredir)
     return {"ok": True}
 
 

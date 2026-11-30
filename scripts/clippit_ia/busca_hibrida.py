@@ -28,6 +28,21 @@ def termos(texto: str) -> list[str]:
     return [w for w in (normalizar_palavra(x) for x in palavras) if w not in STOPWORDS]
 
 
+def consulta_fts5(consulta: str) -> str:
+    """Monta consulta FTS5 com OR entre termos significativos (prefixo * se >=4 letras)."""
+    ts = termos(consulta)
+    if not ts:
+        return ""
+    partes: list[str] = []
+    for t in ts:
+        esc = t.replace('"', '""')
+        if len(t) >= 4:
+            partes.append(f'"{esc}"*')
+        else:
+            partes.append(f'"{esc}"')
+    return " OR ".join(partes)
+
+
 def bm25_scores(consulta: str, documentos: list[str]) -> list[float]:
     """BM25 sobre os termos de cada documento (lista de textos)."""
     q = set(termos(consulta))
