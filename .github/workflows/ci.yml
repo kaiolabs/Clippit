@@ -100,6 +100,18 @@ jobs:
       - name: AI activity log screen snippets
         run: node scripts/test-atividade.mjs
 
+      - name: Global dictation (pure helpers and shortcuts)
+        run: node scripts/test-ditado.mjs
+
+      - name: OCR by region (selection geometry and notification preview)
+        run: node scripts/test-ocrregiao.mjs
+
+      - name: Developer toolbox (launcher ">" prefix)
+        run: node scripts/test-devtools.mjs
+
+      - name: Browser bookmarks and history search (launcher)
+        run: node scripts/test-navegador.mjs
+
       - name: Hunspell and dictionaries for the corrector tests
         run: |
           sudo apt-get update \
@@ -142,4 +154,6 @@ jobs:
           node scripts/test-check-gnome-api.mjs
 
       - name: Sintaxe do harness gnome-headless
-        run: bash -n scripts/tests/gnome-headless.sh
+        run: |
+          bash -n scripts/tests/gnome-headless.sh
+          python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" scripts/tests/gnome/pw-record-falso.py

@@ -307,7 +307,7 @@ format; `desligado` disables a shortcut. Easier: **Settings → Atalhos → Troc
 | `atalho_acoes` | `<Alt>a` | Actions on the selected text |
 | `atalho_assistente` | `<Alt>k` | Reply assistant |
 | `atalho_modo_jogo` | `<Control><Shift>e` | Toggle game mode |
-| `atalho_ocr_regiao` | `<Control><Shift>r` | Select a screen region and copy its text (OCR). Off unless `ocr_regiao=true`. |
+| `atalho_ocr_regiao` | `<Control><Alt>r` | Select a screen region and copy its text (OCR). Off unless `ocr_regiao=true`. |
 | `ocr_regiao` | `false` | Read text from a screen region you drag. **Opt-in:** captures part of the screen locally; the PNG lives only in `$XDG_RUNTIME_DIR/clippit-corretor/` (mode `0600`) and is deleted right after use. Only the copied text can enter clipboard history (normal privacy rules). **Settings → General → Images.** |
 | `atalho_sugestoes` | `<Alt>o` | Open the spell-check suggestions |
 | `atalho_aplicar` | `<Alt>s` | Apply all corrections |
@@ -315,7 +315,7 @@ format; `desligado` disables a shortcut. Easier: **Settings → Atalhos → Troc
 | `atalho_emoji` | `<Alt>e` | Open the emoji picker |
 | `atalho_fila_modo` | `<Alt>q` | Toggle collect mode: each new copy goes to the paste queue |
 | `atalho_fila_proximo` | `<Alt>n` | Paste the next item from the queue |
-| `atalho_ditado_global` | `<Control><Shift>v` | Global dictation (only when `ditado_global=true`). Press again to transcribe; Esc cancels and deletes the recording (90 s max). |
+| `atalho_ditado_global` | `<Control><Alt>v` | Global dictation (only when `ditado_global=true`). Press again to transcribe; Esc cancels and deletes the recording (90 s max). |
 | `atalho_ditar_ia` | `desligado` | Optional extra shortcut: always sends the transcription to the AI chat (only when `ditado_global=true`). |
 | `atalho_snippets` | `<Alt>semicolon` | Open the snippets list |
 | `atalho_historico` | `<Alt>c` | Open the clipboard history (read by the Quickshell interface; GNOME uses its own custom shortcut) |
@@ -379,11 +379,20 @@ Read-only stdio MCP server (`clippit-mcp`) for **your own** Claude Code, Cursor,
 | `mcp_externo` | `false` | Master switch. While `false`, `tools/list` is empty and `tools/call` is refused. **Settings → Agentes externos.** |
 | `mcp_externo_historico` | `true` | Allow clipboard history tools (`historico_buscar`, `historico_item`) when `mcp_externo` is on. |
 | `mcp_externo_documentos` | `true` | Allow `documentos_buscar` when `mcp_externo` is on (also requires `docs_ativo=true`). |
-| `devtools` | `true` | Developer toolbox in the launcher (`>` or command **Ferramentas de desenvolvedor**): JSON, Base64, URL, hashes (SHA-256/SHA-1/MD5 via `GLib.Checksum`), UUID v4, timestamps, case transforms, JWT decode (read-only, no signature check), counts. Purely local JS; entries over ~1 MiB are rejected. Turn off in **Settings → Funcionalidades**. |
-| `navegador_busca` | `false` | Opt-in: show matching browser bookmarks (and optional history) in the root launcher search (`clippit-busca navegador`, read-only, no network). Does **not** add results to clipboard history or semantic index. Firefox uses a temporary copy of `places.sqlite` (`0600`, deleted after use). URLs with credentials or sensitive query/fragment parameters are dropped. |
+
+See [mcp.md](mcp.md) for tools, client setup, and limits. Test locally with `clippit-mcp --testar`. For automated tests only: `CLIPPIT_BUSCA_CMD`, `CLIPPIT_CORRECT_CMD` override script paths; both programs respect `CLIPPIT_DATA_DIR` and `XDG_*`.
+
+### Launcher extras
+
+Two small additions to the launcher search. Both run locally; nothing here sends data anywhere.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `devtools` | `true` | Developer toolbox in the launcher (`>` or command **Ferramentas de desenvolvedor**): JSON, Base64, URL, hashes (SHA-256/SHA-1/MD5 via `GLib.Checksum`), UUID v4 (from the system random generator), timestamps, case transforms, JWT decode (read-only, no signature check), counts. Purely local JS; entries over ~1 MiB are rejected. Turn off in **Settings → Funcionalidades**. |
+| `navegador_busca` | `false` | Opt-in: show matching browser bookmarks (and optional history) in the root launcher search (`clippit-busca navegador`, read-only, no network). Does **not** add results to clipboard history or the semantic index. Firefox's `places.sqlite` and Chromium's `History` are read from a temporary copy (the browser keeps the original locked) made in a private `0700` folder under `$XDG_RUNTIME_DIR` (the system temp folder if that is missing) and deleted right after the query. URLs with credentials or sensitive query/fragment parameters are dropped. |
 | `navegador_historico` | `false` | Also search browser **history** (Chromium `History`, Firefox `moz_places`) when `navegador_busca=true`. Off by default; enable only if you accept the extra privacy exposure. |
 
-See [mcp.md](mcp.md) for tools, client setup, and limits. Test locally with `clippit-mcp --testar`. For automated tests only: `CLIPPIT_BUSCA_CMD`, `CLIPPIT_CORRECT_CMD` override script paths; respect `CLIPPIT_DATA_DIR`, `CLIPPIT_NAVEGADOR_RAIZ` (fake browser profiles in tests), and `XDG_*`.
+For automated tests only: `CLIPPIT_NAVEGADOR_RAIZ` points the browser search at fake browser profiles.
 
 ### AI activity log
 

@@ -36,7 +36,7 @@ pub const SHORTCUTS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "ocr_regiao",
-        "<Control><Shift>r",
+        "<Control><Alt>r",
         "Ler texto da tela (região)",
         "Arraste um retângulo; o texto vai para a área de transferência",
     ),
@@ -84,7 +84,7 @@ pub const SHORTCUTS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "ditado_global",
-        "<Control><Shift>v",
+        "<Control><Alt>v",
         "Ditado global",
         "Fala em qualquer app; aperte de novo para terminar ou Esc para cancelar",
     ),

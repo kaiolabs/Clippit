@@ -14,7 +14,7 @@ const source = readFileSync(join(root, 'gnome-extension/clippit-corretor@clippit
 const block = source.split('// @devtools:begin')[1].split('\n').slice(1).join('\n').split('// @devtools:end')[0];
 const api = new Function('btoa', 'atob', 'TextEncoder', 'TextDecoder', `${block}
 return {devtoolsLimitInput,devtoolsJsonFormat,devtoolsJsonMinify,devtoolsBase64Encode,devtoolsBase64Decode,
-devtoolsUrlEncode,devtoolsUrlDecode,devtoolsUuidV4,devtoolsTimestampToDate,devtoolsDateToTimestamp,
+devtoolsUrlEncode,devtoolsUrlDecode,devtoolsTimestampToDate,devtoolsDateToTimestamp,
 devtoolsCase,devtoolsJwtDecode,devtoolsContar,DEVTOOLS_PUROS};`)(globalThis.btoa, globalThis.atob, TextEncoder, TextDecoder);
 
 assert.ok(api.devtoolsJsonFormat('{"a":1}').resultado.includes('"a": 1'));
@@ -49,6 +49,11 @@ assert.match(jw.resultado, /não verificada/);
 assert.equal(api.devtoolsJwtDecode('só.um').ok, false);
 
 assert.match(api.devtoolsContar('a\nb\n').resultado, /Linhas: 3/);
+
+// O UUID vem do gerador do sistema (GLib.uuid_string_random), não de Math.random.
+assert.equal(api.DEVTOOLS_PUROS.uuid, undefined, 'uuid não pode ter versão pura baseada em Math.random');
+assert(source.includes('GLib.uuid_string_random()'), 'devtoolsExecutar deve usar GLib.uuid_string_random');
+assert(!block.includes('Math.random'), 'o bloco puro não pode usar Math.random');
 
 const big = 'x'.repeat(1024 * 1024 + 1);
 assert.equal(api.devtoolsLimitInput(big).ok, false);

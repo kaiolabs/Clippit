@@ -8,6 +8,10 @@
 BIN="$(cd "$(dirname "$0")" && pwd)"
 case "${1:-}" in
   --transcrever)
+    # Anota com que permissão o áudio chegou (o ditado precisa protegê-lo antes de entregar), em um arquivo que o
+    # teste confere depois.
+    mkdir -p "${XDG_RUNTIME_DIR:?}/clippit-corretor"
+    stat -c %a "${2:?}" > "$XDG_RUNTIME_DIR/clippit-corretor/transcrever-modo"
     sleep 0.2
     printf '%s' 'texto ditado de teste'
     ;;

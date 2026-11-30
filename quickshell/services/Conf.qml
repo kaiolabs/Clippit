@@ -12,11 +12,11 @@ Singleton {
     // Default shortcuts (GTK accelerator format). "desligado" turns one off.
     readonly property var shortcuts: ({
         lancador: "<Alt>space", ia: "<Alt>i", acoes: "<Alt>a", assistente: "<Alt>k", modo_jogo: "<Control><Shift>e",
-        ocr_regiao: "<Control><Shift>r",
+        ocr_regiao: "<Control><Alt>r",
         sugestoes: "<Alt>o", aplicar: "<Alt>s", ajuste: "<Alt>f", emoji: "<Alt>e", snippets: "<Alt>semicolon",
         // Fila de colagem: por enquanto só na extensão do GNOME (a tabela fica igual para o painel de atalhos).
         fila_modo: "<Alt>q", fila_proximo: "<Alt>n",
-        ditado_global: "<Control><Shift>v", ditar_ia: "desligado",
+        ditado_global: "<Control><Alt>v", ditar_ia: "desligado",
     })
     // Shortcuts that only work with the launcher open (the same table as INNER_SHORTCUTS in core.js).
     readonly property var innerShortcuts: ({

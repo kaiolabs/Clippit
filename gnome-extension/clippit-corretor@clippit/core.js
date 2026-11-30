@@ -133,10 +133,10 @@ function confValue(key, fallback) {
 // @shortcuts:begin (o scripts/test-shortcuts.mjs testa este trecho)
 const SHORTCUTS = {
     lancador: '<Alt>space', ia: '<Alt>i', acoes: '<Alt>a', assistente: '<Alt>k', modo_jogo: '<Control><Shift>e',
-    ocr_regiao: '<Control><Shift>r',
+    ocr_regiao: '<Control><Alt>r',
     sugestoes: '<Alt>o', aplicar: '<Alt>s', ajuste: '<Alt>f', emoji: '<Alt>e', snippets: '<Alt>semicolon',
     fila_modo: '<Alt>q', fila_proximo: '<Alt>n',
-    ditado_global: '<Control><Shift>v', ditar_ia: 'desligado',
+    ditado_global: '<Control><Alt>v', ditar_ia: 'desligado',
 };
 // Atalhos de dentro do lançador (só valem com ele aberto). Mesmo arquivo, mesma troca no painel.
 // Formato do GTK; "desligado" tira o atalho. Em `copiar` só os modificadores contam (Enter + eles).
@@ -2763,16 +2763,6 @@ function devtoolsUrlDecode(text) {
     }
 }
 
-function devtoolsUuidV4() {
-    const a = new Uint8Array(16);
-    for (let i = 0; i < 16; i++)
-        a[i] = Math.floor(Math.random() * 256);
-    a[6] = (a[6] & 0x0f) | 0x40;
-    a[8] = (a[8] & 0x3f) | 0x80;
-    const h = [...a].map(b => b.toString(16).padStart(2, '0')).join('');
-    return {ok: true, resultado: `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`};
-}
-
 function devtoolsParseTimestamp(ts) {
     const raw = String(ts ?? '').trim();
     if (!/^-?\d+$/.test(raw))
@@ -2879,7 +2869,6 @@ const DEVTOOLS_PUROS = {
     b64_dec: devtoolsBase64Decode,
     url_enc: devtoolsUrlEncode,
     url_dec: devtoolsUrlDecode,
-    uuid: () => devtoolsUuidV4(),
     ts_data: devtoolsTimestampToDate,
     data_ts: devtoolsDateToTimestamp,
     maiusculas: t => devtoolsCase(t, 'maiusculas'),
@@ -2914,6 +2903,8 @@ function devtoolsDigestHex(algo, text) {
 }
 
 function devtoolsExecutar(id, texto) {
+    if (id === 'uuid') // do gerador do sistema (/dev/urandom), não de Math.random
+        return {ok: true, resultado: GLib.uuid_string_random()};
     if (id === 'sha256')
         return devtoolsDigestHex('sha256', texto);
     if (id === 'sha1')
@@ -2959,6 +2950,9 @@ function navegadorUrlPermitida(url) {
         return false;
     try {
         const p = new URL(u);
+        // Só páginas da web: favoritos podem ser bookmarklets (javascript:), arquivos locais, chrome://, data:…
+        if (p.protocol !== 'http:' && p.protocol !== 'https:')
+            return false;
         if (p.username || p.password)
             return false;
         if (/@/.test(p.host) && /^[^/]+:[^/]+@/.test(p.host + p.pathname))
@@ -3746,6 +3740,7 @@ class DitadoGlobal {
         this._grabs = new Map();
         this._rec = null;
         this._busy = false;
+        this._desligado = false;
         this._watchIds = [];
     }
 
@@ -3790,6 +3785,7 @@ class DitadoGlobal {
     }
 
     disable() {
+        this._desligado = true; // quem ainda estiver esperando (gravador, transcrição) para por aqui
         for (const id of this._watchIds)
             GLib.source_remove(id);
         this._watchIds = [];
@@ -3863,17 +3859,29 @@ class DitadoGlobal {
             GLib.source_remove(rec.tick);
         try {
             rec.proc.send_signal(2);
-            await new Promise(r => rec.proc.wait_async(null, () => r()));
+            // O pw-record sai na hora com SIGINT; se travar, o ditado não pode ficar preso esperando por ele.
+            const saiu = await Promise.race([
+                new Promise(r => rec.proc.wait_async(null, () => r(true))),
+                sleep(3000).then(() => false),
+            ]);
+            if (!saiu) {
+                console.log(`${TAG} ditado: o gravador não obedeceu ao SIGINT; encerrado à força`);
+                rec.proc.force_exit();
+                await new Promise(r => rec.proc.wait_async(null, () => r()));
+            }
         } catch (_e) {}
         ditadoProtegerArquivo(rec.path);
-        if (!transcrever) {
+        if (!transcrever || this._desligado) {
             GLib.unlink(rec.path);
-            if (!silencioso)
+            console.log(`${TAG} ditado: cancelado`);
+            if (!silencioso && !this._desligado)
                 Main.notify('Clippit', 'Ditado cancelado.');
             return;
         }
-        if (this._busy)
+        if (this._busy) {
+            GLib.unlink(rec.path);
             return;
+        }
         this._busy = true;
         if (!silencioso)
             Main.notify('Clippit', 'Transcrevendo…');
@@ -3887,6 +3895,8 @@ class DitadoGlobal {
             GLib.unlink(rec.path);
             this._busy = false;
         }
+        if (this._desligado)
+            return;
         if (!text) {
             Main.notify('Clippit', `Não entendi nada. Tente de novo (${ditadoRotuloAtalho(rec.atalhoId)}).`);
             return;
@@ -3897,6 +3907,8 @@ class DitadoGlobal {
                 if (limpo)
                     text = limpo;
             } catch (_e) {}
+            if (this._desligado)
+                return;
         }
         const modo = ditadoModoResolvido(forcaModo === 'ia');
         if (modo === 'ia') {
@@ -3904,17 +3916,22 @@ class DitadoGlobal {
                 aiOffNotice('O chat com a IA');
                 return;
             }
-            this._l.toggleView('ia');
+            // Com o chat já aberto, toggleView fecharia o lançador: só abre quando preciso.
+            if (!(this._l._panel && this._l._grab && this._l._view === 'ia'))
+                this._l.toggleView('ia');
             await sleep(300);
-            if (!this._l._panel) {
-                Main.notify('Clippit', 'Não consegui abrir o chat da IA.');
+            if (this._desligado || !this._l._panel) {
+                if (!this._desligado)
+                    Main.notify('Clippit', 'Não consegui abrir o chat da IA.');
                 return;
             }
+            console.log(`${TAG} ditado: enviado para a IA (${text.length} caracteres)`);
             await this._l._send(text);
             return;
         }
         try {
             await pasteViaClipboard(text);
+            console.log(`${TAG} ditado: texto colado (${text.length} caracteres)`);
             if (!silencioso)
                 Main.notify('Clippit', 'Texto ditado colado.');
         } catch (e) {
@@ -9606,60 +9623,41 @@ class OcrRegiao {
     constructor(corretor) {
         this._c = corretor;
         this._grabs = new Map();
+        this._watchIds = [];
+        this._ativo = false;
+        this._desligado = false;
     }
 
+    // O atalho global só é reservado com o recurso ligado: com o OCR por região desligado a tecla
+    // continua livre para os outros programas. Liga e desliga na hora (confere a cada 2 s).
     enable() {
-        bindShortcuts(this, [['ocr_regiao', () => this._abrirOverlay()]]);
-        const probe = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit-corretor', 'selftest-ocr-regiao']);
-        if (GLib.file_test(probe, GLib.FileTest.EXISTS)) {
-            const dir = new TextDecoder().decode(GLib.file_get_contents(probe)[1]).trim();
-            GLib.unlink(probe);
-            if (dir)
-                this._programarFoto(dir);
-        }
-        const fixa = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'clippit-corretor', 'selftest-ocr-regiao-fixa']);
-        if (GLib.file_test(fixa, GLib.FileTest.EXISTS)) {
-            let spec = {};
-            try {
-                spec = JSON.parse(new TextDecoder().decode(GLib.file_get_contents(fixa)[1]));
-            } catch (_e) {}
-            GLib.unlink(fixa);
-            GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
-                this._capturarRegiaoFixa(spec.x ?? 100, spec.y ?? 100, spec.width ?? 200, spec.height ?? 80)
-                    .then(() => {})
-                    .catch(() => {});
-                return GLib.SOURCE_REMOVE;
-            });
-        }
-    }
-
-  _programarFoto(dir) {
-        GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
-            if (!confOn('ocr_regiao', false)) {
-                confGravarChave('ocr_regiao', 'true');
-                GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
-                    this._abrirOverlay();
-                    return GLib.SOURCE_REMOVE;
-                });
-            } else {
-                this._abrirOverlay();
+        let atual;
+        let avisouDe;
+        const aplicar = () => {
+            const quer = confOn('ocr_regiao', false) ? keyOf('ocr_regiao') : 'desligado';
+            if (quer === atual)
+                return GLib.SOURCE_CONTINUE;
+            if (atual && atual !== 'desligado')
+                this._setKey(atual, false, undefined, 'ocr_regiao');
+            atual = undefined;
+            if (quer !== 'desligado' && !this._setKey(quer, true, () => this._abrirOverlay(), 'ocr_regiao', avisouDe === quer)) {
+                avisouDe = quer; // o GNOME não deixou reservar; tenta de novo na próxima conferida, sem repetir o aviso
+                return GLib.SOURCE_CONTINUE;
             }
-            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 900, () => {
-                if (!this._ativo || !this._atorSel)
-                    return GLib.SOURCE_CONTINUE;
-                this._moverSelecao(this._origem.x + 40, this._origem.y + 30);
-                if (!this._ativo)
-                    return GLib.SOURCE_REMOVE;
-                shootActor(this._atorSel, `${dir}/ocr-selecao.png`).catch(() => {});
-                return GLib.SOURCE_REMOVE;
-            });
-            return GLib.SOURCE_REMOVE;
-        });
+            avisouDe = undefined;
+            atual = quer;
+            return GLib.SOURCE_CONTINUE;
+        };
+        aplicar();
+        this._watchIds.push(GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, aplicar));
     }
 
     disable() {
+        this._desligado = true;
+        for (const id of this._watchIds)
+            GLib.source_remove(id);
+        this._watchIds = [];
         this._destruirOverlay();
-        unbindShortcuts(this);
         for (const accel of [...this._grabs.keys()])
             this._setKey(accel, false);
         if (this._accelId) {
@@ -9682,17 +9680,21 @@ class OcrRegiao {
             return;
         this._ativo = true;
         this._layers = [];
-        this._selPorMonitor = new Map();
         this._monAtual = null;
         this._arrastando = false;
         this._origem = null;
-        const lm = Main.layoutManager;
-        for (const m of lm.monitors) {
+        // Um só ator cobre todos os monitores: o modal fica nele e o arrasto vale em qualquer tela
+        // (com um modal em cada camada, só a primeira receberia os cliques).
+        const raiz = new St.Widget({name: 'clippit-ocr-regiao', reactive: true, can_focus: true, track_hover: false});
+        raiz.set_position(0, 0);
+        raiz.set_size(global.stage.width, global.stage.height);
+        for (const m of Main.layoutManager.monitors) {
             const layer = new St.Widget({
-                name: 'clippit-ocr-regiao',
-                reactive: true, can_focus: true, track_hover: false,
+                reactive: true, track_hover: false,
                 style: 'background-color: rgba(0, 0, 0, 0.35);',
             });
+            layer.set_position(m.x, m.y);
+            layer.set_size(m.width, m.height);
             const sel = new St.Widget({
                 visible: false, reactive: false,
                 style: 'border: 2px solid #4c9dff; background-color: rgba(76, 157, 255, 0.15);',
@@ -9703,14 +9705,19 @@ class OcrRegiao {
             layer.connect('button-press-event', (_a, ev) => this._press(ev, layer));
             layer.connect('button-release-event', (_a, ev) => this._release(ev));
             layer.connect('motion-event', (_a, ev) => this._motion(ev));
-            layer.connect('key-press-event', (_a, ev) => this._key(ev));
-            Main.layoutManager.addTopChrome(layer);
-            layer.set_position(m.x, m.y);
-            layer.set_size(m.width, m.height);
+            raiz.add_child(layer);
             this._layers.push(layer);
         }
-        this._grab = Main.pushModal(this._layers[0], {actionMode: Shell.ActionMode.ALL});
-        this._layers[0]?.grab_key_focus();
+        raiz.connect('key-press-event', (_a, ev) => this._key(ev));
+        Main.layoutManager.addTopChrome(raiz);
+        this._raiz = raiz;
+        this._grab = Main.pushModal(raiz, {actionMode: Shell.ActionMode.POPUP});
+        if (!this._grab) {
+            this._destruirOverlay();
+            Main.notify('Clippit — OCR', 'Não consegui ler a tela agora (outra janela está segurando o teclado).');
+            return;
+        }
+        raiz.grab_key_focus();
     }
 
     _press(ev, layer) {
@@ -9745,17 +9752,15 @@ class OcrRegiao {
         sel.set_position(rect.x - this._monAtual.x, rect.y - this._monAtual.y);
         sel.set_size(rect.width, rect.height);
         this._retangulo = rect;
-        this._atorSel = sel;
     }
 
     _release(ev) {
         if (ev.get_button() !== 1)
             return Clutter.EVENT_PROPAGATE;
         if (!this._arrastando) {
-            this._cancelar();
+            this._destruirOverlay();
             return Clutter.EVENT_STOP;
         }
-        this._arrastando = false;
         const rect = this._retangulo;
         this._destruirOverlay();
         if (!rect || ocrRegiaoPequena(rect)) {
@@ -9768,14 +9773,10 @@ class OcrRegiao {
 
     _key(ev) {
         if (ev.get_key_symbol() === Clutter.KEY_Escape) {
-            this._cancelar();
+            this._destruirOverlay();
             return Clutter.EVENT_STOP;
         }
         return Clutter.EVENT_PROPAGATE;
-    }
-
-    _cancelar() {
-        this._destruirOverlay(true);
     }
 
     _destruirOverlay() {
@@ -9783,18 +9784,18 @@ class OcrRegiao {
             Main.popModal(this._grab);
             this._grab = null;
         }
-        for (const layer of this._layers ?? []) {
+        if (this._raiz) {
             try {
-                Main.layoutManager.removeChrome(layer);
-                layer.destroy();
+                Main.layoutManager.removeChrome(this._raiz);
+                this._raiz.destroy();
             } catch (_e) {}
+            this._raiz = null;
         }
         this._layers = [];
         this._ativo = false;
         this._arrastando = false;
         this._origem = null;
         this._retangulo = null;
-        this._atorSel = null;
         this._monAtual = null;
     }
 
@@ -9826,15 +9827,18 @@ class OcrRegiao {
         });
     }
 
+    // A imagem fica só em $XDG_RUNTIME_DIR (0600) e é apagada aqui mesmo, com sucesso ou erro.
     async _processar(rect) {
         const path = this._caminhoPng();
         try {
-            await sleep(120);
+            await sleep(120); // deixa o GNOME redesenhar sem o escurecimento antes de fotografar
             await this._screenshotArea(rect, path);
             let texto = '';
             try {
                 texto = (await runProcess([CORRECTOR_CMD, '--ocr-texto', path], null, 90)).trim();
             } catch (e) {
+                if (this._desligado)
+                    return;
                 const msg = String(e.message ?? e);
                 if (msg.includes('Tesseract') || msg.includes('tesseract'))
                     Main.notify('Clippit — OCR', msg);
@@ -9842,14 +9846,18 @@ class OcrRegiao {
                     Main.notify('Clippit — OCR', `Não consegui ler a região: ${msg}`);
                 return;
             }
+            if (this._desligado)
+                return;
             if (!texto) {
                 Main.notify('Clippit — OCR', 'Não achei texto nessa região.');
                 return;
             }
+            marcarCopiaPropria();
             St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, texto);
             const prev = ocrRegiaoNotificacaoPreview(texto);
             Main.notify('Clippit — OCR', prev ? `Copiado: ${prev}` : 'Texto copiado.');
-            console.log(`${TAG} ocr região: ${texto.length} caracteres copiados`);
+            console.log(`${TAG} ocr região: ${texto.length} caracteres copiados `
+                + `(${rect.width}x${rect.height}+${rect.x}+${rect.y})`);
             this._ultimoTextoOcr = texto;
         } finally {
             try {
@@ -9857,14 +9865,6 @@ class OcrRegiao {
                     GLib.unlink(path);
             } catch (_e) {}
         }
-    }
-
-    async _capturarRegiaoFixa(x, y, width, height) {
-        confGravarChave('ocr_regiao', 'true');
-        const rect = ocrRegiaoLimitar({x, y, width, height}, Main.layoutManager.primaryMonitor);
-        if (ocrRegiaoPequena(rect))
-            throw new Error('regiao pequena');
-        await this._processar(rect);
     }
 }
 

@@ -41,6 +41,10 @@ def url_segura(url: str) -> bool:
         p = urlparse(u)
     except ValueError:
         return False
+    # Só páginas da web: favoritos podem ser bookmarklets (javascript:), arquivos locais, chrome://, data:…
+    # e o lançador abre o que sobra com o programa padrão do sistema.
+    if p.scheme.lower() not in ("http", "https") or not p.netloc:
+        return False
     if p.username or p.password:
         return False
     if "@" in (p.netloc or ""):
@@ -103,44 +107,45 @@ def _chromium_perfis(raiz: Path) -> list[tuple[Path, str]]:
     return out
 
 
-def _copia_sqlite(origem: Path) -> Path | None:
-    import shutil
+def _pasta_privada() -> Path:
+    """Pasta 0700 só desta consulta, para a cópia do banco do navegador (que o navegador mantém trancado).
 
-    tmp = tempfile.NamedTemporaryFile(prefix="clippit-places-", suffix=".sqlite", delete=False)
-    tmp.close()
-    dest = Path(tmp.name)
-    try:
-        shutil.copy2(origem, dest)
-        os.chmod(dest, 0o600)
-        return dest
-    except OSError:
+    Fica no XDG_RUNTIME_DIR (que só a própria pessoa lê) quando existe; a cópia nunca fica em um lugar que outros
+    usuários consigam listar, nem por um instante (copiar permissões do original abriria essa janela).
+    """
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    if base and os.path.isdir(base):
+        pai = Path(base) / "clippit-corretor"
         try:
-            dest.unlink(missing_ok=True)
+            pai.mkdir(mode=0o700, exist_ok=True)
+            return Path(tempfile.mkdtemp(prefix="nav-", dir=pai))
         except OSError:
             pass
-        return None
+    return Path(tempfile.mkdtemp(prefix="clippit-nav-"))
 
 
 def _consulta_sqlite(caminho: Path, sql: str, params: tuple, t0: float) -> list[tuple]:
-    copia = _copia_sqlite(caminho)
-    if not copia:
+    import shutil
+
+    if time.monotonic() - t0 > _TEMPO_MAX_S:
         return []
+    pasta = None
     try:
-        if time.monotonic() - t0 > _TEMPO_MAX_S:
-            return []
+        pasta = _pasta_privada()
+        copia = pasta / "banco.sqlite"
+        shutil.copyfile(caminho, copia)  # só o conteúdo: sem copiar as permissões do original
+        os.chmod(copia, 0o600)
         con = sqlite3.connect(f"file:{copia}?mode=ro", uri=True, timeout=0.5)
         try:
             cur = con.execute(sql, params)
             return list(cur.fetchall())
         finally:
             con.close()
-    except sqlite3.Error:
+    except (OSError, sqlite3.Error):
         return []
     finally:
-        try:
-            copia.unlink(missing_ok=True)
-        except OSError:
-            pass
+        if pasta is not None:
+            shutil.rmtree(pasta, ignore_errors=True)
 
 
 def _firefox_favoritos(db: Path, consulta: str, limite: int, t0: float) -> list[dict]:

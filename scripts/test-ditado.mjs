@@ -13,8 +13,8 @@ const _CONF_OFF = new Set(['false', '0', 'nao', 'não', 'off', 'desligado', 'no'
 let conf = {};
 const confValue = (key, fb) => conf[key] ?? fb;
 const confOn = (key, fb = true) => !_CONF_OFF.has(String(confValue(key, fb)).trim().toLowerCase());
-const keyOf = id => conf[`atalho_${id}`] ?? ({ditado_global: '<Control><Shift>v', ditar_ia: 'desligado'}[id]);
-const keyLabel = (id, sep = ' ') => (keyOf(id) === 'desligado' ? '—' : id === 'ditado_global' ? 'Ctrl+Shift+V' : id);
+const keyOf = id => conf[`atalho_${id}`] ?? ({ditado_global: '<Control><Alt>v', ditar_ia: 'desligado'}[id]);
+const keyLabel = (id, sep = ' ') => (keyOf(id) === 'desligado' ? '—' : id === 'ditado_global' ? 'Ctrl+Alt+V' : id);
 const {ditadoModoResolvido, ditadoLimparAtivo, ditadoEspacoAntes, ditadoAtivoGlobal, DITADO_MAX_S} =
     new Function('confValue', 'confOn', 'keyOf', 'keyLabel', `${block}
 return {ditadoModoResolvido, ditadoLimparAtivo, ditadoEspacoAntes, ditadoAtivoGlobal, DITADO_MAX_S};`)

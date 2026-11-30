@@ -1867,8 +1867,15 @@ ASSIST_SYSTEM = (
 )
 
 
+_OCR_IDIOMAS_OK = re.compile(r"^[A-Za-z0-9_]{2,16}(\+[A-Za-z0-9_]{2,16})*$")
+
+
 def ocr_languages_from_config():
-    """Idiomas do Tesseract em config.toml ([ocr] languages), padrão por+eng."""
+    """Idiomas do Tesseract em config.toml ([ocr] languages), padrão por+eng.
+
+    Só vale o formato do Tesseract (por+eng): qualquer outra coisa (inclusive um valor que pareça opção, como
+    "--oem") cai no padrão em vez de ir para a linha de comando.
+    """
     default = "por+eng"
     path = os.path.join(CONFIG_DIR, "config.toml")
     in_ocr = False
@@ -1886,7 +1893,7 @@ def ocr_languages_from_config():
                 if raw.lower().startswith("languages"):
                     _, _, val = raw.partition("=")
                     val = val.strip().strip('"').strip("'")
-                    return val or default
+                    return val if _OCR_IDIOMAS_OK.match(val) else default
     except OSError:
         pass
     return default

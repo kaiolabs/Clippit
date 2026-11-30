@@ -923,6 +923,13 @@ def parse_copiar_argv(argv):
     return id_, formato
 
 
+def _inteiro(texto, padrao):
+    try:
+        return int(texto)
+    except (TypeError, ValueError):
+        return padrao
+
+
 def _navegador_buscar(argv):
     limite = 20
     partes = []
@@ -930,10 +937,10 @@ def _navegador_buscar(argv):
     while i < len(argv):
         a = argv[i]
         if a == "--limite" and i + 1 < len(argv):
-            limite = int(argv[i + 1])
+            limite = _inteiro(argv[i + 1], 20)
             i += 2
         elif a.startswith("--limite="):
-            limite = int(a.split("=", 1)[1])
+            limite = _inteiro(a.split("=", 1)[1], 20)
             i += 1
         elif a == "--":
             partes.extend(argv[i + 1 :])
