@@ -256,15 +256,13 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                 TextOutcome::Saved(id) => {
                                     info!("Saved text entry with id {}", id);
                                     text_state.last_files_key = None;
-                                    if let Ok(mgr) = history_manager.lock() {
-                                        gravar_meta_entrada(
-                                            &mgr,
-                                            id,
-                                            &mut fonte_leitor,
-                                            &targets,
-                                            &config.history,
-                                        );
-                                    }
+                                    gravar_meta_entrada(
+                                        history_manager.as_ref(),
+                                        id,
+                                        &mut fonte_leitor,
+                                        &targets,
+                                        &config.history,
+                                    );
                                 }
                             }
                         }
@@ -350,17 +348,22 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                                         ClipboardEntry::new_image_with_dimensions(
                                                             image_path, thumbnail, width, height,
                                                         );
-                                                        let mut manager =
-                                                            history_manager.lock().unwrap();
+                                                        // O cadeado do histórico vale só para gravar a
+                                                        // entrada: a leitura X11 dos metadados (abaixo) pode
+                                                        // demorar e o IPC usa o mesmo cadeado.
+                                                        let salvou = history_manager
+                                                            .lock()
+                                                            .unwrap()
+                                                            .add_entry(entry);
 
-                                                        match manager.add_entry(entry) {
+                                                        match salvou {
                                                             Ok(Some(id)) => {
                                                                 info!("✅ Saved image entry with id {} (with thumbnail)", id);
                                                                 last_image_hash =
                                                                     Some(current_hash.clone());
                                                                 image_seen.remember(fp);
                                                                 gravar_meta_entrada(
-                                                                    &manager,
+                                                                    history_manager.as_ref(),
                                                                     id,
                                                                     &mut fonte_leitor,
                                                                     &targets,
@@ -479,9 +482,13 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                 now,
             ) {
                 info!("Saved file list entry with id {}", id);
-                if let Ok(mgr) = history_manager.lock() {
-                    gravar_meta_entrada(&mgr, id, &mut fonte_leitor, &targets, &config.history);
-                }
+                gravar_meta_entrada(
+                    history_manager.as_ref(),
+                    id,
+                    &mut fonte_leitor,
+                    &targets,
+                    &config.history,
+                );
             }
         }
 
