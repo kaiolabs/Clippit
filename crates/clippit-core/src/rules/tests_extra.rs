@@ -1,10 +1,11 @@
 #[cfg(test)]
 mod extra {
-    use super::super::io::{carregar_de_string, ler_arquivo};
+    use super::super::io::{carregar_de_string, gravar_arquivo, ler_arquivo};
     use super::super::model::{
         ArquivoRegras, FazerToml, QuandoToml, RegraToml, MAX_REGEX_CHARS, MAX_REGRAS,
     };
     use super::super::MotorRegras;
+    use crate::privacy::criar_pasta_privada;
     use std::fs;
 
     #[test]
@@ -87,5 +88,31 @@ mod extra {
         let (motor, avisos) = carregar_de_string("[[[nao");
         assert!(motor.regras().is_empty());
         assert!(!avisos.is_empty());
+    }
+
+    #[test]
+    fn gravar_atomico_e_permissoes() {
+        #[cfg(unix)]
+        use std::os::unix::fs::PermissionsExt;
+        let raiz = std::env::temp_dir().join(format!("clippit-regras-io-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&raiz);
+        let dir = raiz.join("clippit");
+        criar_pasta_privada(&dir).unwrap();
+        let path = dir.join("regras.toml");
+        let arq = ArquivoRegras::default();
+        gravar_arquivo(&path, &arq).unwrap();
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        assert!(!path.with_extension("toml.tmp").exists());
+        let _ = fs::remove_dir_all(&raiz);
     }
 }

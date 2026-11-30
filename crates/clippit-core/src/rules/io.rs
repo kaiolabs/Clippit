@@ -54,11 +54,35 @@ pub fn gravar_arquivo(path: &Path, arq: &ArquivoRegras) -> Result<()> {
         criar_pasta_privada(parent).context("Não consegui criar pasta de config")?;
     }
     let contents = toml::to_string_pretty(arq).context("Falha ao serializar regras")?;
-    escrever_arquivo_privado(path, contents.as_bytes()).context("Falha ao gravar regras")?;
+    let tmp = path.with_extension("toml.tmp");
+    escrever_arquivo_privado(&tmp, contents.as_bytes()).context("Falha ao gravar regras")?;
+    std::fs::rename(&tmp, path).context("Falha ao finalizar gravação de regras")?;
     Ok(())
 }
 
 pub fn ler_arquivo(path: &Path) -> Result<ArquivoRegras> {
     let contents = std::fs::read_to_string(path).context("Falha ao ler regras.toml")?;
     toml::from_str(&contents).context("Falha ao interpretar regras.toml")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeituraRegras {
+    Ausente,
+    Ok(ArquivoRegras),
+    ErroLeitura(String),
+    ErroParse(String),
+}
+
+pub fn tentar_ler(path: &Path) -> LeituraRegras {
+    if !path.exists() {
+        return LeituraRegras::Ausente;
+    }
+    let contents = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => return LeituraRegras::ErroLeitura(e.to_string()),
+    };
+    match toml::from_str::<ArquivoRegras>(&contents) {
+        Ok(arq) => LeituraRegras::Ok(arq),
+        Err(e) => LeituraRegras::ErroParse(e.to_string()),
+    }
 }
