@@ -62,6 +62,13 @@ EOF
       echo $! >>"$BASE/logind-mock.pid"
     fi
   done
+  # org.freedesktop.locale1 (localed): o libgnome-desktop do GNOME 47 (Fedora 41) cai com SIGSEGV ao pedir o teclado
+  # padrão quando esse serviço não existe (pilha: on_got_localed_proxy_for_getting_default_input_sources, visto no CI
+  # com o gdb). Não há template do localed no dbusmock: sobe um serviço vazio e põe as propriedades do teclado "us".
+  nohup env DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SYSTEM_BUS_ADDRESS" \
+    python3 -m dbusmock -s org.freedesktop.locale1 /org/freedesktop/locale1 org.freedesktop.locale1 \
+    >>"$BASE/logind-mock.log" 2>&1 &
+  echo $! >>"$BASE/logind-mock.pid"
   local ok=0
   for _ in $(seq 1 80); do
     sleep 0.1
@@ -73,6 +80,22 @@ EOF
   done
   if [ "$ok" -ne 1 ]; then
     echo "logind-mock: org.freedesktop.login1 não respondeu" >&2
+    tail -15 "$BASE/logind-mock.log" 2>/dev/null >&2 || true
+    return 1
+  fi
+  ok=0
+  for _ in $(seq 1 80); do
+    sleep 0.1
+    if gdbus call --system --dest org.freedesktop.locale1 --object-path /org/freedesktop/locale1 \
+      --method org.freedesktop.DBus.Mock.AddProperties org.freedesktop.locale1 \
+      "{'Locale': <['LANG=C.UTF-8']>, 'X11Layout': <'us'>, 'X11Model': <'pc105'>, 'X11Variant': <''>, 'X11Options': <''>, 'VConsoleKeymap': <'us'>, 'VConsoleKeymapToggle': <''>}" \
+      >/dev/null 2>&1; then
+      ok=1
+      break
+    fi
+  done
+  if [ "$ok" -ne 1 ]; then
+    echo "logind-mock: org.freedesktop.locale1 não respondeu" >&2
     tail -15 "$BASE/logind-mock.log" 2>/dev/null >&2 || true
     return 1
   fi
