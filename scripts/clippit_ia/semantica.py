@@ -15,6 +15,17 @@ from clippit_ia import busca_hibrida, vetores_util
 _MAX_ITENS_CACHE = 20_000
 _MAX_BYTES_CACHE = 40 * 1024 * 1024
 _LOTE_EMBED = 12
+# Com poucos itens o centroide é quase os próprios itens (e com 1 item o vetor centralizado seria zero): só
+# centraliza a partir daqui. Os limiares abaixo valem para o espaço CENTRALIZADO (ruído perto de 0, acertos de
+# ~0.15 a ~0.55); medidos com o Qwen3-Embedding-0.6B num acervo de 178 itens (precisão 0.47 -> 0.60, recall 0.41 -> 0.46)
+# e em subconjuntos de 60 e 25 itens. Sem centroide usam-se os limiares padrão do cosseno cru.
+_MIN_ITENS_CENTRALIZAR = 16
+_PESO_SEM_HIST = 0.88
+_LIMIAR_SEM_HIST = 0.10
+_PISO_SEM_HIST = 0.15
+_PISO_NORM_SEM_HIST = 0.05
+_LIMIAR_SCORE_HIST = 0.20
+_LIMIAR_SEM_REL_HIST = 0.40
 _INDEX_LOCK = threading.Lock()
 _INDEX_POR_DB: dict[str, "HistoricoSemantico"] = {}
 _INTERVALO_FLUSH_S = 5.0
@@ -62,6 +73,10 @@ class HistoricoSemantico:
         self.embed_fn = embed_fn
         self.query_prefix = query_prefix or busca_hibrida.prefixo_embed_consulta()
         self._lock = threading.Lock()
+        self._centroide_vista: tuple[int, int] | None = None
+        self._centroide: list[float] | None = None
+        self._vetores_centrados_vista: tuple[int, int] | None = None
+        self._vetores_centrados: list[list[float]] | None = None
         # Só uma gravação do cache por vez: a thread de indexação e as buscas (poda) podem salvar ao mesmo
         # tempo, e as duas escrevem no mesmo arquivo temporário (mesmo pid).
         self._salvar_lock = threading.Lock()
@@ -170,6 +185,44 @@ class HistoricoSemantico:
     def _hash_texto(self, texto: str) -> str:
         return hashlib.sha1(texto.encode()).hexdigest()[:16]
 
+    def _marca_indice(self) -> tuple[int, int]:
+        with self._lock:
+            ids = tuple(sorted(self._itens))
+        return len(ids), hash(ids)
+
+    def _invalidar_centroide(self) -> None:
+        self._centroide_vista = None
+        self._centroide = None
+        self._vetores_centrados_vista = None
+        self._vetores_centrados = None
+
+    def _centroide_acervo(self, vetores: list[list[float]]) -> list[float] | None:
+        if len(vetores) < _MIN_ITENS_CENTRALIZAR:
+            return None
+        marca = self._marca_indice()
+        if self._centroide_vista == marca and self._centroide is not None:
+            return self._centroide
+        centro = busca_hibrida.centroide(vetores)
+        self._centroide_vista = marca
+        self._centroide = centro
+        self._vetores_centrados_vista = None
+        self._vetores_centrados = None
+        return centro
+
+    def _vetores_centralizados(
+        self, vetores: list[list[float]], centro: list[float] | None
+    ) -> list[list[float]]:
+        if not centro:
+            return vetores
+        marca = self._marca_indice()
+        if self._vetores_centrados_vista == marca and self._vetores_centrados is not None:
+            if len(self._vetores_centrados) == len(vetores):
+                return self._vetores_centrados
+        out = [busca_hibrida.centralizar(v, centro) for v in vetores]
+        self._vetores_centrados_vista = marca
+        self._vetores_centrados = out
+        return out
+
     def podar_com_banco(self) -> bool:
         """Remove ids que sumiram do banco; apaga o cache se o histórico ficou vazio. Devolve True se mudou."""
         registros = self._ler_db()
@@ -184,6 +237,8 @@ class HistoricoSemantico:
                     if apagado not in ids_vivos:
                         del self._itens[apagado]
                         mudou = True
+                if mudou:
+                    self._invalidar_centroide()
         if mudou:
             self._salvar_cache()
         return mudou
@@ -219,9 +274,13 @@ class HistoricoSemantico:
                 return
             ids_vivos = {i for i, _ in registros}
             with self._lock:
+                removidos = False
                 for apagado in list(self._itens):
                     if apagado not in ids_vivos:
                         del self._itens[apagado]
+                        removidos = True
+                if removidos:
+                    self._invalidar_centroide()
             pendentes = []
             for i, texto in registros:
                 h = self._hash_texto(texto)
@@ -240,6 +299,7 @@ class HistoricoSemantico:
                     for (i, _texto, h), v in zip(lote, vecs):
                         self._itens[i] = {"hash": h, "vector": [round(x, 5) for x in v]}
                     mudou = True
+                    self._invalidar_centroide()
                 agora = time.monotonic()
                 if mudou and (agora - ultimo_flush >= _INTERVALO_FLUSH_S or off + _LOTE_EMBED >= len(pendentes)):
                     self._salvar_cache()
@@ -283,7 +343,25 @@ class HistoricoSemantico:
             emb = self.embed_fn([self.query_prefix + consulta[-600:]])
             if emb:
                 qv = emb[0]
-        ranking = busca_hibrida.ranking_hibrido(consulta, textos, vetores_ok, qv)
+        centro = self._centroide_acervo(vetores_ok)
+        if centro:
+            if qv:
+                qv = busca_hibrida.centralizar(qv, centro)
+            ranking = busca_hibrida.ranking_hibrido(
+                consulta,
+                textos,
+                self._vetores_centralizados(vetores_ok, centro),
+                qv,
+                peso_sem=_PESO_SEM_HIST,
+                limiar_sem=_LIMIAR_SEM_HIST,
+                limiar_score=_LIMIAR_SCORE_HIST,
+                piso_norm_sem=_PISO_NORM_SEM_HIST,
+                piso_sem=_PISO_SEM_HIST,
+                limiar_sem_relativo=_LIMIAR_SEM_REL_HIST,
+            )
+        else:
+            # Acervo pequeno: sem centroide confiável, vale o cosseno cru com os limiares padrão.
+            ranking = busca_hibrida.ranking_hibrido(consulta, textos, vetores_ok, qv)
         return [{"id": ids_busca[i], "score": round(s, 4)} for s, i in ranking[: max(1, min(limite, 60))]]
 
 
