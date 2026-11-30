@@ -1,3 +1,4 @@
+mod clipboard_meta;
 mod config_cache;
 mod hotkey;
 mod image_seen;

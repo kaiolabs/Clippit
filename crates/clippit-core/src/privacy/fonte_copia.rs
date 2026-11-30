@@ -20,6 +20,8 @@ pub struct FonteCopia {
     pub app_id: String,
     #[serde(default)]
     pub wm_class: String,
+    #[serde(default)]
+    pub titulo: String,
     #[serde(default, rename = "proprio")]
     pub proprio: bool,
 }

@@ -360,6 +360,8 @@ start: restart it after editing by hand (`systemctl --user restart clippit`).
 | `privacy.auto_delete_days` | `0` | Delete items older than N days on start and every hour (`0` = off). Pinned entries kept. |
 | `privacy.enable_image_capture` | `true` | Save copied images and screenshots. |
 | `privacy.max_image_size_mb` | `10` | Larger images are not saved. |
+| `history.store_source_title` | `true` | Save the focused window title with each new item (contrato C1 `titulo`, ≤ 120 chars). |
+| `history.store_html` | `true` | When the clipboard offers `text/html`, store it in `clipboard_meta` for paste-with-formatting. |
 
 ### Privacy and history behaviour
 

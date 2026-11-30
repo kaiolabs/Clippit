@@ -10,6 +10,7 @@ use tracing::{error, info, warn};
 
 use clippit_core::privacy::{captura_pausada_ativa, FonteCopiaLeitor};
 
+use crate::clipboard_meta::gravar_meta_entrada;
 use crate::config_cache::ConfigCache;
 use crate::image_seen::{fingerprint, ImageSeen};
 use crate::ocr_processor;
@@ -32,6 +33,7 @@ impl EntrySink for HistoryManager {
 #[derive(Default)]
 struct TextState {
     last: Option<String>,
+    last_files_key: Option<String>,
     retry: RetryGate<String>,
 }
 
@@ -46,6 +48,38 @@ enum TextOutcome {
 }
 
 /// Processa um novo texto da área de transferência (sem depender de arboard).
+fn try_save_uri_list<S: EntrySink>(
+    history: &Mutex<S>,
+    state: &mut TextState,
+    targets: &LiveSelectionTargets,
+    gate: &mut PrivacyGate<'_>,
+    now: Instant,
+) -> Option<i64> {
+    let extras = targets.fetch_for_meta(false, true);
+    if extras.files.is_empty() {
+        return None;
+    }
+    let key = extras.files.join("\n");
+    if state.last_files_key.as_deref() == Some(key.as_str()) {
+        return None;
+    }
+    if gate.descartar_novo_texto(&key).is_some() {
+        state.last_files_key = Some(key);
+        return None;
+    }
+    match handle_clipboard_text(history, state, key.clone(), now) {
+        TextOutcome::Saved(id) => {
+            state.last_files_key = Some(key);
+            Some(id)
+        }
+        TextOutcome::Duplicate => {
+            state.last_files_key = Some(key);
+            None
+        }
+        _ => None,
+    }
+}
+
 fn handle_clipboard_text<S: EntrySink>(
     history: &Mutex<S>,
     state: &mut TextState,
@@ -179,7 +213,33 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
         match text_read {
             Ok(text) => {
                 let now = Instant::now();
-                if text_state.last.as_ref() != Some(&text) {
+                if text.is_empty() {
+                    if !pausado {
+                        let mut gate = PrivacyGate {
+                            config: &config.privacy,
+                            fonte: &mut fonte_leitor,
+                            targets: &targets,
+                        };
+                        if let Some(id) = try_save_uri_list(
+                            history_manager.as_ref(),
+                            &mut text_state,
+                            &targets,
+                            &mut gate,
+                            now,
+                        ) {
+                            info!("Saved file list entry with id {}", id);
+                            if let Ok(mgr) = history_manager.lock() {
+                                gravar_meta_entrada(
+                                    &mgr,
+                                    id,
+                                    &mut fonte_leitor,
+                                    &targets,
+                                    &config.history,
+                                );
+                            }
+                        }
+                    }
+                } else if text_state.last.as_ref() != Some(&text) {
                     if pausado {
                         text_state.last = Some(text);
                     } else {
@@ -205,14 +265,52 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                 | TextOutcome::Failed => {}
                                 TextOutcome::Saved(id) => {
                                     info!("Saved text entry with id {}", id);
+                                    text_state.last_files_key = None;
+                                    if let Ok(mgr) = history_manager.lock() {
+                                        gravar_meta_entrada(
+                                            &mgr,
+                                            id,
+                                            &mut fonte_leitor,
+                                            &targets,
+                                            &config.history,
+                                        );
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+            Err(arboard::Error::ContentNotAvailable) => {
+                if !pausado {
+                    let now = Instant::now();
+                    let mut gate = PrivacyGate {
+                        config: &config.privacy,
+                        fonte: &mut fonte_leitor,
+                        targets: &targets,
+                    };
+                    if let Some(id) = try_save_uri_list(
+                        history_manager.as_ref(),
+                        &mut text_state,
+                        &targets,
+                        &mut gate,
+                        now,
+                    ) {
+                        info!("Saved file list entry with id {}", id);
+                        if let Ok(mgr) = history_manager.lock() {
+                            gravar_meta_entrada(
+                                &mgr,
+                                id,
+                                &mut fonte_leitor,
+                                &targets,
+                                &config.history,
+                            );
+                        }
+                    }
+                }
+            }
             Err(_) => {
-                // No text in clipboard or error reading - this is normal
+                // Outro erro na leitura de texto — normal em imagem/arquivo puro
             }
         }
 
@@ -295,6 +393,13 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                                                 last_image_hash =
                                                                     Some(current_hash.clone());
                                                                 image_seen.remember(fp);
+                                                                gravar_meta_entrada(
+                                                                    &manager,
+                                                                    id,
+                                                                    &mut fonte_leitor,
+                                                                    &targets,
+                                                                    &config.history,
+                                                                );
 
                                                                 // Disparar OCR em background se habilitado
                                                                 if config.features.enable_ocr {
@@ -659,6 +764,7 @@ mod tests {
 
         let mut state = TextState {
             last: Some("igual".to_string()),
+            last_files_key: None,
             retry: RetryGate::default(),
         };
         let t0 = Instant::now();
@@ -669,6 +775,7 @@ mod tests {
 
         let mut waiting_state = TextState {
             last: None,
+            last_files_key: None,
             retry: RetryGate::default(),
         };
         waiting_state

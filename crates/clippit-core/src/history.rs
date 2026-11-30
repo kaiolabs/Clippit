@@ -3,6 +3,7 @@ use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use tracing::{info, warn};
 
+use crate::meta::{ClipboardMeta, ClipboardMetaInsert};
 use crate::storage::Storage;
 use crate::types::{ClipboardEntry, ContentType};
 use crate::validator::ContentValidator;
@@ -181,6 +182,14 @@ impl HistoryManager {
     /// Update OCR text for an existing entry (used by OCR processor)
     pub fn update_ocr_text(&self, id: i64, ocr_text: &str) -> Result<()> {
         self.storage.update_ocr_text(id, ocr_text)
+    }
+
+    pub fn insert_meta(&self, entry_id: i64, meta: &ClipboardMetaInsert) -> Result<()> {
+        self.storage.insert_meta(entry_id, meta)
+    }
+
+    pub fn get_meta(&self, entry_id: i64) -> Result<Option<ClipboardMeta>> {
+        self.storage.get_meta(entry_id)
     }
 }
 
