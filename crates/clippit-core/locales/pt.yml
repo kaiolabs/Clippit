@@ -224,6 +224,16 @@ mcp_extern:
   test_running: "Testando…"
   test_timeout: "O teste demorou demais e foi interrompido."
 
+func:
+  privacy_group: "Privacidade no lançador"
+  devtools_title: "Ferramentas de desenvolvedor"
+  devtools_desc: "JSON, Base64, URL, hash, UUID, JWT (só leitura) e mais no lançador (>)."
+  navegador_busca_title: "Navegador na busca"
+  navegador_busca_desc: "Mostra favoritos do Firefox e do Chromium ao buscar (somente leitura, sem rede)."
+  navegador_historico_title: "Incluir histórico do navegador"
+  navegador_historico_desc: "Além dos favoritos, procura no histórico (desligado por padrão)."
+  navegador_privacy: "Os dados ficam no seu computador. O Clippit não grava essas URLs no histórico da área de transferência nem no índice semântico. Links com senha na URL ou parâmetros como token são ignorados."
+
 # Messages
 messages:
   saved: "Configurações salvas!"

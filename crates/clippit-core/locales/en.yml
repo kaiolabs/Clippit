@@ -224,6 +224,16 @@ mcp_extern:
   test_running: "Testing…"
   test_timeout: "The test took too long and was stopped."
 
+func:
+  privacy_group: "Launcher privacy"
+  devtools_title: "Developer toolbox"
+  devtools_desc: "JSON, Base64, URL, hashes, UUID, JWT (read-only) in the launcher (>)."
+  navegador_busca_title: "Browser in search"
+  navegador_busca_desc: "Show Firefox and Chromium bookmarks while searching (read-only, no network)."
+  navegador_historico_title: "Include browser history"
+  navegador_historico_desc: "Also search browsing history (off by default)."
+  navegador_privacy: "Data stays on your machine. Clippit does not store these URLs in clipboard history or the semantic index. Links with credentials or parameters like token are skipped."
+
 # Messages
 messages:
   saved: "Settings saved!"

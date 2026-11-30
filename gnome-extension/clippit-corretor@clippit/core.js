@@ -2669,9 +2669,312 @@ const LSTYLE = {
 const KIND = {
     'Apps': 'Aplicativo', 'Mais usados': 'Aplicativo', 'Janelas abertas': 'Janela', 'Comandos': 'Comando',
     'Calculadora': 'Calculadora', 'Web': 'Web', 'Arquivos': 'Arquivo', 'Histórico do Clippit': 'Histórico',
-    'Atalhos': 'Atalho', 'Sugestões': 'Comando',
+    'Atalhos': 'Atalho', 'Sugestões': 'Comando', 'Navegador': 'Navegador', 'Ferramentas dev': 'Ferramenta',
 };
 const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+// @devtools:begin (scripts/test-devtools.mjs)
+const DEVTOOLS_MAX_BYTES = 1024 * 1024;
+
+function devtoolsLimitInput(text) {
+    const s = String(text ?? '');
+    const bytes = new TextEncoder().encode(s).length;
+    if (bytes > DEVTOOLS_MAX_BYTES)
+        return {ok: false, erro: `Texto grande demais (${bytes} bytes; limite ${DEVTOOLS_MAX_BYTES}).`};
+    return {ok: true, text: s};
+}
+
+function devtoolsB64UrlPad(part) {
+    let p = String(part ?? '').replace(/-/g, '+').replace(/_/g, '/');
+    const pad = p.length % 4;
+    if (pad)
+        p += '='.repeat(4 - pad);
+    return p;
+}
+
+function devtoolsJsonFormat(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    try {
+        return {ok: true, resultado: JSON.stringify(JSON.parse(lim.text), null, 2)};
+    } catch (_e) {
+        return {ok: false, erro: 'JSON inválido: não consegui interpretar o texto.'};
+    }
+}
+
+function devtoolsJsonMinify(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    try {
+        return {ok: true, resultado: JSON.stringify(JSON.parse(lim.text))};
+    } catch (_e) {
+        return {ok: false, erro: 'JSON inválido: não consegui interpretar o texto.'};
+    }
+}
+
+function devtoolsBase64Encode(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    try {
+        const bytes = new TextEncoder().encode(lim.text);
+        let bin = '';
+        bytes.forEach(b => { bin += String.fromCharCode(b); });
+        return {ok: true, resultado: btoa(bin)};
+    } catch (_e) {
+        return {ok: false, erro: 'Não consegui codificar em Base64.'};
+    }
+}
+
+function devtoolsBase64Decode(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    try {
+        const bin = atob(lim.text.trim().replace(/\s/g, ''));
+        const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+        return {ok: true, resultado: new TextDecoder().decode(bytes)};
+    } catch (_e) {
+        return {ok: false, erro: 'Base64 inválido.'};
+    }
+}
+
+function devtoolsUrlEncode(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    try {
+        return {ok: true, resultado: encodeURIComponent(lim.text)};
+    } catch (_e) {
+        return {ok: false, erro: 'Não consegui codificar como URL.'};
+    }
+}
+
+function devtoolsUrlDecode(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    try {
+        return {ok: true, resultado: decodeURIComponent(lim.text.replace(/\+/g, ' '))};
+    } catch (_e) {
+        return {ok: false, erro: 'URL codificada inválida.'};
+    }
+}
+
+function devtoolsUuidV4() {
+    const a = new Uint8Array(16);
+    for (let i = 0; i < 16; i++)
+        a[i] = Math.floor(Math.random() * 256);
+    a[6] = (a[6] & 0x0f) | 0x40;
+    a[8] = (a[8] & 0x3f) | 0x80;
+    const h = [...a].map(b => b.toString(16).padStart(2, '0')).join('');
+    return {ok: true, resultado: `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`};
+}
+
+function devtoolsParseTimestamp(ts) {
+    const raw = String(ts ?? '').trim();
+    if (!/^-?\d+$/.test(raw))
+        return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n))
+        return null;
+    const ms = Math.abs(n) < 1e12 ? n * 1000 : n;
+    return new Date(ms);
+}
+
+function devtoolsTimestampToDate(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    const d = devtoolsParseTimestamp(lim.text.trim());
+    if (!d || Number.isNaN(d.getTime()))
+        return {ok: false, erro: 'Timestamp inválido (use segundos ou milissegundos).'};
+    const utc = d.toISOString();
+    const local = d.toLocaleString();
+    return {ok: true, resultado: `UTC: ${utc}\nLocal: ${local}`};
+}
+
+function devtoolsDateToTimestamp(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    const d = new Date(lim.text.trim());
+    if (Number.isNaN(d.getTime()))
+        return {ok: false, erro: 'Data inválida (ex.: 2024-03-20 14:30 ou ISO 8601).'};
+    const ms = d.getTime();
+    const sec = Math.floor(ms / 1000);
+    return {ok: true, resultado: `Milissegundos: ${ms}\nSegundos: ${sec}`};
+}
+
+function devtoolsCase(text, mode) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    const s = lim.text;
+    if (mode === 'maiusculas')
+        return {ok: true, resultado: s.toLocaleUpperCase('pt-BR')};
+    if (mode === 'minusculas')
+        return {ok: true, resultado: s.toLocaleLowerCase('pt-BR')};
+    if (mode === 'camel') {
+        const parts = s.replace(/[^A-Za-z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+        if (!parts.length)
+            return {ok: false, erro: 'Nada para converter.'};
+        const out = parts.map((w, i) => {
+            const low = w.toLowerCase();
+            return i === 0 ? low : low[0].toUpperCase() + low.slice(1);
+        }).join('');
+        return {ok: true, resultado: out};
+    }
+    if (mode === 'snake') {
+        const out = s.trim().replace(/([a-z])([A-Z])/g, '$1_$2')
+            .replace(/[^A-Za-z0-9]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').toLowerCase();
+        return out ? {ok: true, resultado: out} : {ok: false, erro: 'Nada para converter.'};
+    }
+    if (mode === 'kebab') {
+        const out = s.trim().replace(/([a-z])([A-Z])/g, '$1-$2')
+            .replace(/[^A-Za-z0-9]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').toLowerCase();
+        return out ? {ok: true, resultado: out} : {ok: false, erro: 'Nada para converter.'};
+    }
+    return {ok: false, erro: 'Modo desconhecido.'};
+}
+
+function devtoolsJwtDecode(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    const parts = lim.text.trim().split('.');
+    if (parts.length < 2)
+        return {ok: false, erro: 'JWT malformado: esperava cabeçalho.carga…'};
+    try {
+        const dec = p => JSON.parse(atob(devtoolsB64UrlPad(p)));
+        const head = dec(parts[0]);
+        const body = dec(parts[1]);
+        return {ok: true, resultado: `${JSON.stringify(head, null, 2)}\n---\n${JSON.stringify(body, null, 2)}\n\n(Só leitura local; assinatura não verificada.)`};
+    } catch (_e) {
+        return {ok: false, erro: 'JWT malformado: cabeçalho ou carga não são JSON Base64 válidos.'};
+    }
+}
+
+function devtoolsContar(text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    const s = lim.text;
+    const linhas = s.length ? s.split(/\n/).length : 0;
+    const palavras = (s.trim().match(/\S+/g) ?? []).length;
+    const chars = [...s].length;
+    return {ok: true, resultado: `Caracteres: ${chars}\nPalavras: ${palavras}\nLinhas: ${linhas}`};
+}
+
+function devtoolsRotuloAvisoJwt() {
+    return 'Só mostra cabeçalho e corpo; não valida assinatura.';
+}
+
+const DEVTOOLS_PUROS = {
+    json_format: devtoolsJsonFormat,
+    json_minify: devtoolsJsonMinify,
+    b64_enc: devtoolsBase64Encode,
+    b64_dec: devtoolsBase64Decode,
+    url_enc: devtoolsUrlEncode,
+    url_dec: devtoolsUrlDecode,
+    uuid: () => devtoolsUuidV4(),
+    ts_data: devtoolsTimestampToDate,
+    data_ts: devtoolsDateToTimestamp,
+    maiusculas: t => devtoolsCase(t, 'maiusculas'),
+    minusculas: t => devtoolsCase(t, 'minusculas'),
+    camel: t => devtoolsCase(t, 'camel'),
+    snake: t => devtoolsCase(t, 'snake'),
+    kebab: t => devtoolsCase(t, 'kebab'),
+    jwt: devtoolsJwtDecode,
+    contar: devtoolsContar,
+};
+// @devtools:end
+
+function devtoolsOn() {
+    return confOn('devtools', true);
+}
+
+function devtoolsDigestHex(algo, text) {
+    const lim = devtoolsLimitInput(text);
+    if (!lim.ok)
+        return lim;
+    const map = {md5: GLib.ChecksumType.MD5, sha1: GLib.ChecksumType.SHA1, sha256: GLib.ChecksumType.SHA256};
+    const tipo = map[String(algo ?? '').toLowerCase()];
+    if (tipo === undefined)
+        return {ok: false, erro: 'Algoritmo inválido (use sha256, sha1 ou md5).'};
+    try {
+        const cs = new GLib.Checksum(tipo);
+        cs.update(lim.text);
+        return {ok: true, resultado: cs.get_string()};
+    } catch (_e) {
+        return {ok: false, erro: 'Não consegui calcular o hash.'};
+    }
+}
+
+function devtoolsExecutar(id, texto) {
+    if (id === 'sha256')
+        return devtoolsDigestHex('sha256', texto);
+    if (id === 'sha1')
+        return devtoolsDigestHex('sha1', texto);
+    if (id === 'md5')
+        return devtoolsDigestHex('md5', texto);
+    const fn = DEVTOOLS_PUROS[id];
+    return fn ? fn(texto) : {ok: false, erro: 'Ferramenta desconhecida.'};
+}
+
+const DEVTOOLS_ITENS = [
+    {id: 'json_format', title: 'JSON: formatar', words: ['json', 'formatar'], icon: 'braces'},
+    {id: 'json_minify', title: 'JSON: minificar', words: ['json', 'minificar'], icon: 'braces'},
+    {id: 'b64_enc', title: 'Base64: codificar', words: ['base64', 'encode'], icon: 'binary'},
+    {id: 'b64_dec', title: 'Base64: decodificar', words: ['base64', 'decode'], icon: 'binary'},
+    {id: 'url_enc', title: 'URL: codificar', words: ['url', 'encode'], icon: 'link'},
+    {id: 'url_dec', title: 'URL: decodificar', words: ['url', 'decode'], icon: 'link'},
+    {id: 'sha256', title: 'Hash SHA-256', words: ['hash', 'sha256'], icon: 'fingerprint'},
+    {id: 'sha1', title: 'Hash SHA-1', words: ['hash', 'sha1'], icon: 'fingerprint'},
+    {id: 'md5', title: 'Hash MD5', words: ['hash', 'md5'], icon: 'fingerprint'},
+    {id: 'uuid', title: 'Gerar UUID v4', words: ['uuid', 'guid'], icon: 'hash'},
+    {id: 'ts_data', title: 'Timestamp para data', words: ['timestamp', 'data'], icon: 'calendar'},
+    {id: 'data_ts', title: 'Data para timestamp', words: ['data', 'timestamp'], icon: 'calendar'},
+    {id: 'maiusculas', title: 'MAIÚSCULAS', words: ['maiuscula'], icon: 'case-upper'},
+    {id: 'minusculas', title: 'minúsculas', words: ['minuscula'], icon: 'case-lower'},
+    {id: 'camel', title: 'camelCase', words: ['camel'], icon: 'case-sensitive'},
+    {id: 'snake', title: 'snake_case', words: ['snake'], icon: 'case-sensitive'},
+    {id: 'kebab', title: 'kebab-case', words: ['kebab'], icon: 'case-sensitive'},
+    {id: 'jwt', title: 'JWT: decodificar (só leitura)', words: ['jwt', 'token'], icon: 'shield-alert'},
+    {id: 'contar', title: 'Contar caracteres, palavras e linhas', words: ['contar', 'palavras'], icon: 'list-ordered'},
+];
+
+function navegadorBuscaOn() {
+    return confOn('navegador_busca', false);
+}
+
+// @navegador:begin (scripts/test-navegador.mjs)
+const _NAVEGADOR_PARAMS = /^(token|access_token|api_key|apikey|password|passwd|code|key|secret|session|auth|credential)$/i;
+
+function navegadorUrlPermitida(url) {
+    const u = String(url ?? '').trim();
+    if (!u)
+        return false;
+    try {
+        const p = new URL(u);
+        if (p.username || p.password)
+            return false;
+        if (/@/.test(p.host) && /^[^/]+:[^/]+@/.test(p.host + p.pathname))
+            return false;
+        const frag = decodeURIComponent(p.hash.replace(/^#/, ''));
+        if (/(?:^|&)(access_token|token|api_key)=/i.test(frag))
+            return false;
+        for (const [k] of new URLSearchParams(p.search))
+            if (_NAVEGADOR_PARAMS.test(k.trim()))
+                return false;
+        return true;
+    } catch (_e) {
+        return false;
+    }
+}
+// @navegador:end
 
 // @historico-rico:begin (scripts/test-historico-rico.mjs)
 const HIST_RE_COR = /^(#[0-9a-f]{3,8}|rgb\(|rgba\(|hsl\(|hsla\()/i;
@@ -4129,7 +4432,9 @@ class Lancador {
         this._zoom = false;
         this._consumed = false;
         this._wasHistory = undefined;
-        this._async = {files: [], history: [], semanticItems: []};
+        this._async = {files: [], history: [], semanticItems: [], navegador: []};
+        this._devSrc = '';
+        this._devOut = null;
         this._semGen = 0;
         this._semInfo = null;
         this._btState = undefined;
@@ -4400,7 +4705,12 @@ class Lancador {
 
     // Seta de voltar (e Backspace no campo vazio): um passo para trás.
     _goBack() {
-        if (this._view === 'texto' && this._tx) {
+        if (this._view === 'devtools' && this._devOut) {
+            this._devOut = null;
+            this._render();
+        } else if (this._view === 'devtools') {
+            this._enterView('root');
+        } else if (this._view === 'texto' && this._tx) {
             this._tx = null; // resultado → lista de ações
             this._render();
         } else if (this._cbTx) {
@@ -4433,7 +4743,13 @@ class Lancador {
             texto: 'O que fazer com o texto? Escolha abaixo ou escreva…',
             emoji: 'Buscar emoji e símbolos…',
             docs: 'Pergunte aos seus documentos…',
+            devtools: 'Filtrar ferramentas (JSON, Base64, hash…)…',
         }[view];
+        if (view === 'devtools') {
+            this._devOut = null;
+            if (!this._devSrc?.trim())
+                this._carregarDevFonte();
+        }
         if (view === 'historico') {
             this._colecoesCache = null;
             this._loadColecoes();
@@ -4873,7 +5189,79 @@ class Lancador {
     // Comandos de IA somem do lançador quando a função está desligada.
     _aiFilter(items) {
         const need = {'cmd:ia': 'chat', 'cmd:conversas': 'chat', 'cmd:acoes': 'acoes', 'cmd:atividade': 'chat'};
-        return items.filter(it => !need[it.id] || aiOn(need[it.id]));
+        return items.filter(it => {
+            if (it.id === 'cmd:devtools' && !devtoolsOn())
+                return false;
+            return !need[it.id] || aiOn(need[it.id]);
+        });
+    }
+
+    async _carregarDevFonte() {
+        const gen = ++this._gen;
+        let texto = (await clipboardText()).trim();
+        if (!texto) {
+            try {
+                const out = await runProcess([BUSCA_CMD, 'historico', '', '--limite', '1'], null, 4);
+                const lista = JSON.parse(out);
+                texto = String(lista[0]?.texto ?? '').trim();
+            } catch (_e) {}
+        }
+        if (gen !== this._gen || !this._panel)
+            return;
+        this._devSrc = texto;
+        if (this._view === 'devtools')
+            this._refresh();
+    }
+
+    _devtoolsItems(q) {
+        if (this._devOut)
+            return [];
+        const preview = (this._devSrc ?? '').replace(/\s+/g, ' ').slice(0, 80);
+        const section = preview
+            ? `Entrada: “${preview}${(this._devSrc?.length ?? 0) > 80 ? '…' : ''}”`
+            : 'Sem texto — cole ou copie algo antes';
+        return DEVTOOLS_ITENS
+            .map((a, i) => ({a, s: q ? Math.max(matchScore(q, a.title), ...a.words.map(w => matchScore(q, w) * 0.85)) : 100 - i}))
+            .filter(x => x.s >= 35)
+            .map(({a, s}) => ({
+                id: `dev:${a.id}`, section, icon: 'utilities-terminal-symbolic', score: s, title: a.title,
+                subtitle: a.id === 'jwt' ? devtoolsRotuloAvisoJwt() : 'Enter gera o resultado',
+                hint: 'Aplicar', keepOpen: true,
+                run: () => this._executarDev(a.id, a.title),
+            }));
+    }
+
+    _executarDev(id, title) {
+        const r = id === 'uuid' ? devtoolsExecutar(id, '') : devtoolsExecutar(id, this._devSrc ?? '');
+        this._devOut = {title, ...(r.ok ? {text: r.resultado} : {error: r.erro})};
+        this._entry.text = '';
+        this._renderDev();
+    }
+
+    _renderDev() {
+        const out = this._devOut;
+        if (!out || !this._panel)
+            return;
+        this._scroll.hide();
+        this._detailScroll.hide();
+        this._vsep.hide();
+        this._answerScroll.show();
+        this._chatEmpty.hide();
+        this._back.visible = true;
+        this._modeLabel.text = 'Ferramentas dev';
+        this._chatBox.destroy_all_children();
+        const head = new St.Label({text: out.title, style: LSTYLE.stepTitle});
+        head.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        this._chatBox.add_child(head);
+        const body = new St.Label({style: LSTYLE.aiText});
+        body.clutter_text.line_wrap = true;
+        body.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        body.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        const shown = out.error ? `Erro: ${out.error}` : out.text ?? '';
+        body.clutter_text.set_markup(out.error ? esc(shown) : esc(shown));
+        this._chatBox.add_child(body);
+        this._setFooter('Ferramentas dev', 'tools-symbolic',
+            [{label: 'Copiar', key: '↵'}, {label: 'Colar', key: keyLabel('copiar')}, {label: 'Voltar', key: '⌫'}]);
     }
 
     _textActionItems(q) {
@@ -6532,6 +6920,8 @@ class Lancador {
         this._colecoesBox = null;
         this._colecoesBar = null;
         this._fix = null;
+        this._devSrc = '';
+        this._devOut = null;
         this._gen = (this._gen ?? 0) + 1;
     }
 
@@ -6878,6 +7268,21 @@ class Lancador {
                 }
                 return Clutter.EVENT_STOP;
             }
+            if (this._view === 'devtools' && this._devOut) {
+                const txt = this._devOut.error ? '' : (this._devOut.text ?? '');
+                if (!txt) {
+                    Main.notify('Clippit', this._devOut.error || 'Nada para copiar.');
+                    return Clutter.EVENT_STOP;
+                }
+                if (copy)
+                    this._pasteExternal(txt);
+                else {
+                    marcarCopiaPropria();
+                    St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, txt);
+                    Main.notify('Clippit', 'Resultado copiado.');
+                }
+                return Clutter.EVENT_STOP;
+            }
             const item = this._shown?.[this._sel];
             if (item)
                 this._activate(item, copy);
@@ -6914,6 +7319,17 @@ class Lancador {
     _onQuery() {
         // ":" na busca inicial abre o seletor de emoji (o resto vira o filtro).
         const raw = this._entry?.text ?? '';
+        if (devtoolsOn() && this._view === 'root' && raw.startsWith('>')) {
+            const rest = raw.slice(1);
+            this._devOut = null;
+            this._devSrc = rest;
+            this._enterView('devtools');
+            if (rest.trim())
+                this._entry.text = '';
+            else
+                this._carregarDevFonte();
+            return;
+        }
         if (this._view === 'root' && (raw.startsWith(':') || /^emoji\s/i.test(raw))) {
             const rest = raw.startsWith(':') ? raw.slice(1) : raw.replace(/^emoji\s+/i, '');
             this._enterView('emoji');
@@ -6969,6 +7385,8 @@ class Lancador {
             jobs.push(runProcess(this._argsHistorico(hq), null, 5).then(o => ['history', JSON.parse(o)]));
         if (!cbMode && this._view === 'root' && q.length >= 3 && !q.startsWith('?'))
             jobs.push(runProcess([BUSCA_CMD, 'arquivos', q], null, 6).then(o => ['files', JSON.parse(o)]));
+        if (!cbMode && this._view === 'root' && navegadorBuscaOn() && q.length >= 2 && !q.startsWith('?'))
+            jobs.push(runProcess([BUSCA_CMD, 'navegador', q, '--limite', '12'], null, 4).then(o => ['navegador', JSON.parse(o)]));
         for (const job of jobs) {
             try {
                 const [kind, data] = await job;
@@ -7065,6 +7483,8 @@ class Lancador {
             return []; // a grade se desenha sozinha
         if (this._view === 'texto')
             return this._textActionItems(q);
+        if (this._view === 'devtools')
+            return this._devtoolsItems(q);
         // ;gatilho → snippets
         if (q.startsWith(';'))
             return this._snippetItems(q);
@@ -7183,6 +7603,23 @@ class Lancador {
         // Histórico (quando combina) e arquivos (chegam um pouco depois)
         for (const h of this._async.history.slice(0, 3))
             items.push(this._historyItem(h, 120));
+        for (const [i, nav] of (this._async.navegador ?? []).slice(0, 8).entries()) {
+            const titulo = String(nav.titulo ?? 'Página');
+            const url = String(nav.url ?? '');
+            if (!navegadorUrlPermitida(url))
+                continue;
+            const fonte = String(nav.fonte ?? '');
+            const tipo = nav.tipo === 'historico' ? 'Histórico' : 'Favorito';
+            items.push({
+                id: `nav:${i}:${url}`, section: 'Navegador', icon: 'web-browser-symbolic', score: 130 - i,
+                title: titulo, subtitle: `${fonte} · ${tipo} · ${url.replace(/^https?:\/\//, '').slice(0, 60)}`,
+                hint: 'Abrir',
+                run: () => {
+                    if (url)
+                        Gio.AppInfo.launch_default_for_uri(url, global.create_app_launch_context(0, -1));
+                },
+            });
+        }
         for (const f of this._async.files.slice(0, 5)) {
             const s = matchScore(q, f.nome);
             items.push({
@@ -7454,6 +7891,9 @@ class Lancador {
                 }},
             ...this._controlCommands(),
             ...this._windowCommands(),
+            {id: 'cmd:devtools', key: 'cmd:devtools', icon: 'tools-symbolic', title: 'Ferramentas de desenvolvedor',
+                subtitle: 'JSON, Base64, hash, JWT… 100% local', words: ['devtools', 'ferramentas', 'json', 'base64', 'hash'],
+                run: () => { this._devSrc = ''; this._enterView('devtools'); }},
             {id: 'cmd:snippets', key: 'cmd:snippets', icon: 'insert-text-symbolic', title: 'Snippets (textos prontos)',
                 subtitle: 'Digite ; para ver · ;gatilho = texto cria um', words: ['snippet', 'texto pronto', 'atalho de texto'],
                 hint: 'Abrir', keepOpen: true, run: () => {
@@ -8594,6 +9034,10 @@ class Lancador {
             this._renderEmoji();
             return;
         }
+        if (this._view === 'devtools' && this._devOut) {
+            this._renderDev();
+            return;
+        }
         this._answerScroll.hide();
         this._chatEmpty.hide();
         this._scroll.show();
@@ -8612,8 +9056,8 @@ class Lancador {
         this._detailScroll.set_width(cbMode && this._zoom ? W : Math.round(W * 0.6));
         this._back.visible = this._view !== 'root' || cbMode || filaMode;
         this._modeLabel.text = cbMode ? 'Histórico' : filaMode ? 'Fila'
-            : {ia: 'IA', conversas: 'Conversas', atividade: 'O que a IA fez', texto: 'Texto selecionado'}[this._view] ?? '';
-        this._modeLabel.visible = cbMode || filaMode || ['ia', 'conversas', 'atividade', 'texto'].includes(this._view);
+            : {ia: 'IA', conversas: 'Conversas', atividade: 'O que a IA fez', texto: 'Texto selecionado', devtools: 'Ferramentas dev'}[this._view] ?? '';
+        this._modeLabel.visible = cbMode || filaMode || ['ia', 'conversas', 'atividade', 'texto', 'devtools'].includes(this._view);
         this._list.destroy_all_children();
         this._rows = [];
         if (!this._shown.length) {

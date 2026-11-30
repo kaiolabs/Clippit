@@ -1,10 +1,12 @@
 //! Funcionalidades: tudo o que o Clippit faz, como funciona e como usar.
 //! Cada item abre para mostrar os passos e as teclas. Tem busca no topo.
 
+use super::conf;
 use super::style;
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
+use rust_i18n::t;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -65,6 +67,26 @@ const GRUPOS: &[(&str, &[Feature])] = &[
                 "Em qualquer campo de texto, digite o gatilho (ex.: ;email) e ele vira o texto salvo.",
                 "{snippets} abre a lista direto; no lançador, digitar ; faz o mesmo.",
                 "Para criar: peça à IA (\"cria um snippet ;pix com a minha chave\"). Aceita {data}, {hora} e {area} (o que está copiado).",
+            ],
+        },
+        Feature {
+            titulo: "Ferramentas de desenvolvedor",
+            resumo: "JSON, Base64, URL, hash, JWT… tudo local no lançador",
+            teclas: &[">"],
+            passos: &[
+                "No lançador, digite > ou abra o comando Ferramentas de desenvolvedor.",
+                "A ferramenta usa o texto depois do > ou a última cópia.",
+                "Enter copia o resultado; {copiar} cola na janela de trás. JWT só mostra cabeçalho e corpo (não valida assinatura).",
+            ],
+        },
+        Feature {
+            titulo: "Navegador na busca",
+            resumo: "Favoritos do Firefox e do Chromium na busca inicial (opt-in)",
+            teclas: &[],
+            passos: &[
+                "Desligado por padrão: ligue abaixo se quiser ver favoritos (e opcionalmente histórico) ao buscar no lançador.",
+                "Só leitura local, sem rede; URLs com senha ou parâmetros sensíveis são ignoradas.",
+                "Não entra no histórico do Clippit nem na busca por significado.",
             ],
         },
     ]),
@@ -320,10 +342,59 @@ fn keycaps(keys: &[&'static str], live: &Live) -> gtk::Box {
     b
 }
 
+fn switch_conf(key: &'static str, default: bool) -> gtk::Switch {
+    let sw = gtk::Switch::new();
+    sw.set_active(conf::get_bool(key, default));
+    sw.set_valign(gtk::Align::Center);
+    sw.connect_active_notify(move |s| {
+        conf::set(key, if s.is_active() { "true" } else { "false" });
+    });
+    sw
+}
+
+fn row_switch(title: &str, subtitle: &str, key: &'static str, default: bool) -> adw::ActionRow {
+    let row = adw::ActionRow::new();
+    row.set_title(title);
+    row.set_subtitle(subtitle);
+    let sw = switch_conf(key, default);
+    row.add_suffix(&sw);
+    row.set_activatable_widget(Some(&sw));
+    row
+}
+
 pub fn create_page() -> gtk::Widget {
     let page = adw::PreferencesPage::new();
     // Textos com atalho: refeitos toda vez que a tela aparece (pega trocas feitas em Atalhos).
     let live: Live = Rc::new(RefCell::new(Vec::new()));
+
+    let g_priv = adw::PreferencesGroup::new();
+    g_priv.set_title(&t!("func.privacy_group"));
+    g_priv.add(&row_switch(
+        &t!("func.devtools_title"),
+        &t!("func.devtools_desc"),
+        "devtools",
+        true,
+    ));
+    g_priv.add(&row_switch(
+        &t!("func.navegador_busca_title"),
+        &t!("func.navegador_busca_desc"),
+        "navegador_busca",
+        false,
+    ));
+    g_priv.add(&row_switch(
+        &t!("func.navegador_historico_title"),
+        &t!("func.navegador_historico_desc"),
+        "navegador_historico",
+        false,
+    ));
+    let aviso = gtk::Label::new(Some(&t!("func.navegador_privacy")));
+    aviso.set_wrap(true);
+    aviso.set_xalign(0.0);
+    aviso.set_margin_start(18);
+    aviso.set_margin_end(18);
+    aviso.add_css_class("dim-label");
+    g_priv.add(&aviso);
+    page.add(&g_priv);
 
     // Busca
     let search_group = adw::PreferencesGroup::new();

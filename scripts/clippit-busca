@@ -13,6 +13,7 @@
     clippit-busca desfazer ID
     clippit-busca limpar-atividade [--dias N]
         sem --dias apaga o registro inteiro; --limite/--dias sem número inteiro >= 1 saem com código 2
+    clippit-busca navegador <consulta> [--limite N]
     clippit-busca emoji
 
 --ids devolve exatamente esses itens, na ordem dada (fixados pNNN ok); ignora inexistentes.
@@ -922,6 +923,39 @@ def parse_copiar_argv(argv):
     return id_, formato
 
 
+def _navegador_buscar(argv):
+    limite = 20
+    partes = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--limite" and i + 1 < len(argv):
+            limite = int(argv[i + 1])
+            i += 2
+        elif a.startswith("--limite="):
+            limite = int(a.split("=", 1)[1])
+            i += 1
+        elif a == "--":
+            partes.extend(argv[i + 1 :])
+            break
+        elif a.startswith("--"):
+            i += 1
+        else:
+            partes.append(a)
+            i += 1
+    consulta = " ".join(partes).strip()
+    try:
+        from clippit_ia import navegador_busca
+        from clippit_ia.mcp_externo import carregar_config, config_on
+    except ImportError:
+        return []
+    cfg = carregar_config()
+    if not config_on(cfg, "navegador_busca", False):
+        return []
+    hist = config_on(cfg, "navegador_historico", False)
+    return navegador_busca.buscar(consulta, limite=limite, historico=hist)
+
+
 class OpcaoInvalida(ValueError):
     """Opção numérica da linha de comando sem valor ou com valor estragado."""
 
@@ -1022,6 +1056,8 @@ def main():
             print(json.dumps({"ok": True, "removidos": n}))
         except ImportError:
             print(json.dumps({"ok": False, "removidos": 0}))
+    elif cmd == "navegador":
+        print(json.dumps(_navegador_buscar(sys.argv[2:]), ensure_ascii=False))
     else:
         print(__doc__)
 
