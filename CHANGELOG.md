@@ -73,13 +73,18 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   - **Retention:** `auto_delete_days` deletes old items and `clear_on_exit` is now honored (also on a service
     restart). Pinned items are always kept, also by **clear last hour** and **clear all**.
   - What Clippit pastes itself is not captured again.
+  - **Only you can read your history:** the data folder (`~/.local/share/clippit`) is closed to other users
+    (`0700`), the history database and the copied images are `0600`. Older installs had the folder at `0775` and
+    the database at `0644`; the daemon fixes that on start.
 - **Top bar icon:** a Clippit icon in the GNOME panel with the capture status, **Pausar captura**, shortcuts to
   the history, the AI and the settings, the game mode switch and the AI status. **Ocultar este ícone** (or
   `mostrar_indicador = false`) removes it.
 - **GNOME Shell 46–50 groundwork:** the extension detects APIs instead of versions (`St.BoxLayout` orientation,
-  window maximize), `scripts/check-gnome-api.mjs` fails the CI when the extension uses an API that a newer
-  GNOME Shell removed, and a headless Shell smoke test runs in CI (Ubuntu 24.04 / GNOME 46, plus Fedora 41 and
-  42 as non-blocking canaries).
+  window maximize) and `scripts/check-gnome-api.mjs` fails the CI when the extension uses an API that a newer
+  GNOME Shell removed. A headless Shell smoke test (it opens the launcher and the top bar menu, and fails on any
+  `JS ERROR`) is required in CI on Ubuntu 24.04 / GNOME 46; Fedora 41 and 42 run as non-blocking canaries. The
+  extension metadata still lists only GNOME 46: the compatibility code for 47–50 is written defensively but has
+  not been run on those versions yet.
 
 ### Changed
 - **`idle_seconds`:** `0` now means the model **never** unloads for idleness (it stays until you unload or change

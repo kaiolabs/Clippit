@@ -487,15 +487,15 @@ fn save_image_to_file(image_data: &[u8], hash: &str) -> Result<String> {
     images_dir.push("clippit");
     images_dir.push("images");
 
-    std::fs::create_dir_all(&images_dir)?;
+    clippit_core::privacy::criar_pasta_privada(&images_dir)?;
 
     // Create filename from hash
     let filename = format!("{}.png", hash);
     let mut file_path = images_dir.clone();
     file_path.push(&filename);
 
-    // Save image to file
-    std::fs::write(&file_path, image_data)?;
+    // Save image to file (só o dono lê: a imagem é uma cópia do que a pessoa viu na tela)
+    clippit_core::privacy::escrever_arquivo_privado(&file_path, image_data)?;
 
     // Return absolute path as string
     Ok(file_path.to_string_lossy().to_string())

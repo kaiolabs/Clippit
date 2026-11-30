@@ -53,9 +53,10 @@ async fn main() -> Result<()> {
     let cfg = clippit_core::Config::load()?;
     let db_path = get_db_path();
     let history_manager = Arc::new(Mutex::new(HistoryManager::new(
-        db_path,
+        db_path.clone(),
         cfg.general.max_history_items,
     )?));
+    restringir_permissoes_dos_dados(&db_path);
 
     tokio::spawn(async move {
         use tokio::signal::unix::{signal, SignalKind};
@@ -409,7 +410,34 @@ fn handle_ipc_message(
 fn get_db_path() -> PathBuf {
     let mut path = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
     path.push("clippit");
-    std::fs::create_dir_all(&path).ok();
+    // A pasta fecha para o dono antes de o banco nascer: o histórico nunca fica legível por outros usuários.
+    if let Err(e) = clippit_core::privacy::criar_pasta_privada(&path) {
+        error!(
+            "Não consegui criar a pasta de dados {}: {}",
+            path.display(),
+            e
+        );
+    }
     path.push("history.db");
     path
+}
+
+/// Fecha o que já existia aberto demais (instalações antigas deixavam a pasta em 0775 e o banco em 0644).
+fn restringir_permissoes_dos_dados(db_path: &std::path::Path) {
+    let Some(pasta) = db_path.parent() else {
+        return;
+    };
+    let r = clippit_core::privacy::restringir_dados(pasta);
+    if r.ajustados > 0 {
+        info!(
+            "Dados do histórico: {} item(ns) com permissão restrita ao seu usuário",
+            r.ajustados
+        );
+    }
+    if r.falhas > 0 {
+        error!(
+            "Dados do histórico: {} item(ns) não puderam ter a permissão restrita",
+            r.falhas
+        );
+    }
 }
