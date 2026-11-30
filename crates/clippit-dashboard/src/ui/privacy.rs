@@ -51,8 +51,11 @@ fn historico() -> Option<HistoryManager> {
     HistoryManager::new(db_path(), cfg.general.max_history_items).ok()
 }
 
-fn atualizar_status_pausa(label: &gtk::Label) {
-    if !captura_pausada_ativa() {
+/// Texto do estado da pausa; "Retomar" só vale (e só fica azul) enquanto a captura está pausada.
+fn atualizar_status_pausa(label: &gtk::Label, retomar: &gtk::Button) {
+    let pausada = captura_pausada_ativa();
+    retomar.set_sensitive(pausada);
+    if !pausada {
         label.set_text(&t!("privacy.pause_inactive"));
         return;
     }
@@ -203,16 +206,6 @@ pub fn create_page() -> gtk::Widget {
     status.set_halign(gtk::Align::Start);
     status.set_margin_start(12);
     status.set_margin_bottom(8);
-    atualizar_status_pausa(&status);
-    // A pausa por tempo acaba sozinha (o daemon apaga o arquivo): o texto acompanha.
-    let status_fraco = status.downgrade();
-    gtk::glib::timeout_add_seconds_local(5, move || match status_fraco.upgrade() {
-        Some(label) => {
-            atualizar_status_pausa(&label);
-            gtk::glib::ControlFlow::Continue
-        }
-        None => gtk::glib::ControlFlow::Break,
-    });
     pausa.add(&status);
 
     let b15 = gtk::Button::with_label(&t!("privacy.pause_15m"));
@@ -220,28 +213,42 @@ pub fn create_page() -> gtk::Widget {
     let binf = gtk::Button::with_label(&t!("privacy.pause_indefinite"));
     let bret = gtk::Button::with_label(&t!("privacy.pause_resume"));
     bret.add_css_class("suggested-action");
+    atualizar_status_pausa(&status, &bret);
 
-    let st = status.clone();
+    // A pausa por tempo acaba sozinha (o daemon apaga o arquivo): o texto e o botão acompanham.
+    let status_fraco = status.downgrade();
+    let retomar_fraco = bret.downgrade();
+    gtk::glib::timeout_add_seconds_local(5, move || {
+        match (status_fraco.upgrade(), retomar_fraco.upgrade()) {
+            (Some(label), Some(retomar)) => {
+                atualizar_status_pausa(&label, &retomar);
+                gtk::glib::ControlFlow::Continue
+            }
+            _ => gtk::glib::ControlFlow::Break,
+        }
+    });
+
+    let (st, rt) = (status.clone(), bret.clone());
     b15.connect_clicked(move |_| {
         let ate = (Utc::now() + Duration::minutes(15)).timestamp_millis() as u64;
         let _ = escrever_pausa_ate(ate);
-        atualizar_status_pausa(&st);
+        atualizar_status_pausa(&st, &rt);
     });
-    let st = status.clone();
+    let (st, rt) = (status.clone(), bret.clone());
     b1h.connect_clicked(move |_| {
         let ate = (Utc::now() + Duration::hours(1)).timestamp_millis() as u64;
         let _ = escrever_pausa_ate(ate);
-        atualizar_status_pausa(&st);
+        atualizar_status_pausa(&st, &rt);
     });
-    let st = status.clone();
+    let (st, rt) = (status.clone(), bret.clone());
     binf.connect_clicked(move |_| {
         let _ = escrever_pausa_indefinida();
-        atualizar_status_pausa(&st);
+        atualizar_status_pausa(&st, &rt);
     });
-    let st = status.clone();
+    let (st, rt) = (status.clone(), bret.clone());
     bret.connect_clicked(move |_| {
         let _ = remover_pausa();
-        atualizar_status_pausa(&st);
+        atualizar_status_pausa(&st, &rt);
     });
 
     let btn_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
