@@ -9,7 +9,7 @@ import sqlite3
 import subprocess
 import sys
 
-from clippit_ia.redacao_documentos import trecho_tem_segredo
+from clippit_ia.redacao_documentos import remover_linhas_com_segredo, trecho_tem_segredo
 
 _VERSAO = "1.12.1"
 _LIMITE_RESPOSTA = 60_000
@@ -164,16 +164,9 @@ def cmd_correct() -> str:
 def _sanitizar_linhas(texto: str) -> tuple[str, int]:
     if not texto:
         return "", 0
-    linhas_ok: list[str] = []
-    omitidas = 0
-    for linha in texto.splitlines():
-        if trecho_tem_segredo(linha):
-            omitidas += 1
-        else:
-            linhas_ok.append(linha)
-    out = "\n".join(linhas_ok)
+    out, omitidas = remover_linhas_com_segredo(texto)
     if omitidas:
-        out = (out + "\n\n" if out else "") + f"[{omitidas} linha(s) omitida(s): pareciam segredos]"
+        out = (out + "\n\n" if out else "") + f"[{omitidas} trecho(s) omitido(s): pareciam segredos]"
     return out, omitidas
 
 

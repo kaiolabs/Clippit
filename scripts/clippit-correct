@@ -119,6 +119,7 @@ from clippit_ia.agente import utilitario as agente_utilitario  # noqa: E402
 from clippit_ia import projetos as ia_projetos  # noqa: E402
 from clippit_ia import documentos as ia_documentos  # noqa: E402
 from clippit_ia import semantica as ia_semantica  # noqa: E402
+from clippit_ia.redacao_documentos import remover_linhas_com_segredo  # noqa: E402
 from clippit_ia import vetores_util  # noqa: E402
 try:
     from clippit_ia import auditoria as ia_auditoria  # noqa: E402
@@ -3293,10 +3294,15 @@ def tool_historico_copiados(args):
             quando = dt.datetime.fromisoformat(h["quando"][:26].replace("Z", "") + "+00:00").astimezone().strftime("%d/%m %H:%M")
         except (KeyError, ValueError):
             pass
-        texto = (h.get("texto") or "").strip().replace("\n", " ")
+        # O texto vai para o modelo (que pode ser de nuvem): o que parece chave, senha ou cartão fica de fora.
         if h.get("tipo") == "image":
-            texto = "[imagem] " + (h.get("ocr") or "").strip().replace("\n", " ")
-        out.append(f"- id {h['id']}{' (fixado)' if h.get('fixado') else ''} · {quando}: {texto[:300]}")
+            prefixo, bruto = "[imagem] ", (h.get("ocr") or "")
+        else:
+            prefixo, bruto = "", (h.get("texto") or "")
+        limpo, omitidos = remover_linhas_com_segredo(bruto.strip())
+        texto = prefixo + limpo.strip().replace("\n", " ")
+        aviso = f" [{omitidos} trecho(s) omitido(s): pareciam segredos]" if omitidos else ""
+        out.append(f"- id {h['id']}{' (fixado)' if h.get('fixado') else ''} · {quando}: {texto[:300]}{aviso}")
     return f"Itens copiados{f' com {busca!r}' if busca else ' (mais recentes)'}:\n" + "\n".join(out)
 
 

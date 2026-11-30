@@ -219,7 +219,7 @@ class TestMcpExterno(unittest.TestCase):
             self.assertIn("gatos", payload["itens"][0]["texto"])
             r2 = s.tool("historico_buscar", {"consulta": "normal", "limite": 5})
             p2 = json.loads(r2["result"]["content"][0]["text"])
-            self.assertIn("omitida", p2["itens"][0]["texto"])
+            self.assertIn("omitido", p2["itens"][0]["texto"])
             s.close()
 
     def test_fixado_segredo_omitido(self):
@@ -452,6 +452,28 @@ class TestMcpExterno(unittest.TestCase):
         self.assertGreater(n, 0)
         self.assertNotIn(seg, texto)
         self.assertIn("ok", texto)
+
+    def test_sanitizar_linhas_tira_o_bloco_inteiro_da_chave_privada(self):
+        # O miolo em base64 não parece segredo linha a linha: se só as pontas saíssem, a chave vazava.
+        import clippit_ia.mcp_externo as me
+
+        import base64
+
+        miolo1 = base64.b64encode(b"primeira-linha-do-miolo-" * 2).decode()
+        miolo2 = base64.b64encode(b"segunda-linha-do-miolo--" * 2).decode()
+        pem = "-----BEGIN " + "OPENSSH PRIVATE KEY-----\n" + miolo1 + "\n" + miolo2 + "\n-----END " + "OPENSSH PRIVATE KEY-----"
+        texto, n = me._sanitizar_linhas("antes\n" + pem + "\ndepois")
+        self.assertGreater(n, 0)
+        for pedaco in (miolo1, miolo2, "PRIVATE KEY"):
+            self.assertNotIn(pedaco, texto)
+        self.assertIn("antes", texto)
+        self.assertIn("depois", texto)
+        # Sem a linha de fim (texto cortado), tudo depois do BEGIN sai.
+        cortado, n = me._sanitizar_linhas("antes\n-----BEGIN " + "RSA PRIVATE KEY-----\n" + miolo1 + "\n" + miolo2)
+        self.assertGreater(n, 0)
+        self.assertNotIn(miolo1, cortado)
+        self.assertNotIn(miolo2, cortado)
+        self.assertIn("antes", cortado)
 
 
 if __name__ == "__main__":

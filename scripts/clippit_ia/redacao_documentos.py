@@ -137,6 +137,39 @@ def trecho_tem_segredo(texto: str) -> bool:
     return False
 
 
+_PEM_PONTA = re.compile(r"-----(?:BEGIN|END) [A-Z ]*PRIVATE KEY-----")
+_PEM_ABERTO = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)",
+    re.DOTALL,
+)
+
+
+def remover_linhas_com_segredo(texto: str) -> tuple[str, int]:
+    """Tira do texto o que parece segredo; devolve (texto, quantos trechos foram tirados).
+
+    Um bloco de chave privada sai inteiro, do BEGIN ao END (ou até o fim, se o END não veio): o miolo em
+    base64 não tem cara de segredo linha a linha e vazaria se só as pontas fossem tiradas. Das demais
+    linhas saem as que `trecho_tem_segredo` acusa.
+    """
+    if not texto:
+        return "", 0
+    tirados = 0
+
+    def _bloco(_m: re.Match) -> str:
+        nonlocal tirados
+        tirados += 1
+        return ""
+
+    sem_pem = _PEM_ABERTO.sub(_bloco, texto)
+    linhas_ok: list[str] = []
+    for linha in sem_pem.splitlines():
+        if _PEM_PONTA.search(linha) or trecho_tem_segredo(linha):
+            tirados += 1
+        else:
+            linhas_ok.append(linha)
+    return "\n".join(linhas_ok), tirados
+
+
 def redigir_segredos(texto: str) -> str:
     """Devolve o texto inalterado; trechos com segredo devem ser descartados inteiros, não mascarados."""
     return texto
