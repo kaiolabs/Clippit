@@ -70,6 +70,49 @@ impl PrivacyGate<'_> {
     }
 }
 
+/// Resultado do motor de regras no daemon (sem conteúdo do clipboard no log).
+pub struct ResultadoRegras {
+    pub ignorar: bool,
+    pub texto: String,
+    pub fixar: bool,
+    pub nomes: Vec<String>,
+}
+
+pub fn aplicar_regras(
+    motor: &clippit_core::rules::MotorRegras,
+    texto: &str,
+    app_id: &str,
+    wm_class: &str,
+) -> ResultadoRegras {
+    use clippit_core::rules::{aplicar, EntradaCopia};
+    let r = aplicar(
+        motor,
+        EntradaCopia {
+            texto,
+            app_id,
+            wm_class,
+        },
+    );
+    ResultadoRegras {
+        ignorar: r.ignorar,
+        texto: r.texto_final,
+        fixar: r.fixar,
+        nomes: r.regras_aplicadas,
+    }
+}
+
+pub fn registrar_regras(nomes: &[String]) {
+    for nome in nomes {
+        info!("Regra ao copiar aplicada: {nome}");
+    }
+}
+
+pub fn registrar_ignorado_por_regra(nomes: &[String]) {
+    for nome in nomes {
+        info!("Conteúdo do clipboard ignorado por regra ({nome})");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
