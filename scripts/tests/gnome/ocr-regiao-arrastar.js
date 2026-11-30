@@ -19,12 +19,15 @@
     let passo = 0;
     GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => {
         passo += 1;
+        // Primeiro o ponteiro chega ao ponto, só no turno seguinte o botão desce: é o que a mão faz, e no GNOME 49+
+        // o clique no mesmo turno do movimento sai com o X do ponto anterior (a região começava em x=0).
         if (passo === 1) {
             mouse.notify_absolute_motion(agora(), 200, 200);
-            mouse.notify_button(agora(), Clutter.BUTTON_PRIMARY, Clutter.ButtonState.PRESSED);
         } else if (passo === 2) {
-            mouse.notify_absolute_motion(agora(), 350, 280);
+            mouse.notify_button(agora(), Clutter.BUTTON_PRIMARY, Clutter.ButtonState.PRESSED);
         } else if (passo === 3) {
+            mouse.notify_absolute_motion(agora(), 350, 280);
+        } else if (passo === 4) {
             mouse.notify_absolute_motion(agora(), 500, 350);
         } else {
             mouse.notify_button(agora(), Clutter.BUTTON_PRIMARY, Clutter.ButtonState.RELEASED);
