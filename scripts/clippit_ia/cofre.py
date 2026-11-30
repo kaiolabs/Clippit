@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import os
 import socket
+import struct
 import sys
 from typing import Any, Optional
 
 _CONECTAR_S = 5
 _LER_S = 40
 _MAX_ADICIONAR = 1 << 20  # 1 MiB
+_MAX_SENHAS_STDIN = 64 << 10  # 64 KiB: até duas senhas de 256 caracteres cabem com folga
 
 
 class ErroCli(Exception):
@@ -32,6 +34,18 @@ def _pedido_json(pedido: Any) -> str:
     return json.dumps(pedido, ensure_ascii=False)
 
 
+def _dono_do_socket_confere(sock: socket.socket) -> bool:
+    """O nome do socket é "abstrato" e não tem permissão de arquivo: qualquer usuário da máquina pode ocupá-lo antes
+    do daemon. No Linux o outro lado do `connect` é identificado pelas credenciais de quem fez o `listen`; só
+    seguimos (e mandamos senha ou segredo) se for o nosso próprio usuário. Na dúvida, não confia."""
+    try:
+        bruto = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII"))
+        _pid, uid, _gid = struct.unpack("iII", bruto)
+    except (OSError, struct.error):
+        return False
+    return uid == os.geteuid()
+
+
 def enviar_ipc(pedido: Any) -> Any:
     nome = _caminho_ipc()
     buf = b""
@@ -42,6 +56,11 @@ def enviar_ipc(pedido: Any) -> Any:
             sock.connect("\0" + nome)
         except (TimeoutError, OSError):
             raise ErroCli("daemon_offline", "O daemon do Clippit não está respondendo.") from None
+        if not _dono_do_socket_confere(sock):
+            raise ErroCli(
+                "io",
+                "O socket do Clippit está nas mãos de outro usuário; não enviei nada.",
+            )
         sock.settimeout(_LER_S)
         try:
             sock.sendall((_pedido_json(pedido) + "\n").encode("utf-8"))
@@ -92,8 +111,16 @@ def _estado_de_resposta(resposta: dict) -> dict:
     }
 
 
+def _ler_stdin_limitado(limite: int, mensagem: str) -> bytes:
+    """Lê o stdin até `limite` bytes: um pipe sem fim não pode encher a memória antes de a conferência rodar."""
+    dados = sys.stdin.buffer.read(limite + 1)
+    if len(dados) > limite:
+        raise ErroCli("bad_request", mensagem)
+    return dados
+
+
 def _ler_senha_uma_linha() -> str:
-    dados = sys.stdin.buffer.read()
+    dados = _ler_stdin_limitado(_MAX_SENHAS_STDIN, "Senha grande demais.")
     if not dados:
         raise ErroCli("bad_request", "Falta a senha no stdin.")
     linhas = dados.split(b"\n", 1)
@@ -101,7 +128,7 @@ def _ler_senha_uma_linha() -> str:
 
 
 def _ler_senhas_duas() -> tuple[str, str]:
-    dados = sys.stdin.buffer.read()
+    dados = _ler_stdin_limitado(_MAX_SENHAS_STDIN, "Senha grande demais.")
     if not dados:
         raise ErroCli("bad_request", "Falta a senha no stdin.")
     partes = dados.split(b"\n")
@@ -111,9 +138,7 @@ def _ler_senhas_duas() -> tuple[str, str]:
 
 
 def _ler_texto_eof() -> str:
-    dados = sys.stdin.buffer.read()
-    if len(dados) > _MAX_ADICIONAR:
-        raise ErroCli("bad_request", "Texto grande demais (máx. 1 MiB).")
+    dados = _ler_stdin_limitado(_MAX_ADICIONAR, "Texto grande demais (máx. 1 MiB).")
     return dados.decode("utf-8")
 
 
@@ -294,21 +319,30 @@ def _texto_da_origem(busca, ref_apagar: str, origem: str) -> str:
 
 
 def _referencias_do_texto(busca, texto: str, ref_escolhida: str) -> list[str]:
-    """Todas as cópias do mesmo texto fora do cofre: os fixados e as linhas de texto do histórico.
+    """Todas as cópias em texto do mesmo segredo fora do cofre: os fixados e as linhas de texto do histórico.
 
     Apagar só a entrada escolhida deixaria o segredo à vista: a mesma coisa copiada duas vezes vira duas
-    linhas, e um fixado convive com a linha de onde veio. A escolhida vem primeiro.
+    linhas, e um fixado convive com a linha de onde veio. A escolhida vem primeiro. Imagens (um print que mostre
+    o segredo, com ou sem OCR) são outro conteúdo e ficam como estão.
     """
     refs = [ref_escolhida]
+    # Espaços e quebras de linha nas pontas não mudam o segredo: a mesma chave copiada com e sem o "\n" final
+    # (ou colada de um terminal) é a mesma coisa para quem a olha.
+    alvo = texto.strip()
+    if not alvo:
+        return refs
     for pin in busca._pins():
-        if pin.get("id") and pin.get("tipo") != "image" and not pin.get("imagem") and pin.get("texto") == texto:
-            refs.append(pin["id"])
+        if pin.get("id") and pin.get("tipo") != "image" and not pin.get("imagem"):
+            if (pin.get("texto") or "").strip() == alvo:
+                refs.append(pin["id"])
     with busca._db() as c:
-        for (eid,) in c.execute(
-            "SELECT id FROM clipboard_history WHERE content_type = 'text' AND content_text = ?",
-            (texto,),
+        # `instr` só afunila (as linhas que contêm o texto); quem decide é a comparação abaixo.
+        for eid, conteudo in c.execute(
+            "SELECT id, content_text FROM clipboard_history WHERE content_type = 'text' AND instr(content_text, ?) > 0",
+            (alvo,),
         ):
-            refs.append(str(eid))
+            if (conteudo or "").strip() == alvo:
+                refs.append(str(eid))
     return list(dict.fromkeys(refs))
 
 

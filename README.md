@@ -22,7 +22,7 @@ only when you ask for a web search or turn on a provider under **AI Providers**.
 | **Read text from the screen** *(opt-in)* — drag a rectangle and the text in it is read locally (OCR) and copied | `Ctrl+Alt+R` |
 | **Developer toolbox** — JSON, Base64, URL, hashes, UUID, timestamps, JWT decode and case conversions, right in the launcher | `>` in the launcher |
 | **Browser bookmarks and history** *(opt-in)* — matching bookmarks (and history) from Firefox and Chromium-based browsers in the launcher search | — |
-| **History vault** — API keys and passwords in an encrypted file, out of the history; moving a clip there erases every copy; it locks itself when idle, on screen lock and on suspend | command **Cofre** (`atalho_cofre` optional) |
+| **History vault** — API keys and passwords in an encrypted file, out of the history; moving a clip there erases every text copy (screenshots that show it are left alone); it locks itself when idle, on screen lock and on suspend | command **Cofre** (`atalho_cofre` optional) |
 | **AI chat** — a local LLM with 38 tools: web search, open apps, move windows, volume/brightness, read and organize files, convert PDFs and images, git status, background build tasks, notes, reminders… | `Alt+I` |
 | **Text actions** — summarize, translate, explain or rewrite the selected text | `Alt+A` |
 | **Spell checker** — a badge next to any text field; one key fixes everything | `Alt+O` / `Alt+S` |

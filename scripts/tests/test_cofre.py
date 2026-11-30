@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests.test_daemon_cofre_falso import DaemonCofreFalso
 
@@ -60,23 +61,51 @@ class TestCofreCli(unittest.TestCase):
         self.assertNotIn(self.senha, err)
 
     def test_daemon_demorou_resposta_io(self):
-        import unittest.mock as mock
-
         from clippit_ia import cofre
 
-        os.environ["CLIPPIT_TESTE_ISOLADO"] = "1"
-        os.environ["CLIPPIT_IPC_PATH"] = self.sock
         self.daemon._atraso_leitura_s = 0.3
-        try:
+        self.addCleanup(setattr, self.daemon, "_atraso_leitura_s", 0.0)
+        with mock.patch.dict(
+            os.environ, {"CLIPPIT_TESTE_ISOLADO": "1", "CLIPPIT_IPC_PATH": self.sock}
+        ):
             with mock.patch.object(cofre, "_LER_S", 0.05):
                 with self.assertRaises(cofre.ErroCli) as ctx:
                     cofre.enviar_ipc("VaultStatus")
-            self.assertEqual(ctx.exception.codigo, "io")
-            self.assertIn("demorou", ctx.exception.mensagem)
-        finally:
-            self.daemon._atraso_leitura_s = 0.0
-            os.environ.pop("CLIPPIT_TESTE_ISOLADO", None)
-            os.environ.pop("CLIPPIT_IPC_PATH", None)
+        self.assertEqual(ctx.exception.codigo, "io")
+        self.assertIn("demorou", ctx.exception.mensagem)
+
+    def test_nao_manda_nada_ao_socket_de_outro_usuario(self):
+        from clippit_ia import cofre
+
+        # O nome do socket é abstrato: quem o ocupou antes do daemon não pode receber a senha. Não dá para subir
+        # um servidor de outro usuário num teste, então o "eu" do cliente é que muda.
+        with mock.patch.dict(
+            os.environ, {"CLIPPIT_TESTE_ISOLADO": "1", "CLIPPIT_IPC_PATH": self.sock}
+        ):
+            with mock.patch.object(cofre.os, "geteuid", return_value=os.geteuid() + 1):
+                with self.assertRaises(cofre.ErroCli) as ctx:
+                    cofre.enviar_ipc({"VaultUnlock": {"passphrase": "senha-que-nao-pode-sair"}})
+            self.assertIn("não enviei nada", ctx.exception.mensagem)
+            # O socket verdadeiro (do mesmo usuário) segue atendendo, e só este pedido chegou até ele.
+            cofre.enviar_ipc("VaultStatus")
+        self.assertEqual(self.daemon.pedidos, ["VaultStatus"])
+
+    def test_stdin_sem_fim_e_recusado_antes_de_encher_a_memoria(self):
+        # Mais que o teto de senhas (64 KiB) e mais que o teto de texto (1 MiB): recusado sem falar com o daemon.
+        dados, _, code = rodar_cofre(self.env, ["criar"], b"a" * ((64 << 10) + 1))
+        self.assertEqual(code, 0)
+        self.assertEqual(dados["erro"]["codigo"], "bad_request")
+        self.assertIn("Senha grande demais", dados["erro"]["mensagem"])
+        dados, _, _ = rodar_cofre(self.env, ["adicionar"], b"x" * ((1 << 20) + 1))
+        self.assertEqual(dados["erro"]["codigo"], "bad_request")
+        self.assertIn("1 MiB", dados["erro"]["mensagem"])
+        self.assertEqual(self.daemon.pedidos, [])
+
+    def test_texto_no_teto_de_1_mib_chega_ao_daemon(self):
+        # Exatamente 1 MiB passa pela conferência da CLI (quem recusa é o limite de 128 KiB do cofre).
+        rodar_cofre(self.env, ["criar"], (self.senha + "\n").encode())
+        dados, _, _ = rodar_cofre(self.env, ["adicionar"], b"x" * (1 << 20))
+        self.assertEqual(dados["erro"]["codigo"], "too_large")
 
     def test_daemon_offline(self):
         env = {**self.env, "CLIPPIT_IPC_PATH": f"/tmp/clippit-teste-morto-{os.getpid()}.sock"}
@@ -174,7 +203,10 @@ class TestCofreMover(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.data = self.tmp.name
         self.db = os.path.join(self.data, "history.db")
-        os.environ["CLIPPIT_DATA_DIR"] = self.data
+        # O ambiente do processo volta ao que era ao fim de cada teste (nada de apontar para pastas já apagadas).
+        patcher = mock.patch.dict(os.environ, {"CLIPPIT_DATA_DIR": self.data})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         schema_novo(self.db)
         self.busca = load_busca()
         self.busca.DATA = self.data
@@ -191,15 +223,11 @@ class TestCofreMover(unittest.TestCase):
         }
         os.environ["CLIPPIT_TESTE_ISOLADO"] = "1"
         os.environ["CLIPPIT_IPC_PATH"] = self.sock
-        os.environ["CLIPPIT_DATA_DIR"] = self.data
         self.senha = "senha-mover-ok"
 
     def tearDown(self):
         self.daemon.parar()
         self.tmp.cleanup()
-        os.environ.pop("CLIPPIT_TESTE_ISOLADO", None)
-        os.environ.pop("CLIPPIT_IPC_PATH", None)
-        os.environ.pop("CLIPPIT_DATA_DIR", None)
 
     def _inserir_historico(self, texto: str) -> int:
         import sqlite3
@@ -223,8 +251,6 @@ class TestCofreMover(unittest.TestCase):
         self.assertFalse(self.busca.apagar(eid))
 
     def test_mover_source_not_removed_in_process(self):
-        import unittest.mock as mock
-
         from clippit_ia import cofre
 
         marcador = "FALHA-" + "f" * 20
@@ -243,8 +269,6 @@ class TestCofreMover(unittest.TestCase):
         self.assertIn("id", ctx.exception.extra)
 
     def test_mover_nao_apaga_se_guardar_falhar(self):
-        import unittest.mock as mock
-
         from clippit_ia import cofre
 
         texto = "NAOMOVER" + "a" * 20
@@ -307,6 +331,29 @@ class TestCofreMover(unittest.TestCase):
         self.assertEqual([x["rotulo"] for x in lista], ["Chave fixada"])
         self.assertEqual(lista[0]["origem"], "fixado")
 
+    def test_mover_leva_junto_as_copias_que_so_diferem_nas_pontas(self):
+        segredo = "PONTAS" + "g" * 25
+        e1 = self._inserir_historico(segredo)
+        e2 = self._inserir_historico(segredo + "\n")
+        e3 = self._inserir_historico("  " + segredo + "\t ")
+        no_meio = self._inserir_historico("uso " + segredo + " no meio de uma frase")
+        self.busca._save_pins(
+            [
+                {"id": "p1", "tipo": "text", "texto": segredo + "\r\n", "origem_id": e2},
+                {"id": "p2", "tipo": "text", "texto": "outro fixado que fica", "origem_id": no_meio},
+            ]
+        )
+        rodar_cofre(self.env, ["criar"], (self.senha + "\n").encode())
+        dados, _, _ = rodar_cofre(self.env, ["mover", str(e1)])
+        self.assertTrue(dados.get("apagado_do_historico"), dados)
+        # a escolhida, a com "\n", a com espaços e o fixado com "\r\n"; a frase que só CONTÉM o segredo fica
+        self.assertEqual(dados.get("copias_apagadas"), 4)
+        with self.busca._db() as c:
+            ids = [r[0] for r in c.execute("SELECT id FROM clipboard_history ORDER BY id")]
+        self.assertEqual(ids, [no_meio])
+        self.assertEqual([p["id"] for p in self.busca._pins()], ["p2"])
+        self.assertNotIn(e3, ids)
+
     def test_mover_texto_ja_no_cofre_nao_duplica_mas_apaga_as_copias(self):
         segredo = "JACOFRE" + "d" * 25
         rodar_cofre(self.env, ["criar"], (self.senha + "\n").encode())
@@ -322,8 +369,6 @@ class TestCofreMover(unittest.TestCase):
         self.assertEqual(len(lista), 1)
 
     def test_mover_uma_copia_que_nao_apaga_vira_source_not_removed(self):
-        import unittest.mock as mock
-
         from clippit_ia import cofre
 
         segredo = "PARCIAL" + "e" * 25

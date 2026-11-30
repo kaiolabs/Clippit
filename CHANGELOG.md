@@ -159,8 +159,9 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   is cleared after `cofre_limpar_copia_s` if it still holds the secret), reveal for 10 s, rename, delete, change the
   passphrase, export and import a backup file protected by its own passphrase. **Mover para o cofre** (from the
   history, from pinned items, or from a list of clips that look like secrets) stores the text first and then erases
-  *every* copy, the pinned ones and every history row with the same text, using SQLite `secure_delete` and a WAL
-  checkpoint (best effort on SSDs and copy-on-write filesystems). The vault locks by itself after
+  *every* text copy, the pinned ones and every history row with the same text (differences in spaces and line
+  breaks at the ends do not matter; a sentence that merely contains it is kept, and so are screenshots that show
+  it), using SQLite `secure_delete` and a WAL checkpoint (best effort on SSDs and copy-on-write filesystems). The vault locks by itself after
   `[vault] auto_lock_minutes` (default 5), when the screen locks, on suspend and when the extension is turned off.
   What you type in the vault screen is never used as a search query and is not remembered when the launcher closes.
   On purpose, it is **not** encryption of the whole history, it holds text only (500 items, 128 KiB each), and while

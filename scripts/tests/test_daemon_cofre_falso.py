@@ -49,6 +49,8 @@ class DaemonCofreFalso:
         self._falhar_proximo_lock = False
         self._lixo_resposta = False
         self._atraso_leitura_s = 0.0
+        # Todo pedido que chegou inteiro (os testes conferem que nada foi enviado a quem não devia).
+        self.pedidos: list[object] = []
 
     def _novo_id(self) -> str:
         self._seq += 1
@@ -180,6 +182,7 @@ class DaemonCofreFalso:
                     return
                 buf += pedaco
             pedido = json.loads(buf.decode("utf-8").strip())
+            self.pedidos.append(pedido)
             if self._lixo_resposta:
                 conn.sendall(b"isto-nao-e-json\n")
                 return
