@@ -90,6 +90,48 @@ fn mostrar_erro_ler(est: &EstadoPagina, aviso: &gtk::Label) {
     }
 }
 
+/// Aplica `mudanca` numa cópia do estado, grava o arquivo e só então adota a cópia.
+///
+/// Se a gravação falhar (disco cheio, sem permissão, arquivo ilegível ainda sem confirmação), o estado em
+/// memória fica como estava: a lista continua igual ao que está no disco e tentar de novo não repete a mudança.
+fn aplicar_e_gravar(
+    path: &Rc<PathBuf>,
+    estado: &Rc<RefCell<EstadoPagina>>,
+    substituir_confirmado: bool,
+    mudanca: impl FnOnce(&mut ArquivoRegras),
+) -> Result<(), String> {
+    let mut novo = estado.borrow().clone();
+    mudanca(&mut novo.arq);
+    gravar_estado(path, &novo, substituir_confirmado)?;
+    // O arquivo agora é um TOML válido, escrito por nós.
+    novo.disco_invalido = false;
+    novo.disco_invalido_msg = None;
+    *estado.borrow_mut() = novo;
+    Ok(())
+}
+
+/// Redesenha a lista a partir do estado (se a gravação falhou, é o de antes e o interruptor volta ao lugar) e só
+/// depois mostra o erro: `redesenhar_lista` esconde o aviso anterior e apagaria a mensagem recém-criada.
+fn depois_de_gravar(
+    resultado: Result<(), String>,
+    lista: &gtk::ListBox,
+    err: &gtk::Label,
+    path: &Rc<PathBuf>,
+    estado: &Rc<RefCell<EstadoPagina>>,
+    substituir_ok: &Rc<RefCell<bool>>,
+    aviso_disco: &gtk::Label,
+) {
+    {
+        let st = estado.borrow();
+        mostrar_erro_ler(&st, aviso_disco);
+        redesenhar_lista(lista, &st, err, path, estado, substituir_ok, aviso_disco);
+    }
+    if let Err(e) = resultado {
+        err.set_text(&e);
+        err.set_visible(true);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn redesenhar_lista(
     lista: &gtk::ListBox,
@@ -131,16 +173,15 @@ fn redesenhar_lista(
         let sub_ok = substituir_ok.clone();
         let aviso_c = aviso_disco.clone();
         sw.connect_active_notify(move |s| {
-            let mut st = estado_c.borrow_mut();
-            if let Some(a) = st.arq.regra.get_mut(idx) {
-                a.ativa = s.is_active();
-            }
-            if let Err(e) = gravar_estado(&path_c, &st, *sub_ok.borrow()) {
-                err_c.set_text(&e);
-                err_c.set_visible(true);
-            }
-            mostrar_erro_ler(&st, &aviso_c);
-            redesenhar_lista(&lista_c, &st, &err_c, &path_c, &estado_c, &sub_ok, &aviso_c);
+            let ativa = s.is_active();
+            let resultado = aplicar_e_gravar(&path_c, &estado_c, *sub_ok.borrow(), |arq| {
+                if let Some(a) = arq.regra.get_mut(idx) {
+                    a.ativa = ativa;
+                }
+            });
+            depois_de_gravar(
+                resultado, &lista_c, &err_c, &path_c, &estado_c, &sub_ok, &aviso_c,
+            );
         });
         row.add_suffix(&sw);
 
@@ -173,14 +214,14 @@ fn redesenhar_lista(
                 if r != "ok" {
                     return;
                 }
-                let mut st = estado_i.borrow_mut();
-                st.arq.regra.remove(idx);
-                if let Err(e) = gravar_estado(&path_i, &st, *sub_i.borrow()) {
-                    err_i.set_text(&e);
-                    err_i.set_visible(true);
-                }
-                mostrar_erro_ler(&st, &aviso_i);
-                redesenhar_lista(&lista_i, &st, &err_i, &path_i, &estado_i, &sub_i, &aviso_i);
+                let resultado = aplicar_e_gravar(&path_i, &estado_i, *sub_i.borrow(), |arq| {
+                    if idx < arq.regra.len() {
+                        arq.regra.remove(idx);
+                    }
+                });
+                depois_de_gravar(
+                    resultado, &lista_i, &err_i, &path_i, &estado_i, &sub_i, &aviso_i,
+                );
             });
             dialog.present();
         });
@@ -196,11 +237,12 @@ fn redesenhar_lista(
         let sub_u = substituir_ok.clone();
         let aviso_u = aviso_disco.clone();
         up.connect_clicked(move |_| {
-            let mut st = estado_u.borrow_mut();
-            reordenar(&mut st.arq.regra, idx, MoverDirecao::Cima);
-            let _ = gravar_estado(&path_u, &st, *sub_u.borrow());
-            mostrar_erro_ler(&st, &aviso_u);
-            redesenhar_lista(&lista_u, &st, &err_u, &path_u, &estado_u, &sub_u, &aviso_u);
+            let resultado = aplicar_e_gravar(&path_u, &estado_u, *sub_u.borrow(), |arq| {
+                reordenar(&mut arq.regra, idx, MoverDirecao::Cima);
+            });
+            depois_de_gravar(
+                resultado, &lista_u, &err_u, &path_u, &estado_u, &sub_u, &aviso_u,
+            );
         });
         row.add_suffix(&up);
 
@@ -214,12 +256,11 @@ fn redesenhar_lista(
         let sub_dn = substituir_ok.clone();
         let aviso_dn = aviso_disco.clone();
         down.connect_clicked(move |_| {
-            let mut st = estado_dn.borrow_mut();
-            reordenar(&mut st.arq.regra, idx, MoverDirecao::Baixo);
-            let _ = gravar_estado(&path_dn, &st, *sub_dn.borrow());
-            mostrar_erro_ler(&st, &aviso_dn);
-            redesenhar_lista(
-                &lista_dn, &st, &err_dn, &path_dn, &estado_dn, &sub_dn, &aviso_dn,
+            let resultado = aplicar_e_gravar(&path_dn, &estado_dn, *sub_dn.borrow(), |arq| {
+                reordenar(&mut arq.regra, idx, MoverDirecao::Baixo);
+            });
+            depois_de_gravar(
+                resultado, &lista_dn, &err_dn, &path_dn, &estado_dn, &sub_dn, &aviso_dn,
             );
         });
         row.add_suffix(&down);
@@ -347,14 +388,12 @@ pub fn create_page() -> gtk::Widget {
     let sub_s = substituir_ok.clone();
     let aviso_s = aviso_disco.clone();
     btn_sug.connect_clicked(move |_| {
-        let mut st = estado_s.borrow_mut();
-        adicionar_sugestoes(&mut st.arq, sugestoes_desligadas());
-        if let Err(e) = gravar_estado(&path_s, &st, *sub_s.borrow()) {
-            err_s.set_text(&e);
-            err_s.set_visible(true);
-        }
-        mostrar_erro_ler(&st, &aviso_s);
-        redesenhar_lista(&lista_s, &st, &err_s, &path_s, &estado_s, &sub_s, &aviso_s);
+        let resultado = aplicar_e_gravar(&path_s, &estado_s, *sub_s.borrow(), |arq| {
+            adicionar_sugestoes(arq, sugestoes_desligadas())
+        });
+        depois_de_gravar(
+            resultado, &lista_s, &err_s, &path_s, &estado_s, &sub_s, &aviso_s,
+        );
     });
 
     btn_test.connect_clicked(move |b| {
@@ -380,7 +419,9 @@ fn salvar_apos_edicao(
     aviso_disco: &gtk::Label,
     err_local: &gtk::Label,
 ) {
-    let mut st = estado.borrow_mut();
+    // Trabalha numa cópia: se a gravação falhar, o estado da página não ganha a regra e salvar de novo
+    // (depois de liberar espaço, por exemplo) não a duplica.
+    let mut st = estado.borrow().clone();
     if novo {
         if !pode_adicionar_regra(st.arq.regra.len()) {
             err_local.set_text(&t!("rules.limit_rules"));
@@ -402,14 +443,15 @@ fn salvar_apos_edicao(
         err_local.set_visible(true);
         return;
     }
-    if st.disco_invalido {
-        st.disco_invalido = false;
-        st.disco_invalido_msg = None;
-        *substituir_ok.borrow_mut() = true;
-    }
+    // Substituir o arquivo ilegível já foi confirmado: depois de gravar ele passa a ser um TOML válido nosso.
+    st.disco_invalido = false;
+    st.disco_invalido_msg = None;
     match gravar_estado(path, &st, true) {
         Ok(()) => {
+            *estado.borrow_mut() = st;
+            *substituir_ok.borrow_mut() = true;
             dialog.close();
+            let st = estado.borrow();
             mostrar_erro_ler(&st, aviso_disco);
             redesenhar_lista(
                 lista,
@@ -1012,4 +1054,128 @@ fn abrir_teste(parent: &gtk::Window, estado: &Rc<RefCell<EstadoPagina>>) {
         });
     }
     dlg.present();
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    fn regra(nome: &str) -> RegraToml {
+        RegraToml {
+            nome: nome.to_string(),
+            ativa: true,
+            reescrever: false,
+            quando: QuandoToml::default(),
+            fazer: vec![FazerToml::Nome("aparar".to_string())],
+            de: String::new(),
+            para: String::new(),
+        }
+    }
+
+    fn pasta(nome: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "clippit-regras-ui-{nome}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    fn estado_com(regras: &[&str]) -> Rc<RefCell<EstadoPagina>> {
+        let arq = ArquivoRegras {
+            regra: regras.iter().map(|n| regra(n)).collect(),
+        };
+        Rc::new(RefCell::new(EstadoPagina {
+            arq,
+            disco_invalido: false,
+            disco_invalido_msg: None,
+        }))
+    }
+
+    fn nomes(estado: &Rc<RefCell<EstadoPagina>>) -> Vec<String> {
+        estado
+            .borrow()
+            .arq
+            .regra
+            .iter()
+            .map(|r| r.nome.clone())
+            .collect()
+    }
+
+    #[test]
+    fn grava_e_adota_a_mudanca() {
+        let dir = pasta("ok");
+        let path = Rc::new(dir.join("regras.toml"));
+        let estado = estado_com(&["a", "b"]);
+        aplicar_e_gravar(&path, &estado, false, |arq| {
+            arq.regra.remove(0);
+        })
+        .unwrap();
+        assert_eq!(nomes(&estado), ["b"]);
+        let no_disco = tentar_ler(&path);
+        assert!(
+            matches!(&no_disco, LeituraRegras::Ok(a) if a.regra.len() == 1),
+            "{no_disco:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn falha_na_gravacao_deixa_o_estado_como_estava() {
+        let dir = pasta("falha");
+        // O "diretório" de config é um arquivo comum: criar a pasta e gravar falham.
+        let arquivo = dir.join("nao-e-pasta");
+        std::fs::write(&arquivo, b"x").unwrap();
+        let path = Rc::new(arquivo.join("regras.toml"));
+        let estado = estado_com(&["a", "b"]);
+
+        let erro = aplicar_e_gravar(&path, &estado, false, |arq| {
+            arq.regra.push(regra("nova"));
+            arq.regra.remove(0);
+        })
+        .unwrap_err();
+
+        assert!(!erro.is_empty());
+        assert_eq!(
+            nomes(&estado),
+            ["a", "b"],
+            "a lista não pode divergir do disco"
+        );
+        // Tentar de novo depois de resolver o problema não duplica nada.
+        let ok = Rc::new(dir.join("regras.toml"));
+        aplicar_e_gravar(&ok, &estado, false, |arq| arq.regra.push(regra("nova"))).unwrap();
+        assert_eq!(nomes(&estado), ["a", "b", "nova"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn arquivo_ilegivel_so_e_substituido_com_confirmacao() {
+        let dir = pasta("invalido");
+        let path = Rc::new(dir.join("regras.toml"));
+        std::fs::write(&*path, "[[regra]\nlixo").unwrap();
+        let estado = Rc::new(RefCell::new(EstadoPagina::carregar(&path)));
+        assert!(estado.borrow().disco_invalido);
+
+        let sem_confirmar =
+            aplicar_e_gravar(&path, &estado, false, |arq| arq.regra.push(regra("x")));
+        assert!(sem_confirmar.is_err());
+        assert!(
+            estado.borrow().arq.regra.is_empty(),
+            "nada entra no estado sem a confirmação"
+        );
+        assert_eq!(std::fs::read_to_string(&*path).unwrap(), "[[regra]\nlixo");
+
+        aplicar_e_gravar(&path, &estado, true, |arq| arq.regra.push(regra("x"))).unwrap();
+        assert_eq!(nomes(&estado), ["x"]);
+        assert!(
+            !estado.borrow().disco_invalido,
+            "depois de gravar o arquivo é válido"
+        );
+        assert!(matches!(tentar_ler(&path), LeituraRegras::Ok(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
