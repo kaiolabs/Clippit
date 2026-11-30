@@ -435,6 +435,9 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                                                         .ocr
                                                                         .languages
                                                                         .clone();
+                                                                    let detectar_segredos = config
+                                                                        .privacy
+                                                                        .detect_secrets;
                                                                     let db_path = dirs::data_local_dir(
                                                                 )
                                                                 .expect(
@@ -454,6 +457,7 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                                                                         path_clone,
                                                                         languages,
                                                                         db_path,
+                                                                        detectar_segredos,
                                                                     )
                                                                     .await;
                                                                     });
