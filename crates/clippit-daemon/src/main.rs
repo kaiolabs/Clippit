@@ -1,6 +1,7 @@
 mod hotkey;
 mod monitor;
 mod ocr_processor;
+mod retry;
 
 use anyhow::Result;
 use clippit_core::HistoryManager;
