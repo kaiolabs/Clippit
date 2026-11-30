@@ -2,6 +2,7 @@ pub mod config;
 pub mod history;
 pub mod meta;
 pub mod privacy;
+pub mod rules;
 pub mod storage;
 pub mod tools;
 pub mod types;
