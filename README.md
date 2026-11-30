@@ -18,6 +18,10 @@ only when you ask for a web search or turn on a provider under **AI Providers**.
 | **Background agents** — close the launcher and the AI keeps working; a notification tells you when it is done or needs you, and **O que a IA fez** shows (and undoes) what it did | `Shift+Esc` stops |
 | **Copy rules** — skip, trim, clean tracking links, replace or pin what you copy, per app or type | — |
 | **External agents** *(opt-in)* — an MCP server so Claude Code, Codex or Cursor can search your history and documents (read-only) | — |
+| **Global dictation** *(opt-in)* — speak in any app: the text is pasted into the focused field, or **Ditar para a IA** sends it to the chat | `Ctrl+Alt+V` records / stops |
+| **Read text from the screen** *(opt-in)* — drag a rectangle and the text in it is read locally (OCR) and copied | `Ctrl+Alt+R` |
+| **Developer toolbox** — JSON, Base64, URL, hashes, UUID, timestamps, JWT decode and case conversions, right in the launcher | `>` in the launcher |
+| **Browser bookmarks and history** *(opt-in)* — matching bookmarks (and history) from Firefox and Chromium-based browsers in the launcher search | — |
 | **AI chat** — a local LLM with 38 tools: web search, open apps, move windows, volume/brightness, read and organize files, convert PDFs and images, git status, background build tasks, notes, reminders… | `Alt+I` |
 | **Text actions** — summarize, translate, explain or rewrite the selected text | `Alt+A` |
 | **Spell checker** — a badge next to any text field; one key fixes everything | `Alt+O` / `Alt+S` |
@@ -198,6 +202,14 @@ opt in.
   at the "ask approval" access level; **Enter** only approves after a 0.6 s pause.
 - **External agents (MCP)** are off until you turn them on; they only read (history and documents, each its own
   switch), never see lines that look like secrets, and every read is logged in **O que a IA fez**.
+- **Global dictation and OCR by region** are off until you turn them on, and their keys are only reserved while
+  they are on. The recording and the screenshot live for seconds in a folder only you can read and are deleted
+  right after; the text that comes out goes through the clipboard, so the history can keep it under the usual
+  privacy rules. The one exception to "runs on your computer": if you also turn on cleanup of dictated text and
+  the chat uses a cloud model, that text is sent to the provider. These features, the developer toolbox and the
+  browser search exist only in the GNOME extension for now.
+- **Browser search** is off until you turn it on; it only reads your bookmarks (and, if you choose, history),
+  drops URLs that carry credentials or tokens, and never copies anything into the clipboard history.
 
 ## Documentation
 

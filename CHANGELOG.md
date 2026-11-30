@@ -127,6 +127,29 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   text or regex. **Settings → Regras** edits, orders and tests them (and offers ready-made examples, always off).
   A rule changes what is **kept in the history**, not what is on the system clipboard. See
   [docs/rules.md](docs/rules.md).
+- **Global dictation (opt-in):** turn on `ditado_global` and `Ctrl+Alt+V` (`atalho_ditado_global`) records from the
+  microphone in any app; press it again and the speech is transcribed on this computer and pasted into the focused
+  field (Esc cancels). **Ditar para a IA** (`atalho_ditar_ia`, no key until you set one) sends what you say to the AI
+  chat as the question instead, and `ditado_modo = ia` makes the main key do the same. The recording lives for the
+  seconds it takes in a folder only you can read and is deleted right after (also when cancelled, when the recorder
+  stops answering, or when the extension is turned off). `ditado_limpar` asks the chat model to fix punctuation
+  before pasting: with a cloud model that text goes to the provider, under the usual cloud consent and limits. The
+  pasted text goes through the clipboard like any paste, so the history can keep it under the normal privacy rules.
+  GNOME extension only.
+- **OCR by region (opt-in):** with `ocr_regiao` on, `Ctrl+Alt+R` (`atalho_ocr_regiao`; the key is only reserved
+  while the switch is on) lets you drag a rectangle over the screen, and the text in it is read locally with
+  Tesseract and copied (Esc cancels). The screenshot is written to a folder only you can read, used once and deleted
+  right away, also on error; the languages come from `[ocr] languages` in `config.toml` (default `por+eng`). The
+  copied text can enter the history under the normal privacy rules. GNOME extension only.
+- **Developer toolbox:** type `>` in the launcher (or pick **Ferramentas de desenvolvedor**) for JSON format and
+  minify, Base64, URL encode and decode, SHA-256, SHA-1 and MD5, UUID v4, timestamp and date conversion, JWT decode
+  (read-only, no signature check) and camelCase, snake_case, kebab-case and upper/lower case, plus character, word
+  and line counts. Everything runs locally; turn it off with `devtools`. GNOME extension only.
+- **Browser bookmarks and history in the launcher search (opt-in):** `navegador_busca` shows matching bookmarks from
+  Firefox, Chrome, Chromium, Brave, Edge and Vivaldi in the root search, and `navegador_historico` adds the browsing
+  history. Read-only and local; nothing is added to the clipboard history or the semantic index, the browser's
+  database is read from a private temporary copy that is deleted right after, and URLs that carry credentials or
+  sensitive query parameters are dropped. GNOME extension only.
 
 ### Changed
 - **Derived data follows the history:** the vector cache and the document index are erased when you clear the

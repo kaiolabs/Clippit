@@ -18,6 +18,10 @@ para a nuvem — só quando você pede uma pesquisa na web ou liga um provedor e
 | **Agentes em segundo plano** — feche o lançador e a IA continua; uma notificação avisa quando termina ou precisa de você, e **O que a IA fez** mostra (e desfaz) o que ela fez | `Shift+Esc` para |
 | **Regras ao copiar** — ignore, apare, limpe links de rastreamento, substitua ou fixe o que você copia, por app ou tipo | — |
 | **Agentes externos** *(opcional)* — um servidor MCP para o Claude Code, o Codex ou o Cursor procurarem no seu histórico e nos documentos (só leitura) | — |
+| **Ditado em qualquer lugar** *(opcional)* — fale em qualquer app: o texto é colado no campo em foco, ou **Ditar para a IA** manda para o chat | `Ctrl+Alt+V` grava / termina |
+| **Ler texto da tela** *(opcional)* — arraste um retângulo e o texto dele é lido aqui mesmo (OCR) e copiado | `Ctrl+Alt+R` |
+| **Caixa de ferramentas do dev** — JSON, Base64, URL, hashes, UUID, timestamps, JWT e trocas de caixa, direto no lançador | `>` no lançador |
+| **Favoritos e histórico do navegador** *(opcional)* — favoritos (e histórico) do Firefox e dos navegadores baseados em Chromium na busca do lançador | — |
 | **Chat com a IA** — modelo local com 38 ferramentas: pesquisar na web, abrir apps, mexer em janelas, volume e brilho, ler e organizar arquivos, converter PDF e imagens, git, tarefas no fundo, notas, lembretes… | `Alt+I` |
 | **Ações no texto** — resumir, traduzir, explicar ou reescrever o texto selecionado | `Alt+A` |
 | **Corretor** — um selo ao lado de qualquer campo de texto; uma tecla corrige tudo | `Alt+O` / `Alt+S` |
@@ -194,6 +198,15 @@ existir). A nuvem vem **desligada** até você consentir.
   confirma depois de uma pausa de 0,6 s.
 - Os **agentes externos (MCP)** ficam desligados até você ligar; só leem (histórico e documentos, cada um com seu
   interruptor), nunca veem linhas que pareçam segredo, e toda leitura aparece em **O que a IA fez**.
+- O **ditado em qualquer lugar** e a **leitura de texto por região** ficam desligados até você ligar, e as teclas
+  deles só são reservadas enquanto estiverem ligados. A gravação e a imagem existem por segundos numa pasta que só
+  você lê e são apagadas logo depois; o texto que sai passa pela área de transferência, então o histórico pode
+  guardá-lo, com as mesmas regras de privacidade. A única exceção ao "roda no seu computador": se você ligar também
+  a limpeza do texto ditado e o chat usar um modelo na nuvem, esse texto vai para o provedor. Esses recursos, a
+  caixa de ferramentas do dev e a busca no navegador existem só na extensão do GNOME por enquanto.
+- A **busca no navegador** fica desligada até você ligar; ela só lê seus favoritos (e o histórico, se você
+  escolher), descarta endereços com credenciais ou tokens e nunca copia nada para o histórico da área de
+  transferência.
 
 ## Documentação
 
