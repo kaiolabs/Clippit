@@ -171,7 +171,10 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   (no swap), task and CPU limits and a time limit, never touches the real GPU (software Mesa; inside `bwrap` when the
   machine has a GPU), uses its own empty system bus, and its `PATH` and `clippit-busca` are fakes so no installed tool
   or database is reached. `test-gnome-smoke-regression.sh` now only passes a case when the extension was really broken,
-  the Shell came up, and the smoke failed for the expected reason (the previous version always passed).
+  the Shell came up, and the smoke failed for the expected reason (the previous version always passed). The GNOME
+  47–50 canaries now run every smoke section even when one fails and list the ones that did
+  (`GNOME_HEADLESS_SMOKE_CONTINUAR=1`), and the OCR drag prints where the Shell delivered the click when the region
+  comes out wrong.
 - **Derived data follows the history:** the vector cache and the document index are erased when you clear the
   history (all, last hour, clear on exit) or switch the feature off, and the vectors of items removed by
   `auto_delete_days`, the history size limit or **Apagar** in the launcher are pruned (at once for a manual

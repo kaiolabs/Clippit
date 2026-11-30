@@ -30,9 +30,11 @@ _limpar() {
 trap _limpar EXIT
 trap 'exit 130' INT TERM
 
-# _caso <nome> <patch.mjs> <fase: start|smoke> <padrão (egrep) que a mensagem de falha precisa ter>
+# _caso <nome> <patch.mjs> <fase: start|smoke> <padrão (egrep) que a mensagem de falha precisa ter> [continuar]
+# Com "continuar" a fumaça roda no modo dos canários (GNOME_HEADLESS_SMOKE_CONTINUAR=1): não para na primeira seção
+# que falha, então o padrão pode exigir a lista exata de seções que falharam.
 _caso() {
-  local nome="$1" patch="$2" fase="$3" padrao="$4"
+  local nome="$1" patch="$2" fase="$3" padrao="$4" continuar="${5:-}"
   local base="$RAIZ_TESTE/regression-$nome"
   local ext="$FONTES/$nome/clippit-corretor@clippit"
   local saida="$base.out"
@@ -59,7 +61,11 @@ _caso() {
       tail -n 15 "$saida" >&2
       exit 1
     fi
-    "${H[@]}" smoke "$base" >>"$saida" 2>&1 || rc_smoke=$?
+    if [ -n "$continuar" ]; then
+      env GNOME_HEADLESS_SMOKE_CONTINUAR=1 "${H[@]}" smoke "$base" >>"$saida" 2>&1 || rc_smoke=$?
+    else
+      "${H[@]}" smoke "$base" >>"$saida" 2>&1 || rc_smoke=$?
+    fi
     if [ "$rc_smoke" -eq 0 ]; then
       echo "test-gnome-smoke-regression: FALHOU ($nome): a fumaça deveria reprovar a regressão" >&2
       exit 1
@@ -78,7 +84,7 @@ _caso() {
 if [ "$#" -gt 0 ]; then
   CASOS=("$@")
 else
-  CASOS=(orientation cofre-segredo cofre-disable cofre-criar-erro cofre-busca cofre-lembrar cofre-mascara)
+  CASOS=(orientation cofre-segredo cofre-disable cofre-criar-erro cofre-busca cofre-lembrar cofre-mascara ocr-origem)
 fi
 
 for c in "${CASOS[@]}"; do
@@ -90,6 +96,11 @@ for c in "${CASOS[@]}"; do
     cofre-busca) _caso cofre-busca patch-cofre-busca-regression.mjs smoke 'chegou à busca do lançador' ;;
     cofre-lembrar) _caso cofre-lembrar patch-cofre-lembrar-regression.mjs smoke 'FALHA:guardou-o-texto' ;;
     cofre-mascara) _caso cofre-mascara patch-cofre-mascara-regression.mjs smoke 'FALHA:mascara-ficou' ;;
+    # Só a seção do OCR reprova (a lista de seções que falharam é exata): o cofre roda depois dela e passa.
+    ocr-origem)
+      _caso ocr-origem patch-ocr-origem-regression.mjs smoke \
+        'seções que falharam: ditado_ocr \(GNOME' continuar
+      ;;
     *)
       echo "caso desconhecido: $c" >&2
       exit 2

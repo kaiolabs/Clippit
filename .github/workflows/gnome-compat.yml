@@ -81,6 +81,8 @@ jobs:
       - name: Fumaça headless (experimental)
         env:
           GNOME_HEADLESS_BASE: /var/tmp/gs-test-ci
+          # Não para na primeira seção que falha: o canário existe para dizer o que funciona em cada versão.
+          GNOME_HEADLESS_SMOKE_CONTINUAR: '1'
         run: |
           gnome-shell --version
           bash scripts/tests/gnome-headless.sh start gnome-extension/clippit-corretor@clippit "$GNOME_HEADLESS_BASE" || {

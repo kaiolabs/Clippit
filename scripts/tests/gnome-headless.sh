@@ -12,6 +12,9 @@
 #   GNOME_HEADLESS_LOGIND_MOCK=1 — sobe mock logind (containers GNOME ≥47)
 #   GNOME_HEADLESS_BASE — base padrão se omitida
 #   GNOME_HEADLESS_LC_ALL — locale do harness e do Shell (padrão C.UTF-8)
+#   GNOME_HEADLESS_SMOKE_CONTINUAR=1 — a fumaça não para na primeira seção que falha: roda as seguintes e lista todas
+#     as que falharam no fim (continua saindo com erro). Para os canários, que querem saber o que funciona em cada
+#     versão do GNOME.
 #
 # SEGURANÇA — leia antes de mexer. Cada base sobe um GNOME Shell inteiro mais as dezenas de serviços que ele ativa
 # (gvfs, evolution, goa, tracker, ibus...). Testes interrompidos que deixaram isso vivo esgotaram a memória de uma
@@ -653,7 +656,11 @@ _ditado_ocr() {
   mark="$(_marca "$log")"
   rm -f "$BASE/runtime/clippit-corretor/ocr-png-modo"
   _exigir_ok "$BASE" ocr-regiao-arrastar.js || return 1
-  _esperar_log "$log" "$mark" 'ocr r[^ ]*: 18 caracteres copiados (300x150+200+200)' 40 || return 1
+  _esperar_log "$log" "$mark" 'ocr r[^ ]*: 18 caracteres copiados (300x150+200+200)' 40 || {
+    echo "smoke: o que o Shell entregou à sobreposição do OCR (linhas ocr-diag):" >&2
+    tail -n +"$mark" "$log" | grep 'ocr-diag' >&2 || echo "(nenhuma linha ocr-diag)" >&2
+    return 1
+  }
   _exigir_ok "$BASE" ocr-regiao-estado.js || return 1
   sleep 0.5
   _exigir_ok "$BASE" ocr-regiao-area.js || return 1
@@ -715,10 +722,33 @@ _smoke() {
     echo "smoke: captura-pausada ainda existe após retomar ($pausa)" >&2
     exit 1
   fi
-  _turno_fundo "$BASE" || exit 1
-  _ditado_ocr "$BASE" || exit 1
-  _cofre "$BASE" || exit 1
+  # Seções independentes. Por padrão a primeira que falha encerra a fumaça. Com GNOME_HEADLESS_SMOKE_CONTINUAR=1 (os
+  # canários do CI, onde o que interessa é saber o que funciona em cada versão do GNOME) as seguintes ainda rodam e o
+  # fim lista todas as que falharam; o resultado continua sendo falha.
+  local secao falhas=""
+  for secao in _turno_fundo _ditado_ocr _cofre; do
+    if ! "$secao" "$BASE"; then
+      falhas="$falhas ${secao#_}"
+      [ "${GNOME_HEADLESS_SMOKE_CONTINUAR:-0}" = 1 ] || break
+      _limpar_secao "$BASE"
+    fi
+  done
+  if [ -n "$falhas" ]; then
+    echo "smoke: seções que falharam:$falhas (GNOME $(cat "$BASE/shell-major.txt" 2>/dev/null || echo '?'))" >&2
+    exit 1
+  fi
   echo "smoke: OK (GNOME $(cat "$BASE/shell-major.txt" 2>/dev/null || echo '?'), base=$BASE)"
+}
+
+# Depois de uma seção que falhou no meio (só no modo "continuar"): solta o que ela possa ter deixado preso para a
+# próxima começar limpa (sobreposição do OCR, ditado, lançador, teclas reservadas). Melhor esforço.
+_limpar_secao() {
+  local BASE="$1" ev
+  ev="$(_eval "$(_ler_js secao-limpar.js)" "$BASE" 2>&1 || true)"
+  grep -q '"OK"' <<<"$ev" || echo "smoke: limpeza entre seções não confirmou: $ev" >&2
+  # Apagar o arquivo não faz o Shell soltar as teclas (ele só relê quando o arquivo muda): reescreve desligado.
+  _conf "$BASE" 'ditado_global = false' 'ocr_regiao = false'
+  _esperar_atalhos "$BASE" 'ditado=0 ocr=0' || true
 }
 
 # Espera até o cofre-estado.js bater no padrão (ex.: modo=lista).
