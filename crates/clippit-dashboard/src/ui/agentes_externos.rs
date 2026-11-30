@@ -22,14 +22,19 @@ fn switch_conf(key: &'static str, default: bool) -> gtk::Switch {
     sw
 }
 
-fn row_switch(title: &str, subtitle: &str, key: &'static str, default: bool) -> adw::ActionRow {
+fn row_switch(
+    title: &str,
+    subtitle: &str,
+    key: &'static str,
+    default: bool,
+) -> (adw::ActionRow, gtk::Switch) {
     let row = adw::ActionRow::new();
     row.set_title(title);
     row.set_subtitle(subtitle);
     let sw = switch_conf(key, default);
     row.add_suffix(&sw);
     row.set_activatable_widget(Some(&sw));
-    row
+    (row, sw)
 }
 
 fn copiar_texto(widget: &impl IsA<gtk::Widget>, texto: &str) {
@@ -50,28 +55,41 @@ pub fn create_page() -> gtk::Widget {
     let g_geral = adw::PreferencesGroup::new();
     g_geral.set_title(&t!("mcp_extern.group_main"));
     g_geral.set_description(Some(&t!("mcp_extern.group_main_desc")));
-    g_geral.add(&row_switch(
+    let (row_master, sw_master) = row_switch(
         &t!("mcp_extern.master"),
         &t!("mcp_extern.master_desc"),
         "mcp_externo",
         false,
-    ));
+    );
+    g_geral.add(&row_master);
     page.add(&g_geral);
 
     let g_cat = adw::PreferencesGroup::new();
     g_cat.set_title(&t!("mcp_extern.group_categories"));
-    g_cat.add(&row_switch(
-        &t!("mcp_extern.historico"),
-        &t!("mcp_extern.historico_desc"),
-        "mcp_externo_historico",
-        true,
-    ));
-    g_cat.add(&row_switch(
-        &t!("mcp_extern.documentos"),
-        &t!("mcp_extern.documentos_desc"),
-        "mcp_externo_documentos",
-        true,
-    ));
+    g_cat.add(
+        &row_switch(
+            &t!("mcp_extern.historico"),
+            &t!("mcp_extern.historico_desc"),
+            "mcp_externo_historico",
+            true,
+        )
+        .0,
+    );
+    g_cat.add(
+        &row_switch(
+            &t!("mcp_extern.documentos"),
+            &t!("mcp_extern.documentos_desc"),
+            "mcp_externo_documentos",
+            true,
+        )
+        .0,
+    );
+    // Com o interruptor geral desligado nada é exposto: as categorias ficam apagadas em vez de parecerem ligadas.
+    g_cat.set_sensitive(sw_master.is_active());
+    {
+        let g_cat = g_cat.clone();
+        sw_master.connect_active_notify(move |s| g_cat.set_sensitive(s.is_active()));
+    }
     page.add(&g_cat);
 
     let g_aviso = adw::PreferencesGroup::new();
