@@ -36,6 +36,11 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
     `--effort` (Claude Code) or `model_reasoning_effort` (Codex). **Settings → Modelos de IA** shows it next to
     the model. If the program cannot be asked, the picker falls back to the short list and says so. No prompt
     is sent to ask, so it uses none of your quota, and the account data in the answer is discarded.
+- **AI chat, images and files:** what Codex and Claude Code generate or write is now shown in the chat. Each step
+  says what is happening ("Gerando imagem", "Olhando imagem", "Aguardando"…), the image appears as a thumbnail
+  under its step (a click opens it in the viewer) and any other file the agent created or edited as a chip (a
+  click opens its folder, never the file). An image the answer only mentions by path gets a step too.
+  **Ctrl+Enter** on a reply with an image copies the image. GNOME extension and Quickshell.
 - Settings → Atalhos: the shortcuts used inside the launcher (close/stop, back, clipboard beside, copy only,
   dictation, new/previous conversation, transform, pin, delete, enlarge preview, emoji category) can now be
   changed too. New global shortcuts open the emoji picker (Alt+E) and the snippets list (Alt+;) directly.
@@ -78,6 +83,12 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   defaults.
 
 ### Fixed
+- Codex: events other than commands, files and web searches were ignored, so while it generated an image (or
+  looked at one, waited or compacted its context) the chat showed nothing at all. A failed image generation (for
+  example the usage limit, with the time it resets) now says why.
+- Codex: the event of a generated image carries the whole picture (megabytes) and was over the 4 MiB limit for a
+  line, which ended the turn. The limit is now 64 MiB.
+- A markdown image with an empty or broken address in a reply (`![alt](https://)`) was shown as raw text.
 - GNOME chat: Enter on a **Run** command card now respects the same 0.6 s guard as agent approvals (no accidental run).
 - Extension and Quickshell: `off`, `desligado` and `no` in `corretor.conf` now turn boolean keys off like Python/Rust.
 - Clipboard history stopped recording after the GNOME session crashed (daemon now reconnects).

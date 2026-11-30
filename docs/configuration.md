@@ -214,6 +214,17 @@ launcher shows why instead of “Corrector unavailable”. An older program with
 The footer shows who answers (`Codex · gpt-6-luna · esforço Baixo`). `clippit-correct --ia-rotulos` prints labels
 (JSON).
 
+**Images and files in the chat steps:** everything the agent does is a step in the chat (generating an image,
+looking at one, editing a file, running a command, waiting), and what it made shows up under its step: an
+image (Codex's image generation, a picture Claude Code writes…) as a thumbnail that opens in the default viewer,
+any other file it created or edited as a chip that opens its **folder** (never the file itself, so a script the
+agent wrote cannot run from a click). A file that is gone shows dimmed. Only files that exist are listed: at
+most 6 per step, and an image over 20 MiB becomes a chip. An image the final answer mentions by path (`/tmp/a.png`
+or `![alt](/tmp/a.png)`) and that was saved during that turn gets a step of its own when no step showed it; a
+markdown image whose address is empty or broken is removed from the text. On a reply with an image and no sources,
+the **copy** shortcut (Ctrl+Enter) copies the image itself to the clipboard. The GNOME extension and Quickshell
+show the same.
+
 **Projects (`projetos.json`):** `~/.config/clippit/projetos.json` maps folders to optional `acesso`, `esforco`,
 `modelo` and `instrucoes` (only for chat). The server picks the project from the explicit `projeto` field on
 `/ask` or the longest path prefix matching an attachment. Missing or invalid file = no projects.
