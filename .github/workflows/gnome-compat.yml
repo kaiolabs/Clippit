@@ -36,7 +36,7 @@ jobs:
           sudo apt-get update \
             -o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" \
             -o Dir::Etc::sourceparts="-"
-          sudo apt-get install -y gnome-shell dbus-x11 gdbus gjs libmutter-14-0 nodejs
+          sudo apt-get install -y gnome-shell dbus-x11 libglib2.0-bin gjs libmutter-14-0
 
       - name: Fumaça headless (lançador + indicador)
         env:
@@ -71,7 +71,7 @@ jobs:
       - name: Dependências mínimas
         run: |
           dnf -y install gnome-shell mutter dbus-daemon python3-dbusmock dbus-x11 dbus-libs \
-            gdbus gjs mesa-dri-drivers mesa-libEGL mesa-libGL coreutils
+            glib2 gjs nodejs mesa-dri-drivers mesa-libEGL mesa-libGL coreutils
 
       - name: Fumaça headless (experimental)
         env:
