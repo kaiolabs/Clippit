@@ -4186,6 +4186,9 @@ class Lancador {
         } catch (_e) {
             this._colecoesCache = [];
         }
+        // O lançador pode ter fechado enquanto o processo rodava: os widgets já foram destruídos.
+        if (!this._panel || !this._colecoesBox)
+            return;
         this._paintColecoes();
     }
 
@@ -6060,6 +6063,9 @@ class Lancador {
             this._panel = null;
             this._c.setSuspended?.(false);
         }
+        // Os filhos do painel morreram com ele: quem ainda chamar `_paintColecoes` depois não pode tocar neles.
+        this._colecoesBox = null;
+        this._colecoesBar = null;
         this._fix = null;
         this._gen = (this._gen ?? 0) + 1;
         this._askGen = (this._askGen ?? 0) + 1;
@@ -7905,7 +7911,7 @@ class Lancador {
         } catch (e) {
             this._docsSt = {erro: e.message, arquivos: 0, trechos: 0, indexando: false};
         }
-        if (this._view === 'docs')
+        if (this._panel && this._view === 'docs')
             this._renderDocs();
     }
 
@@ -7935,7 +7941,9 @@ class Lancador {
             this._docsResposta = iaReason(e) || e.message || 'Falha ao perguntar.';
         } finally {
             this._docsBusy = false;
-            this._renderDocs();
+            // Se o lançador fechou durante a pergunta, a resposta fica guardada, mas não há o que desenhar.
+            if (this._panel && this._view === 'docs')
+                this._renderDocs();
         }
     }
 
