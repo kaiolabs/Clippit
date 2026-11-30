@@ -701,6 +701,51 @@ function sugestoesDeComandos(cmds, ids) {
 }
 // @sugestoes:end
 
+// @atividade:begin
+function formatAtividadeQuando(tsMs) {
+    if (!tsMs)
+        return '';
+    const min = Math.round((Date.now() - tsMs) / 60000);
+    if (min < 1)
+        return 'agora';
+    if (min < 60)
+        return `há ${min} min`;
+    if (min < 1440)
+        return `há ${Math.round(min / 60)} h`;
+    return new Date(tsMs).toLocaleString(undefined, {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
+}
+
+function atividadeEstadoLabel(ent) {
+    if (ent.desfeito)
+        return 'Desfeito';
+    if (ent.ok === false)
+        return 'Falhou';
+    return 'Feito';
+}
+
+function atividadePodeDesfazer(ent) {
+    return !!(ent.desfazer && !ent.desfeito && ent.ok !== false);
+}
+
+function atividadeIcone(acao) {
+    const m = {
+        mover_arquivos: 'folder-input',
+        criar_nota: 'sticky-note',
+        criar_lembrete: 'bell',
+        criar_snippet: 'text-cursor-input',
+        volume: 'volume-2',
+        brilho: 'sun',
+        modo_energia: 'battery-charging',
+        janela: 'app-window',
+        abrir_app: 'external-link',
+        comando: 'terminal',
+        encerrar_programa: 'x-circle',
+        tarefa_longa: 'timer',
+    };
+    return m[acao] || 'sparkles';
+}
+// @atividade:end
+
 // ---- Texto --------------------------------------------------------------
 // Todas as posições são em code points (o mesmo que o Shell usa no cursor).
 
@@ -4146,6 +4191,7 @@ class Lancador {
             fila: 'Procurar na fila de colagem…',
             ia: `Pergunte algo… (@ anexa app, arquivo ou print · ${keyLabel('ditado', '+')} fala)`,
             conversas: 'Procurar nas conversas…',
+            atividade: 'Filtrar o que a IA fez…',
             texto: 'O que fazer com o texto? Escolha abaixo ou escreva…',
             emoji: 'Buscar emoji e símbolos…',
             docs: 'Pergunte aos seus documentos…',
@@ -4171,6 +4217,10 @@ class Lancador {
         if (view === 'historico') {
             this._colecaoSel = 0;
             this._colecaoId = '';
+        }
+        if (view === 'atividade') {
+            this._atividade = null;
+            this._loadAtividade();
         }
         if (this._entry.text)
             this._entry.text = ''; // dispara a busca de novo
@@ -4565,7 +4615,7 @@ class Lancador {
 
     // Comandos de IA somem do lançador quando a função está desligada.
     _aiFilter(items) {
-        const need = {'cmd:ia': 'chat', 'cmd:conversas': 'chat', 'cmd:acoes': 'acoes'};
+        const need = {'cmd:ia': 'chat', 'cmd:conversas': 'chat', 'cmd:acoes': 'acoes', 'cmd:atividade': 'chat'};
         return items.filter(it => !need[it.id] || aiOn(need[it.id]));
     }
 
@@ -5479,6 +5529,94 @@ class Lancador {
             this._chatId = null;
         }
         this._refresh();
+    }
+
+    async _loadAtividade() {
+        if (this._atividade)
+            return;
+        try {
+            this._atividade = JSON.parse(await runProcess([BUSCA_CMD, 'atividade', '--limite', '80'], null, 8));
+        } catch (_e) {
+            this._atividade = [];
+        }
+        if (!this._panel)
+            return;
+        this._refresh();
+    }
+
+    _atividadeItems(q) {
+        const lista = (this._atividade ?? []).filter(e => !q
+            || fold(String(e.resumo ?? '')).includes(fold(q))
+            || fold(String(e.acao ?? '')).includes(fold(q))
+            || fold(String(e.alvo ?? '')).includes(fold(q)));
+        const items = lista.map((e, i) => {
+            const pode = atividadePodeDesfazer(e);
+            const st = atividadeEstadoLabel(e);
+            return {
+                id: `ativ:${e.id}`,
+                section: 'O que a IA fez',
+                icon: atividadeIcone(e.acao),
+                score: 900 - i,
+                title: e.resumo || e.acao || 'Ação',
+                subtitle: `${formatAtividadeQuando(e.ts_ms)} · ${st}${e.alvo ? ` · ${e.alvo}` : ''}`,
+                hint: pode ? 'Desfazer' : st,
+                data: {ent: e, confirm: false},
+                keepOpen: true,
+                run: () => this._pedirDesfazer(e),
+            };
+        });
+        if (!this._atividade)
+            this._loadAtividade();
+        if (!items.length)
+            items.push({id: 'ativ-vazio', title: this._atividade ? 'Nada registrado ainda' : 'Carregando…',
+                subtitle: 'As ações da IA que mexem no computador aparecem aqui',
+                icon: 'view-list-symbolic', score: 0, keepOpen: true, run: () => {}});
+        items.push({id: 'ativ-limpar', section: 'Registro', icon: 'trash-2',
+            title: 'Limpar registro', subtitle: 'Apaga todo o histórico de atividade',
+            score: -10, hint: 'Limpar', keepOpen: true,
+            run: () => this._limparAtividade()});
+        return items;
+    }
+
+    _pedirDesfazer(ent) {
+        if (!atividadePodeDesfazer(ent))
+            return;
+        const it = this._shown?.find(x => x.id === `ativ:${ent.id}`);
+        if (!it)
+            return;
+        if (!it.data?.confirm) {
+            it.data.confirm = true;
+            it.title = `Desfazer: ${ent.resumo}? Enter confirma`;
+            it.hint = 'Confirmar';
+            this._render();
+            return;
+        }
+        this._desfazerAtividade(ent);
+    }
+
+    async _desfazerAtividade(ent) {
+        try {
+            const out = JSON.parse(await runProcess([BUSCA_CMD, 'desfazer', String(ent.id)], null, 30));
+            if (!this._panel)
+                return;
+            Main.notify('Clippit', out.mensagem || (out.ok ? 'Desfeito.' : 'Não deu para desfazer.'));
+        } catch (e) {
+            if (this._panel)
+                Main.notify('Clippit', `Não consegui desfazer: ${e.message}`);
+        }
+        this._atividade = null;
+        await this._loadAtividade();
+    }
+
+    async _limparAtividade() {
+        try {
+            await runProcess([BUSCA_CMD, 'limpar-atividade'], null, 15);
+        } catch (_e) {}
+        if (!this._panel)
+            return;
+        this._atividade = [];
+        this._refresh();
+        Main.notify('Clippit', 'Registro de atividade limpo.');
     }
 
     // ---- @: anexar app ou arquivo à pergunta -------------------------------
@@ -6595,6 +6733,8 @@ class Lancador {
 
         if (this._view === 'conversas')
             return this._convItems(q);
+        if (this._view === 'atividade')
+            return this._atividadeItems(q);
         if (this._view === 'emoji')
             return []; // a grade se desenha sozinha
         if (this._view === 'texto')
@@ -6979,6 +7119,12 @@ class Lancador {
                 hint: 'Abrir', keepOpen: true, run: () => {
                     this._convs = null;
                     this._enterView('conversas');
+                }},
+            {id: 'cmd:atividade', key: 'cmd:atividade', icon: 'view-list-symbolic', title: 'O que a IA fez',
+                subtitle: 'Ações da IA no computador e desfazer o que for seguro', words: ['atividade', 'desfazer', 'registro', 'ia fez'],
+                hint: 'Abrir', keepOpen: true, run: () => {
+                    this._atividade = null;
+                    this._enterView('atividade');
                 }},
             ...this._controlCommands(),
             ...this._windowCommands(),
@@ -8118,8 +8264,9 @@ class Lancador {
         this._scroll.visible = !(cbMode && this._zoom);
         this._detailScroll.set_width(cbMode && this._zoom ? W : Math.round(W * 0.6));
         this._back.visible = this._view !== 'root' || cbMode || filaMode;
-        this._modeLabel.text = cbMode ? 'Histórico' : filaMode ? 'Fila' : {ia: 'IA', conversas: 'Conversas', texto: 'Texto selecionado'}[this._view] ?? '';
-        this._modeLabel.visible = cbMode || filaMode || ['ia', 'conversas', 'texto'].includes(this._view);
+        this._modeLabel.text = cbMode ? 'Histórico' : filaMode ? 'Fila'
+            : {ia: 'IA', conversas: 'Conversas', atividade: 'O que a IA fez', texto: 'Texto selecionado'}[this._view] ?? '';
+        this._modeLabel.visible = cbMode || filaMode || ['ia', 'conversas', 'atividade', 'texto'].includes(this._view);
         this._list.destroy_all_children();
         this._rows = [];
         if (!this._shown.length) {
@@ -8237,6 +8384,16 @@ class Lancador {
                 {label: 'Ações', key: keyLabel('menu_acoes', '+')}]);
         else if (this._view === 'conversas')
             this._setFooter('Conversas', 'user-available-symbolic', it ? [{label: 'Abrir', key: '↵'}, {label: 'Apagar', key: keyLabel('apagar')}] : []);
+        else if (this._view === 'atividade') {
+            const pode = it?.data?.ent && atividadePodeDesfazer(it.data.ent);
+            const conf = it?.data?.confirm;
+            const acts = pode
+                ? conf ? [{label: 'Confirmar desfazer', key: '↵'}, {label: 'Cancelar', key: keyLabel('fechar')}]
+                    : [{label: 'Desfazer', key: '↵'}]
+                : (it?.id === 'ativ-limpar' ? [{label: 'Limpar', key: '↵'}] : [{label: 'Detalhes', key: '↵'}]);
+            acts.push({label: 'Limpar registro', key: keyLabel('apagar', '+')});
+            this._setFooter('O que a IA fez', 'view-list-symbolic', acts);
+        }
         else if (it)
             this._setFooter(this._view === 'texto' ? 'Texto selecionado' : 'Clippit',
                 this._view === 'texto' ? 'edit-select-all-symbolic' : 'edit-find-symbolic',

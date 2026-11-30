@@ -9,7 +9,7 @@
     if (!L)
         return fail('lancador');
     L._selfTesting = true;
-    const views = ['root', 'historico', 'ia', 'conversas', 'emoji', 'docs'];
+    const views = ['root', 'historico', 'ia', 'conversas', 'atividade', 'emoji', 'docs'];
     try {
         L.open('root');
         if (!L._panel)

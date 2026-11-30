@@ -374,6 +374,13 @@ Read-only stdio MCP server (`clippit-mcp`) for **your own** Claude Code, Cursor,
 
 See [mcp.md](mcp.md) for tools, client setup, and limits. Test locally with `clippit-mcp --testar`. For automated tests only: `CLIPPIT_BUSCA_CMD`, `CLIPPIT_CORRECT_CMD` override script paths; respect `CLIPPIT_DATA_DIR` and `XDG_*`.
 
+### AI activity log
+
+| Key | Default | Meaning |
+|---|---|---|
+| `atividade_registro` | `true` | Record what the AI changes on the computer (notes, moves, volume…). When `false`, nothing is written to `~/.local/share/clippit/atividade/registro.jsonl`. |
+| `atividade_dias` | `30` | How many days of activity entries to keep (older lines are dropped on the next write). Set `0` to keep everything until you clear the log. |
+
 ## `config.toml` — history (daemon and popup)
 
 Created on first run. The settings app edits the useful parts (**Geral**). The daemon reads it on

@@ -9,6 +9,9 @@
     clippit-busca apagar ID
     clippit-busca fixar ID
     clippit-busca desafixar ID
+    clippit-busca atividade [--limite N]
+    clippit-busca desfazer ID
+    clippit-busca limpar-atividade [--dias N]
     clippit-busca emoji
 
 --ids devolve exatamente esses itens, na ordem dada (fixados pNNN ok); ignora inexistentes.
@@ -27,6 +30,8 @@ import time
 import sqlite3
 import subprocess
 import sys
+
+sys.path.insert(0, os.environ.get("CLIPPIT_IA_DIR") or os.path.dirname(os.path.realpath(__file__)))
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -912,6 +917,22 @@ def parse_copiar_argv(argv):
     return id_, formato
 
 
+def _atividade_listar(argv):
+    limite = 50
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--limite" and i + 1 < len(argv):
+            limite = int(argv[i + 1])
+            i += 2
+        else:
+            i += 1
+    try:
+        from clippit_ia import auditoria
+    except ImportError:
+        return []
+    return auditoria.listar(limite=limite, dados_dir=DATA)
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "historico":
@@ -936,6 +957,27 @@ def main():
     elif cmd == "copiar":
         id_, formato = parse_copiar_argv(sys.argv[2:])
         print(json.dumps({"ok": copiar(id_, formato)}))
+    elif cmd == "atividade":
+        print(json.dumps(_atividade_listar(sys.argv[2:]), ensure_ascii=False))
+    elif cmd == "desfazer":
+        eid = sys.argv[2] if len(sys.argv) > 2 else ""
+        try:
+            from clippit_ia import auditoria
+            print(json.dumps(auditoria.desfazer(eid, dados_dir=DATA), ensure_ascii=False))
+        except ImportError:
+            print(json.dumps({"ok": False, "mensagem": "auditoria indisponível"}))
+    elif cmd == "limpar-atividade":
+        dias = None
+        if "--dias" in sys.argv:
+            j = sys.argv.index("--dias") + 1
+            if j < len(sys.argv):
+                dias = int(sys.argv[j])
+        try:
+            from clippit_ia import auditoria
+            n = auditoria.limpar(dias=dias, dados_dir=DATA)
+            print(json.dumps({"ok": True, "removidos": n}))
+        except ImportError:
+            print(json.dumps({"ok": False, "removidos": 0}))
     else:
         print(__doc__)
 
