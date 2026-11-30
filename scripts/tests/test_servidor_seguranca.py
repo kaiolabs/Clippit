@@ -73,6 +73,30 @@ class ServidorSegurancaNuvemTest(ClippitCorrectNuvemTest):
         ).enviar()
         self.assertEqual(cod, 403)
 
+    def test_rotas_do_historico_e_dos_documentos_bloqueiam_origin_e_host_de_fora(self):
+        # Essas rotas devolvem trechos do histórico da área de transferência e dos documentos do usuário.
+        # Uma página qualquer no navegador consegue mandar um POST "simples" (text/plain, sem preflight)
+        # para 127.0.0.1; só a checagem de Origin/Host impede que ela leia a resposta.
+        rotas = (
+            "/semantica/historico",
+            "/documentos/status",
+            "/documentos/indexar",
+            "/documentos/buscar",
+            "/documentos/perguntar",
+        )
+        for rota in rotas:
+            with self.subTest(rota=rota, cabecalho="Origin"):
+                cod, corpo = _PedidoHttp(
+                    self.porta, rota, b'{"consulta": "senha"}', {"Origin": "http://evil.example"}
+                ).enviar()
+                self.assertEqual(cod, 403)
+                self.assertIn(b"Origem", corpo)
+            with self.subTest(rota=rota, cabecalho="Host"):
+                cod, _ = _PedidoHttp(
+                    self.porta, rota, b'{"consulta": "senha"}', {"Host": f"evil.example:{self.porta}"}
+                ).enviar()
+                self.assertEqual(cod, 403)
+
     def test_host_localhost_sem_origin_ok(self):
         cod, _ = _PedidoHttp(
             self.porta,
