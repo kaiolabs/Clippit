@@ -139,7 +139,7 @@ const SHORTCUTS = {
 // Atalhos de dentro do lançador (só valem com ele aberto). Mesmo arquivo, mesma troca no painel.
 // Formato do GTK; "desligado" tira o atalho. Em `copiar` só os modificadores contam (Enter + eles).
 const INNER_SHORTCUTS = {
-    fechar: 'Escape', ditado: '<Alt>v', lado: '<Alt>c', nova_conversa: '<Control>n', conversas: '<Control>h',
+    fechar: 'Escape', parar: '<Shift>Escape', ditado: '<Alt>v', lado: '<Alt>c', nova_conversa: '<Control>n', conversas: '<Control>h',
     transformar: 'Tab', fixar: '<Control>p', apagar: '<Control>Delete', ampliar: '<Control>space',
     copiar: '<Control>Return', voltar: 'BackSpace', categoria: 'Tab',
     colar_texto: '<Control><Shift>t', colar_html: '<Control><Shift>h',
@@ -6499,6 +6499,11 @@ class Lancador {
             this._render();
             return Clutter.EVENT_STOP;
         }
+        // Shift+Esc para a resposta da IA (o Esc só fecha o lançador e deixa a IA trabalhando em segundo plano).
+        if (this._view === 'ia' && keyIs(ev, 'parar') && this._chat?.some(m => m.pending)) {
+            this._stopAsk();
+            return Clutter.EVENT_STOP;
+        }
         if (keyIs(ev, 'fechar')) {
             if (this._view === 'ia') {
                 const pendingAp = this._pendingApprove();
@@ -7366,7 +7371,7 @@ class Lancador {
                 return row;
             })()
             : null;
-        this._setFooter(this._iaRodapeChat() ?? 'IA', 'starred-symbolic', busy ? [{label: 'Parar', key: keyLabel('fechar'), run: () => this._stopAsk()}]
+        this._setFooter(this._iaRodapeChat() ?? 'IA', 'starred-symbolic', busy ? [{label: 'Parar', key: keyLabel('parar'), run: () => this._stopAsk()}, {label: 'Segundo plano', key: keyLabel('fechar')}]
             : footApprove ? footApprove
                 : asking ? [{label: 'Rodar', key: '↵'}, {label: 'Cancelar', key: keyLabel('fechar')}]
                 : [{label: 'Enviar', key: '↵'}, last?.sources?.length && {label: 'Abrir fonte', key: keyLabel('copiar')},

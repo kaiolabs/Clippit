@@ -137,7 +137,7 @@ const GRUPOS: &[(&str, &[Feature])] = &[
                 "{ia} abre o chat (ou digite ? no lançador).",
                 "@ anexa um app, um arquivo ou um print; {ditado} fala a pergunta.",
                 "{nova_conversa} começa outra conversa; {conversas} mostra as anteriores.",
-                "{fechar} para a resposta no meio; o segundo {fechar} fecha.",
+                "{fechar} fecha o lançador e a IA segue respondendo em segundo plano (o GNOME avisa quando termina); {parar} interrompe a resposta.",
             ],
         },
         Feature {

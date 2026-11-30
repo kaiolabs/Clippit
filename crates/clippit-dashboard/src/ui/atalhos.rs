@@ -84,8 +84,14 @@ pub const INNER: &[(&str, &str, &str, &str)] = &[
     (
         "fechar",
         "Escape",
-        "Fechar / parar a IA",
-        "O primeiro aperto para a resposta da IA; o segundo fecha",
+        "Fechar o lançador",
+        "No GNOME, uma resposta da IA em andamento segue em segundo plano; no Quickshell o primeiro aperto a para",
+    ),
+    (
+        "parar",
+        "<Shift>Escape",
+        "Parar a resposta da IA",
+        "No chat da IA (extensão do GNOME)",
     ),
     (
         "lado",
@@ -242,7 +248,10 @@ pub const INNER_GROUPS: &[(&str, &[&str])] = &[
         "Dentro do lançador",
         &["fechar", "voltar", "lado", "copiar", "menu_acoes"],
     ),
-    ("No chat da IA", &["ditado", "nova_conversa", "conversas"]),
+    (
+        "No chat da IA",
+        &["parar", "ditado", "nova_conversa", "conversas"],
+    ),
     (
         "No histórico",
         &[

@@ -18,7 +18,7 @@ Singleton {
     })
     // Shortcuts that only work with the launcher open (the same table as INNER_SHORTCUTS in core.js).
     readonly property var innerShortcuts: ({
-        fechar: "Escape", ditado: "<Alt>v", lado: "<Alt>c", nova_conversa: "<Control>n", conversas: "<Control>h",
+        fechar: "Escape", parar: "<Shift>Escape", ditado: "<Alt>v", lado: "<Alt>c", nova_conversa: "<Control>n", conversas: "<Control>h",
         transformar: "Tab", fixar: "<Control>p", apagar: "<Control>Delete", ampliar: "<Control>space",
         copiar: "<Control>Return", voltar: "BackSpace", categoria: "Tab",
         // Histórico rico e fila de colagem: por enquanto só na extensão do GNOME.

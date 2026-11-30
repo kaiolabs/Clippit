@@ -321,7 +321,8 @@ know (`<Hyper>`, `<Mod2>`) disables the shortcut. Two shortcuts can share a key:
 
 | Key | Default | Action |
 |---|---|---|
-| `atalho_fechar` | `Escape` | Stop the AI answer; a second press closes the launcher |
+| `atalho_fechar` | `Escape` | Close the launcher. On GNOME an AI answer in progress keeps running in the background (a notification says when it is done); in the Quickshell interface the first press still stops the answer |
+| `atalho_parar` | `<Shift>Escape` | Stop the AI answer in progress (GNOME extension) |
 | `atalho_lado` | `<Alt>c` | Open or close the clipboard list beside the launcher |
 | `atalho_copiar` | `<Control>Return` | Enter with these modifiers copies instead of pasting. It must use Enter and at least one modifier; anything else falls back to the default |
 | `atalho_voltar` | `BackSpace` | Back to the start (only with an empty field when it has no modifier) |
