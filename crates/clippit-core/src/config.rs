@@ -17,6 +17,28 @@ pub struct Config {
     pub autocomplete: AutocompleteConfig,
     #[serde(default)]
     pub ocr: OCRConfig,
+    #[serde(default)]
+    pub vault: VaultConfig,
+}
+
+/// Cofre do histórico (PR E).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VaultConfig {
+    /// Minutos sem uso até o cofre travar sozinho (0 = só trava quando você mandar ou a tela bloquear).
+    #[serde(default = "default_vault_auto_lock_minutes")]
+    pub auto_lock_minutes: u32,
+}
+
+impl Default for VaultConfig {
+    fn default() -> Self {
+        Self {
+            auto_lock_minutes: default_vault_auto_lock_minutes(),
+        }
+    }
+}
+
+fn default_vault_auto_lock_minutes() -> u32 {
+    5
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -450,6 +472,7 @@ impl Default for Config {
             },
             autocomplete: AutocompleteConfig::default(),
             ocr: OCRConfig::default(),
+            vault: VaultConfig::default(),
         }
     }
 }
@@ -611,6 +634,15 @@ mod tests {
         assert_eq!(config.hotkeys.show_history_key, "v");
         assert!(config.history.store_source_title);
         assert!(config.history.store_html);
+        assert_eq!(config.vault.auto_lock_minutes, 5);
+    }
+
+    #[test]
+    fn vault_legacy_toml_keeps_the_default_auto_lock() {
+        let cfg = Config::parse("[general]\nmax_history_items = 10\n").unwrap();
+        assert_eq!(cfg.vault.auto_lock_minutes, 5);
+        let cfg = Config::parse("[vault]\nauto_lock_minutes = 0\n").unwrap();
+        assert_eq!(cfg.vault.auto_lock_minutes, 0);
     }
 
     #[test]

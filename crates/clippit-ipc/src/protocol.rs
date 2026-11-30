@@ -1,6 +1,8 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::secret::Secret;
+
 pub const SOCKET_PATH: &str = "/tmp/clippit.sock";
 
 /// Caminho do socket IPC (sobrescrevível com `CLIPPIT_IPC_PATH` em testes).
@@ -103,6 +105,204 @@ pub enum IpcMessage {
     },
     /// Fecha o popup de autocomplete
     HideAutocompletePopup,
+
+    // ========== COFRE (PR E) ==========
+    // Os segredos viajam em `Secret` (nunca aparecem em `Debug`/logs). Respostas de erro: `VaultError`.
+    /// Estado do cofre (existe? destravado? quantos itens?). Não precisa de senha.
+    VaultStatus,
+    /// Cria o cofre com a senha dada e o deixa destravado.
+    VaultCreate {
+        passphrase: Secret,
+    },
+    /// Destrava o cofre (a chave fica só na memória do daemon, até travar).
+    VaultUnlock {
+        passphrase: Secret,
+    },
+    /// Trava o cofre agora: a chave e os itens saem da memória.
+    VaultLock,
+    /// Lista os itens SEM o conteúdo (rótulo, origem, data, tamanho). Exige cofre destravado.
+    VaultList,
+    /// Devolve o conteúdo de um item. Exige cofre destravado.
+    VaultGet {
+        id: String,
+    },
+    /// Guarda um texto no cofre. `origin`: "manual" | "historico" | "fixado" | "importado".
+    VaultAddText {
+        text: Secret,
+        label: String,
+        origin: String,
+    },
+    /// Apaga um item do cofre.
+    VaultRemove {
+        id: String,
+    },
+    /// Troca o rótulo de um item.
+    VaultRename {
+        id: String,
+        label: String,
+    },
+    /// Troca a senha do cofre (a atual é conferida de novo).
+    VaultChangePassphrase {
+        current: Secret,
+        new: Secret,
+    },
+    /// Grava uma cópia do cofre, cifrada com `passphrase`, em `path` (pode ser outra senha).
+    VaultExport {
+        path: String,
+        passphrase: Secret,
+    },
+    /// Junta ao cofre os itens de um arquivo exportado (itens iguais não duplicam).
+    VaultImport {
+        path: String,
+        passphrase: Secret,
+    },
+    /// Itens do histórico e dos fixados que PARECEM segredo (chave de API, token, chave privada...), sem o
+    /// conteúdo: só uma prévia mascarada. Não precisa de senha nem de cofre. Ajuda a decidir o que mover.
+    VaultCandidates,
+}
+
+impl IpcMessage {
+    /// É uma mensagem do cofre (atendida pelo serviço do cofre do daemon)?
+    pub fn is_vault(&self) -> bool {
+        matches!(
+            self,
+            IpcMessage::VaultStatus
+                | IpcMessage::VaultCreate { .. }
+                | IpcMessage::VaultUnlock { .. }
+                | IpcMessage::VaultLock
+                | IpcMessage::VaultList
+                | IpcMessage::VaultGet { .. }
+                | IpcMessage::VaultAddText { .. }
+                | IpcMessage::VaultRemove { .. }
+                | IpcMessage::VaultRename { .. }
+                | IpcMessage::VaultChangePassphrase { .. }
+                | IpcMessage::VaultExport { .. }
+                | IpcMessage::VaultImport { .. }
+                | IpcMessage::VaultCandidates
+        )
+    }
+
+    /// Nome do tipo da mensagem, SEM o conteúdo: é a única coisa que pode ir para log.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            IpcMessage::ShowPopup => "ShowPopup",
+            IpcMessage::QueryHistory { .. } => "QueryHistory",
+            IpcMessage::QueryHistoryMetadata { .. } => "QueryHistoryMetadata",
+            IpcMessage::SearchHistory { .. } => "SearchHistory",
+            IpcMessage::SearchHistoryWithLimit { .. } => "SearchHistoryWithLimit",
+            IpcMessage::GetEntryData { .. } => "GetEntryData",
+            IpcMessage::SelectItem { .. } => "SelectItem",
+            IpcMessage::Ping => "Ping",
+            IpcMessage::KeystrokeEvent { .. } => "KeystrokeEvent",
+            IpcMessage::RequestAutocompleteSuggestions { .. } => "RequestAutocompleteSuggestions",
+            IpcMessage::AcceptSuggestion { .. } => "AcceptSuggestion",
+            IpcMessage::ShowAutocompletePopup { .. } => "ShowAutocompletePopup",
+            IpcMessage::HideAutocompletePopup => "HideAutocompletePopup",
+            IpcMessage::VaultStatus => "VaultStatus",
+            IpcMessage::VaultCreate { .. } => "VaultCreate",
+            IpcMessage::VaultUnlock { .. } => "VaultUnlock",
+            IpcMessage::VaultLock => "VaultLock",
+            IpcMessage::VaultList => "VaultList",
+            IpcMessage::VaultGet { .. } => "VaultGet",
+            IpcMessage::VaultAddText { .. } => "VaultAddText",
+            IpcMessage::VaultRemove { .. } => "VaultRemove",
+            IpcMessage::VaultRename { .. } => "VaultRename",
+            IpcMessage::VaultChangePassphrase { .. } => "VaultChangePassphrase",
+            IpcMessage::VaultExport { .. } => "VaultExport",
+            IpcMessage::VaultImport { .. } => "VaultImport",
+            IpcMessage::VaultCandidates => "VaultCandidates",
+        }
+    }
+}
+
+/// Um item do cofre sem o conteúdo (é o que a listagem devolve).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VaultItemMeta {
+    pub id: String,
+    pub label: String,
+    /// "manual" | "historico" | "fixado" | "importado"
+    pub origin: String,
+    /// Quando entrou no cofre (ms desde 1970).
+    pub created_ms: i64,
+    /// Tamanho do texto em caracteres (o texto em si nunca vai na listagem).
+    pub chars: usize,
+}
+
+/// Um item do histórico/fixados que parece segredo (sem o conteúdo: só uma prévia mascarada).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VaultCandidate {
+    /// "p<id>" para fixados (como em `clippit-busca`) ou "h<id>" para uma entrada do histórico.
+    pub reference: String,
+    /// "fixado" | "historico"
+    pub origin: String,
+    pub chars: usize,
+    /// Começo e fim do texto com o meio escondido ("sk••••9f"); nunca o texto inteiro.
+    pub preview: String,
+    /// Por que parece segredo, em português ("parece chave de API", "parece chave privada"...).
+    pub reason: String,
+}
+
+/// Estado do cofre como o cliente enxerga (campos de `IpcResponse::VaultStatusResponse`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VaultState {
+    pub exists: bool,
+    pub unlocked: bool,
+    pub items: Option<usize>,
+    pub auto_lock_minutes: u32,
+    pub locks_in_secs: Option<u64>,
+}
+
+impl VaultState {
+    pub fn from_response(resposta: IpcResponse) -> Option<Self> {
+        match resposta {
+            IpcResponse::VaultStatusResponse {
+                exists,
+                unlocked,
+                items,
+                auto_lock_minutes,
+                locks_in_secs,
+            } => Some(Self {
+                exists,
+                unlocked,
+                items,
+                auto_lock_minutes,
+                locks_in_secs,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// Erro do cofre devolvido pelo daemon (`code` é um de `vault_code`; `message` já vem em português).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VaultFailure {
+    pub code: String,
+    pub message: String,
+}
+
+impl std::fmt::Display for VaultFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({})", self.message, self.code)
+    }
+}
+
+impl std::error::Error for VaultFailure {}
+
+/// Códigos de erro estáveis do cofre (campo `code` de `IpcResponse::VaultError`).
+pub mod vault_code {
+    pub const NO_VAULT: &str = "no_vault";
+    pub const VAULT_EXISTS: &str = "vault_exists";
+    pub const LOCKED: &str = "locked";
+    pub const WRONG_PASSPHRASE: &str = "wrong_passphrase";
+    pub const WEAK_PASSPHRASE: &str = "weak_passphrase";
+    pub const NOT_FOUND: &str = "not_found";
+    pub const TOO_LARGE: &str = "too_large";
+    pub const VAULT_FULL: &str = "vault_full";
+    pub const CORRUPT: &str = "corrupt";
+    pub const UNSUPPORTED_VERSION: &str = "unsupported_version";
+    pub const BAD_REQUEST: &str = "bad_request";
+    pub const RATE_LIMITED: &str = "rate_limited";
+    pub const IO: &str = "io";
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -139,4 +339,208 @@ pub enum IpcResponse {
     },
     /// Confirmação de que sugestão foi aceita
     SuggestionAccepted,
+
+    // ========== COFRE (PR E) ==========
+    /// Estado do cofre (resposta de `VaultStatus`, `VaultCreate`, `VaultUnlock` e `VaultLock`).
+    VaultStatusResponse {
+        /// Já existe um arquivo de cofre?
+        exists: bool,
+        unlocked: bool,
+        /// Quantidade de itens (só com o cofre destravado).
+        items: Option<usize>,
+        /// Minutos sem uso até travar sozinho (0 = nunca).
+        auto_lock_minutes: u32,
+        /// Segundos até a trava automática (só destravado e com trava automática ligada).
+        locks_in_secs: Option<u64>,
+    },
+    VaultItems {
+        items: Vec<VaultItemMeta>,
+    },
+    VaultItem {
+        id: String,
+        label: String,
+        text: Secret,
+    },
+    VaultAdded {
+        id: String,
+        /// Já havia um item com o mesmo texto: nada foi duplicado e `id` é o do item que já existia.
+        duplicate: bool,
+    },
+    VaultImported {
+        added: usize,
+        skipped: usize,
+    },
+    /// Remover, renomear, trocar senha e exportar deram certo.
+    VaultDone,
+    VaultCandidatesResponse {
+        items: Vec<VaultCandidate>,
+    },
+    VaultError {
+        /// Um dos códigos de `vault_code`.
+        code: String,
+        message: String,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn json(m: &IpcMessage) -> String {
+        serde_json::to_string(m).unwrap()
+    }
+
+    /// A forma JSON do cofre é contrato com o cliente Python (`scripts/clippit-cofre`) e com a extensão:
+    /// se um destes testes quebra, os clientes quebram junto.
+    #[test]
+    fn forma_dos_pedidos_do_cofre_na_rede() {
+        assert_eq!(json(&IpcMessage::VaultStatus), r#""VaultStatus""#);
+        assert_eq!(json(&IpcMessage::VaultLock), r#""VaultLock""#);
+        assert_eq!(json(&IpcMessage::VaultList), r#""VaultList""#);
+        assert_eq!(
+            json(&IpcMessage::VaultCreate {
+                passphrase: Secret::new("frase")
+            }),
+            r#"{"VaultCreate":{"passphrase":"frase"}}"#
+        );
+        assert_eq!(
+            json(&IpcMessage::VaultUnlock {
+                passphrase: Secret::new("frase")
+            }),
+            r#"{"VaultUnlock":{"passphrase":"frase"}}"#
+        );
+        assert_eq!(
+            json(&IpcMessage::VaultGet { id: "abc".into() }),
+            r#"{"VaultGet":{"id":"abc"}}"#
+        );
+        assert_eq!(
+            json(&IpcMessage::VaultAddText {
+                text: Secret::new("t"),
+                label: "l".into(),
+                origin: "manual".into()
+            }),
+            r#"{"VaultAddText":{"text":"t","label":"l","origin":"manual"}}"#
+        );
+        assert_eq!(
+            json(&IpcMessage::VaultRemove { id: "abc".into() }),
+            r#"{"VaultRemove":{"id":"abc"}}"#
+        );
+        assert_eq!(
+            json(&IpcMessage::VaultRename {
+                id: "abc".into(),
+                label: "novo".into()
+            }),
+            r#"{"VaultRename":{"id":"abc","label":"novo"}}"#
+        );
+        assert_eq!(
+            json(&IpcMessage::VaultChangePassphrase {
+                current: Secret::new("a"),
+                new: Secret::new("b")
+            }),
+            r#"{"VaultChangePassphrase":{"current":"a","new":"b"}}"#
+        );
+        assert_eq!(
+            json(&IpcMessage::VaultExport {
+                path: "/tmp/x.cofre".into(),
+                passphrase: Secret::new("p")
+            }),
+            r#"{"VaultExport":{"path":"/tmp/x.cofre","passphrase":"p"}}"#
+        );
+        assert_eq!(
+            json(&IpcMessage::VaultImport {
+                path: "/tmp/x.cofre".into(),
+                passphrase: Secret::new("p")
+            }),
+            r#"{"VaultImport":{"path":"/tmp/x.cofre","passphrase":"p"}}"#
+        );
+    }
+
+    #[test]
+    fn forma_das_respostas_do_cofre_na_rede() {
+        let r: IpcResponse = serde_json::from_str(
+            r#"{"VaultStatusResponse":{"exists":true,"unlocked":false,"items":null,"auto_lock_minutes":5,"locks_in_secs":null}}"#,
+        )
+        .unwrap();
+        let estado = VaultState::from_response(r).unwrap();
+        assert!(estado.exists && !estado.unlocked);
+        assert_eq!(estado.auto_lock_minutes, 5);
+
+        let r: IpcResponse = serde_json::from_str(
+            r#"{"VaultItems":{"items":[{"id":"a1","label":"Chave","origin":"manual","created_ms":1700000000000,"chars":12}]}}"#,
+        )
+        .unwrap();
+        match r {
+            IpcResponse::VaultItems { items } => {
+                assert_eq!(items[0].label, "Chave");
+                assert_eq!(items[0].chars, 12);
+            }
+            outra => panic!("{outra:?}"),
+        }
+
+        let r: IpcResponse =
+            serde_json::from_str(r#"{"VaultItem":{"id":"a1","label":"Chave","text":"segredo"}}"#)
+                .unwrap();
+        match r {
+            IpcResponse::VaultItem { text, .. } => assert_eq!(text.expose(), "segredo"),
+            outra => panic!("{outra:?}"),
+        }
+        // O Debug da resposta com o texto não pode vazar o segredo.
+        let r: IpcResponse =
+            serde_json::from_str(r#"{"VaultItem":{"id":"a1","label":"x","text":"nao-vaza"}}"#)
+                .unwrap();
+        assert!(!format!("{:?}", r).contains("nao-vaza"));
+
+        let r: IpcResponse = serde_json::from_str(
+            r#"{"VaultCandidatesResponse":{"items":[{"reference":"p12","origin":"fixado","chars":40,"preview":"sk••••9f","reason":"parece chave de API"}]}}"#,
+        )
+        .unwrap();
+        match r {
+            IpcResponse::VaultCandidatesResponse { items } => {
+                assert_eq!(items[0].reference, "p12");
+                assert_eq!(items[0].origin, "fixado");
+            }
+            outra => panic!("{outra:?}"),
+        }
+        assert_eq!(json(&IpcMessage::VaultCandidates), r#""VaultCandidates""#);
+
+        let r: IpcResponse = serde_json::from_str(r#""VaultDone""#).unwrap();
+        assert!(matches!(r, IpcResponse::VaultDone));
+        let r: IpcResponse =
+            serde_json::from_str(r#"{"VaultAdded":{"id":"a1","duplicate":true}}"#).unwrap();
+        assert!(matches!(
+            r,
+            IpcResponse::VaultAdded {
+                duplicate: true,
+                ..
+            }
+        ));
+        let r: IpcResponse =
+            serde_json::from_str(r#"{"VaultImported":{"added":3,"skipped":1}}"#).unwrap();
+        assert!(matches!(
+            r,
+            IpcResponse::VaultImported {
+                added: 3,
+                skipped: 1
+            }
+        ));
+        let r: IpcResponse = serde_json::from_str(
+            r#"{"VaultError":{"code":"wrong_passphrase","message":"Senha incorreta."}}"#,
+        )
+        .unwrap();
+        assert!(matches!(r, IpcResponse::VaultError { .. }));
+    }
+
+    #[test]
+    fn kind_nunca_traz_o_conteudo() {
+        let m = IpcMessage::SearchHistory {
+            query: "minha busca privada".into(),
+        };
+        assert_eq!(m.kind(), "SearchHistory");
+        let m = IpcMessage::VaultUnlock {
+            passphrase: Secret::new("frase-secreta"),
+        };
+        assert_eq!(m.kind(), "VaultUnlock");
+        assert!(m.is_vault());
+        assert!(!IpcMessage::Ping.is_vault());
+    }
 }

@@ -178,6 +178,7 @@
     "ui.window.max_height",
     "ui.window.opacity",
     "ui.window.position",
-    "ui.window.width"
+    "ui.window.width",
+    "vault.auto_lock_minutes"
   ]
 }

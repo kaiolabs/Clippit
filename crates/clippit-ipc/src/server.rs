@@ -1,27 +1,61 @@
 use anyhow::{Context, Result};
 use interprocess::local_socket::prelude::LocalSocketStream;
-use interprocess::local_socket::traits::Listener;
-use interprocess::local_socket::{GenericNamespaced, ListenerOptions, ToNsName};
-use std::io::{BufRead, BufReader, Write};
+use interprocess::local_socket::traits::{Listener as _, Stream as _, StreamCommon as _};
+use interprocess::local_socket::{GenericNamespaced, Listener, ListenerOptions, ToNsName};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use tracing::{error, info};
+use std::time::Duration;
+use tracing::{debug, error, warn};
+use zeroize::Zeroizing;
 
 use crate::protocol::{socket_path, IpcMessage, IpcResponse};
 
 pub type ServerCallback = Box<dyn Fn(IpcMessage) -> IpcResponse + Send + Sync>;
 
+/// Maior pedido aceito (um pedido normal tem poucos KB; o maior é guardar um texto no cofre).
+pub const MAX_REQUEST_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Quanto esperamos um cliente: um programa parado no meio do pedido não pode travar o daemon.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub struct IpcServer {
     callback: ServerCallback,
+    path: Option<String>,
+    allowed_uid: u32,
 }
 
 impl IpcServer {
     pub fn new(callback: ServerCallback) -> Self {
-        Self { callback }
+        Self {
+            callback,
+            path: None,
+            // SAFETY: geteuid não tem pré-condições nem falha.
+            allowed_uid: unsafe { libc::geteuid() },
+        }
     }
 
-    pub async fn start(&self) -> Result<()> {
-        // Remove existing socket if present
-        let path = socket_path();
+    /// Usa este nome de socket em vez do padrão (`CLIPPIT_IPC_PATH` ou `/tmp/clippit.sock`).
+    pub fn with_path(mut self, path: impl Into<String>) -> Self {
+        self.path = Some(path.into());
+        self
+    }
+
+    /// Só aceita conexões deste usuário (o padrão é o dono do processo). Existe para os testes
+    /// provarem que outro usuário é recusado.
+    pub fn with_allowed_uid(mut self, uid: u32) -> Self {
+        self.allowed_uid = uid;
+        self
+    }
+
+    fn path(&self) -> String {
+        self.path.clone().unwrap_or_else(socket_path)
+    }
+
+    /// Cria o socket. O Linux guarda o nome no espaço "abstrato", que NÃO tem permissão de arquivo: qualquer
+    /// usuário da máquina consegue conectar. Por isso `serve` confere de quem é cada conexão.
+    pub fn bind(&self) -> Result<Listener> {
+        // Remove um socket em arquivo deixado por versões antigas
+        let path = self.path();
         let socket_file = Path::new(&path);
         if socket_file.exists() {
             std::fs::remove_file(socket_file).context("Failed to remove existing socket file")?;
@@ -36,13 +70,19 @@ impl IpcServer {
             .create_sync()
             .context("Failed to create socket listener")?;
 
-        info!("IPC server listening on {}", path);
+        debug!("IPC server listening on {}", path);
+        Ok(listener)
+    }
 
+    /// Atende as conexões, uma de cada vez, até o processo acabar.
+    pub fn serve(&self, listener: Listener) -> Result<()> {
         loop {
             match listener.accept() {
                 Ok(stream) => {
-                    let callback = &self.callback;
-                    if let Err(e) = self.handle_connection(stream, callback) {
+                    if !self.mesmo_usuario(&stream) {
+                        continue;
+                    }
+                    if let Err(e) = self.handle_connection(stream, &self.callback) {
                         error!("Error handling connection: {}", e);
                     }
                 }
@@ -53,14 +93,50 @@ impl IpcServer {
         }
     }
 
+    pub async fn start(&self) -> Result<()> {
+        let listener = self.bind()?;
+        self.serve(listener)
+    }
+
+    /// Recusa quem não é o dono do daemon. Na dúvida (não conseguiu ler as credenciais), recusa.
+    fn mesmo_usuario(&self, stream: &LocalSocketStream) -> bool {
+        match stream.peer_creds() {
+            Ok(creds) => match creds.euid() {
+                Some(uid) if uid == self.allowed_uid => true,
+                Some(uid) => {
+                    warn!(
+                        "IPC: conexão recusada (usuário {} não é o dono do daemon)",
+                        uid
+                    );
+                    false
+                }
+                None => {
+                    warn!("IPC: conexão recusada (o sistema não informou o usuário do outro lado)");
+                    false
+                }
+            },
+            Err(e) => {
+                warn!(
+                    "IPC: conexão recusada (não consegui conferir o usuário: {})",
+                    e
+                );
+                false
+            }
+        }
+    }
+
     fn handle_connection(
         &self,
         mut stream: LocalSocketStream,
         callback: &ServerCallback,
     ) -> Result<()> {
-        let mut line = String::new();
+        stream.set_recv_timeout(Some(REQUEST_TIMEOUT))?;
+        stream.set_send_timeout(Some(REQUEST_TIMEOUT))?;
+
+        // O pedido pode ter uma senha: a cópia em texto é zerada quando sai de escopo.
+        let mut line = Zeroizing::new(String::new());
         {
-            let mut reader = BufReader::new(&mut stream);
+            let mut reader = BufReader::new((&stream).take(MAX_REQUEST_BYTES));
             reader.read_line(&mut line)?;
         }
 
@@ -68,17 +144,159 @@ impl IpcServer {
             return Ok(());
         }
 
+        if !line.ends_with('\n') && line.len() as u64 >= MAX_REQUEST_BYTES {
+            let resposta = serde_json::to_string(&IpcResponse::Error {
+                message: "request too large".to_string(),
+            })?;
+            writeln!(stream, "{}", resposta)?;
+            return Ok(());
+        }
+
+        // Em caso de erro só o contexto vai para o log (o do serde pode repetir o valor recebido).
         let message: IpcMessage =
             serde_json::from_str(&line).context("Failed to deserialize message")?;
 
-        info!("Received message: {:?}", message);
+        // Só o tipo: o conteúdo (busca, texto digitado, senha) nunca vai para o log.
+        debug!("Received message: {}", message.kind());
 
         let response = callback(message);
-        let response_json = serde_json::to_string(&response)?;
+        let response_json = Zeroizing::new(serde_json::to_string(&response)?);
 
-        writeln!(stream, "{}", response_json)?;
+        writeln!(stream, "{}", response_json.as_str())?;
         stream.flush()?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::IpcClient;
+    use crate::protocol::vault_code;
+    use crate::secret::Secret;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    static CONTADOR: AtomicUsize = AtomicUsize::new(0);
+
+    /// Nome único por teste: os testes rodam em paralelo e nunca podem usar o socket de verdade do daemon.
+    fn nome_unico() -> String {
+        format!(
+            "/tmp/clippit-teste-ipc-{}-{}.sock",
+            std::process::id(),
+            CONTADOR.fetch_add(1, Ordering::SeqCst)
+        )
+    }
+
+    fn subir(server: IpcServer) {
+        let listener = server.bind().expect("bind");
+        std::thread::spawn(move || {
+            let _ = server.serve(listener);
+        });
+    }
+
+    #[test]
+    fn pedido_e_resposta_de_ponta_a_ponta() {
+        let nome = nome_unico();
+        subir(
+            IpcServer::new(Box::new(|m| match m {
+                IpcMessage::Ping => IpcResponse::Pong,
+                _ => IpcResponse::Ok,
+            }))
+            .with_path(&nome),
+        );
+
+        let r = IpcClient::send_message_to(&nome, IpcMessage::Ping).unwrap();
+        assert!(matches!(r, IpcResponse::Pong));
+    }
+
+    #[test]
+    fn mensagens_do_cofre_chegam_inteiras_e_a_senha_nao_aparece_no_debug() {
+        let nome = nome_unico();
+        let visto = Arc::new(Mutex::new(String::new()));
+        let visto2 = Arc::clone(&visto);
+        subir(
+            IpcServer::new(Box::new(move |m| {
+                if let IpcMessage::VaultUnlock { passphrase } = &m {
+                    *visto2.lock().unwrap() = passphrase.expose().to_string();
+                    // O Debug da mensagem inteira nunca pode trazer a senha.
+                    assert!(!format!("{:?}", m).contains("frase-longa-de-teste"));
+                    return IpcResponse::VaultError {
+                        code: vault_code::WRONG_PASSPHRASE.into(),
+                        message: "senha incorreta".into(),
+                    };
+                }
+                IpcResponse::Ok
+            }))
+            .with_path(&nome),
+        );
+
+        let r = IpcClient::send_message_to(
+            &nome,
+            IpcMessage::VaultUnlock {
+                passphrase: Secret::new("frase-longa-de-teste"),
+            },
+        )
+        .unwrap();
+        assert_eq!(*visto.lock().unwrap(), "frase-longa-de-teste");
+        match r {
+            IpcResponse::VaultError { code, .. } => assert_eq!(code, vault_code::WRONG_PASSPHRASE),
+            outro => panic!("resposta inesperada: {:?}", outro),
+        }
+    }
+
+    #[test]
+    fn outro_usuario_e_recusado_sem_chamar_o_daemon() {
+        let nome = nome_unico();
+        let chamadas = Arc::new(AtomicUsize::new(0));
+        let chamadas2 = Arc::clone(&chamadas);
+        // O "dono" do daemon, para este teste, é um usuário que não é quem está conectando.
+        let outro_uid = unsafe { libc::geteuid() }.wrapping_add(1);
+        subir(
+            IpcServer::new(Box::new(move |_| {
+                chamadas2.fetch_add(1, Ordering::SeqCst);
+                IpcResponse::Pong
+            }))
+            .with_path(&nome)
+            .with_allowed_uid(outro_uid),
+        );
+
+        let r = IpcClient::send_message_to(&nome, IpcMessage::Ping);
+        assert!(r.is_err(), "a conexão de outro usuário devia ser recusada");
+        assert_eq!(chamadas.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn pedido_maior_que_o_limite_e_recusado() {
+        let nome = nome_unico();
+        subir(IpcServer::new(Box::new(|_| IpcResponse::Pong)).with_path(&nome));
+
+        let grande = "a".repeat(MAX_REQUEST_BYTES as usize + 10);
+        let r = IpcClient::send_message_to(&nome, IpcMessage::SearchHistory { query: grande });
+        match r {
+            Ok(IpcResponse::Error { message }) => assert!(message.contains("too large")),
+            // O servidor pode fechar a conexão antes de o cliente terminar de enviar: também é uma recusa.
+            Err(_) => {}
+            Ok(outra) => panic!("pedido enorme aceito: {:?}", outra),
+        }
+    }
+
+    #[test]
+    fn json_invalido_nao_derruba_o_servidor() {
+        use interprocess::local_socket::traits::Stream as _;
+        let nome = nome_unico();
+        subir(IpcServer::new(Box::new(|_| IpcResponse::Pong)).with_path(&nome));
+
+        {
+            let name = nome.as_str().to_ns_name::<GenericNamespaced>().unwrap();
+            let mut s = LocalSocketStream::connect(name).unwrap();
+            writeln!(s, "isto nao e json").unwrap();
+            let mut resp = String::new();
+            let _ = BufReader::new(&s).read_line(&mut resp);
+        }
+        // O servidor continua vivo para o próximo cliente.
+        let r = IpcClient::send_message_to(&nome, IpcMessage::Ping).unwrap();
+        assert!(matches!(r, IpcResponse::Pong));
     }
 }

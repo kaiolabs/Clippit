@@ -13,3 +13,5 @@ interprocess.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 chrono.workspace = true
+zeroize.workspace = true
+libc.workspace = true

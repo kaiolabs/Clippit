@@ -422,6 +422,7 @@ start: restart it after editing by hand (`systemctl --user restart clippit`).
 | `history.store_html` | `true` | When the clipboard offers `text/html`, store it in `clipboard_meta` for paste-with-formatting. |
 | `features.enable_ocr` | `true` | Read the text in images so you can search for it. |
 | `ocr.languages` | `por+eng` | Tesseract languages. |
+| `vault.auto_lock_minutes` | `5` | Minutes without use until the vault locks itself (`0` = only when you lock it or the screen locks). |
 | `ui.language` | `en` | Language of the settings app and popup (`pt`, `en`). |
 | `ui.show_notifications` | `true` | Notify on each copy (popup only). |
 | `hotkeys.show_history_modifier` / `show_history_key` | `alt` / `c` | The history shortcut. |
