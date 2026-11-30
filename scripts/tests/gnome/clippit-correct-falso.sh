@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# clippit-correct de mentira para o teste de fumaça do GNOME (gnome-headless.sh).
+#
+# Só entende --perguntar: espera alguns segundos (a conversa fica "trabalhando"), depois responde.
+# Qualquer outra chamada sai sem erro e sem texto. Nunca fala com IA nenhuma.
+#
+# Se o texto da pergunta tiver PRECISA_APROVAR, a resposta pede aprovação, como um agente faria.
+case "${1:-}" in
+  --perguntar)
+    corpo="$(cat)"
+    sleep 3
+    if grep -q 'PRECISA_APROVAR' <<<"$corpo"; then
+      printf '%s\n' '{"resposta":"Preciso da sua aprovação.","passos":[],"fontes":[],"aprovar":{"id":"falso-1","tipo":"permissao","titulo":"Rodar um teste","detalhe":"echo ola","opcoes":[{"id":"permitir","rotulo":"Permitir"},{"id":"negar","rotulo":"Negar"}]}}'
+    else
+      printf '%s\n' '{"resposta":"Pronto, terminei.","passos":[],"fontes":[]}'
+    fi
+    ;;
+  *)
+    exit 0
+    ;;
+esac

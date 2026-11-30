@@ -744,6 +744,12 @@ function atividadeIcone(acao) {
     };
     return m[acao] || 'sparkles';
 }
+
+// O servidor acrescenta ao comando uma linha "# clippit-auditoria:<token>" para ligar o "Rodar" ao registro de
+// atividade; ela volta junto na confirmação, mas não é para a pessoa ler no cartão.
+function comandoVisivel(cmd) {
+    return String(cmd ?? '').split('\n').filter(l => !l.startsWith('# clippit-auditoria:')).join('\n').trimEnd();
+}
 // @atividade:end
 
 // ---- Texto --------------------------------------------------------------
@@ -7449,7 +7455,7 @@ class Lancador {
     _confirmBox(m) {
         const wrap = compat.box({vertical: true, style: 'spacing: 6px;'});
         const box = compat.box({vertical: true, style: LSTYLE.outBox});
-        const cmd = new St.Label({text: `$ ${m.confirm}`, style: LSTYLE.outCmd});
+        const cmd = new St.Label({text: `$ ${comandoVisivel(m.confirm)}`, style: LSTYLE.outCmd});
         cmd.clutter_text.line_wrap = true;
         cmd.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
         box.add_child(cmd);
@@ -8681,12 +8687,23 @@ const AgentesFundo = {
         turno.precisa = !!precisa;
         const visivel = conversaVisivelNoLancador(turno.lancador, turno.conversaId);
         if (!visivel) {
+            let tipo = null;
             if (precisa)
-                Main.notify('Clippit', `${agente} precisa da sua aprovação: ${turno.titulo}`);
+                tipo = 'precisa';
             else if (erro)
-                Main.notify('Clippit', `${agente} falhou: ${turno.titulo}`);
+                tipo = 'falhou';
             else if (!turno.reply?.stopped)
-                Main.notify('Clippit', `${agente} terminou: ${turno.titulo}`);
+                tipo = 'terminou';
+            if (tipo) {
+                // O log só diz o tipo do aviso: o texto da conversa não vai para o diário do sistema.
+                console.log(`${TAG} agentes: aviso ${tipo}`);
+                const frase = {
+                    precisa: `${agente} precisa da sua aprovação: ${turno.titulo}`,
+                    falhou: `${agente} falhou: ${turno.titulo}`,
+                    terminou: `${agente} terminou: ${turno.titulo}`,
+                }[tipo];
+                Main.notify('Clippit', frase);
+            }
         }
         if (precisa)
             this._atualizarIndicador();

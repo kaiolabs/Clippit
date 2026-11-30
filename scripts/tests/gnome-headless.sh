@@ -23,13 +23,18 @@ _shell_version_major() {
   "$GNOME_SHELL_BIN" --version 2>/dev/null | sed -n 's/.* \([0-9][0-9]*\)\..*/\1/p' | head -1
 }
 
-_read_smoke_js() {
+# Lê um JS de scripts/tests/gnome/ e devolve numa linha só (sem comentários), pronto para o Shell.Eval.
+_ler_js() {
   node --input-type=module -e "
     import {readFileSync} from 'node:fs';
-    const p = '${ROOT}/scripts/tests/gnome/smoke-eval.js';
+    const p = '${ROOT}/scripts/tests/gnome/$1';
     const t = readFileSync(p, 'utf8').replace(/\\/\\/.*\$/gm, '').replace(/\\s+/g, ' ').trim();
     process.stdout.write(t);
   "
+}
+
+_read_smoke_js() {
+  _ler_js smoke-eval.js
 }
 
 _log_failures() {
@@ -87,6 +92,9 @@ _start() {
   rm -rf "$BASE"
   mkdir -p "$BASE/runtime" "$BASE/data/gnome-shell/extensions" "$BASE/config/glib-2.0/settings" "$BASE/cache"
   chmod 700 "$BASE/runtime"
+  # HOME só do teste, com um clippit-correct falso: o Shell nunca acha as ferramentas reais da pessoa.
+  mkdir -p "$BASE/home/.local/bin"
+  install -m 755 "$ROOT/scripts/tests/gnome/clippit-correct-falso.sh" "$BASE/home/.local/bin/clippit-correct"
   ln -sfn "$(realpath "$EXT")" "$BASE/data/gnome-shell/extensions/clippit-corretor@clippit"
   local major
   major="$(_shell_version_major)"
@@ -102,6 +110,7 @@ disable-extension-version-validation=true
 welcome-dialog-last-shown-version='99'
 KF
   (
+    export HOME="$BASE/home"
     export XDG_RUNTIME_DIR="$BASE/runtime" XDG_DATA_HOME="$BASE/data" XDG_CONFIG_HOME="$BASE/config" XDG_CACHE_HOME="$BASE/cache"
     export XDG_DATA_DIRS=/usr/local/share:/usr/share GSETTINGS_BACKEND=keyfile
     if [ -f "$BASE/system-env.sh" ]; then
@@ -163,6 +172,66 @@ _eval() {
     --method org.gnome.Shell.Eval "$JS"
 }
 
+# Agente em segundo plano: manda uma pergunta, FECHA o lançador com a IA trabalhando e confere que a conversa foi
+# salva, o aviso saiu e nada quebrou; depois um turno que pede aprovação (indicador "precisa de você").
+_turno_fundo() {
+  local BASE="$1" log="$BASE/shell.log"
+  local conv_dir="$BASE/data/clippit/conversas"
+  local mark ev i js
+  mark="$(wc -l < "$log")"
+  js="$(_ler_js turno-fundo-enviar.js | sed 's/__PERGUNTA__/Pergunta do teste/')"
+  ev="$(_eval "$js" "$BASE" 2>&1 || true)"
+  if ! grep -q '"OK"' <<<"$ev"; then
+    echo "smoke: turno em segundo plano não começou: $ev" >&2
+    return 1
+  fi
+  for i in $(seq 1 60); do
+    sleep 0.5
+    grep -qs 'Pronto, terminei' "$conv_dir"/*.json && break
+  done
+  if ! grep -qs 'Pronto, terminei' "$conv_dir"/*.json; then
+    echo "smoke: a conversa não foi salva com o lançador fechado (pasta $conv_dir)" >&2
+    tail -n +"$mark" "$log" | tail -15 >&2
+    return 1
+  fi
+  sleep 0.5
+  tail -n +"$mark" "$log" >"$BASE/turno-tail.log"
+  _log_failures "$BASE/turno-tail.log" "turno em segundo plano" || return 1
+  if ! grep -q 'agentes: aviso terminou' "$BASE/turno-tail.log"; then
+    echo "smoke: faltou o aviso de que o agente terminou (lançador fechado)" >&2
+    return 1
+  fi
+
+  mark="$(wc -l < "$log")"
+  js="$(_ler_js turno-fundo-enviar.js | sed 's/__PERGUNTA__/PRECISA_APROVAR/')"
+  ev="$(_eval "$js" "$BASE" 2>&1 || true)"
+  if ! grep -q '"OK"' <<<"$ev"; then
+    echo "smoke: turno que pede aprovação não começou: $ev" >&2
+    return 1
+  fi
+  for i in $(seq 1 60); do
+    sleep 0.5
+    grep -qs 'Preciso da sua aprova' "$conv_dir"/*.json && break
+  done
+  if ! grep -qs 'Preciso da sua aprova' "$conv_dir"/*.json; then
+    echo "smoke: a conversa que pede aprovação não foi salva" >&2
+    return 1
+  fi
+  sleep 0.5
+  ev="$(_eval "$(_ler_js turno-fundo-estado.js)" "$BASE" 2>&1 || true)"
+  if ! grep -q '"OK"' <<<"$ev"; then
+    echo "smoke: estado depois do pedido de aprovação: $ev" >&2
+    tail -n +"$mark" "$log" | tail -15 >&2
+    return 1
+  fi
+  tail -n +"$mark" "$log" >"$BASE/turno-tail.log"
+  _log_failures "$BASE/turno-tail.log" "turno com aprovação" || return 1
+  grep -q 'agentes: aviso precisa' "$BASE/turno-tail.log" || {
+    echo "smoke: faltou o aviso de aprovação pendente" >&2
+    return 1
+  }
+}
+
 _smoke() {
   local BASE="$1" log="$BASE/shell.log"
   if [ ! -f "$BASE/env.sh" ]; then
@@ -199,6 +268,7 @@ _smoke() {
     echo "smoke: captura-pausada ainda existe após retomar ($pausa)" >&2
     exit 1
   fi
+  _turno_fundo "$BASE" || exit 1
   echo "smoke: OK (GNOME $(cat "$BASE/shell-major.txt" 2>/dev/null || echo '?'), base=$BASE)"
 }
 
