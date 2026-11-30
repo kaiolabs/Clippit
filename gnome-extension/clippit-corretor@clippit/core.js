@@ -1281,6 +1281,19 @@ function runProcess(argv, input = null, timeoutS = 120) {
     });
 }
 
+// @documentos:begin
+function semanticaBuscarHistorico(q) {
+    return runProcess([CORRECTOR_CMD, '--semantica-historico'],
+        JSON.stringify({q: String(q ?? ''), limite: 20}), 90)
+        .then(t => (JSON.parse(t).itens ?? []).map(i => i.id));
+}
+
+function docsAtivo() {
+    const v = (confValue('docs_ativo', 'false') ?? '').toLowerCase();
+    return ['true', '1', 'sim', 'ligado', 'on', 'yes'].includes(v);
+}
+// @documentos:end
+
 // "clippit-correct: [IA] a chave foi recusada…" → "a chave foi recusada…": o motivo que a IA (nuvem ou modelo
 // local) deu para não atender, ou '' se o erro foi outro.
 function iaReason(e) {
@@ -3760,8 +3773,15 @@ class Lancador {
             conversas: 'Procurar nas conversas…',
             texto: 'O que fazer com o texto? Escolha abaixo ou escreva…',
             emoji: 'Buscar emoji e símbolos…',
+            docs: 'Pergunte aos seus documentos…',
         }[view];
         this._sel = 0;
+        if (view === 'docs') {
+            this._docsResposta = '';
+            this._docsFontes = [];
+            this._docsBusy = false;
+            this._refreshDocsStatus();
+        }
         if (this._entry.text)
             this._entry.text = ''; // dispara a busca de novo
         else
@@ -5730,6 +5750,16 @@ class Lancador {
                 this._answerChoice(m, m.choiceSel);
                 return Clutter.EVENT_STOP;
             }
+            if (this._view === 'docs') {
+                if (this._entry.text.trim())
+                    this._perguntarDocs();
+                else if (this._docsFontes?.[this._sel]) {
+                    const f = this._docsFontes[this._sel];
+                    Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(f.arquivo).get_uri(),
+                        global.create_app_launch_context(0, -1));
+                }
+                return Clutter.EVENT_STOP;
+            }
             if (this._view === 'ia') {
                 // Chat: Enter envia; com o campo vazio, Enter copia a última
                 // resposta e Ctrl+Enter abre a fonte dela.
@@ -5795,6 +5825,12 @@ class Lancador {
     _onQuery() {
         // ":" na busca inicial abre o seletor de emoji (o resto vira o filtro).
         const raw = this._entry?.text ?? '';
+        if (this._view === 'root' && /^doc(\s|$)/i.test(raw)) {
+            this._enterView('docs');
+            this._entry.text = raw.replace(/^doc\s*/i, '');
+            this._entry.clutter_text.set_cursor_position(-1);
+            return;
+        }
         if (this._view === 'root' && (raw.startsWith(':') || /^emoji\s/i.test(raw))) {
             const rest = raw.startsWith(':') ? raw.slice(1) : raw.replace(/^emoji\s+/i, '');
             this._enterView('emoji');
@@ -6096,6 +6132,9 @@ class Lancador {
             {id: 'cmd:ia', key: 'cmd:ia', icon: 'starred-symbolic', title: 'Perguntar à IA',
                 subtitle: `Vê o sistema, pesquisa, cotações, clima · ${keyLabel('ia', '+')}`, words: ['ia', 'ai', 'chat', 'pergunta', 'assistente'],
                 hint: 'Abrir', keepOpen: true, run: () => this._enterView('ia')},
+            {id: 'cmd:docs', key: 'cmd:docs', icon: 'x-office-document-symbolic', title: 'Perguntar aos documentos',
+                subtitle: 'Busca nas pastas em docs_pastas (local, opt-in)', words: ['documentos', 'rag', 'arquivos', 'notas', 'pdf'],
+                hint: 'Abrir', keepOpen: true, run: () => this._enterView('docs')},
             {id: 'cmd:conversas', key: 'cmd:conversas', icon: 'user-available-symbolic', title: 'Conversas anteriores com a IA',
                 subtitle: `Retomar uma conversa · ${keyLabel('conversas', '+')} na IA`, words: ['conversas', 'historico ia', 'chats'],
                 hint: 'Abrir', keepOpen: true, run: () => {
@@ -6908,9 +6947,100 @@ class Lancador {
         this._saveChat();
     }
 
+    async _refreshDocsStatus() {
+        if (!docsAtivo()) {
+            this._docsStatus = 'Desligado: em corretor.conf use docs_ativo = true e docs_pastas = /pasta1:/pasta2';
+            this._renderDocs();
+            return;
+        }
+        try {
+            const st = JSON.parse(await runProcess([CORRECTOR_CMD, '--documentos-status'], '{}', 30));
+            const idx = st.indexando ? ' · indexando…' : '';
+            this._docsStatus = `${st.arquivos ?? 0} arquivos, ${st.trechos ?? 0} trechos${idx}`;
+            if (!(st.trechos > 0) && !st.indexando)
+                runProcess([CORRECTOR_CMD, '--documentos-indexar'], '{}', 15).catch(() => {});
+        } catch (e) {
+            this._docsStatus = `Erro ao ler o índice: ${e.message}`;
+        }
+        if (this._view === 'docs')
+            this._renderDocs();
+    }
+
+    async _perguntarDocs() {
+        const q = this._entry?.text?.trim() ?? '';
+        if (!q || this._docsBusy)
+            return;
+        if (!docsAtivo()) {
+            Main.notify('Clippit', 'Ative docs_ativo e docs_pastas no corretor.conf.');
+            return;
+        }
+        this._docsBusy = true;
+        this._docsResposta = 'Pensando…';
+        this._docsFontes = [];
+        this._renderDocs();
+        this._entry.text = '';
+        try {
+            const out = JSON.parse(await runProcess([CORRECTOR_CMD, '--documentos-perguntar'],
+                JSON.stringify({pergunta: q}), 300));
+            this._docsResposta = out.resposta ?? 'Sem resposta.';
+            this._docsFontes = out.fontes ?? [];
+        } catch (e) {
+            this._docsResposta = iaReason(e) || e.message || 'Falha ao perguntar.';
+        } finally {
+            this._docsBusy = false;
+            this._renderDocs();
+        }
+    }
+
+    _renderDocs() {
+        this._scroll.hide();
+        this._detailScroll.hide();
+        this._vsep.hide();
+        this._chatEmpty.hide();
+        this._answerScroll.show();
+        this._back.visible = true;
+        this._modeLabel.text = 'Documentos';
+        this._chatBox?.destroy_all_children();
+        const box = this._chatBox ?? compat.box({vertical: true, style: LSTYLE.chat});
+        const status = new St.Label({
+            text: this._docsStatus ?? '',
+            style: `color: ${T.muted}; font-size: 12px; padding: 8px 12px 4px;`,
+        });
+        box.add_child(status);
+        if (!docsAtivo()) {
+            box.add_child(new St.Label({
+                text: 'Ligue docs_ativo e aponte docs_pastas no painel do Clippit (corretor.conf).',
+                style: `color: ${T.text}; padding: 8px 12px;`,
+            }));
+        }
+        const resp = new St.Label({
+            style: `color: ${T.text}; padding: 8px 12px;`,
+        });
+        resp.clutter_text.set_line_wrap(true);
+        resp.clutter_text.set_text(this._docsResposta ?? '');
+        box.add_child(resp);
+        (this._docsFontes ?? []).forEach((f, i) => {
+            const row = new St.BoxLayout({style: LSTYLE.row, reactive: true, track_hover: true});
+            const nome = f.arquivo?.split('/').pop() ?? f.arquivo;
+            const lbl = new St.Label({text: `${i + 1}. ${nome}`, style: LSTYLE.title, x_expand: true});
+            row.add_child(lbl);
+            row.connect('button-release-event', () => {
+                const gioFile = Gio.File.new_for_path(f.arquivo);
+                Gio.AppInfo.launch_default_for_uri(gioFile.get_uri(), global.create_app_launch_context(0, -1));
+                return Clutter.EVENT_STOP;
+            });
+            box.add_child(row);
+        });
+        this._foot.set('Documentos', 'file-text', [{label: 'Enter envia', key: 'Return'}, {label: 'Esc fecha', key: 'Escape'}]);
+    }
+
     _render() {
         if (!this._panel)
             return;
+        if (this._view === 'docs') {
+            this._renderDocs();
+            return;
+        }
         if (this._view === 'ia') {
             this._renderChat();
             return;
