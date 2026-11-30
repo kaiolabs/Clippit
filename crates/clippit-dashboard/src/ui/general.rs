@@ -202,6 +202,30 @@ pub fn create_page() -> gtk::Widget {
         save(|c| c.ocr.languages = v.to_string());
     });
     img.add(&ocr);
+    {
+        use super::conf;
+        let aviso = gtk::Label::new(Some(
+            "Lê uma região da tela e copia o texto. Só roda no computador; a imagem não é salva nem vai para logs. Desligado por padrão.",
+        ));
+        aviso.set_wrap(true);
+        aviso.set_xalign(0.0);
+        aviso.set_margin_start(18);
+        aviso.set_margin_end(18);
+        aviso.add_css_class("dim-label");
+        img.add(&aviso);
+        let row = adw::ActionRow::new();
+        row.set_title("OCR por região na tela");
+        row.set_subtitle("Atalho global; escolha a tecla em Atalhos");
+        let sw = gtk::Switch::new();
+        sw.set_active(conf::get_bool("ocr_regiao", false));
+        sw.set_valign(gtk::Align::Center);
+        sw.connect_active_notify(move |s| {
+            conf::set("ocr_regiao", if s.is_active() { "true" } else { "false" });
+        });
+        row.add_suffix(&sw);
+        row.set_activatable_widget(Some(&sw));
+        img.add(&row);
+    }
     page.add(&img);
 
     // ---- Idioma

@@ -5,6 +5,7 @@
 # Qualquer outra chamada sai sem erro e sem texto. Nunca fala com IA nenhuma.
 #
 # Se o texto da pergunta tiver PRECISA_APROVAR, a resposta pede aprovação, como um agente faria.
+BIN="$(cd "$(dirname "$0")" && pwd)"
 case "${1:-}" in
   --transcrever)
     sleep 0.2
@@ -13,6 +14,9 @@ case "${1:-}" in
   --limpar-ditado)
     corpo="$(cat)"
     printf '%s' "$corpo"
+    ;;
+  --ocr-texto)
+    exec "$BIN/tesseract" "$2" stdout -l por+eng
     ;;
   --perguntar)
     corpo="$(cat)"
