@@ -7911,7 +7911,7 @@ class Lancador {
             }));
         } else if ((this._docsResposta ?? '').trim()) {
             box.add_child(new St.Label({text: 'Resposta', style: `${TX.label} padding: 4px 0 6px;`}));
-            const respWrap = new St.BoxLayout({vertical: true, style: ASTYLE.reply, x_expand: true});
+            const respWrap = compat.box({vertical: true, style: ASTYLE.reply, x_expand: true});
             const resp = new St.Label({style: `${TX.body} color: ${T.text};`});
             resp.clutter_text.set_line_wrap(true);
             resp.clutter_text.set_text(this._docsResposta ?? '');
@@ -7932,7 +7932,7 @@ class Lancador {
                 box.add_child(new St.Label({text: 'Fontes', style: `${TX.label} padding: 10px 0 6px;`}));
             fontes.forEach((f, i) => {
                 const on = i === this._sel;
-                const row = new St.BoxLayout({
+                const row = compat.box({
                     style: on ? LSTYLE.rowOn : LSTYLE.row,
                     reactive: true,
                     track_hover: true,
