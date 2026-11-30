@@ -3775,6 +3775,26 @@ function ditadoProtegerArquivo(caminho) {
     } catch (_e) {}
 }
 
+// Para o pw-record sem deixar o ditado preso: SIGINT fecha o arquivo direito e, se o gravador não sair em
+// `esperaMs`, é encerrado à força (e a espera depois disso também tem prazo).
+async function ditadoPararGravador(proc, esperaMs = 3000) {
+    try {
+        proc.send_signal(2);
+        const saiu = await Promise.race([
+            new Promise(r => proc.wait_async(null, () => r(true))),
+            sleep(esperaMs).then(() => false),
+        ]);
+        if (!saiu) {
+            console.log(`${TAG} ditado: o gravador não obedeceu ao SIGINT; encerrado à força`);
+            proc.force_exit();
+            await Promise.race([
+                new Promise(r => proc.wait_async(null, () => r())),
+                sleep(Math.min(esperaMs, 1000)),
+            ]);
+        }
+    } catch (_e) {}
+}
+
 function ditadoAtivoGlobal() {
     return confOn('ditado_global', false);
 }
@@ -3925,19 +3945,7 @@ class DitadoGlobal {
         this._grabEsc(false);
         if (rec.tick)
             GLib.source_remove(rec.tick);
-        try {
-            rec.proc.send_signal(2);
-            // O pw-record sai na hora com SIGINT; se travar, o ditado não pode ficar preso esperando por ele.
-            const saiu = await Promise.race([
-                new Promise(r => rec.proc.wait_async(null, () => r(true))),
-                sleep(3000).then(() => false),
-            ]);
-            if (!saiu) {
-                console.log(`${TAG} ditado: o gravador não obedeceu ao SIGINT; encerrado à força`);
-                rec.proc.force_exit();
-                await new Promise(r => rec.proc.wait_async(null, () => r()));
-            }
-        } catch (_e) {}
+        await ditadoPararGravador(rec.proc);
         ditadoProtegerArquivo(rec.path);
         if (!transcrever || this._desligado) {
             GLib.unlink(rec.path);
@@ -5100,10 +5108,7 @@ class Lancador {
         Indicador?.definir?.('ditando', false);
         if (rec.tick)
             GLib.source_remove(rec.tick);
-        try {
-            rec.proc.send_signal(2); // SIGINT: o pw-record fecha o arquivo direito
-            await new Promise(r => rec.proc.wait_async(null, () => r()));
-        } catch (_e) {}
+        await ditadoPararGravador(rec.proc);
         ditadoProtegerArquivo(rec.path);
         if (!transcribe || !this._panel) {
             GLib.unlink(rec.path);
