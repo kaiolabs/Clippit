@@ -560,4 +560,6 @@ pub fn iniciar_trava_automatica(servico: Arc<CofreServico>) {
 }
 
 #[cfg(test)]
+mod cli_real;
+#[cfg(test)]
 mod tests;

@@ -7,10 +7,10 @@ const SENHA: &str = "frase do cofre 1";
 
 // ───────────────────────────── ajudantes ─────────────────────────────
 
-struct Pasta(PathBuf);
+pub(super) struct Pasta(pub(super) PathBuf);
 
 impl Pasta {
-    fn nova() -> Self {
+    pub(super) fn nova() -> Self {
         static N: AtomicU32 = AtomicU32::new(0);
         let p = std::env::temp_dir().join(format!(
             "clippit-daemon-cofre-{}-{}",
@@ -754,7 +754,7 @@ fn proteger_memoria_desliga_o_dumpable() {
 
 // ───────────────────────────── sugestões ─────────────────────────────
 
-fn chave_falsa(prefixo: &str, miolo: &str) -> String {
+pub(super) fn chave_falsa(prefixo: &str, miolo: &str) -> String {
     // Montada em tempo de execução: nada que pareça uma chave de verdade aparece no código-fonte.
     [prefixo, miolo].concat()
 }

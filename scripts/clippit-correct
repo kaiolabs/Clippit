@@ -2776,7 +2776,8 @@ def tool_abrir(args):
 # Arquivos que a IA não lê (chaves, senhas, tokens).
 SECRET_PATH = re.compile(r"(/\.ssh/|/\.gnupg/|/\.password-store/|/\.aws/|/\.kube/|/\.docker/config|"
                          r"\.env($|\.)|id_rsa|id_ed25519|\.pem$|\.key$|credentials|secrets?\.|tokens?\.(json|txt)$|"
-                         r"/\.mozilla/|/google-chrome/|/\.config/chromium/|keyring|\.kdbx$)", re.I)
+                         r"/\.mozilla/|/google-chrome/|/\.config/chromium/|keyring|\.kdbx$|"
+                         r"cofre\.bin|\.cofre$)", re.I)
 
 
 def tool_ler_arquivo(args):

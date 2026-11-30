@@ -748,12 +748,51 @@ def _aprendizado_dir():
     return os.environ.get("CLIPPIT_APRENDIZADO") or os.path.join(DATA, "aprendizado")
 
 
+# None = ok; "wal_busy" = checkpoint não truncou por lock (daemon com o banco aberto).
+ultimo_apagar_checkpoint = None
+
+
+def _fts_secure_delete(c) -> bool:
+    """Ativa secure-delete no FTS5; False se o SQLite for antigo demais (< 3.42)."""
+    try:
+        c.execute(
+            "INSERT INTO clipboard_history_fts(clipboard_history_fts, rank) "
+            "VALUES('secure-delete', 1)"
+        )
+        return True
+    except sqlite3.OperationalError:
+        return False
+
+
+def _fts_rebuild(c):
+    try:
+        c.execute("INSERT INTO clipboard_history_fts(clipboard_history_fts) VALUES('rebuild')")
+    except sqlite3.OperationalError:
+        pass
+
+
+def _checkpoint_wal(c):
+    global ultimo_apagar_checkpoint
+    ultimo_apagar_checkpoint = None
+    try:
+        busy, _, _ = c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        if busy:
+            ultimo_apagar_checkpoint = "wal_busy"
+    except sqlite3.OperationalError:
+        ultimo_apagar_checkpoint = "wal_busy"
+
+
 def apagar(id_):
     if str(id_).startswith("p"):
         return desafixar(id_)
     id_int = int(id_)
-    with sqlite3.connect(DB, timeout=5) as c:
-        row = c.execute("SELECT image_path FROM clipboard_history WHERE id = ?", (id_int,)).fetchone()
+    removido = False
+    with sqlite3.connect(DB, timeout=5, isolation_level=None) as c:
+        c.execute("PRAGMA secure_delete=ON")
+        fts_sd = _fts_secure_delete(c)
+        row = c.execute(
+            "SELECT image_path FROM clipboard_history WHERE id = ?", (id_int,)
+        ).fetchone()
         if not row:
             return False
         if row[0]:
@@ -762,14 +801,18 @@ def apagar(id_):
             except OSError:
                 pass
         c.execute("DELETE FROM clipboard_history WHERE id = ?", (id_int,))
+        if c.execute("SELECT changes()").fetchone()[0]:
+            removido = True
+        if not fts_sd:
+            _fts_rebuild(c)
+        _checkpoint_wal(c)
     _dir = os.path.dirname(os.path.realpath(__file__))
-    # -I: só apagar puxa clippit_ia; mesma lógica de CLIPPIT_IA_DIR do clippit-correct.
     if _dir not in sys.path:
         sys.path.insert(0, os.environ.get("CLIPPIT_IA_DIR") or _dir)
     from clippit_ia.semantica import remover_ids_do_cache
 
     remover_ids_do_cache(_aprendizado_dir(), [id_int])
-    return True
+    return removido
 
 
 CATEGORIAS = {
