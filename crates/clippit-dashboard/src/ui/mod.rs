@@ -14,6 +14,7 @@ mod ia_ref;
 mod modelos;
 mod privacy;
 mod provedores;
+mod regras;
 pub mod style;
 
 use gtk::prelude::*;
@@ -117,6 +118,7 @@ pub fn create_content() -> gtk::Widget {
             "applications-engineering-symbolic",
             agentes_externos::create_page,
         ),
+        ("Regras", "system-run-symbolic", regras::create_page),
         ("Atalhos", "input-keyboard-symbolic", hotkeys::create_page),
     ];
 

@@ -17,7 +17,7 @@ pub use derivados::{
     apagar_vetores_historico_em, podar_vetores_historico, podar_vetores_historico_em,
     vetores_historico_cache_presente,
 };
-pub use fixados::ids_fixados_no_banco;
+pub use fixados::{fixar_texto_do_historico, ids_fixados_no_banco};
 pub use fonte_copia::{ler_fonte_recente, FonteCopia, FonteCopiaLeitor};
 pub use ignored_apps::{app_deve_ser_ignorado, default_ignored_apps};
 pub use permissoes::{

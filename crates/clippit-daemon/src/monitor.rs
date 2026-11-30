@@ -14,8 +14,11 @@ use crate::clipboard_meta::gravar_meta_entrada;
 use crate::config_cache::ConfigCache;
 use crate::image_seen::{fingerprint, ImageSeen};
 use crate::ocr_processor;
-use crate::privacy_gate::PrivacyGate;
+use crate::privacy_gate::{
+    aplicar_regras, registrar_ignorado_por_regra, registrar_regras, PrivacyGate,
+};
 use crate::retry::{RetryGate, SAVE_RETRY_DELAY};
+use crate::rules_cache::RulesCache;
 use crate::x11_selection::LiveSelectionTargets;
 
 /// Abstração do histórico para permitir injetar falhas de armazenamento nos testes.
@@ -189,12 +192,14 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
     let mut bad_reads: u32 = 0;
     let mut opened_at = std::time::Instant::now();
     let mut config_cache = ConfigCache::new();
+    let mut rules_cache = RulesCache::new();
     let mut fonte_leitor = FonteCopiaLeitor::default();
     let targets = LiveSelectionTargets::new();
 
     loop {
         // Respeita mudanças em tempo de execução com um único stat por poll.
         let config = config_cache.get();
+        let rules = rules_cache.motor();
 
         if bad_reads >= 12 || opened_at.elapsed() >= Duration::from_secs(300) {
             if bad_reads >= 12 {
@@ -242,28 +247,52 @@ pub async fn start_monitor(history_manager: Arc<Mutex<HistoryManager>>) -> Resul
                             crate::privacy_gate::PrivacyGate::registrar_descarte(motivo);
                             text_state.last = Some(text.clone());
                         } else {
-                            match handle_clipboard_text(
-                                history_manager.as_ref(),
-                                &mut text_state,
-                                text.clone(),
-                                now,
-                            ) {
-                                TextOutcome::Unchanged
-                                | TextOutcome::Waiting
-                                | TextOutcome::Duplicate
-                                | TextOutcome::Rejected
-                                | TextOutcome::Failed => {}
-                                TextOutcome::Saved(id) => {
-                                    info!("Saved text entry with id {}", id);
-                                    text_state.last_files_key = None;
-                                    if let Ok(mgr) = history_manager.lock() {
-                                        gravar_meta_entrada(
-                                            &mgr,
-                                            id,
-                                            &mut fonte_leitor,
-                                            &targets,
-                                            &config.history,
-                                        );
+                            let ev = fonte_leitor.ler_recente();
+                            let app_id = ev.as_ref().map(|e| e.app_id.as_str()).unwrap_or("");
+                            let wm_class = ev.as_ref().map(|e| e.wm_class.as_str()).unwrap_or("");
+                            let reg = aplicar_regras(rules, text, app_id, wm_class);
+                            if reg.ignorar {
+                                registrar_ignorado_por_regra(&reg.nomes);
+                                text_state.last = Some(text.clone());
+                            } else {
+                                let salvar = reg.texto;
+                                match handle_clipboard_text(
+                                    history_manager.as_ref(),
+                                    &mut text_state,
+                                    salvar.clone(),
+                                    now,
+                                ) {
+                                    TextOutcome::Unchanged
+                                    | TextOutcome::Waiting
+                                    | TextOutcome::Duplicate
+                                    | TextOutcome::Rejected
+                                    | TextOutcome::Failed => {}
+                                    TextOutcome::Saved(id) => {
+                                        info!("Saved text entry with id {}", id);
+                                        registrar_regras(&reg.nomes);
+                                        text_state.last_files_key = None;
+                                        if reg.fixar {
+                                            let ts =
+                                                chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.6fZ");
+                                            if let Err(e) =
+                                                clippit_core::privacy::fixar_texto_do_historico(
+                                                    id,
+                                                    &salvar,
+                                                    &ts.to_string(),
+                                                )
+                                            {
+                                                warn!("Não consegui fixar pelo histórico: {e}");
+                                            }
+                                        }
+                                        if let Ok(mgr) = history_manager.lock() {
+                                            gravar_meta_entrada(
+                                                &mgr,
+                                                id,
+                                                &mut fonte_leitor,
+                                                &targets,
+                                                &config.history,
+                                            );
+                                        }
                                     }
                                 }
                             }

@@ -7,6 +7,7 @@ mod ocr_processor;
 mod privacy_gate;
 mod retention;
 mod retry;
+mod rules_cache;
 mod x11_selection;
 
 use anyhow::Result;

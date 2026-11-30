@@ -1,8 +1,11 @@
 //! IDs de histórico com cópia fixada (`fixados.json`).
 
-use serde_json::Value;
+use super::permissoes::{criar_pasta_privada, escrever_arquivo_privado};
+use serde_json::{json, Value};
 use std::collections::HashSet;
+use std::io;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn fixados_path() -> PathBuf {
     let mut data = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
@@ -33,6 +36,58 @@ pub fn ids_fixados_no_banco() -> HashSet<i64> {
         Ok(raw) => ids_de_json(&raw),
         Err(_) => HashSet::new(),
     }
+}
+
+fn fixados_dir() -> PathBuf {
+    let mut data = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+    data.push("clippit");
+    data.push("fixados");
+    data
+}
+
+/// Fixa no lançador uma entrada de texto já gravada no histórico (`origem_id` = id do SQLite).
+pub fn fixar_texto_do_historico(id: i64, texto: &str, quando_iso: &str) -> io::Result<()> {
+    let path = fixados_path();
+    let pins: Vec<Value> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    let mut pins: Vec<Value> = pins
+        .into_iter()
+        .filter(|p| p.get("origem_id").and_then(Value::as_i64) != Some(id))
+        .collect();
+    let pid = format!(
+        "p{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    );
+    let trecho = if texto.len() > 20_000 {
+        &texto[..20_000]
+    } else {
+        texto
+    };
+    pins.insert(
+        0,
+        json!({
+            "id": pid,
+            "origem_id": id,
+            "tipo": "text",
+            "texto": trecho,
+            "ocr": "",
+            "imagem": "",
+            "quando": quando_iso,
+            "formato": "texto",
+        }),
+    );
+    if let Some(parent) = path.parent() {
+        criar_pasta_privada(parent)?;
+    }
+    let _ = criar_pasta_privada(&fixados_dir());
+    let body = serde_json::to_string(&pins).map_err(io::Error::other)?;
+    escrever_arquivo_privado(&path, body.as_bytes())?;
+    Ok(())
 }
 
 #[cfg(test)]
