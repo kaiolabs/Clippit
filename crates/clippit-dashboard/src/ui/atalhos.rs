@@ -256,7 +256,6 @@ pub const INNER: &[(&str, &str, &str, &str)] = &[
 /// Todo id de `INNER` precisa estar em exatamente um grupo, senão o atalho existe mas não dá para
 /// trocar pela tela (o teste `todo_atalho_interno_aparece_em_um_grupo` confere).
 pub const INNER_GROUPS: &[(&str, &[&str])] = &[
-    ("Ditado global", &["ditado_global", "ditar_ia"]),
     (
         "Dentro do lançador",
         &["fechar", "voltar", "lado", "copiar", "menu_acoes"],
