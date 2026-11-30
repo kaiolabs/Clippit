@@ -7,9 +7,11 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -114,6 +116,8 @@ class TestBuscaHistorico(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
         os.environ.pop("CLIPPIT_DATA_DIR", None)
+        self.busca._nome_app.cache_clear()
+        self.busca._desktop_name.cache_clear()
 
     def test_classificacao(self):
         itens = self.busca._historico(limit=20)
@@ -128,22 +132,24 @@ class TestBuscaHistorico(unittest.TestCase):
         self.assertEqual(self.busca.classificar_formato("text", "Apenas uma linha com ;"), "texto")
 
     def test_flags_e_origem(self):
-        itens = self.busca.historico("--colecao", "links", limit=10) if False else self.busca.historico("", 10)
+        itens = self.busca.historico("", 10)
         link = next(i for i in itens if i.get("formato") == "url")
         self.assertIn("origem", link)
         self.assertEqual(link["origem"].get("app_id"), "org.mozilla.firefox")
 
     def test_parse_historico_argv(self):
-        q, col, app, lim = self.busca.parse_historico_argv(
+        q, col, app, lim, ids = self.busca.parse_historico_argv(
             ["foo", "--colecao=links", "--app=org.mozilla.firefox", "--limite", "5"]
         )
         self.assertEqual(q, "foo")
         self.assertEqual(col, "links")
         self.assertEqual(app, "org.mozilla.firefox")
         self.assertEqual(lim, 5)
-        q2, _, _, lim2 = self.busca.parse_historico_argv(["--limite=3", "bar"])
+        self.assertIsNone(ids)
+        q2, _, _, lim2, ids2 = self.busca.parse_historico_argv(["--limite=3", "bar", "--ids", "1,2"])
         self.assertEqual(q2, "bar")
         self.assertEqual(lim2, 3)
+        self.assertEqual(ids2, "1,2")
 
     def test_colecoes(self):
         cols = self.busca.colecoes()
@@ -178,6 +184,111 @@ class TestBuscaHistorico(unittest.TestCase):
         pins = self.busca._pins()
         self.assertIn("formato", pins[0])
         self.assertIn("origem", pins[0])
+
+    def test_parse_quando_frac_longa(self):
+        ts = "2026-11-30T05:23:43.172799228+00:00"
+        d = self.busca._parse_quando(ts)
+        self.assertIsNotNone(d)
+        self.assertEqual(d.microsecond, 172799)
+
+    def test_hoje_fuso_local(self):
+        try:
+            import time as time_mod
+
+            time_mod.tzset()
+        except AttributeError:
+            self.skipTest("time.tzset indisponível")
+        with mock.patch.dict(os.environ, {"TZ": "America/Sao_Paulo"}):
+            try:
+                time.tzset()
+            except AttributeError:
+                self.skipTest("time.tzset indisponível")
+            agora_local = datetime(2026, 11, 30, 10, 0, tzinfo=timezone(timedelta(hours=-3)))
+            ontem_utc = datetime(2026, 11, 30, 2, 0, tzinfo=timezone.utc)
+            hoje_local_tar = datetime(2026, 11, 30, 23, 30, tzinfo=timezone(timedelta(hours=-3)))
+            with sqlite3.connect(self.db) as c:
+                c.execute(
+                    "INSERT INTO clipboard_history (content_type, content_text, timestamp) VALUES (?,?,?)",
+                    ("text", "item-02utc", ontem_utc.isoformat()),
+                )
+                c.execute(
+                    "INSERT INTO clipboard_history (content_type, content_text, timestamp) VALUES (?,?,?)",
+                    ("text", "item-2330loc", hoje_local_tar.isoformat()),
+                )
+            with mock.patch.object(self.busca, "_agora_local", return_value=agora_local):
+                itens = self.busca.historico("", 60, "hoje")
+                textos = {i["texto"] for i in itens}
+            self.assertNotIn("item-02utc", textos)
+            self.assertIn("item-2330loc", textos)
+
+    def test_colecao_cores_5000(self):
+        con = sqlite3.connect(self.db)
+        base = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        for i in range(5000):
+            ts = (base + timedelta(seconds=i)).isoformat()
+            con.execute(
+                "INSERT INTO clipboard_history (content_type, content_text, timestamp) VALUES (?,?,?)",
+                ("text", f"ruido-{i}", ts),
+            )
+        for i in range(30):
+            ts = (base + timedelta(seconds=i)).isoformat()
+            con.execute(
+                "INSERT INTO clipboard_history (content_type, content_text, timestamp) VALUES (?,?,?)",
+                ("text", "#aabbcc", ts),
+            )
+        con.commit()
+        con.close()
+        t0 = time.perf_counter()
+        itens = self.busca.historico("", 25, "cores")
+        dt = (time.perf_counter() - t0) * 1000
+        self.assertEqual(len(itens), 25)
+        self.assertTrue(all(i["formato"] == "cor" for i in itens))
+        self.assertLess(dt, 400, f"colecao cores levou {dt:.0f} ms")
+
+    def test_colecoes_5000_tempo(self):
+        con = sqlite3.connect(self.db)
+        base = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        for i in range(5000):
+            ts = (base + timedelta(seconds=i)).isoformat()
+            con.execute(
+                "INSERT INTO clipboard_history (content_type, content_text, timestamp) VALUES (?,?,?)",
+                ("text", f"x-{i}", ts),
+            )
+        con.commit()
+        con.close()
+        t0 = time.perf_counter()
+        self.busca.colecoes()
+        dt = (time.perf_counter() - t0) * 1000
+        self.assertLess(dt, 800)
+
+    def test_historico_ids(self):
+        with sqlite3.connect(self.db) as c:
+            ids = [r[0] for r in c.execute("SELECT id FROM clipboard_history ORDER BY id").fetchall()]
+        ordem = f"{ids[2]},{ids[0]}"
+        itens = self.busca.historico("", 60, ids=ordem)
+        self.assertEqual([i["id"] for i in itens], [ids[2], ids[0]])
+
+    def test_texto_comando(self):
+        with sqlite3.connect(self.db) as c:
+            eid = c.execute("SELECT id FROM clipboard_history WHERE content_text LIKE 'ola%'").fetchone()[0]
+        t = self.busca.texto_item(eid)
+        self.assertEqual(t["texto"], "ola\nmundo")
+        self.assertEqual(self.busca.texto_item(99999), {"texto": ""})
+
+    def test_wl_copy_arquivos_uma_chamada(self):
+        with mock.patch.object(self.busca.subprocess, "Popen") as pop:
+            pop.return_value.communicate.return_value = (b"", None)
+            self.busca._wl_copy_files(["/etc/hostname"])
+            self.assertEqual(pop.call_count, 1)
+            args = pop.call_args[0][0]
+            self.assertEqual(args, ["wl-copy", "--type", "text/uri-list"])
+
+    def test_save_pins_permissoes(self):
+        self.busca._save_pins([])
+        st = os.stat(self.busca.FIXADOS)
+        self.assertEqual(oct(st.st_mode & 0o777), oct(0o600))
+        st_d = os.stat(self.busca.DATA)
+        self.assertEqual(oct(st_d.st_mode & 0o777), oct(0o700))
 
 
 if __name__ == "__main__":

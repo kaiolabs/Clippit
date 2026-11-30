@@ -1,7 +1,8 @@
 #!/usr/bin/env -S python3 -I
 """clippit-busca — buscas do lançador do Clippit (Alt+Espaço).
 
-    clippit-busca historico [TEXTO] [--colecao ID] [--app APP_ID] [--limite N]
+    clippit-busca historico [TEXTO] [--colecao ID] [--app APP_ID] [--limite N] [--ids 1,2,3]
+    clippit-busca texto ID
     clippit-busca colecoes
     clippit-busca arquivos TEXTO
     clippit-busca copiar ID [--formato texto|html|arquivos]
@@ -9,6 +10,11 @@
     clippit-busca fixar ID
     clippit-busca desafixar ID
     clippit-busca emoji
+
+--ids devolve exatamente esses itens, na ordem dada (fixados pNNN ok); ignora inexistentes.
+Não combina com busca, coleção ou --app. texto ID imprime o conteúdo completo (imagem → vazio).
+
+copiar --formato arquivos usa uma chamada wl-copy --type text/uri-list (Nautilus aceita).
 
 Fora "apagar"/fixar escrita, o banco abre em modo somente leitura quando possível.
 """
@@ -23,6 +29,7 @@ import subprocess
 import sys
 import urllib.parse
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 
 DATA = os.environ.get(
@@ -47,12 +54,47 @@ def _pins():
         return []
 
 
+def _parse_quando(ts):
+    if not ts or not isinstance(ts, str):
+        return None
+    s = ts.strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    if "." in s:
+        head, rest = s.split(".", 1)
+        frac = ""
+        tz = ""
+        for i, ch in enumerate(rest):
+            if ch.isdigit():
+                frac += ch
+            else:
+                tz = rest[i:]
+                break
+        if len(frac) > 6:
+            frac = frac[:6]
+        s = f"{head}.{frac}{tz}" if frac else f"{head}{tz}"
+    try:
+        return datetime.fromisoformat(s)
+    except ValueError:
+        return None
+
+
+def _agora_local():
+    return datetime.now(timezone.utc).astimezone()
+
+
 def _save_pins(items):
-    os.makedirs(DATA, exist_ok=True)
+    os.makedirs(DATA, mode=0o700, exist_ok=True)
+    os.makedirs(FIXADOS_DIR, mode=0o700, exist_ok=True)
     tmp = FIXADOS + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(items, f, ensure_ascii=False)
     os.replace(tmp, FIXADOS)
+    try:
+        os.chmod(FIXADOS, 0o600)
+    except OSError:
+        pass
 
 
 def _db(ro=True):
@@ -79,25 +121,7 @@ def _parse_json_list(raw):
         return []
 
 
-def _nome_app(app_id, wm_class):
-    if app_id:
-        bases = [
-            os.path.expanduser("~/.local/share/applications"),
-            "/usr/share/applications",
-            os.path.expanduser("~/.local/share/flatpak/exports/share/applications"),
-            "/var/lib/flatpak/exports/share/applications",
-        ]
-        for base in bases:
-            path = os.path.join(base, f"{app_id}.desktop")
-            if os.path.isfile(path):
-                name = _desktop_name(path)
-                if name:
-                    return name
-    if wm_class:
-        return wm_class[:1].upper() + wm_class[1:]
-    return ""
-
-
+@lru_cache(maxsize=256)
 def _desktop_name(path):
     lang = os.environ.get("LANG", "pt_BR").split(".")[0].replace("-", "_")
     name, name_loc = None, None
@@ -121,6 +145,26 @@ def _desktop_name(path):
     except OSError:
         return None
     return name_loc or name
+
+
+@lru_cache(maxsize=256)
+def _nome_app(app_id, wm_class):
+    if app_id:
+        bases = (
+            os.path.expanduser("~/.local/share/applications"),
+            "/usr/share/applications",
+            os.path.expanduser("~/.local/share/flatpak/exports/share/applications"),
+            "/var/lib/flatpak/exports/share/applications",
+        )
+        for base in bases:
+            path = os.path.join(base, f"{app_id}.desktop")
+            if os.path.isfile(path):
+                name = _desktop_name(path)
+                if name:
+                    return name
+    if wm_class:
+        return wm_class[:1].upper() + wm_class[1:]
+    return ""
 
 
 def _normaliza_cor(texto):
@@ -238,6 +282,7 @@ def parse_historico_argv(argv):
     colecao = None
     app = None
     limit = 60
+    ids = None
     query_parts = []
     i = 0
     while i < len(argv):
@@ -268,23 +313,29 @@ def parse_historico_argv(argv):
                 pass
             i += 1
             continue
+        if a == "--ids" and i + 1 < len(argv):
+            ids = argv[i + 1]
+            i += 2
+            continue
+        if a.startswith("--ids="):
+            ids = a.split("=", 1)[1]
+            i += 1
+            continue
         query_parts.append(a)
         i += 1
-    return " ".join(query_parts).strip(), colecao, app, limit
+    return " ".join(query_parts).strip(), colecao, app, limit, ids
 
 
 def _filtro_colecao(item, colecao):
     fmt = item.get("formato", "texto")
-    ts = item.get("quando", "")
-    try:
-        quando = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-    except ValueError:
-        quando = None
-    now = datetime.now(timezone.utc)
+    quando = _parse_quando(item.get("quando", ""))
+    if quando:
+        quando = quando.astimezone()
+    agora = _agora_local()
     if colecao == "hoje":
-        return quando and quando.date() == now.date()
+        return quando and quando.date() == agora.date()
     if colecao == "semana":
-        return quando and quando >= now - timedelta(days=7)
+        return quando and quando >= agora - timedelta(days=7)
     if colecao == "fixados":
         return False
     if colecao == "imagens":
@@ -306,7 +357,9 @@ def _filtro_colecao(item, colecao):
     return True
 
 
-def historico(query="", limit=60, colecao=None, app=None):
+def historico(query="", limit=60, colecao=None, app=None, ids=None):
+    if ids:
+        return historico_por_ids(ids)
     pins = [
         p
         for p in _pins()
@@ -317,13 +370,84 @@ def historico(query="", limit=60, colecao=None, app=None):
     if colecao == "fixados":
         return fixados[:limit]
     pinned_from = {p.get("origem") for p in _pins()}
-    busca_lim = limit * 5 if (colecao or app) else limit
-    resto = [h for h in _historico(query, busca_lim) if h["id"] not in pinned_from]
-    if app:
-        resto = [h for h in resto if (h.get("origem") or {}).get("app_id") == app]
-    if colecao:
-        resto = [h for h in resto if _filtro_colecao(h, colecao)]
+    if colecao or app:
+        resto = []
+        for item in _iter_historico_items(query, only_images=(colecao == "imagens")):
+            if item["id"] in pinned_from:
+                continue
+            if app and (item.get("origem") or {}).get("app_id") != app:
+                continue
+            if colecao and not _filtro_colecao(item, colecao):
+                continue
+            resto.append(item)
+            if len(resto) >= limit:
+                break
+    else:
+        resto = [h for h in _historico(query, limit) if h["id"] not in pinned_from]
     return (fixados + resto)[:limit]
+
+
+def historico_por_ids(ids_str):
+    out = []
+    for raw in ids_str.split(","):
+        id_ = raw.strip()
+        if not id_:
+            continue
+        if id_.startswith("p"):
+            p = next((x for x in _pins() if x.get("id") == id_), None)
+            if p:
+                out.append({**p, "fixado": True})
+            continue
+        try:
+            eid = int(id_)
+        except ValueError:
+            continue
+        item = _item_por_id(eid)
+        if item:
+            out.append(item)
+    return out
+
+
+def _item_por_id(eid):
+    with _db() as c:
+        join = _tem_meta(c)
+        if join:
+            sql = (
+                "SELECT h.id, h.content_type, h.content_text, h.image_path, h.ocr_text, h.timestamp, "
+                "m.source_app_id, m.source_wm_class, m.source_title, m.formats, m.files, m.html "
+                "FROM clipboard_history h LEFT JOIN clipboard_meta m ON m.entry_id = h.id WHERE h.id = ?"
+            )
+        else:
+            sql = (
+                "SELECT h.id, h.content_type, h.content_text, h.image_path, h.ocr_text, h.timestamp, "
+                "NULL, NULL, NULL, NULL, NULL, NULL FROM clipboard_history h WHERE h.id = ?"
+            )
+        row = c.execute(sql, (eid,)).fetchone()
+        if not row:
+            return None
+        return _montar_item(*row)
+
+
+def texto_item(id_):
+    id_s = str(id_).strip()
+    if id_s.startswith("p"):
+        p = next((x for x in _pins() if x.get("id") == id_s), None)
+        return {"texto": "" if not p else (p.get("texto") or "")}
+    try:
+        eid = int(id_s)
+    except ValueError:
+        return {"texto": ""}
+    with _db() as c:
+        row = c.execute(
+            "SELECT content_type, content_text FROM clipboard_history WHERE id = ?",
+            (eid,),
+        ).fetchone()
+    if not row:
+        return {"texto": ""}
+    kind, text = row
+    if kind == "image":
+        return {"texto": ""}
+    return {"texto": text or ""}
 
 
 def _historico(query="", limit=60):
@@ -356,31 +480,37 @@ def _historico(query="", limit=60):
     return out
 
 
-def _todos_itens_com_meta():
-    out = []
+def _iter_historico_items(query="", only_images=False):
+    args = []
+    where = []
+    if query:
+        where.append("(h.content_text LIKE ? OR h.ocr_text LIKE ?)")
+        args.extend([f"%{query}%", f"%{query}%"])
+    if only_images:
+        where.append("h.content_type = 'image'")
+    where_sql = (" WHERE " + " AND ".join(where)) if where else ""
     with _db() as c:
         join = _tem_meta(c)
         if join:
             sql = (
                 "SELECT h.id, h.content_type, h.content_text, h.image_path, h.ocr_text, h.timestamp, "
                 "m.source_app_id, m.source_wm_class, m.source_title, m.formats, m.files, m.html "
-                "FROM clipboard_history h LEFT JOIN clipboard_meta m ON m.entry_id = h.id "
-                "ORDER BY h.timestamp DESC"
+                "FROM clipboard_history h LEFT JOIN clipboard_meta m ON m.entry_id = h.id"
+                f"{where_sql} ORDER BY h.timestamp DESC"
             )
         else:
             sql = (
                 "SELECT h.id, h.content_type, h.content_text, h.image_path, h.ocr_text, h.timestamp, "
-                "NULL, NULL, NULL, NULL, NULL, NULL FROM clipboard_history h ORDER BY h.timestamp DESC"
+                "NULL, NULL, NULL, NULL, NULL, NULL "
+                f"FROM clipboard_history h{where_sql} ORDER BY h.timestamp DESC"
             )
-        for row in c.execute(sql):
-            out.append(_montar_item(*row))
-    return out
+        for row in c.execute(sql, args):
+            yield _montar_item(*row)
 
 
 def colecoes():
-    itens = _todos_itens_com_meta()
     pins = _pins()
-    now = datetime.now(timezone.utc)
+    agora = _agora_local()
     defs = [
         ("hoje", "Hoje", "calendar"),
         ("semana", "Esta semana", "calendar-days"),
@@ -395,7 +525,8 @@ def colecoes():
     contagens = {k: 0 for k, _, _ in defs}
     contagens["fixados"] = len(pins)
     apps = {}
-    for it in itens:
+    nomes_app = {}
+    for it in _iter_historico_items():
         fmt = it.get("formato")
         if fmt == "imagem":
             contagens["imagens"] += 1
@@ -409,13 +540,12 @@ def colecoes():
             contagens["codigo"] += 1
         if fmt == "email":
             contagens["emails"] += 1
-        try:
-            quando = datetime.fromisoformat(it["quando"].replace("Z", "+00:00"))
-        except (KeyError, ValueError):
-            quando = None
-        if quando and quando.date() == now.date():
+        quando = _parse_quando(it.get("quando", ""))
+        if quando:
+            quando = quando.astimezone()
+        if quando and quando.date() == agora.date():
             contagens["hoje"] += 1
-        if quando and quando >= now - timedelta(days=7):
+        if quando and quando >= agora - timedelta(days=7):
             contagens["semana"] += 1
         aid = (it.get("origem") or {}).get("app_id")
         if aid:
@@ -427,7 +557,10 @@ def colecoes():
             out.append({"id": cid, "nome": nome, "icone": icone, "contagem": c})
     top_apps = sorted(apps.items(), key=lambda x: -x[1])[:5]
     for aid, c in top_apps:
-        nome = _nome_app(aid, "") or aid
+        nome = nomes_app.get(aid)
+        if nome is None:
+            nome = _nome_app(aid, "") or aid
+            nomes_app[aid] = nome
         out.append({"id": f"app:{aid}", "nome": nome, "icone": "app", "contagem": c})
     return out
 
@@ -515,12 +648,6 @@ def _wl_copy_files(paths):
     if not existentes:
         return False
     uris = [Path(p).resolve().as_uri() for p in existentes]
-    gnome = ("copy\n" + "\n".join(uris)).encode()
-    subprocess.Popen(
-        ["wl-copy", "--type", "x-special/gnome-copied-files"],
-        stdin=subprocess.PIPE,
-        start_new_session=True,
-    ).communicate(gnome)
     uri_list = ("\r\n".join(uris) + "\r\n").encode()
     subprocess.Popen(
         ["wl-copy", "--type", "text/uri-list"],
@@ -557,6 +684,10 @@ def fixar(id_):
         os.makedirs(FIXADOS_DIR, exist_ok=True)
         item["imagem"] = os.path.join(FIXADOS_DIR, pid + os.path.splitext(img)[1])
         shutil.copy2(img, item["imagem"])
+        try:
+            os.chmod(item["imagem"], 0o600)
+        except OSError:
+            pass
     _save_pins([item] + pins)
     return True
 
@@ -755,8 +886,11 @@ def parse_copiar_argv(argv):
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "historico":
-        query, colecao, app, limit = parse_historico_argv(sys.argv[2:])
-        print(json.dumps(historico(query, limit, colecao, app), ensure_ascii=False))
+        query, colecao, app, limit, ids = parse_historico_argv(sys.argv[2:])
+        print(json.dumps(historico(query, limit, colecao, app, ids), ensure_ascii=False))
+    elif cmd == "texto":
+        alvo = sys.argv[2] if len(sys.argv) > 2 else ""
+        print(json.dumps(texto_item(alvo), ensure_ascii=False))
     elif cmd == "colecoes":
         print(json.dumps(colecoes(), ensure_ascii=False))
     elif cmd == "arquivos":
