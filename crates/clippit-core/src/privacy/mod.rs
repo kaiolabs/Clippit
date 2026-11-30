@@ -4,6 +4,7 @@ mod captura_pausada;
 mod fixados;
 mod fonte_copia;
 mod ignored_apps;
+mod permissoes;
 mod secrets;
 
 pub use captura_pausada::{
@@ -13,6 +14,9 @@ pub use captura_pausada::{
 pub use fixados::ids_fixados_no_banco;
 pub use fonte_copia::{ler_fonte_recente, FonteCopia, FonteCopiaLeitor};
 pub use ignored_apps::{app_deve_ser_ignorado, default_ignored_apps};
+pub use permissoes::{
+    criar_pasta_privada, escrever_arquivo_privado, restringir_dados, RelatorioPermissoes,
+};
 pub use secrets::texto_parece_segredo;
 
 /// Trava compartilhada pelos testes que alteram `XDG_RUNTIME_DIR` (variável de ambiente é global do processo).
