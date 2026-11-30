@@ -12,8 +12,7 @@ pub fn gravar_meta_entrada(
     targets: &LiveSelectionTargets,
     history_cfg: &HistoryConfig,
 ) {
-    let extras: ClipboardX11Extras =
-        targets.fetch_for_meta(history_cfg.store_html, true);
+    let extras: ClipboardX11Extras = targets.fetch_for_meta(history_cfg.store_html, true);
     let mut meta = ClipboardMetaInsert {
         formats: extras.formats,
         files: extras.files.clone(),
