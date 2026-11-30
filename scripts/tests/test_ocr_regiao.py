@@ -39,6 +39,39 @@ class IdiomasTesseractTest(unittest.TestCase):
                 self.assertEqual(self.correct.ocr_languages_from_config(), "por+eng", ruim)
 
 
+class IdiomasEmTodosOsCaminhosTest(unittest.TestCase):
+    """`[ocr] languages` vale para todo OCR do Python, não só para `--ocr-texto`."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.correct = carregar_correct()
+
+    def test_ocr_image_usa_os_idiomas_do_config(self):
+        chamadas = []
+
+        def falso(args, **_kw):
+            chamadas.append(list(args))
+            if args[0] == "convert":  # sem ImageMagick o OCR segue com a imagem original
+                raise FileNotFoundError("convert")
+            return mock.Mock(stdout="", stderr="", returncode=0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "config.toml"), "w", encoding="utf-8") as f:
+                f.write('[ocr]\nlanguages = "deu+eng"\n')
+            with mock.patch.object(self.correct, "CONFIG_DIR", tmp), \
+                    mock.patch.object(self.correct.subprocess, "run", side_effect=falso):
+                self.correct.ocr_image(os.path.join(tmp, "x.png"))
+        tesseract = [c for c in chamadas if c[0] == "tesseract"]
+        self.assertEqual(len(tesseract), 1)
+        self.assertEqual(tesseract[0][tesseract[0].index("-l") + 1], "deu+eng")
+
+    def test_nenhuma_chamada_do_tesseract_fixa_os_idiomas(self):
+        with open(CORRETOR, encoding="utf-8") as f:
+            fonte = f.read()
+        for padrao in ('"-l", "por+eng"', "'-l', 'por+eng'"):
+            self.assertNotIn(padrao, fonte, "use ocr_languages_from_config() em vez de fixar por+eng")
+
+
 class OcrTextoCliTest(unittest.TestCase):
     def test_sem_tesseract_explica_o_que_instalar(self):
         with tempfile.TemporaryDirectory() as tmp:

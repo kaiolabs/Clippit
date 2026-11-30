@@ -1927,7 +1927,7 @@ def ocr_texto_plano(path):
 
 
 def ocr_image(path, my_names=()):
-    """Lê a conversa de um print com o Tesseract (português + inglês).
+    """Lê a conversa de um print com o Tesseract (idiomas de `[ocr] languages`, padrão português + inglês).
 
     Usa a posição de cada linha para saber quem falou: em apps de mensagem,
     o que você mandou fica à direita e o que recebeu fica à esquerda.
@@ -1944,7 +1944,7 @@ def ocr_image(path, my_names=()):
         src = prepared
     except Exception:
         pass
-    tsv = subprocess.run(["tesseract", src, "stdout", "-l", "por+eng", "--psm", "4", "tsv"],
+    tsv = subprocess.run(["tesseract", src, "stdout", "-l", ocr_languages_from_config(), "--psm", "4", "tsv"],
                          capture_output=True, text=True, timeout=60).stdout
     if src == prepared:
         os.unlink(prepared)
@@ -2795,7 +2795,7 @@ def tool_ler_arquivo(args):
     if low.endswith(".pdf"):
         text = _run(["pdftotext", "-l", "30", "-layout", path, "-"], timeout=30)
     elif low.endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff")):
-        text = _run(["tesseract", path, "-", "-l", "por+eng"], timeout=40)
+        text = _run(["tesseract", path, "-", "-l", ocr_languages_from_config()], timeout=40)
         text = f"(imagem; texto lido por OCR)\n{text}" if text else "(imagem sem texto legível)"
     elif low.endswith((".docx", ".odt", ".xlsx", ".ods", ".pptx", ".odp")):
         out = os.path.join(RUN_DIR, "ler-arquivo")
@@ -3388,7 +3388,7 @@ def tool_print_da_tela(args):
     if what.startswith("erro") or not os.path.exists(path):
         return f"Erro: não consegui tirar o print ({what})."
     IMAGES.append(path)
-    text = _run(["tesseract", path, "-", "-l", "por+eng"], timeout=40).strip()
+    text = _run(["tesseract", path, "-", "-l", ocr_languages_from_config()], timeout=40).strip()
     return (f"Print da {'tela inteira' if what == 'tela' else 'janela ' + what}. "
             + f"Texto lido (OCR, pode ter erros):\n{text[:5000] or '(nenhum texto legível)'}")
 
@@ -5290,7 +5290,8 @@ def _ask_question(question, history=None, confirmed=None, attachments=None, avis
                 finally:
                     if os.path.exists(small):
                         os.unlink(small)
-        ocr = "\n".join(f"[Texto lido da imagem {i + 1} (OCR)]\n{_run(['tesseract', img, '-', '-l', 'por+eng'], timeout=40)[:4000]}"
+        langs = ocr_languages_from_config()
+        ocr = "\n".join(f"[Texto lido da imagem {i + 1} (OCR)]\n{_run(['tesseract', img, '-', '-l', langs], timeout=40)[:4000]}"
                         for i, img in enumerate(images))
         if seen:
             messages.append({"role": "user", "content": [{"type": "text", "text": content + "\n\n" + ocr}, *seen]})
