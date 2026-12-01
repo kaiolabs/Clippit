@@ -616,15 +616,19 @@ mod tests {
 
     #[test]
     fn combo_preserva_valor_fora_da_lista() {
-        let l = montar_combo_u32(750, &PAUSA_VALORES, rotulo_pausa_preset, rotulo_pausa_ms);
-        assert_eq!(l.valores_conf[l.indice], "750");
-        assert!(l.rotulos[l.indice].contains("personalizado"));
-        assert_eq!(
-            montar_combo_u32(500, &PAUSA_VALORES, rotulo_pausa_preset, rotulo_pausa_ms).indice,
-            1
-        );
-        let idle = montar_combo_u32(45, &IDLE_VALORES, rotulo_idle_preset, rotulo_idle_segundos);
-        assert_eq!(idle.valores_conf[idle.indice], "45");
-        assert!(idle.rotulos[idle.indice].contains("45 segundos"));
+        use crate::ui::testes_i18n::com_idioma;
+        com_idioma("pt", || {
+            let l = montar_combo_u32(750, &PAUSA_VALORES, rotulo_pausa_preset, rotulo_pausa_ms);
+            assert_eq!(l.valores_conf[l.indice], "750");
+            assert!(l.rotulos[l.indice].contains("personalizado"));
+            assert_eq!(
+                montar_combo_u32(500, &PAUSA_VALORES, rotulo_pausa_preset, rotulo_pausa_ms).indice,
+                1
+            );
+            let idle =
+                montar_combo_u32(45, &IDLE_VALORES, rotulo_idle_preset, rotulo_idle_segundos);
+            assert_eq!(idle.valores_conf[idle.indice], "45");
+            assert!(idle.rotulos[idle.indice].contains("45 segundos"));
+        });
     }
 }

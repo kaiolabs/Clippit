@@ -22,7 +22,7 @@ use crate::ui::kit::selos;
 use adw::prelude::*;
 use libadwaita as adw;
 use rust_i18n::t;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 pub fn corrector_cmd() -> std::path::PathBuf {
@@ -93,7 +93,7 @@ pub fn interpretar_status(stdout: &str) -> (bool, String) {
 }
 
 pub fn gravar_verificar_modo(m: VerificarModo) {
-    let _ = ajustes::salvar_conf_varios(&[
+    ajustes::salvar_conf_varios(&[
         ("verificar_modo", verificar_modo_conf(m)),
         (
             "verificar_sozinho",
@@ -235,11 +235,18 @@ pub fn grupo_mais_ajustes() -> adw::PreferencesGroup {
         &t!("dash.escrita.link_desempenho_desc"),
         Destino::EscritaDesempenho,
         || {
-            let m = verificar_modo_de(
-                conf::get("verificar_modo").as_deref(),
-                conf::get("verificar_sozinho").as_deref(),
-            );
-            crate::ui::corretor_conf::rotulo_verificar_modo(m).0
+            let pausa = pausa_ms_de(conf::get("pausa_ms").as_deref());
+            let pausa_txt = crate::ui::corretor_conf::rotulo_pausa_preset(pausa);
+            let flag = std::path::PathBuf::from(
+                std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into()),
+            )
+            .join("clippit-correct/modo-jogo");
+            let jogo = if flag.exists() {
+                t!("dash.escrita.resumo_jogo_ligado")
+            } else {
+                t!("dash.escrita.resumo_jogo_desligado")
+            };
+            format!("{pausa_txt} · {jogo}")
         },
     ));
     g.add(&linha_link_resumo(
@@ -565,51 +572,59 @@ pub fn grupo_qualidade(_widget_pai: &impl gtk::prelude::IsA<gtk::Widget>) -> adw
         &t!("dash.escrita.qualidade.grupo"),
         Some(&t!("dash.escrita.qualidade.grupo_desc")),
     );
-    let nota_row = adw::ActionRow::new();
-    nota_row.set_title(&t!("dash.escrita.qualidade.nota_titulo"));
-    nota_row.set_subtitle(&resumo_ultima_prova());
+    let prova_holder: Rc<RefCell<Option<adw::ActionRow>>> = Rc::default();
     let atualizar_nota = {
-        let nota_row = nota_row.clone();
-        Rc::new(move || nota_row.set_subtitle(&resumo_ultima_prova()))
+        let prova_holder = prova_holder.clone();
+        Rc::new(move || {
+            if let Some(row) = prova_holder.borrow().as_ref() {
+                row.set_subtitle(&resumo_ultima_prova());
+            }
+        })
     };
-    g.add(&nota_row);
-    let nota_para_acao = nota_row.clone();
-    g.add(&linha_acao(
+    let prova = linha_acao(
         &t!("dash.escrita.qualidade.nota_titulo"),
-        &t!("dash.escrita.qualidade.grupo_desc"),
+        &resumo_ultima_prova(),
         &t!("dash.escrita.qualidade.rodar"),
         Estilo::Principal,
-        move |btn| {
-            btn.set_sensitive(false);
-            nota_para_acao.set_subtitle(&t!("dash.escrita.qualidade.rodando"));
+        {
+            let prova_holder = prova_holder.clone();
             let atualizar = atualizar_nota.clone();
-            let btn = btn.clone();
-            let nota_para_acao = nota_para_acao.clone();
-            let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
-            std::thread::spawn(move || {
-                let ok = std::process::Command::new(corrector_cmd())
-                    .arg("--prova")
-                    .output()
-                    .map(|_| ())
-                    .map_err(|e| {
-                        eprintln!("prova: {e}");
-                        t!("dash.escrita.qualidade.erro_servico").to_string()
-                    });
-                let _ = tx.send(ok);
-            });
-            gtk::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
-                if let Ok(res) = rx.try_recv() {
-                    btn.set_sensitive(true);
-                    if let Err(msg) = res {
-                        nota_para_acao.set_subtitle(&msg);
-                    } else {
-                        atualizar();
+            move |btn| {
+                let Some(linha) = prova_holder.borrow().as_ref().cloned() else {
+                    return;
+                };
+                btn.set_sensitive(false);
+                linha.set_subtitle(&t!("dash.escrita.qualidade.rodando"));
+                let btn = btn.clone();
+                let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+                std::thread::spawn(move || {
+                    let ok = std::process::Command::new(corrector_cmd())
+                        .arg("--prova")
+                        .output()
+                        .map(|_| ())
+                        .map_err(|e| {
+                            eprintln!("prova: {e}");
+                            t!("dash.escrita.qualidade.erro_servico").to_string()
+                        });
+                    let _ = tx.send(ok);
+                });
+                let atualizar = atualizar.clone();
+                gtk::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+                    if let Ok(res) = rx.try_recv() {
+                        btn.set_sensitive(true);
+                        if let Err(msg) = res {
+                            linha.set_subtitle(&msg);
+                        } else {
+                            atualizar();
+                        }
+                        return gtk::glib::ControlFlow::Break;
                     }
-                    return gtk::glib::ControlFlow::Break;
-                }
-                gtk::glib::ControlFlow::Continue
-            });
+                    gtk::glib::ControlFlow::Continue
+                });
+            }
         },
-    ));
+    );
+    *prova_holder.borrow_mut() = Some(prova.clone());
+    g.add(&prova);
     g
 }

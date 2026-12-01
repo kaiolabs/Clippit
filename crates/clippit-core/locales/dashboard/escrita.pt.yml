@@ -120,6 +120,8 @@ dash:
       remover: "Remover"
       seletor_titulo: "Escolher app"
       seletor_busca: "Buscar app"
+    resumo_jogo_ligado: "Modo jogo ligado"
+    resumo_jogo_desligado: "Modo jogo desligado"
     desempenho:
       tempos_grupo: "Tempos"
       tempos_desc: "Pausa antes de checar e quanto texto entra em cada verificação."
