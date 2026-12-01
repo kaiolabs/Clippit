@@ -170,6 +170,27 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   Settings only; Quickshell has no vault screen yet.
 
 ### Changed
+- **Settings app rebuilt around six sections** (`clippit-dashboard`): the sidebar lists **General**, **Shortcuts**,
+  **Privacy**, **Writing**, **Artificial intelligence** and **Launcher**, and the details open one click deeper (back
+  button in the title bar) instead of one long page per feature. The old pages moved in: **Cofre**, **Regras** and the
+  ignored-apps list went to **Privacy** (**Vault**, **Copy rules**, **Apps that are not copied**); **Corretor** to
+  **Writing** (suggestion badge, speed and performance, quality, apps without the checker); **Modelos de IA**,
+  **Provedores de IA**, **Documentos** and **Agentes externos** to **Artificial intelligence** (**Local models**,
+  **Cloud and subscriptions**, **Documents and search**, **External agents**); **Funcionalidades** to **Launcher →
+  Feature guide**. The README and `docs/` use the new names.
+  - **One kit for every screen** (`ui/kit`: pages, groups, rows, buttons, dialogs, toasts), so spacing, colors and
+    behavior match everywhere. Tests keep it that way: no screen text written in the code, no dialog or file chooser
+    outside the kit, every page built with `kit::Pagina`, and settings written only through `kit::ajustes` (which
+    tells you when saving fails).
+  - **English and Portuguese**, switched in **General → Language** and applied without restarting. Tests fail when one
+    language lacks a key or a `%{parameter}`, or when the code asks for a text that does not exist.
+  - **Vault:** the page explains what the vault does and does not protect, and history suggestions say why a text looks
+    like a secret ("looks like an API key", "looks like a GitHub token") instead of showing an internal code.
+  - **Local models:** the recommended models open in a group with **Download**, progress and "Downloaded", next to a row
+    for any Hugging Face link; a default-model list with no local model shows "No model" beside **Choose file…**
+    instead of repeating the same words.
+  - A visual check (`ui/qa_visual.rs`, off by default) draws every screen to PNG in Portuguese and English, wide and
+    narrow, and fails if a row sits outside its group or the sidebar highlights the wrong section.
 - **GNOME headless test harness** (`scripts/tests/gnome-headless.sh`): runs inside a systemd user scope with memory
   (no swap), task and CPU limits and a time limit, never touches the real GPU (software Mesa; inside `bwrap` when the
   machine has a GPU), uses its own empty system bus, and its `PATH` and `clippit-busca` are fakes so no installed tool

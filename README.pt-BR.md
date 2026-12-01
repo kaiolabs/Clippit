@@ -3,7 +3,7 @@
 **Gerenciador de área de transferência, lançador e assistente com IA para o GNOME, tudo rodando no seu
 computador.** Histórico do que você copia, um lançador no estilo Raycast, corretor de texto em qualquer
 campo, assistente de resposta e um chat com IA que mexe de verdade no sistema. Por padrão nada vai
-para a nuvem — só quando você pede uma pesquisa na web ou liga um provedor em Provedores de IA.
+para a nuvem — só quando você pede uma pesquisa na web ou liga um provedor em **Nuvem e assinaturas**.
 
 🇺🇸 [Read in English](README.md)
 
@@ -31,7 +31,8 @@ para a nuvem — só quando você pede uma pesquisa na web ou liga um provedor e
 | **Doutor** — confere todas as partes do Clippit a cada 2 minutos e corrige o que quebrar | — |
 
 Todos os atalhos podem ser trocados em **Configurações → Atalhos**, e os modelos da IA em
-**Configurações → Corretor**. A tela **Funcionalidades** explica cada recurso.
+**Configurações → Inteligência artificial**. **Configurações → Lançador → Guia de funcionalidades**
+explica cada recurso.
 
 ## Requisitos
 
@@ -179,10 +180,10 @@ Observações no Nix:
 
 ## Provedores de IA
 
-Em **Configurações → Provedores de IA** você pode ligar modelos na nuvem (OpenRouter, OpenAI,
-Anthropic, Gemini, Groq…), apontar para uma URL compatível com a OpenAI ou usar CLIs oficiais (Claude
-Code, Codex). As chaves ficam no chaveiro do sistema (ou em arquivo protegido, se o chaveiro não
-existir). A nuvem vem **desligada** até você consentir.
+Em **Configurações → Inteligência artificial → Nuvem e assinaturas** você pode ligar modelos na nuvem
+(OpenRouter, OpenAI, Anthropic, Gemini, Groq…), apontar para uma URL compatível com a OpenAI ou usar
+CLIs oficiais (Claude Code, Codex). As chaves ficam no chaveiro do sistema (ou em arquivo protegido, se
+o chaveiro não existir). A nuvem vem **desligada** até você consentir.
 
 ## Privacidade
 
@@ -193,7 +194,7 @@ existir). A nuvem vem **desligada** até você consentir.
   locais por padrão.
 - Com a nuvem desligada, nenhum conteúdo seu vai a provedores na nuvem (inclusive no modo terminal do chat);
   os limites de uso só são atualizados ao vivo com a nuvem ligada. Veja [Configuração](docs/configuration.md).
-- A nuvem só entra se você ligar em Provedores de IA e escolher um provedor para uma tarefa.
+- A nuvem só entra se você ligar em **Nuvem e assinaturas** e escolher um provedor para uma tarefa.
 - A internet também é usada quando você pede (pesquisa, notícias, cotação, clima) e para baixar modelos.
 - A IA nunca lê arquivos que pareçam chaves ou senhas. No lançador, o que muda o sistema pelas ferramentas do
   Clippit (mover arquivos, fechar programa, rodar comando) espera **Rodar**. No chat com Codex ou Claude Code,
@@ -216,7 +217,7 @@ existir). A nuvem vem **desligada** até você consentir.
   com o cofre aberto, outro programa rodando como você ainda consegue pedir o conteúdo ao daemon (ele trava sozinho
   parado, ao bloquear a tela e ao suspender). **Mover para o cofre** apaga o original em todo o Clippit (fixados e
   linhas do histórico) com *secure delete* do SQLite, que é o melhor possível em SSD e em sistemas de arquivos
-  copy-on-write. Existe na extensão do GNOME e em **Configurações → Cofre**.
+  copy-on-write. Existe na extensão do GNOME e em **Configurações → Privacidade → Cofre**.
 
 ## Documentação
 

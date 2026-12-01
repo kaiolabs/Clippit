@@ -30,10 +30,11 @@ only when you ask for a web search or turn on a provider under **AI Providers**.
 | **Game mode** — moves the AI off the GPU; games are detected automatically | `Ctrl+Shift+E` |
 | **Doctor** — checks every part of Clippit every 2 minutes and fixes what breaks | — |
 
-Every shortcut can be changed in **Settings → Atalhos**, and the AI models in **Settings → Corretor**.
-The settings app also has a **Funcionalidades** page that explains each feature.
+Every shortcut can be changed in **Settings → Shortcuts**, and the AI models in **Settings → Artificial
+intelligence**. **Settings → Launcher → Feature guide** explains each feature.
 
-> The interface is in Brazilian Portuguese for now. Translations are welcome.
+> The settings app is available in English and Brazilian Portuguese (**Settings → General → Language**); the
+> rest of the interface is in Brazilian Portuguese for now. Translations are welcome.
 
 ## Requirements
 
@@ -183,10 +184,10 @@ Notes for Nix:
 
 ## AI providers
 
-In **Settings → AI Providers** you can enable cloud models (OpenRouter, OpenAI, Anthropic, Gemini,
-Groq…), point at an OpenAI-compatible URL or use official CLIs (Claude Code, Codex). API keys live in
-the system keyring (or a protected file if no keyring is available). Cloud use stays **off** until you
-opt in.
+In **Settings → Artificial intelligence → Cloud and subscriptions** you can enable cloud models
+(OpenRouter, OpenAI, Anthropic, Gemini, Groq…), point at an OpenAI-compatible URL or use official CLIs
+(Claude Code, Codex). API keys live in the system keyring (or a protected file if no keyring is
+available). Cloud use stays **off** until you opt in.
 
 ## Privacy
 
@@ -197,7 +198,7 @@ opt in.
   document index are built from it and deleted along with it.
 - While cloud AI is off, none of your content is sent to cloud providers (including terminal chat mode);
   provider usage limits are only refreshed live with cloud on. See [Configuration](docs/configuration.md).
-- Cloud providers are only used if you enable them under AI Providers and assign them to a task.
+- Cloud providers are only used if you enable them under **Cloud and subscriptions** and assign them to a task.
 - The internet is also used when you ask (web search, news, exchange rates, weather) and to download
   models.
 - The AI never reads files that look like keys or passwords. On the launcher, anything that changes your
@@ -220,7 +221,7 @@ opt in.
   and while it is unlocked another program running as you can still ask the daemon for its contents (it locks
   itself when idle, when the screen locks and on suspend). **Mover para o cofre** erases the original everywhere in
   Clippit (pinned items and history rows) with SQLite secure delete, which is best effort on SSDs and
-  copy-on-write filesystems. It exists in the GNOME extension and in **Settings → Cofre**.
+  copy-on-write filesystems. It exists in the GNOME extension and in **Settings → Privacy → Vault**.
 
 ## Documentation
 

@@ -86,6 +86,11 @@ clippit-doutor --relatorio                            # health of every part
   (without it the page stays blank).
   A separate `XDG_CONFIG_HOME` keeps your real settings untouched. Put a `gtk-4.0/settings.ini` with
   `gtk-xft-dpi=98304` there, or the pages render too narrow.
+- **Settings app, every screen to PNG**: `crates/clippit-dashboard/src/ui/qa_visual.rs` is an ignored test that
+  draws all the screens (Portuguese or English, wide or narrow) on a Broadway display with no browser, and fails if
+  a row sits outside its group or the sidebar highlights the wrong section. Its header explains how to run it in an
+  isolated environment (fake `HOME`/`XDG_*`, own `CLIPPIT_IPC_PATH`) so it never touches your settings or the daemon.
+  Use it for the screenshots a PR needs.
 - **Extension screenshots**: write an output folder to `$XDG_RUNTIME_DIR/clippit-corretor/selftest-foto`
   and rewrite `core.js`; on load the extension photographs its main views into that folder. This probe
   does not load the AI. (`selftest-lancador` and `selftest-novidades` do load the AI: don't run them
@@ -111,7 +116,8 @@ clippit-doutor --relatorio                            # health of every part
 ### Everyone
 
 - **Privacy first.** Never send user data anywhere unless the user explicitly asked for it (a web
-  search, or a cloud AI provider they turned on in Settings → Provedores de IA: the cloud stays off
+  search, or a cloud AI provider they turned on in Settings → Artificial intelligence → Cloud and
+  subscriptions: the cloud stays off
   until they consent, and it never reaches a task they didn't assign to it). No telemetry. No
   personal data, keys, tokens or machine-specific paths in the repository.
 - **Nothing that changes the system runs without the user's OK.** In the AI backend, any tool that
