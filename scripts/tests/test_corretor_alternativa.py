@@ -36,7 +36,8 @@ class CorretorAlternativaTest(unittest.TestCase):
 
     def test_cli_lenta_corrige_sem_erro_e_escreve_aviso(self):
         erro = erros.ProvedorLento(
-            "O Codex é lento demais para o corretor; usei o dicionário. Escolha outro modelo em Provedores de IA.",
+            "O Codex é lento demais para o corretor; usei o dicionário. "
+            "Escolha outro modelo em Configurações → Inteligência artificial → Modelos locais.",
             provedor="cli-codex",
         )
         with mock.patch.object(self.correct, "ask_model", side_effect=erro):

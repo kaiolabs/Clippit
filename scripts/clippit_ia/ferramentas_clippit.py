@@ -124,7 +124,8 @@ def recusa(nome: str, args: Optional[dict], acesso: str) -> str:
         if valor in validos:
             return ""
     return (f"O chat está no nível 'Só ler': {nome} mexeria no computador. "
-            "Diga ao usuário que ele pode trocar o acesso em Provedores de IA.")
+            "Diga ao usuário que ele pode trocar o acesso em "
+            "Configurações → Inteligência artificial → Nuvem e assinaturas.")
 
 
 def nome_qualificado(nome: str) -> str:

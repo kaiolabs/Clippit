@@ -74,7 +74,8 @@ class Guarda:
             return
         if not self.nuvem_ligada():
             raise erros.ErroNuvemDesligada(
-                "A nuvem está desligada: nada sai do seu computador. Ligue em Configurações -> Provedores de IA.",
+                "A nuvem está desligada: nada sai do seu computador. "
+                "Ligue em Configurações → Inteligência artificial → Nuvem e assinaturas.",
                 provedor=provedor.id,
             )
 
@@ -154,7 +155,8 @@ class Guarda:
             if limite > 0 and dados["pedidos"] >= limite:
                 raise erros.ErroLimiteDia(
                     f"Você chegou ao limite de {limite} pedidos de hoje para a nuvem. "
-                    "Ele zera à meia-noite; ajuste em Provedores de IA.",
+                    "Ele zera à meia-noite; ajuste em "
+                    "Configurações → Inteligência artificial → Nuvem e assinaturas.",
                     provedor=provedor.id,
                 )
             dados["pedidos"] += 1

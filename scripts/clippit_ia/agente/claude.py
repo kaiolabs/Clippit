@@ -362,7 +362,7 @@ class SessaoClaude(sessao_processo.SessaoProcesso):
         if modo and modo != "auto":
             raise sessao.NivelIndisponivel(
                 "O modo automático do Claude Code não está disponível nesta conta ou modelo. "
-                "Escolha outro acesso em Provedores de IA.",
+                "Escolha outro acesso em Configurações → Inteligência artificial → Nuvem e assinaturas.",
                 provedor=self.params.provedor,
             )
 
@@ -376,7 +376,7 @@ class SessaoClaude(sessao_processo.SessaoProcesso):
         if self._acesso_pedido == acesso.AUTOMATICO and modo and modo != "auto":
             raise sessao.NivelIndisponivel(
                 "O modo automático do Claude Code não está disponível nesta conta ou modelo. "
-                "Escolha outro acesso em Provedores de IA.",
+                "Escolha outro acesso em Configurações → Inteligência artificial → Nuvem e assinaturas.",
                 provedor=self.params.provedor,
             )
         servidores = dados.get("mcp_servers") or dados.get("mcpServers") or []

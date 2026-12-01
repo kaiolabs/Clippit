@@ -120,7 +120,7 @@ def _apresentacao_do_chat(r) -> str:
     """O que a tela vazia do chat diz: só o que o modelo escolhido de fato faz."""
     if not r["valido"]:
         return (f"O modelo do chat está como \"{r['curto']}\", e esse provedor não existe. "
-                "Escolha outro em Provedores de IA.")
+                "Escolha outro em Configurações → Inteligência artificial → Modelos locais.")
     if r["local"]:
         return f"Responde com a IA do seu computador. Ela vê o sistema, cotações, clima, notícias e a web. {_LEMBRA}"
     if r.get("agente") and r.get("modo") == "terminal":
@@ -133,7 +133,8 @@ def _apresentacao_do_chat(r) -> str:
     if r["ferramentas"]:
         return f"Responde com {r['completo']}. Ela vê o sistema, cotações, clima, notícias e a web. {_LEMBRA}"
     return (f"Responde com {r['completo']}, só com texto: não abre programas nem vê o sistema. "
-            f"Para isso, escolha o modelo local em Provedores de IA. {_LEMBRA}")
+            "Para isso, escolha o modelo local em Configurações → Inteligência artificial → Modelos locais. "
+            f"{_LEMBRA}")
 
 
 def rotulos(cliente) -> dict:

@@ -1824,7 +1824,7 @@ def correct_chunk(text):
                 _escrever_corretor_aviso(
                     "provedor_erro",
                     f"Não consegui usar o modelo escolhido para o corretor. {erro.mensagem} "
-                    "Escolha outro modelo em Provedores de IA.",
+                    "Escolha outro modelo em Configurações → Inteligência artificial → Modelos locais.",
                 )
             return " ".join(_finaliza_corretor(words, " ".join(words), tipos))
         # Proteção: se o modelo "respondeu" em vez de corrigir, mantém o original.

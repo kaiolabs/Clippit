@@ -21,7 +21,7 @@ _PROTO_VERSOES = frozenset({"2024-11-05", "2025-03-26", "2025-06-18"})
 _OFF = frozenset({"false", "0", "nao", "não", "off", "desligado", "no"})
 
 _MSG_DESLIGADO = (
-    "O MCP externo do Clippit está desligado. Ligue em Configurações → Agentes externos."
+    "O MCP externo do Clippit está desligado. Ligue em Configurações → Inteligência artificial → Agentes externos."
 )
 _MSG_HIST_OFF = "Acesso ao histórico via MCP externo está desligado nas configurações."
 _MSG_DOCS_OFF = (
