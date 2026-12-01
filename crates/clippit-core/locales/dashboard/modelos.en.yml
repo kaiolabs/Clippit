@@ -58,6 +58,7 @@ dash:
     arquivo_escolhido: "%{nome} (chosen file)"
     opcao_escolher_modelo: "Choose model…"
     opcao_escolher_arquivo: "Choose file…"
+    nenhum_modelo: "No model"
     opcao_padrao: "Default"
     opcao_automatico: "Automatic"
     opcao_padrao_embed: "Default (Qwen3 Embedding)"

@@ -146,7 +146,20 @@ impl ModelChoice {
             None,
         ));
         self.filling.set(true);
-        let names: Vec<&str> = opts.iter().map(|o| o.0.as_str()).collect();
+        // Sem nenhum modelo no computador a única opção da lista seria "Escolher arquivo…", o mesmo texto do botão
+        // que aparece ao lado: o valor mostrado passa a ser "Nenhum modelo" (a lista mantém o mesmo tamanho).
+        let so_arquivo = self.so_oferece_arquivo(&opts);
+        let sem_modelo = t!("dash.modelos.nenhum_modelo");
+        let names: Vec<&str> = opts
+            .iter()
+            .map(|o| {
+                if so_arquivo && o.1 == PICK {
+                    sem_modelo.as_ref()
+                } else {
+                    o.0.as_str()
+                }
+            })
+            .collect();
         self.row.set_model(Some(&gtk::StringList::new(&names)));
         let sel = opts
             .iter()
@@ -167,6 +180,11 @@ impl ModelChoice {
         opts.iter().all(|o| o.1.is_empty() || o.1 == PICK) && opts.iter().any(|o| o.1 == PICK)
     }
 
+    /// Nos seletores de modelo da placa e do processador: a lista só oferece "Escolher arquivo…".
+    fn so_oferece_arquivo(&self, opts: &[(String, String, Option<&'static str>)]) -> bool {
+        (self.key == "model_gpu" || self.key == "model_cpu") && Self::so_escolher_arquivo(opts)
+    }
+
     fn ajustar_botao_arquivo(
         &self,
         opts: &[(String, String, Option<&'static str>)],
@@ -176,8 +194,7 @@ impl ModelChoice {
             self.row.remove(&b);
             self.row.set_activatable_widget(None::<&gtk::Button>);
         }
-        if (self.key != "model_gpu" && self.key != "model_cpu") || !Self::so_escolher_arquivo(opts)
-        {
+        if !self.so_oferece_arquivo(opts) {
             return;
         }
         let btn = botao(&t!("dash.modelos.opcao_escolher_arquivo"), Estilo::Normal);
