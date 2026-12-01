@@ -217,4 +217,11 @@ fn qa_visual() {
         medida("CLIPPIT_QA_LARGURA", 1120),
         medida("CLIPPIT_QA_ALTURA", 800),
     );
+    super::corretor::cenas_qa::desenhar(
+        &janela,
+        &pasta,
+        &prefixo,
+        medida("CLIPPIT_QA_LARGURA", 1120),
+        medida("CLIPPIT_QA_ALTURA", 800),
+    );
 }
