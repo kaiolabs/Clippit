@@ -47,7 +47,7 @@ Singleton {
     }
 
     function aiOffNotice(what) {
-        Sys.notify("Clippit", what + " está desligado. Para ligar: Configurações do Clippit → Geral → Inteligência artificial.");
+        Sys.notify("Clippit", what + " está desligado. Para ligar: Configurações do Clippit → Inteligência artificial.");
     }
 
     function defaultOf(id) {
