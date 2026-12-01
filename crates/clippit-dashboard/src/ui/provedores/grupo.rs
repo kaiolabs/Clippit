@@ -1,15 +1,15 @@
 //! Grupos de linhas que a página refaz a cada atualização.
 
 use super::apresentacao::Grupo;
+use crate::ui::kit::linhas::grupo as pref_grupo;
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
+use rust_i18n::t;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Grupo cujas linhas são refeitas a cada atualização. O `AdwPreferencesGroup` só tira os filhos que
-/// ele mesmo recebeu em `add`: `first_child()` devolve o box interno dele, que não sai, e um laço
-/// "tira o primeiro filho" nunca termina. Por isso as linhas ficam guardadas aqui.
+/// Grupo cujas linhas são refeitas a cada atualização.
 #[derive(Clone)]
 pub(super) struct GrupoDinamico {
     grupo: adw::PreferencesGroup,
@@ -40,11 +40,21 @@ impl GrupoDinamico {
     }
 }
 
-fn grupo_com(titulo: &str, descricao: &str) -> adw::PreferencesGroup {
-    let grupo = adw::PreferencesGroup::new();
-    grupo.set_title(titulo);
-    grupo.set_description(Some(descricao));
-    grupo
+fn grupo_com_desc(grupo: Grupo) -> adw::PreferencesGroup {
+    match grupo {
+        Grupo::Assinaturas => pref_grupo(
+            &t!("dash.nuvem.grupo_assinaturas_titulo"),
+            Some(&t!("dash.nuvem.grupo_assinaturas_desc")),
+        ),
+        Grupo::ChavesDeApi => pref_grupo(
+            &t!("dash.nuvem.grupo_chaves_titulo"),
+            Some(&t!("dash.nuvem.grupo_chaves_desc")),
+        ),
+        Grupo::NoComputador => pref_grupo(
+            &t!("dash.nuvem.grupo_locais_titulo"),
+            Some(&t!("dash.nuvem.grupo_locais_desc")),
+        ),
+    }
 }
 
 /// Os três grupos de provedores da página, na ordem em que aparecem.
@@ -58,22 +68,12 @@ pub(super) struct Grupos {
 impl Grupos {
     pub(super) fn novo() -> Self {
         Self {
-            assinaturas: GrupoDinamico::novo(&grupo_com(
-                "Assinaturas",
-                "Use o Claude ou o ChatGPT que você já paga, sem chave de API. O texto das tarefas que você ligar a eles sai do seu computador.",
-            )),
-            chaves: GrupoDinamico::novo(&grupo_com(
-                "Chaves de API",
-                "Serviços na internet: o texto das tarefas que você ligar a eles sai do seu computador. A chave fica guardada neste computador e aparece só abreviada.",
-            )),
-            locais: GrupoDinamico::novo(&grupo_com(
-                "No seu computador",
-                "Rodam aqui ou na rede da sua casa: nada vai para a internet.",
-            )),
+            assinaturas: GrupoDinamico::novo(&grupo_com_desc(Grupo::Assinaturas)),
+            chaves: GrupoDinamico::novo(&grupo_com_desc(Grupo::ChavesDeApi)),
+            locais: GrupoDinamico::novo(&grupo_com_desc(Grupo::NoComputador)),
         }
     }
 
-    /// Os grupos, para pôr na página na ordem certa.
     pub(super) fn para_a_pagina(&self) -> [&adw::PreferencesGroup; 3] {
         [
             &self.assinaturas.grupo,
@@ -100,10 +100,13 @@ impl Grupos {
         self.assinaturas.vazio() && self.chaves.vazio() && self.locais.vazio()
     }
 
-    /// Um grupo sem linhas some, para não deixar um título solto.
     pub(super) fn mostrar_os_que_tem_linhas(&self) {
         for g in [&self.assinaturas, &self.chaves, &self.locais] {
             g.grupo.set_visible(!g.vazio());
         }
+    }
+
+    pub(super) fn botao_chaves_cabecalho(&self) -> &adw::PreferencesGroup {
+        &self.chaves.grupo
     }
 }

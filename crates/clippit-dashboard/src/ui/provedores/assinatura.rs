@@ -5,7 +5,7 @@
 //! não zerar a tela nem liberar um segundo clique.
 
 use super::apresentacao::{texto, titulo_provedor};
-use super::dialogos::{confirmar, Pergunta};
+use super::dialogos::confirmar_comando;
 use super::seletor::escolher_do_provedor;
 use super::tarefa::{
     botao_principal, texto_conta, texto_programa, url_de_login, Acao, Estado, Servico, Tarefa,
@@ -17,6 +17,7 @@ use crate::ui::ia_ref::parse_json_resposta;
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
+use rust_i18n::t;
 use serde_json::Value;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -57,9 +58,9 @@ pub(super) fn montar(exp: &adw::ExpanderRow, cabecalho: &gtk::Box, p: &Value, ct
     let id = p["id"].as_str().unwrap_or("").to_string();
     let cli = p["cli"].clone();
 
-    let programa = linha("Programa", "");
-    let conta = linha("Conta", "");
-    let abrir_login = botao("Abrir a página de login");
+    let programa = linha(&t!("dash.nuvem.assin_programa"), "");
+    let conta = linha(&t!("dash.nuvem.assin_conta"), "");
+    let abrir_login = botao(&t!("dash.nuvem.assin_login_abrir"));
     abrir_login.set_visible(false);
     conta.add_suffix(&abrir_login);
     exp.add_row(&programa);
@@ -68,8 +69,11 @@ pub(super) fn montar(exp: &adw::ExpanderRow, cabecalho: &gtk::Box, p: &Value, ct
         exp.add_row(&linha_aviso(aviso));
     }
     if let Some(docs) = texto(&cli, "docs_url") {
-        let site = linha("Site oficial", "Instruções de instalação e de uso");
-        site.add_suffix(&botao_de_pagina("Abrir", docs));
+        let site = linha(
+            &t!("dash.nuvem.assin_site_titulo"),
+            &t!("dash.nuvem.assin_site_desc"),
+        );
+        site.add_suffix(&botao_de_pagina(&t!("dash.nuvem.assin_site_abrir"), docs));
         exp.add_row(&site);
     }
 
@@ -129,25 +133,22 @@ pub(super) fn montar(exp: &adw::ExpanderRow, cabecalho: &gtk::Box, p: &Value, ct
 /// Mostra o comando que vai rodar e só instala se a pessoa disser que sim.
 fn pedir_instalacao(origem: &gtk::Button, exp: &adw::ExpanderRow, ctx: &Contexto, p: &Value) {
     let nome = titulo_provedor(p);
-    let titulo = format!("Instalar o {nome}?");
+    let titulo = t!("dash.nuvem.assin_instalar_titulo", nome = nome);
     let comando = texto(&p["cli"], "instalar_comando");
-    let pergunta = Pergunta {
-        titulo: &titulo,
-        texto: "O Clippit baixa o instalador oficial e roda o comando abaixo, como você: sem senha de \
-                administrador e sem mexer fora da sua pasta pessoal. Depois você entra na conta pelo \
-                navegador.",
-        comando,
-        botao_ok: "Instalar",
-        perigoso: false,
-    };
     let (exp, ctx, id) = (
         exp.clone(),
         ctx.clone(),
         p["id"].as_str().unwrap_or("").to_string(),
     );
-    confirmar(origem, &pergunta, move || {
-        comecar(&exp, &ctx, &id, Servico::Instalar)
-    });
+    confirmar_comando(
+        origem,
+        &titulo,
+        &t!("dash.nuvem.assin_instalar_corpo"),
+        comando,
+        &t!("dash.nuvem.assin_instalar_confirmar"),
+        false,
+        move || comecar(&exp, &ctx, &id, Servico::Instalar),
+    );
 }
 
 /// Roda `--provedor-instalar` ou `--provedor-entrar` e leva cada linha que ele imprime para a tela.
