@@ -1,0 +1,16 @@
+dash:
+  nav:
+    geral: "Geral"
+    atalhos: "Atalhos"
+    privacidade: "Privacidade"
+    escrita: "Escrita"
+    ia: "Inteligência artificial"
+    lancador: "Lançador"
+    regras: "Regras de cópia"
+    cofre: "Cofre"
+    modelos: "Modelos locais"
+    nuvem: "Nuvem e assinaturas"
+    assistente: "Assistente de resposta"
+    documentos: "Documentos e busca"
+    agentes: "Agentes externos"
+    guia: "Guia de funcionalidades"

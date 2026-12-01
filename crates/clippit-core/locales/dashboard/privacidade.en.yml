@@ -1,0 +1,5 @@
+dash:
+  privacidade:
+    mais_titulo: "More protection"
+    cofre_desc: "Keep secret text encrypted, outside the history"
+    regras_desc: "Transform or block what goes into the history when you copy"

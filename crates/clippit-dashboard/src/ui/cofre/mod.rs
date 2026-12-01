@@ -1,5 +1,6 @@
 //! Página Cofre: segredos cifrados, IPC com o daemon e testes com servidor falso.
 
+mod ativacao;
 mod ipc;
 mod logic;
 mod page;

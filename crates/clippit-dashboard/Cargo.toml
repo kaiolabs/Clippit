@@ -14,10 +14,13 @@ clippit-core = { path = "../clippit-core" }
 clippit-ipc = { path = "../clippit-ipc" }
 
 gtk = { version = "0.9", package = "gtk4", features = ["v4_6"] }
-libadwaita = { version = "0.7", features = ["v1_2"] }
+libadwaita = { version = "0.7", features = ["v1_5"] }
 pango = "0.20"
 dirs = "5.0"
 serde_json.workspace = true
 anyhow.workspace = true
 rust-i18n.workspace = true
 chrono.workspace = true
+
+[dev-dependencies]
+serde_yaml = "0.9"

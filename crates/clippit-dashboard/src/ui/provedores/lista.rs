@@ -53,7 +53,7 @@ fn provedor(p: &Value, ctx: &Contexto) -> adw::ExpanderRow {
         api::montar(&exp, p, ctx);
     }
     cabecalho.append(&style::seta_expansor(&exp));
-    exp.add_action(&cabecalho);
+    exp.add_suffix(&cabecalho);
 
     // As linhas que a pessoa abriu continuam abertas depois da atualização.
     exp.set_expanded(ctx.memoria.aberto(&id));

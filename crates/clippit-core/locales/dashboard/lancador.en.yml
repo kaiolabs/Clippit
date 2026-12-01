@@ -1,0 +1,7 @@
+dash:
+  lancador:
+    procura_titulo: "What the launcher searches"
+    procura_desc: "Choose what shows up when you search in the launcher."
+    guia_desc: "Everything Clippit does, how it works and the keys for each feature"
+    atalhos_titulo: "Launcher shortcuts"
+    atalhos_desc: "Change the key that opens the launcher and the ones inside it"

@@ -681,6 +681,7 @@ dependencies = [
  "pango",
  "rust-i18n",
  "serde_json",
+ "serde_yaml",
 ]
 
 [[package]]

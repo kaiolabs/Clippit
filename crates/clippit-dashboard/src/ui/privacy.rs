@@ -10,6 +10,9 @@ use clippit_core::{t, Config, HistoryManager};
 use gtk::prelude::*;
 use libadwaita as adw;
 
+use super::kit::linhas::{grupo, linha_link};
+use super::kit::Destino;
+
 fn save(change: impl FnOnce(&mut Config)) {
     if let Ok(mut cfg) = Config::load() {
         change(&mut cfg);
@@ -84,9 +87,27 @@ fn atualizar_status_pausa(label: &gtk::Label, retomar: &gtk::Button) {
     }
 }
 
+/// Os dois recursos que têm tela própria e abrem por cima desta: o cofre e as regras de cópia.
+fn mais_protecao() -> adw::PreferencesGroup {
+    let g = grupo(&t!("dash.privacidade.mais_titulo"), None);
+    g.add(&linha_link(
+        &t!("dash.nav.cofre"),
+        &t!("dash.privacidade.cofre_desc"),
+        Destino::PrivacidadeCofre,
+    ));
+    g.add(&linha_link(
+        &t!("dash.nav.regras"),
+        &t!("dash.privacidade.regras_desc"),
+        Destino::PrivacidadeRegras,
+    ));
+    g
+}
+
 pub fn create_page() -> gtk::Widget {
     let config = Config::load().unwrap_or_default();
     let page = adw::PreferencesPage::new();
+
+    page.add(&mais_protecao());
 
     let protecao = adw::PreferencesGroup::new();
     protecao.set_title(&t!("privacy.title"));

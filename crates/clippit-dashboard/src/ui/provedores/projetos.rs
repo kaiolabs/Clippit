@@ -246,7 +246,7 @@ pub fn construir(dados: Rc<RefCell<Value>>) -> CartaoProjetos {
                 let exp = adw::ExpanderRow::new();
                 exp.set_title(&titulo_projeto(&pj));
                 exp.set_subtitle(&pj.caminho);
-                exp.add_action(&style::seta_expansor(&exp));
+                exp.add_suffix(&style::seta_expansor(&exp));
 
                 let acesso = adw::ComboRow::new();
                 acesso.set_title("Acesso");

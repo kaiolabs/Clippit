@@ -1,0 +1,13 @@
+dash:
+  ditado:
+    titulo: "Voice dictation"
+    desc: "The microphone is only on while the shortcut is active. Audio stays on your computer and is deleted right after."
+    ligar_titulo: "Turn on dictation"
+    ligar_desc: "Off by default. Records with the shortcut and pastes into the focused field or sends to the chat."
+    modo_titulo: "Main shortcut mode"
+    modo_desc: "Paste the text into the app, or open the chat and send it as a question"
+    modo_texto: "Paste into the focused field"
+    modo_ia: "Ask the AI"
+    limpar_titulo: "Clean up the transcript with AI"
+    limpar_desc: "Fixes punctuation and filler words; if it fails, the raw text is used."
+    nota_nuvem: "\"Ask the AI\" and \"Clean up the transcript\" send the transcribed text to your AI provider if you use the cloud in Cloud and subscriptions."

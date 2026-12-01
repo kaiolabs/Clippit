@@ -971,6 +971,8 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
     page.set_vexpand(true);
     page.set_width_request(680);
 
+    page.add(&super::ativacao::grupo_ativacao());
+
     let g_info = adw::PreferencesGroup::new();
     g_info.set_title(&t!("vault.group_about"));
     let info = gtk::Label::new(Some(&t!("vault.about")));

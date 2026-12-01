@@ -752,7 +752,7 @@ pub fn create_page() -> gtk::Widget {
     let more = adw::ExpanderRow::new();
     more.set_title("Recomendados");
     more.set_subtitle("Testados com o Clippit");
-    more.add_action(&style::seta_expansor(&more));
+    more.add_suffix(&style::seta_expansor(&more));
     for m in d["catalogo"].as_array().into_iter().flatten() {
         more.add_row(&download_row(
             m["nome"].as_str().unwrap_or(""),

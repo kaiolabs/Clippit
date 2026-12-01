@@ -36,6 +36,11 @@ const CSS: &str = r#"
 @define-color accent_fg_color #ffffff;
 @define-color destructive_bg_color @clip_danger;
 @define-color destructive_color @clip_danger;
+@define-color sidebar_bg_color #17171b;
+@define-color sidebar_fg_color @clip_text;
+@define-color sidebar_backdrop_color #17171b;
+@define-color sidebar_shade_color transparent;
+@define-color sidebar_border_color alpha(white, 0.06);
 
 window.clippit-dashboard {
     background-color: @clip_bg; background-image: none;
@@ -80,13 +85,6 @@ list.clip-sidebar > row:selected {
 }
 list.clip-sidebar > row:selected image { color: @clip_text; }
 
-/* Sem divisória entre o menu e o conteúdo. */
-window.clippit-dashboard paned > separator {
-    background: none;
-    min-width: 1px;
-    border: none;
-    box-shadow: none;
-}
 
 /* Páginas: título da seção pequeno e apagado, cartão translúcido. */
 window.clippit-dashboard preferencespage > scrolledwindow > viewport > clamp > box {
@@ -97,14 +95,15 @@ window.clippit-dashboard preferencesgroup > box > box.header {
 }
 window.clippit-dashboard preferencesgroup > box > box.header .title,
 window.clippit-dashboard preferencesgroup .heading {
-    color: @clip_faint;
-    font-size: 8pt;
-    font-weight: 600;
+    color: @clip_text;
+    font-size: 10pt;
+    font-weight: 700;
 }
 window.clippit-dashboard preferencesgroup > box > box.header .description,
 window.clippit-dashboard .dim-label {
     color: @clip_muted;
     font-size: 9pt;
+    opacity: 1;
 }
 window.clippit-dashboard list.boxed-list {
     background-color: alpha(white, 0.04); background-image: none;
@@ -123,7 +122,7 @@ window.clippit-dashboard list.boxed-list > row:not(:last-child) {
 window.clippit-dashboard list.boxed-list > row.activatable:hover { background-color: alpha(white, 0.04); background-image: none; }
 window.clippit-dashboard list > separator { background: none; min-height: 0; }
 window.clippit-dashboard row .title { color: @clip_text; font-size: 10pt; font-weight: 500; }
-window.clippit-dashboard row .subtitle { color: @clip_muted; font-size: 9pt; }
+window.clippit-dashboard row .subtitle { color: @clip_muted; font-size: 9pt; opacity: 1; }
 window.clippit-dashboard row .prefixes image,
 window.clippit-dashboard row > box > image { color: @clip_muted; }
 
@@ -273,7 +272,7 @@ window.clippit-dashboard row.expander list.nested > row {
 }
 window.clippit-dashboard row.expander box.header { min-height: 48px; }
 window.clippit-dashboard row.expander image.expander-row-arrow {
-    opacity: 0; min-width: 0; min-height: 0; margin: 0; padding: 0; -gtk-icon-size: 0;
+    opacity: 0; min-width: 0; min-height: 0; margin: 0; padding: 0; -gtk-icon-size: 1px;
 }
 window.clippit-dashboard image.clip-arrow { color: @clip_faint; margin-left: 6px; }
 window.clippit-dashboard row.expander:checked image.clip-arrow { color: @clip_text; }
@@ -360,6 +359,11 @@ window.clippit-dashboard listview.clip-modelos > row:selected {
 popover listview > row { border-radius: 6px; margin: 1px 4px; padding: 4px 8px; min-height: 0; }
 popover listview > row:hover { background-color: alpha(white, 0.06); background-image: none; }
 popover listview > row:selected { background-color: alpha(@clip_accent, 0.16); background-image: none; color: @clip_text; }
+
+/* Texto de apoio solto embaixo de um grupo (kit::linhas::nota). */
+window.clippit-dashboard label.clip-nota { color: @clip_muted; font-size: 9pt; margin: 0 12px; }
+/* Valor à direita de uma linha que abre outra tela (kit::linhas::linha_link_resumo). */
+window.clippit-dashboard label.clip-resumo { color: @clip_muted; font-size: 9pt; margin-right: 4px; }
 "#;
 
 pub fn install() {
@@ -378,7 +382,7 @@ pub fn install() {
 }
 
 /// Seta de uma linha que abre (`ExpanderRow`). O CSS acima esconde a da libadwaita, que usa um ícone
-/// que nem todo tema tem; por isso cada linha leva esta no fim (`add_action`) e ela vira "para cima"
+/// que nem todo tema tem; por isso cada linha leva esta no fim (`add_suffix`) e ela vira "para cima"
 /// quando a linha abre.
 pub fn seta_expansor(linha: &adw::ExpanderRow) -> gtk::Image {
     let seta = gtk::Image::from_icon_name("pan-down-symbolic");

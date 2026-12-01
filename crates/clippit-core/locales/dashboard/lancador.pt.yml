@@ -1,0 +1,7 @@
+dash:
+  lancador:
+    procura_titulo: "O que o lançador procura"
+    procura_desc: "Escolha o que aparece quando você busca no lançador."
+    guia_desc: "Tudo o que o Clippit faz, como funciona e as teclas de cada recurso"
+    atalhos_titulo: "Atalhos do lançador"
+    atalhos_desc: "Trocar a tecla que abre o lançador e as de dentro dele"

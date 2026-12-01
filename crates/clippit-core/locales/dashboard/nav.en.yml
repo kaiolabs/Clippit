@@ -1,0 +1,16 @@
+dash:
+  nav:
+    geral: "General"
+    atalhos: "Shortcuts"
+    privacidade: "Privacy"
+    escrita: "Writing"
+    ia: "Artificial intelligence"
+    lancador: "Launcher"
+    regras: "Copy rules"
+    cofre: "Vault"
+    modelos: "Local models"
+    nuvem: "Cloud and subscriptions"
+    assistente: "Reply assistant"
+    documentos: "Documents and search"
+    agentes: "External agents"
+    guia: "Feature guide"
