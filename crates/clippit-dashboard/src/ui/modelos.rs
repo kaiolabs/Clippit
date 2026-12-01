@@ -451,22 +451,47 @@ type Choices = Rc<RefCell<Vec<(Rc<ModelChoice>, String)>>>;
 type AtualizarDados = Rc<dyn Fn() -> Value>;
 type RefreshSlot = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 
-fn limpar_expansor(exp: &adw::ExpanderRow) {
-    while let Some(filho) = exp.last_child() {
-        exp.remove(&filho);
+/// O expansor dos modelos recomendados junto das linhas que ele tem agora.
+///
+/// Um `AdwExpanderRow` não se esvazia pelos filhos do widget: o `last_child()` dele devolve peças internas, o
+/// `remove` as recusa ("tried to remove non-child") e um laço `while let Some(filho) = last_child()` nunca
+/// termina (a página congelava ao abrir). Só sai do expansor o que entrou por `add_row`, por isso cada linha
+/// fica guardada aqui para poder ser tirada na próxima vez que o catálogo for refeito.
+struct Recomendados {
+    expansor: adw::ExpanderRow,
+    linhas: RefCell<Vec<adw::ActionRow>>,
+}
+
+impl Recomendados {
+    fn novo(expansor: adw::ExpanderRow) -> Self {
+        Self {
+            expansor,
+            linhas: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn limpar(&self) {
+        for linha in self.linhas.borrow_mut().drain(..) {
+            self.expansor.remove(&linha);
+        }
+    }
+
+    fn adicionar(&self, linha: adw::ActionRow) {
+        self.expansor.add_row(&linha);
+        self.linhas.borrow_mut().push(linha);
     }
 }
 
 fn preencher_catalogo_recomendado(
-    more: &adw::ExpanderRow,
+    recomendados: &Recomendados,
     catalogo: &[Value],
     refresh: Rc<dyn Fn()>,
     tentar: Option<Rc<dyn Fn()>>,
 ) {
-    limpar_expansor(more);
+    recomendados.limpar();
     if catalogo.is_empty() {
         let recarregar = tentar.unwrap_or(refresh.clone());
-        more.add_row(&linha_acao(
+        recomendados.adicionar(linha_acao(
             &t!("dash.modelos.catalogo_vazio_titulo"),
             &t!("dash.modelos.catalogo_vazio_desc"),
             &t!("dash.modelos.catalogo_tentar"),
@@ -478,7 +503,7 @@ fn preencher_catalogo_recomendado(
         return;
     }
     for m in catalogo {
-        more.add_row(&download_row(
+        recomendados.adicionar(download_row(
             m["nome"].as_str().unwrap_or(""),
             &format!("{} · {} MB", m["nota"].as_str().unwrap_or(""), m["mb"]),
             m["baixado"].as_bool() == Some(true),
@@ -507,7 +532,7 @@ fn montar_pagina(fonte: AtualizarDados, recarregar_ao_map: bool) -> gtk::Widget 
     // são refeitas, para o aviso não ficar de pé depois que o modelo foi trocado.
     let ao_refazer: Refazer = Rc::new(RefCell::new(None));
 
-    let more_cat: Rc<RefCell<Option<adw::ExpanderRow>>> = Rc::new(RefCell::new(None));
+    let more_cat: Rc<RefCell<Option<Rc<Recomendados>>>> = Rc::new(RefCell::new(None));
     let refresh_slot: RefreshSlot = Rc::new(RefCell::new(None));
     let preencher: Rc<dyn Fn()> = {
         let (data, choices, rapido, ao_refazer, refresh_slot) = (
@@ -889,9 +914,15 @@ fn montar_pagina(fonte: AtualizarDados, recarregar_ao_map: bool) -> gtk::Widget 
     more.set_subtitle(&t!("dash.modelos.recomendados_desc"));
     more.add_suffix(&style::seta_expansor(&more));
     more.set_expanded(true);
-    *more_cat.borrow_mut() = Some(more.clone());
+    let recomendados = Rc::new(Recomendados::novo(more.clone()));
+    *more_cat.borrow_mut() = Some(recomendados.clone());
     let catalogo_v = d["catalogo"].as_array().cloned().unwrap_or_default();
-    preencher_catalogo_recomendado(&more, &catalogo_v, refresh.clone(), Some(refresh.clone()));
+    preencher_catalogo_recomendado(
+        &recomendados,
+        &catalogo_v,
+        refresh.clone(),
+        Some(refresh.clone()),
+    );
     dl.add(&more);
 
     // Qualquer modelo do Hugging Face: link ou "org/repositório".
