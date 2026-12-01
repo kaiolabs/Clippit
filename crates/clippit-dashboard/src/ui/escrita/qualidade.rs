@@ -1,7 +1,9 @@
-//! Subpágina da Escrita: a prova de qualidade do corretor.
+//! Subpágina da Escrita: prova de qualidade do corretor.
 
+use crate::ui::corretor::page::grupo_qualidade;
 use crate::ui::kit::Pagina;
 
 pub fn create_page() -> gtk::Widget {
-    Pagina::nova().construir()
+    let ancora = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    Pagina::nova().com(&grupo_qualidade(&ancora)).construir()
 }

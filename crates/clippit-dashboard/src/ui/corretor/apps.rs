@@ -7,10 +7,13 @@ use crate::ui::conf;
 use crate::ui::corretor_conf::{
     adicionar_app, formatar_apps_ignorados, normalizar_app_id, parse_apps_ignorados, remover_app,
 };
+use crate::ui::kit::ajustes;
+use crate::ui::kit::linhas::linha_info;
 use adw::prelude::*;
 use gtk::gio;
 use gtk::prelude::*;
 use libadwaita as adw;
+use rust_i18n::t;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -85,7 +88,7 @@ fn ler() -> Vec<String> {
 }
 
 fn gravar(apps: &[String]) {
-    conf::set("apps_ignorados", &formatar_apps_ignorados(apps));
+    ajustes::salvar_conf("apps_ignorados", &formatar_apps_ignorados(apps));
 }
 
 type Linhas = Rc<RefCell<Vec<adw::ActionRow>>>;
@@ -97,9 +100,10 @@ pub fn preencher(grupo: &adw::PreferencesGroup, linhas: &Linhas) {
     }
     let ids = ler();
     if ids.is_empty() {
-        let row = adw::ActionRow::new();
-        row.set_title("Nenhum app na lista");
-        row.set_subtitle("O corretor aparece em todos os apps");
+        let row = linha_info(
+            &t!("dash.escrita.apps.vazio_titulo"),
+            &t!("dash.escrita.apps.vazio_desc"),
+        );
         grupo.add(&row);
         linhas.borrow_mut().push(row);
         return;
@@ -119,8 +123,10 @@ pub fn preencher(grupo: &adw::PreferencesGroup, linhas: &Linhas) {
         let rm = gtk::Button::from_icon_name("user-trash-symbolic");
         rm.add_css_class("flat");
         rm.set_valign(gtk::Align::Center);
-        rm.set_tooltip_text(Some("Remover"));
-        rm.update_property(&[gtk::accessible::Property::Label("Remover")]);
+        rm.set_tooltip_text(Some(&t!("dash.escrita.apps.remover")));
+        rm.update_property(&[gtk::accessible::Property::Label(&t!(
+            "dash.escrita.apps.remover"
+        ))]);
         rm.connect_clicked({
             let (grupo, linhas, id) = (grupo.clone(), linhas.clone(), id.clone());
             move |_| {
@@ -143,7 +149,7 @@ pub fn adicionar_digitado(texto: &str) {
 /// troca, para a página refazer a lista.
 pub fn escolher_app(origem: &impl IsA<gtk::Widget>, ao_mudar: Rc<dyn Fn()>) {
     let win = adw::Window::new();
-    win.set_title(Some("Escolher app"));
+    win.set_title(Some(&t!("dash.escrita.apps.seletor_titulo")));
     win.set_modal(true);
     win.set_default_size(460, 620);
     win.add_css_class("clippit-dashboard");
@@ -152,7 +158,7 @@ pub fn escolher_app(origem: &impl IsA<gtk::Widget>, ao_mudar: Rc<dyn Fn()>) {
     }
 
     let busca = gtk::SearchEntry::new();
-    busca.set_placeholder_text(Some("Buscar app"));
+    busca.set_placeholder_text(Some(&t!("dash.escrita.apps.seletor_busca")));
     busca.set_margin_start(16);
     busca.set_margin_end(16);
     busca.set_margin_top(8);
