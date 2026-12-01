@@ -32,6 +32,7 @@ fn linha_comando(titulo: &str, comando: &str, g: &adw::PreferencesGroup) {
         },
     );
     row.add_css_class("clip-linha-comando");
+    row.set_subtitle_lines(0);
     g.add(&row);
 }
 

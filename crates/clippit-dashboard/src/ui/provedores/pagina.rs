@@ -11,7 +11,7 @@ use crate::ui::backend::run_async;
 use crate::ui::conf;
 use crate::ui::ia_ref::{format_uso_hoje, parse_json_resposta};
 use crate::ui::kit::estados::{aviso_com_acao, linha_carregando};
-use crate::ui::kit::linhas::{botao, linha_acao, Estilo};
+use crate::ui::kit::linhas::{botao, Estilo};
 use crate::ui::kit::Pagina;
 use adw::prelude::*;
 use gtk::prelude::*;
@@ -61,19 +61,9 @@ fn aplicar_dados(
 
     if indisponivel {
         eprintln!("❌ --provedores não respondeu ou devolveu JSON inválido");
-        uso_row.set_visible(false);
-        let row = linha_acao(
-            &t!("dash.nuvem.uso_titulo"),
-            &t!("dash.nuvem.uso_erro"),
-            &t!("dash.nuvem.tentar_de_novo"),
-            Estilo::Normal,
-            {
-                let refresh = refresh.clone();
-                move |_| refresh()
-            },
-        );
-        *linha_erro.borrow_mut() = Some(row.clone());
-        grupo_nuvem.add(&row);
+        uso_row.set_visible(true);
+        uso_row.set_title(&t!("dash.nuvem.uso_titulo"));
+        uso_row.set_subtitle(&t!("dash.nuvem.uso_indisponivel"));
         revelar_servico(true);
         grupos.mostrar_os_que_tem_linhas();
         return;

@@ -352,24 +352,26 @@ mod tests {
 
     #[test]
     fn titulos_e_descricoes() {
-        assert_eq!(titulo_provedor(&provedor_json("cli-claude")), "Claude Code");
-        assert_eq!(titulo_provedor(&provedor_json("cli-codex")), "Codex");
-        // Fora das assinaturas o parêntese faz parte do nome ("Anthropic (Claude)").
-        let anthropic = json!({"id": "anthropic", "nome": "Anthropic (Claude)"});
-        assert_eq!(titulo_provedor(&anthropic), "Anthropic (Claude)");
-        assert_eq!(titulo_provedor(&json!({"id": "x"})), "x");
-        assert_eq!(titulo_provedor(&json!({})), "Provedor");
-        assert_eq!(
-            subtitulo_provedor(&provedor_json("groq")),
-            "Inferência muito rápida (tem plano gratuito)."
-        );
-        crate::ui::testes_i18n::com_idioma("pt", || {
+        // O corpo inteiro roda com o idioma travado: o "Provedor" de reserva também é texto traduzido e, lido
+        // fora da trava, aparecia como "Provider" quando outro teste estava em inglês ao mesmo tempo.
+        pt!({
+            assert_eq!(titulo_provedor(&provedor_json("cli-claude")), "Claude Code");
+            assert_eq!(titulo_provedor(&provedor_json("cli-codex")), "Codex");
+            // Fora das assinaturas o parêntese faz parte do nome ("Anthropic (Claude)").
+            let anthropic = json!({"id": "anthropic", "nome": "Anthropic (Claude)"});
+            assert_eq!(titulo_provedor(&anthropic), "Anthropic (Claude)");
+            assert_eq!(titulo_provedor(&json!({"id": "x"})), "x");
+            assert_eq!(titulo_provedor(&json!({})), "Provedor");
+            assert_eq!(
+                subtitulo_provedor(&provedor_json("groq")),
+                "Inferência muito rápida (tem plano gratuito)."
+            );
             assert_eq!(
                 subtitulo_provedor(&provedor_json("casa")),
                 "Adicionado por você"
             );
+            assert_eq!(subtitulo_provedor(&json!({"descricao": ""})), "");
         });
-        assert_eq!(subtitulo_provedor(&json!({"descricao": ""})), "");
     }
 
     #[test]

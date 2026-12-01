@@ -13,7 +13,7 @@ use super::ia_ref::{
 use super::kit::ajustes;
 use super::kit::arquivos::{escolher_arquivo, Filtro};
 use super::kit::dialogos::informar;
-use super::kit::linhas::{botao, grupo, linha_com_selos, linha_link, Estilo};
+use super::kit::linhas::{botao, grupo, linha_acao, linha_com_selos, linha_link, Estilo};
 use super::kit::nav::Destino;
 use super::kit::pagina::Pagina;
 use super::kit::selos::{selo, Tom};
@@ -75,6 +75,8 @@ struct ModelChoice {
     /// O atalho do esforço, ao lado do modelo (só nas tarefas que podem usar a nuvem): "Esforço · Baixo" abre as
     /// pílulas sem passar pelo seletor grande.
     chip: Option<gtk::MenuButton>,
+    /// Atalho "Escolher arquivo…" quando não há modelos locais na lista.
+    btn_arquivo: RefCell<Option<gtk::Button>>,
     /// Refaz o rótulo do modelo (que leva o nível) depois que o atalho muda o esforço.
     refazer: Refazer,
 }
@@ -86,6 +88,7 @@ impl ModelChoice {
         catalog: &[Value],
         fallback: &str,
         rapido: &HashMap<String, bool>,
+        refresh: Rc<dyn Fn()>,
     ) {
         let mut opts: Vec<(String, String, Option<&'static str>)> = Vec::new();
         if let Some(d) = &self.default_label {
@@ -150,6 +153,7 @@ impl ModelChoice {
             .position(|o| o.1 == cur || o.1 == cur_full)
             .unwrap_or(0);
         self.row.set_selected(sel as u32);
+        self.ajustar_botao_arquivo(&opts, refresh);
         *self.options.borrow_mut() = opts;
         self.filling.set(false);
         if self.key == "modelo_chat" {
@@ -157,6 +161,33 @@ impl ModelChoice {
                 .set_subtitle(&subtitulo_chat(&subtitulo_chat_agente()));
         }
         self.atualizar_chip();
+    }
+
+    fn so_escolher_arquivo(opts: &[(String, String, Option<&'static str>)]) -> bool {
+        opts.iter().all(|o| o.1.is_empty() || o.1 == PICK) && opts.iter().any(|o| o.1 == PICK)
+    }
+
+    fn ajustar_botao_arquivo(
+        &self,
+        opts: &[(String, String, Option<&'static str>)],
+        refresh: Rc<dyn Fn()>,
+    ) {
+        if let Some(b) = self.btn_arquivo.borrow_mut().take() {
+            self.row.remove(&b);
+            self.row.set_activatable_widget(None::<&gtk::Button>);
+        }
+        if (self.key != "model_gpu" && self.key != "model_cpu") || !Self::so_escolher_arquivo(opts)
+        {
+            return;
+        }
+        let btn = botao(&t!("dash.modelos.opcao_escolher_arquivo"), Estilo::Normal);
+        btn.set_valign(gtk::Align::Center);
+        let key = self.key;
+        let row = self.row.clone();
+        btn.connect_clicked(move |_| pick_file(&row, key, refresh.clone()));
+        self.row.add_suffix(&btn);
+        self.row.set_activatable_widget(Some(&btn));
+        *self.btn_arquivo.borrow_mut() = Some(btn);
     }
 
     /// Refaz o atalho de esforço com os níveis do modelo que a tarefa usa agora e o nível guardado. Some quando a
@@ -194,9 +225,21 @@ impl ModelChoice {
     }
 
     /// `fill` com os modelos que a página já conhece (`data` é a resposta do `--modelos`).
-    fn fill_de(&self, data: &Value, fallback: &str, rapido: &HashMap<String, bool>) {
+    fn fill_de(
+        &self,
+        data: &Value,
+        fallback: &str,
+        rapido: &HashMap<String, bool>,
+        refresh: Rc<dyn Fn()>,
+    ) {
         let lista = |chave: &str| data[chave].as_array().cloned().unwrap_or_default();
-        self.fill(&lista("locais"), &lista("catalogo"), fallback, rapido);
+        self.fill(
+            &lista("locais"),
+            &lista("catalogo"),
+            fallback,
+            rapido,
+            refresh,
+        );
     }
 }
 
@@ -405,40 +448,111 @@ fn label_factory(compact: bool) -> gtk::SignalListItemFactory {
 }
 
 type Choices = Rc<RefCell<Vec<(Rc<ModelChoice>, String)>>>;
+type AtualizarDados = Rc<dyn Fn() -> Value>;
+type RefreshSlot = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+
+fn limpar_expansor(exp: &adw::ExpanderRow) {
+    while let Some(filho) = exp.last_child() {
+        exp.remove(&filho);
+    }
+}
+
+fn preencher_catalogo_recomendado(
+    more: &adw::ExpanderRow,
+    catalogo: &[Value],
+    refresh: Rc<dyn Fn()>,
+    tentar: Option<Rc<dyn Fn()>>,
+) {
+    limpar_expansor(more);
+    if catalogo.is_empty() {
+        let recarregar = tentar.unwrap_or(refresh.clone());
+        more.add_row(&linha_acao(
+            &t!("dash.modelos.catalogo_vazio_titulo"),
+            &t!("dash.modelos.catalogo_vazio_desc"),
+            &t!("dash.modelos.catalogo_tentar"),
+            Estilo::Normal,
+            move |_| {
+                recarregar();
+            },
+        ));
+        return;
+    }
+    for m in catalogo {
+        more.add_row(&download_row(
+            m["nome"].as_str().unwrap_or(""),
+            &format!("{} · {} MB", m["nota"].as_str().unwrap_or(""), m["mb"]),
+            m["baixado"].as_bool() == Some(true),
+            vec!["--baixar".into(), m["id"].as_str().unwrap_or("").into()],
+            refresh.clone(),
+        ));
+    }
+}
 
 pub fn create_page() -> gtk::Widget {
-    let data = Rc::new(RefCell::new(info()));
+    montar_pagina(Rc::new(info), true)
+}
+
+#[cfg(test)]
+pub(crate) fn montar_pagina_fixture(data: Value) -> gtk::Widget {
+    let fixo = Rc::new(RefCell::new(data));
+    let copia = fixo.clone();
+    montar_pagina(Rc::new(move || copia.borrow().clone()), false)
+}
+
+fn montar_pagina(fonte: AtualizarDados, recarregar_ao_map: bool) -> gtk::Widget {
+    let data = Rc::new(RefCell::new(fonte()));
     let rapido: Rc<RefCell<HashMap<String, bool>>> = Rc::new(RefCell::new(HashMap::new()));
     let choices: Choices = Rc::new(RefCell::new(Vec::new()));
     // Refaz o aviso do Corretor (ligado mais abaixo, quando a linha dele existe): roda sempre que as escolhas
     // são refeitas, para o aviso não ficar de pé depois que o modelo foi trocado.
     let ao_refazer: Refazer = Rc::new(RefCell::new(None));
 
-    // Põe em todas as escolhas o que está no corretor.conf, com os modelos que já conhecemos.
+    let more_cat: Rc<RefCell<Option<adw::ExpanderRow>>> = Rc::new(RefCell::new(None));
+    let refresh_slot: RefreshSlot = Rc::new(RefCell::new(None));
     let preencher: Rc<dyn Fn()> = {
-        let (data, choices, rapido, ao_refazer) = (
+        let (data, choices, rapido, ao_refazer, refresh_slot) = (
             data.clone(),
             choices.clone(),
             rapido.clone(),
             ao_refazer.clone(),
+            refresh_slot.clone(),
         );
         Rc::new(move || {
+            let refresh = refresh_slot
+                .borrow()
+                .clone()
+                .expect("refresh da página de modelos");
             for (c, fallback) in choices.borrow().iter() {
-                c.fill_de(&data.borrow(), fallback, &rapido.borrow());
+                c.fill_de(&data.borrow(), fallback, &rapido.borrow(), refresh.clone());
             }
-            let f = ao_refazer.borrow().clone();
-            if let Some(f) = f {
+            if let Some(f) = ao_refazer.borrow().clone() {
                 f();
             }
         })
     };
-    // Procura os modelos de novo e refaz as escolhas (depois de baixar ou escolher arquivo).
     let refresh: Rc<dyn Fn()> = {
-        let (data, preencher) = (data.clone(), preencher.clone());
-        Rc::new(move || {
-            *data.borrow_mut() = info();
+        let (data, preencher, fonte, more_cat, refresh_slot) = (
+            data.clone(),
+            preencher.clone(),
+            fonte.clone(),
+            more_cat.clone(),
+            refresh_slot.clone(),
+        );
+        let refresh_slot_guard = refresh_slot.clone();
+        let recarregar = Rc::new(move || {
+            *data.borrow_mut() = fonte();
             preencher();
-        })
+            if let Some(more) = more_cat.borrow().as_ref() {
+                let catalogo_v = data.borrow()["catalogo"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                let tentar = refresh_slot_guard.borrow().clone().expect("refresh");
+                preencher_catalogo_recomendado(more, &catalogo_v, tentar.clone(), Some(tentar));
+            }
+        });
+        *refresh_slot.borrow_mut() = Some(recarregar.clone());
+        recarregar
     };
 
     let add_choice = |group: &adw::PreferencesGroup,
@@ -476,21 +590,32 @@ pub fn create_page() -> gtk::Widget {
             options: RefCell::new(Vec::new()),
             filling: Cell::new(false),
             chip,
+            btn_arquivo: RefCell::new(None),
             refazer: Rc::new(RefCell::new(None)),
         });
         // O atalho de esforço muda o nome do modelo ("… · esforço Alto"): refaz depois do clique, não durante.
         *c.refazer.borrow_mut() = Some(Rc::new({
-            let (c, data, fallback, rapido) =
-                (c.clone(), data.clone(), fallback.clone(), rapido.clone());
+            let (c, data, fallback, rapido, refresh) = (
+                c.clone(),
+                data.clone(),
+                fallback.clone(),
+                rapido.clone(),
+                refresh.clone(),
+            );
             move || {
-                let (c, data, fallback, rapido) =
-                    (c.clone(), data.clone(), fallback.clone(), rapido.clone());
+                let (c, data, fallback, rapido, refresh) = (
+                    c.clone(),
+                    data.clone(),
+                    fallback.clone(),
+                    rapido.clone(),
+                    refresh.clone(),
+                );
                 gtk::glib::idle_add_local_once(move || {
-                    c.fill_de(&data.borrow(), &fallback, &rapido.borrow())
+                    c.fill_de(&data.borrow(), &fallback, &rapido.borrow(), refresh)
                 });
             }
         }));
-        c.fill_de(&data.borrow(), &fallback, &rapido.borrow());
+        c.fill_de(&data.borrow(), &fallback, &rapido.borrow(), refresh.clone());
         let (c2, refresh2) = (c.clone(), refresh.clone());
         let (data2, fallback2, rapido2) = (data.clone(), fallback.clone(), rapido.clone());
         let ao_refazer2 = ao_refazer.clone();
@@ -546,14 +671,15 @@ pub fn create_page() -> gtk::Widget {
                         &t!("dash.modelos.dialog_corretor_corpo"),
                     );
                 }
-                let (c3, data3, fallback3, rapido3) = (
+                let (c3, data3, fallback3, rapido3, refresh_c) = (
                     c2.clone(),
                     data2.clone(),
                     fallback2.clone(),
                     rapido2.clone(),
+                    refresh2.clone(),
                 );
                 gtk::glib::idle_add_local_once(move || {
-                    c3.fill_de(&data3.borrow(), &fallback3, &rapido3.borrow());
+                    c3.fill_de(&data3.borrow(), &fallback3, &rapido3.borrow(), refresh_c);
                 });
                 return;
             }
@@ -577,15 +703,16 @@ pub fn create_page() -> gtk::Widget {
                 restart_ai();
                 // A linha de nuvem de antes (com o esforço que ela mostrava) já não vale: o menu é refeito
                 // com o que ficou gravado, fora deste aviso, que ainda está tratando a escolha.
-                let (c3, data3, fallback3, rapido4) = (
+                let (c3, data3, fallback3, rapido4, refresh_c) = (
                     c2.clone(),
                     data2.clone(),
                     fallback2.clone(),
                     rapido2.clone(),
+                    refresh2.clone(),
                 );
                 let ao_refazer3 = ao_refazer2.clone();
                 gtk::glib::idle_add_local_once(move || {
-                    c3.fill_de(&data3.borrow(), &fallback3, &rapido4.borrow());
+                    c3.fill_de(&data3.borrow(), &fallback3, &rapido4.borrow(), refresh_c);
                     let f = ao_refazer3.borrow().clone();
                     if let Some(f) = f {
                         f();
@@ -761,15 +888,10 @@ pub fn create_page() -> gtk::Widget {
     more.set_title(&t!("dash.modelos.recomendados_titulo"));
     more.set_subtitle(&t!("dash.modelos.recomendados_desc"));
     more.add_suffix(&style::seta_expansor(&more));
-    for m in d["catalogo"].as_array().into_iter().flatten() {
-        more.add_row(&download_row(
-            m["nome"].as_str().unwrap_or(""),
-            &format!("{} · {} MB", m["nota"].as_str().unwrap_or(""), m["mb"]),
-            m["baixado"].as_bool() == Some(true),
-            vec!["--baixar".into(), m["id"].as_str().unwrap_or("").into()],
-            refresh.clone(),
-        ));
-    }
+    more.set_expanded(true);
+    *more_cat.borrow_mut() = Some(more.clone());
+    let catalogo_v = d["catalogo"].as_array().cloned().unwrap_or_default();
+    preencher_catalogo_recomendado(&more, &catalogo_v, refresh.clone(), Some(refresh.clone()));
     dl.add(&more);
 
     // Qualquer modelo do Hugging Face: link ou "org/repositório".
@@ -866,25 +988,27 @@ pub fn create_page() -> gtk::Widget {
         }
     });
 
-    run_async(&["--provedores"], {
-        let rapido = rapido.clone();
-        let atualizar_banner = atualizar_banner.clone();
-        move |out| {
-            let dados = super::ia_ref::parse_json_resposta(&out);
-            *rapido.borrow_mut() = mapa_rapido_de_provedores(&dados);
-            atualizar_banner();
-        }
-    });
-
-    // A escolha de uma tarefa também muda na página Provedores: ao voltar para esta, mostra o gravado.
-    widget.connect_map({
-        let preencher = preencher.clone();
-        let atualizar_banner = atualizar_banner.clone();
-        move |_| {
-            preencher();
-            atualizar_banner();
-        }
-    });
+    if recarregar_ao_map {
+        run_async(&["--provedores"], {
+            let rapido = rapido.clone();
+            let atualizar_banner = atualizar_banner.clone();
+            move |out| {
+                let dados = super::ia_ref::parse_json_resposta(&out);
+                *rapido.borrow_mut() = mapa_rapido_de_provedores(&dados);
+                atualizar_banner();
+            }
+        });
+        widget.connect_map({
+            let refresh = refresh.clone();
+            let atualizar_banner = atualizar_banner.clone();
+            move |_| {
+                refresh();
+                atualizar_banner();
+            }
+        });
+    } else {
+        refresh();
+    }
 
     widget
 }

@@ -3,13 +3,14 @@
 use super::pagina::montar_pagina_fixture;
 use super::projetos::{gravar, Projeto};
 use crate::ui::agentes_externos::montar_pagina_fixture as agentes_fixture;
-use crate::ui::kit::nav::{self, Destino};
+use crate::ui::modelos::montar_pagina_fixture as modelos_fixture;
 use crate::ui::qa_visual::{bombear, salvar, salvar_tela};
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
 use rust_i18n::t;
 use serde_json::{json, Value};
+use std::cell::Cell;
 use std::rc::Rc;
 
 const PROVEDORES: &str = include_str!("../../../tests/fixtures/provedores.json");
@@ -18,12 +19,12 @@ fn preparar_projetos_qa() {
     let _ = gravar(&[
         Projeto {
             caminho: "/home/exemplo/aplicativo".into(),
-            nome: "Aplicativo exemplo".into(),
+            nome: t!("dash.nuvem.projetos_qa_app").into(),
             ..Default::default()
         },
         Projeto {
             caminho: "/home/exemplo/site".into(),
-            nome: "Site exemplo".into(),
+            nome: t!("dash.nuvem.projetos_qa_site").into(),
             ..Default::default()
         },
     ]);
@@ -34,11 +35,11 @@ fn dados_populados() -> Value {
     dados["projetos"] = json!([
         {
             "caminho": "/home/exemplo/aplicativo",
-            "nome": "Aplicativo exemplo"
+            "nome": t!("dash.nuvem.projetos_qa_app").as_ref()
         },
         {
             "caminho": "/home/exemplo/site",
-            "nome": "Site exemplo"
+            "nome": t!("dash.nuvem.projetos_qa_site").as_ref()
         }
     ]);
     dados
@@ -48,6 +49,44 @@ fn dados_erro_uso() -> Value {
     let mut dados = dados_populados();
     dados["uso_hoje"] = Value::Null;
     dados
+}
+
+fn dados_modelos_qa() -> Value {
+    json!({
+        "llama": {"versao": "0.0.qa"},
+        "placas": ["nvidia"],
+        "catalogo": [
+            {
+                "id": "qa-a",
+                "nome": t!("dash.modelos.qa_modelo_a").as_ref(),
+                "nota": t!("dash.modelos.qa_nota_rapido").as_ref(),
+                "mb": 520,
+                "baixado": true,
+                "arquivo": "qa-a.gguf",
+                "tipo": "texto"
+            },
+            {
+                "id": "qa-b",
+                "nome": t!("dash.modelos.qa_modelo_b").as_ref(),
+                "nota": t!("dash.modelos.qa_nota_equilibrio").as_ref(),
+                "mb": 2100,
+                "baixado": false,
+                "arquivo": "qa-b.gguf",
+                "tipo": "texto"
+            },
+            {
+                "id": "qa-c",
+                "nome": t!("dash.modelos.qa_modelo_c").as_ref(),
+                "nota": t!("dash.modelos.qa_nota_maior").as_ref(),
+                "mb": 4800,
+                "baixado": false,
+                "arquivo": "qa-c.gguf",
+                "tipo": "texto"
+            }
+        ],
+        "locais": [],
+        "escolhidos": { "gpu": "", "cpu": "" }
+    })
 }
 
 fn expandir_provedores(widget: &gtk::Widget) {
@@ -82,10 +121,24 @@ fn janela_com_pagina(
     win
 }
 
-fn expandir_expansores(widget: &gtk::Widget) {
+fn janela_modelos(data: Value, largura: i32, altura: i32) -> (adw::Window, gtk::Widget) {
+    let win = adw::Window::builder()
+        .title(&*t!("dash.modelos.baixar_titulo"))
+        .default_width(largura)
+        .default_height(altura)
+        .build();
+    win.add_css_class("clippit-dashboard");
+    let pagina = modelos_fixture(data);
+    win.set_content(Some(&pagina));
+    (win, pagina)
+}
+
+fn expandir_recomendados(widget: &gtk::Widget) {
     fn percorrer(w: &gtk::Widget) {
         if let Some(row) = w.downcast_ref::<adw::ExpanderRow>() {
-            row.set_expanded(true);
+            if row.title().as_str() == t!("dash.modelos.recomendados_titulo") {
+                row.set_expanded(true);
+            }
         }
         let mut filho = w.first_child();
         while let Some(f) = filho {
@@ -96,9 +149,33 @@ fn expandir_expansores(widget: &gtk::Widget) {
     percorrer(widget);
 }
 
-/// Cenas extras: nuvem, modelos (baixar aberto) e agentes ligado/desligado.
+fn simular_baixando(widget: &gtk::Widget, pct: &str) {
+    let rotulo_baixar = t!("dash.modelos.btn_baixar");
+    fn percorrer(w: &gtk::Widget, achado: &Cell<bool>, pct: &str, rotulo_baixar: &str) {
+        if let Some(b) = w.downcast_ref::<gtk::Button>() {
+            let label = b.label().unwrap_or_default();
+            if b.is_sensitive() && label.as_str() == rotulo_baixar && !achado.get() {
+                b.set_label(pct);
+                b.set_sensitive(false);
+                achado.set(true);
+                return;
+            }
+        }
+        let mut filho = w.first_child();
+        while let Some(f) = filho {
+            percorrer(&f, achado, pct, rotulo_baixar);
+            if achado.get() {
+                return;
+            }
+            filho = f.next_sibling();
+        }
+    }
+    percorrer(widget, &Cell::new(false), pct, rotulo_baixar.as_ref());
+}
+
+/// Cenas extras: nuvem, modelos e agentes.
 pub(crate) fn desenhar_nuvem(
-    painel: &adw::Window,
+    _painel: &adw::Window,
     pasta: &str,
     prefixo: &str,
     largura: i32,
@@ -153,13 +230,22 @@ pub(crate) fn desenhar_nuvem(
     formulario.close();
     bombear(200);
 
-    nav::ir_para(Destino::IaModelos);
-    bombear(900);
-    if let Some(c) = painel.content() {
-        expandir_expansores(&c);
-    }
-    bombear(400);
-    salvar_tela(painel, pasta, prefixo, "ia-modelos-baixar");
+    let (j_baixar, pagina_baixar) = janela_modelos(dados_modelos_qa(), largura, altura);
+    j_baixar.present();
+    expandir_recomendados(&pagina_baixar);
+    bombear(1200);
+    salvar_tela(&j_baixar, pasta, prefixo, "ia-modelos-baixar");
+    j_baixar.close();
+    bombear(200);
+
+    let (j_dl, pagina_dl) = janela_modelos(dados_modelos_qa(), largura, altura);
+    j_dl.present();
+    expandir_recomendados(&pagina_dl);
+    simular_baixando(&pagina_dl, "42%");
+    bombear(800);
+    salvar_tela(&j_dl, pasta, prefixo, "ia-modelos-baixando");
+    j_dl.close();
+    bombear(200);
 
     for (nome, ligado) in [("ia-agentes-ligado", true), ("ia-agentes-desligado", false)] {
         let j = adw::Window::builder()
