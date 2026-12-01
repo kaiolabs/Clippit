@@ -151,7 +151,7 @@ pub fn create_page() -> gtk::Widget {
             if atual == novo {
                 return;
             }
-            if ajustes::salvar_config(|c| c.ui.language = novo.to_string()) {
+            if ajustes::tentar_salvar_config(|c| c.ui.language = novo.to_string()) {
                 set_language(novo);
                 nav::recarregar();
             }

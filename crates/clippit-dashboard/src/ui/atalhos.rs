@@ -319,7 +319,7 @@ pub fn capture(parent: Option<&gtk::Window>, id: &'static str, on_done: impl Fn(
         .modal(true)
         .default_width(420)
         .resizable(false)
-        .title(&titulo_janela)
+        .title(&*titulo_janela)
         .build();
     if let Some(p) = parent {
         win.set_transient_for(Some(p));
@@ -383,7 +383,7 @@ pub fn capture(parent: Option<&gtk::Window>, id: &'static str, on_done: impl Fn(
         let on_done = on_done.clone();
         move |accel: String| {
             let chave = format!("atalho_{id}");
-            if ajustes::salvar_conf_varios(&[(chave.as_str(), accel.as_str())]) {
+            if ajustes::tentar_salvar_conf_varios(&[(chave.as_str(), accel.as_str())]) {
                 on_done(accel);
             }
             win.close();
@@ -435,11 +435,12 @@ pub fn capture(parent: Option<&gtk::Window>, id: &'static str, on_done: impl Fn(
             // Dentro do lançador, teclas que não escrevem nada (Tab, Esc, Del, setas) valem sozinhas.
             let silent = key.to_unicode().is_none_or(|c| c.is_control());
             if mods.is_empty() && !fkey && !(inner && silent) {
-                warn.set_text(if inner {
-                    &t!("dash.atalhos.captura_warn_inner")
+                let aviso = if inner {
+                    t!("dash.atalhos.captura_warn_inner")
                 } else {
-                    &t!("dash.atalhos.captura_warn_conf")
-                });
+                    t!("dash.atalhos.captura_warn_conf")
+                };
+                warn.set_text(&aviso);
                 return gtk::glib::Propagation::Stop;
             }
             if id == "copiar" && !matches!(key, Key::Return | Key::KP_Enter | Key::ISO_Enter) {
@@ -460,7 +461,7 @@ pub fn capture(parent: Option<&gtk::Window>, id: &'static str, on_done: impl Fn(
             shown.set_text(&pretty(&accel));
             let clash = all().find(|s| s.0 != id && current(s.0) == accel);
             warn.set_text(&match clash {
-                Some(c) => t!("dash.atalhos.captura_warn_clash", nome = titulo(c.0)),
+                Some(c) => t!("dash.atalhos.captura_warn_clash", nome = titulo(c.0)).into_owned(),
                 None if accel == "<Alt>c" && id != "lado" => {
                     t!("dash.atalhos.captura_warn_alt_c_historico").into_owned()
                 }
@@ -535,7 +536,7 @@ pub fn capturar_historico(parent: Option<&gtk::Window>, on_done: impl Fn(String)
         .modal(true)
         .default_width(420)
         .resizable(false)
-        .title(&titulo_janela)
+        .title(&*titulo_janela)
         .build();
     if let Some(p) = parent {
         win.set_transient_for(Some(p));
@@ -583,7 +584,7 @@ pub fn capturar_historico(parent: Option<&gtk::Window>, on_done: impl Fn(String)
         let on_done = on_done.clone();
         let shown = shown.clone();
         move |modificador: String, tecla: String| {
-            if ajustes::salvar_config(|c| {
+            if ajustes::tentar_salvar_config(|c| {
                 c.hotkeys.show_history_modifier = modificador.clone();
                 c.hotkeys.show_history_key = tecla.clone();
             }) {

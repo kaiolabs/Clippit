@@ -308,7 +308,7 @@ pub fn create_page() -> gtk::Widget {
         &t!("privacy.clear_all_desc"),
         &t!("privacy.clear_button"),
         Estilo::Perigo,
-        |b| {
+        move |b| {
             dialogos::confirmar(
                 b,
                 &t!("privacy.clear_dialog_title"),
