@@ -240,7 +240,8 @@ class AdaptadorOpenAI(Adaptador):
 
     def testar(self, timeout: float = 15) -> dict:
         if self.provedor.precisa_chave and not self.chave:
-            return teste(False, f"Falta a chave de {self.provedor.nome}. Salve em Provedores de IA.")
+            return teste(False, f"Falta a chave de {self.provedor.nome}. "
+                                "Salve em Configurações → Inteligência artificial → Nuvem e assinaturas.")
         cfg_teste = (self.provedor.auth or {}).get("teste")
         try:
             if not cfg_teste:

@@ -48,7 +48,8 @@ def rotulo_esforco(nivel) -> str:
 
 # O esforço que o Clippit usa, nos programas de assinatura (Codex, Claude Code), quando a pessoa não escolheu um para a
 # tarefa. Sem isso o programa herda o da configuração pessoal dela, que pode ser o máximo: a mesma pergunta levou
-# 13,5 s no máximo e 5,1 s no baixo. Quem quer mais raciocínio escolhe o nível em Provedores de IA.
+# 13,5 s no máximo e 5,1 s no baixo. Quem quer mais raciocínio escolhe o nível (o chip "Esforço" de cada função) em
+# Configurações → Inteligência artificial → Modelos locais.
 ESFORCO_PADRAO_CLI = {"chat": "low", "assistente": "low", "acoes": "low", "doutor": "medium"}
 
 
@@ -200,7 +201,8 @@ class Adaptador:
         """ErroConfiguracao se o provedor usa chave e ela não foi salva."""
         if self.provedor.precisa_chave and not self.chave:
             raise erros.ErroConfiguracao(
-                f"Falta a chave de {self.provedor.nome}. Salve em Provedores de IA.",
+                f"Falta a chave de {self.provedor.nome}. "
+                "Salve em Configurações → Inteligência artificial → Nuvem e assinaturas.",
                 provedor=self.provedor.id)
 
     def executar(self, req: Requisicao) -> dict:

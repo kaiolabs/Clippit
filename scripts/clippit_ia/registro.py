@@ -296,7 +296,8 @@ def parse_ref(valor: str, registro: Registro) -> base.Alvo:
         provedor = registro.obter(prefixo)
         if provedor is None:
             raise erros.ErroConfiguracao(
-                f"O provedor '{prefixo}' não existe (veja Provedores de IA).")
+                f"O provedor '{prefixo}' não existe "
+                "(veja Configurações → Inteligência artificial → Nuvem e assinaturas).")
         partes = [p.strip() for p in resto.split("|") if p.strip()]
         if not partes:
             raise erros.ErroConfiguracao(

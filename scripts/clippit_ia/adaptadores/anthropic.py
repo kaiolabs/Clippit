@@ -278,7 +278,8 @@ class AdaptadorAnthropic(Adaptador):
 
     def testar(self, timeout: float = 15) -> dict:
         if self.provedor.precisa_chave and not self.chave:
-            return teste(False, f"Falta a chave de {self.provedor.nome}. Salve em Provedores de IA.")
+            return teste(False, f"Falta a chave de {self.provedor.nome}. "
+                                "Salve em Configurações → Inteligência artificial → Nuvem e assinaturas.")
         url = rede.juntar(self.provedor.base_url, "/v1/models") + "?limit=1"
         try:
             rede.json_get(url, timeout=timeout, provedor=self.provedor, segredos=self.segredos,
