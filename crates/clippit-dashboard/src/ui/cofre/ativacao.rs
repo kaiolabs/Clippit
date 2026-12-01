@@ -1,20 +1,15 @@
-//! O interruptor que liga o cofre no lançador.
+//! Interruptor do cofre no lançador.
 
-use crate::ui::kit::linhas::{grupo, linha_liga_conf};
-use adw::prelude::*;
+use crate::ui::kit::linhas::linha_liga_conf;
 use libadwaita as adw;
 use rust_i18n::t;
 
-pub fn grupo_ativacao() -> adw::PreferencesGroup {
-    let g = grupo(
-        &t!("dash.cofre.ativacao_titulo"),
-        Some(&t!("dash.cofre.ativacao_desc")),
-    );
-    g.add(&linha_liga_conf(
+/// Linha dentro do grupo «Opções», sem repetir o título do grupo de ativação antigo.
+pub fn linha_lancador() -> adw::SwitchRow {
+    linha_liga_conf(
         &t!("dash.cofre.ativacao_ligar_titulo"),
-        &t!("dash.cofre.ativacao_ligar_desc"),
+        &t!("dash.cofre.ativacao_ligar_desc_curta"),
         "cofre",
         true,
-    ));
-    g
+    )
 }

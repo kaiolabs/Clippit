@@ -217,4 +217,10 @@ fn qa_visual() {
         medida("CLIPPIT_QA_LARGURA", 1120),
         medida("CLIPPIT_QA_ALTURA", 800),
     );
+    super::cofre::qa::desenhar(
+        &pasta,
+        &prefixo,
+        medida("CLIPPIT_QA_LARGURA", 1120),
+        medida("CLIPPIT_QA_ALTURA", 800),
+    );
 }
