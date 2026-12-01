@@ -121,8 +121,8 @@ pub fn create_page() -> gtk::Widget {
         false,
     ));
     imagens.add(&linha_com_selos(
+        &t!("dash.geral.ocr_regiao_tecla_titulo"),
         &t!("dash.geral.ocr_regiao_tecla_desc"),
-        "",
         &[selos::tecla(&atalhos::pretty(&atalhos::current(
             "ocr_regiao",
         )))],
