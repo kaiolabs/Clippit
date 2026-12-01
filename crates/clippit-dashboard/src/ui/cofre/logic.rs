@@ -80,6 +80,63 @@ pub fn rotulo_origem(origem: &str) -> &'static str {
     }
 }
 
+/// Identificador estável do motivo que o daemon envia (`secrets::motivo_de_segredo`).
+pub fn rotulo_motivo(motivo: &str) -> Option<&'static str> {
+    match motivo {
+        "parece uma chave privada" => Some("privada"),
+        "parece um número de cartão" => Some("cartao"),
+        "parece uma chave da AWS" => Some("aws"),
+        "parece um token do GitHub" => Some("github"),
+        "parece uma chave de API" | "parece chave de API" => Some("api"),
+        "parece um token do Slack" => Some("slack"),
+        "parece uma chave de API do Google" => Some("google"),
+        "parece um token JWT" => Some("jwt"),
+        "parece uma chave de acesso" => Some("acesso"),
+        "parece uma chave ou token" => Some("generico"),
+        _ => None,
+    }
+}
+
+/// Motivo traduzido para a tela; texto desconhecido fica como veio.
+pub fn texto_motivo_exibicao(motivo: &str) -> String {
+    let Some(id) = rotulo_motivo(motivo) else {
+        return motivo.to_string();
+    };
+    let chave = match id {
+        "privada" => rust_i18n::t!("dash.cofre.motivo_privada"),
+        "cartao" => rust_i18n::t!("dash.cofre.motivo_cartao"),
+        "aws" => rust_i18n::t!("dash.cofre.motivo_aws"),
+        "github" => rust_i18n::t!("dash.cofre.motivo_github"),
+        "api" => rust_i18n::t!("dash.cofre.motivo_api"),
+        "slack" => rust_i18n::t!("dash.cofre.motivo_slack"),
+        "google" => rust_i18n::t!("dash.cofre.motivo_google"),
+        "jwt" => rust_i18n::t!("dash.cofre.motivo_jwt"),
+        "acesso" => rust_i18n::t!("dash.cofre.motivo_acesso"),
+        "generico" => rust_i18n::t!("dash.cofre.motivo_generico"),
+        _ => return motivo.to_string(),
+    };
+    chave.into_owned()
+}
+
+/// Frase sobre auto-trava: minutos arredondados para cima ou «não trava sozinho».
+pub fn texto_trava_restante(auto_lock_minutos: u32, locks_in_secs: Option<u64>) -> String {
+    if auto_lock_minutos == 0 {
+        return rust_i18n::t!("dash.cofre.trava_desligada").into_owned();
+    }
+    let Some(secs) = locks_in_secs else {
+        return rust_i18n::t!("dash.cofre.trava_desligada").into_owned();
+    };
+    if secs < 60 {
+        return rust_i18n::t!("dash.cofre.trava_menos_um_min").into_owned();
+    }
+    let mins = secs.div_ceil(60);
+    if mins == 1 {
+        rust_i18n::t!("dash.cofre.trava_em_um_min").into_owned()
+    } else {
+        rust_i18n::t!("dash.cofre.trava_em_varios_min", n = mins).into_owned()
+    }
+}
+
 /// Texto curto do estado (usado em testes; a UI monta as frases via i18n).
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn legenda_estado(estado: &VaultState) -> String {
@@ -355,6 +412,37 @@ mod tests {
             .timestamp_millis();
         assert_eq!(formatar_data_ms(ms), "30/11/2026 13:45");
         assert_eq!(formatar_data_ms(i64::MAX), "—");
+    }
+
+    #[test]
+    fn motivo_traduzido_nos_dois_idiomas() {
+        crate::ui::testes_i18n::com_idioma("pt", || {
+            assert!(texto_motivo_exibicao("parece uma chave de API").contains("API"));
+            assert_eq!(
+                texto_motivo_exibicao("parece chave de API"),
+                texto_motivo_exibicao("parece uma chave de API")
+            );
+        });
+        crate::ui::testes_i18n::com_idioma("en", || {
+            let t = texto_motivo_exibicao("parece um token do GitHub");
+            assert!(!t.contains("parece"));
+            assert!(t.to_lowercase().contains("github"));
+        });
+        assert!(rotulo_motivo("texto aleatório").is_none());
+    }
+
+    #[test]
+    fn trava_em_minutos_ou_desligada() {
+        crate::ui::testes_i18n::com_idioma("pt", || {
+            assert!(texto_trava_restante(0, Some(300)).contains("Não"));
+            assert!(texto_trava_restante(5, Some(45)).contains("1 min"));
+            assert!(texto_trava_restante(5, Some(300)).contains("5 min"));
+        });
+        crate::ui::testes_i18n::com_idioma("en", || {
+            assert!(texto_trava_restante(0, Some(90))
+                .to_lowercase()
+                .contains("won"));
+        });
     }
 
     #[test]

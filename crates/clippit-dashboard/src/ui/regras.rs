@@ -469,7 +469,7 @@ fn abrir_editor(
     err_global: &gtk::Label,
     substituir_ok: &Rc<RefCell<bool>>,
     aviso_disco: &adw::Banner,
-) {
+) -> adw::Window {
     let parent = janela_de_cima(widget);
     let rascunho = match indice {
         Some(i) => estado
@@ -1001,6 +1001,28 @@ fn abrir_editor(
     });
 
     dialog.present();
+    dialog
+}
+
+#[cfg(test)]
+pub(crate) fn qa_abrir_editor(widget: &impl IsA<gtk::Widget>) -> adw::Window {
+    let path = Rc::new(arquivo_regras_path());
+    let estado = Rc::new(RefCell::new(EstadoPagina::carregar(&path)));
+    let substituir_ok = Rc::new(RefCell::new(false));
+    let aviso = estados::aviso(&t!("dash.regras.aviso_arquivo"));
+    aviso.set_revealed(false);
+    let lista = gtk::ListBox::new();
+    let err = gtk::Label::new(None);
+    abrir_editor(
+        widget,
+        Some(0),
+        &estado,
+        &path,
+        &lista,
+        &err,
+        &substituir_ok,
+        &aviso,
+    )
 }
 
 fn rodar_teste(entrada: &gtk::TextView, app: &gtk::Entry, res: &gtk::Label, estado: &EstadoPagina) {

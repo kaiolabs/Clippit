@@ -171,13 +171,22 @@ fn callback(est: Arc<Mutex<Estado>>) -> impl Fn(IpcMessage) -> IpcResponse + Sen
                 IpcResponse::VaultDone
             }
             IpcMessage::VaultCandidates => IpcResponse::VaultCandidatesResponse {
-                items: vec![VaultCandidate {
-                    reference: "h42".into(),
-                    origin: "historico".into(),
-                    chars: 12,
-                    preview: "sk••••f".into(),
-                    reason: "parece chave de API".into(),
-                }],
+                items: vec![
+                    VaultCandidate {
+                        reference: "h42".into(),
+                        origin: "historico".into(),
+                        chars: 12,
+                        preview: "sk-demo".into(),
+                        reason: "parece uma chave de API".into(),
+                    },
+                    VaultCandidate {
+                        reference: "h43".into(),
+                        origin: "historico".into(),
+                        chars: 16,
+                        preview: "ghp_demo".into(),
+                        reason: "parece um token do GitHub".into(),
+                    },
+                ],
             },
             _ => IpcResponse::Error {
                 message: "mensagem desconhecida".into(),
