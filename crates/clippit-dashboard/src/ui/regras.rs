@@ -199,7 +199,9 @@ fn redesenhar_lista(
         menu.set_valign(gtk::Align::Center);
         menu.add_css_class("flat");
         let menu_dica = t!("dash.regras.menu_mais_tooltip");
+        let menu_acessivel = t!("dash.regras.menu_mais_rotulo");
         menu.set_tooltip_text(Some(&menu_dica));
+        menu.update_property(&[gtk::accessible::Property::Label(menu_acessivel.as_ref())]);
         let pop = gtk::Popover::new();
         let vbox = gtk::Box::new(gtk::Orientation::Vertical, 0);
         pop.set_child(Some(&vbox));
@@ -423,7 +425,7 @@ fn salvar_apos_edicao(
     estado: &Rc<RefCell<EstadoPagina>>,
     path: &Rc<PathBuf>,
     substituir_ok: &Rc<RefCell<bool>>,
-    dialog: &gtk::Window,
+    dialog: &adw::Window,
     lista: &gtk::ListBox,
     err_global: &gtk::Label,
     aviso_disco: &adw::Banner,
@@ -525,22 +527,67 @@ fn abrir_editor(
     } else {
         t!("dash.regras.edit_title_edit").to_string()
     };
-    let dialog = gtk::Window::builder()
+    let dialog = adw::Window::builder()
         .modal(true)
         .default_width(640)
         .default_height(620)
+        .title(&titulo)
         .build();
-    dialog.set_title(Some(&titulo));
     if let Some(p) = parent.as_ref() {
         dialog.set_transient_for(Some(p));
     }
-
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let toolbar = adw::ToolbarView::new();
     let header = adw::HeaderBar::new();
+    let btn_cancel = gtk::Button::with_label(&t!("dash.regras.cancel"));
+    header.pack_start(&btn_cancel);
+    if let Some(idx_del) = indice {
+        let btn_apagar = gtk::Button::with_label(&t!("dash.regras.delete"));
+        btn_apagar.add_css_class("destructive-action");
+        header.pack_start(&btn_apagar);
+        let nome_apagar = rascunho.nome.clone();
+        let estado_ap = estado.clone();
+        let path_ap = path.clone();
+        let lista_ap = lista.clone();
+        let err_ap = err_global.clone();
+        let sub_ap = substituir_ok.clone();
+        let aviso_ap = aviso_disco.clone();
+        let dialog_ap = dialog.clone();
+        let parent_ap = parent.clone();
+        btn_apagar.connect_clicked(move |_| {
+            let Some(pai) = parent_ap.as_ref() else {
+                return;
+            };
+            let path_i = path_ap.clone();
+            let estado_i = estado_ap.clone();
+            let sub_i = sub_ap.clone();
+            let lista_i = lista_ap.clone();
+            let err_i = err_ap.clone();
+            let aviso_i = aviso_ap.clone();
+            let dialog_i = dialog_ap.clone();
+            dialogos::confirmar(
+                pai,
+                &t!("dash.regras.delete_confirm_title"),
+                &t!("dash.regras.delete_confirm_body", name = nome_apagar),
+                &t!("dash.regras.delete"),
+                true,
+                move || {
+                    let resultado = aplicar_e_gravar(&path_i, &estado_i, *sub_i.borrow(), |arq| {
+                        if idx_del < arq.regra.len() {
+                            arq.regra.remove(idx_del);
+                        }
+                    });
+                    depois_de_gravar(
+                        resultado, &lista_i, &err_i, &path_i, &estado_i, &sub_i, &aviso_i,
+                    );
+                    dialog_i.close();
+                },
+            );
+        });
+    }
     let btn_save = gtk::Button::with_label(&t!("dash.regras.save"));
     btn_save.add_css_class("suggested-action");
     header.pack_end(&btn_save);
-    root.append(&header);
+    toolbar.add_top_bar(&header);
 
     let scroll = gtk::ScrolledWindow::builder()
         .vexpand(true)
@@ -688,8 +735,22 @@ fn abrir_editor(
     content.append(&grp_subst);
 
     scroll.set_child(Some(&content));
-    root.append(&scroll);
-    dialog.set_child(Some(&root));
+    toolbar.set_content(Some(&scroll));
+    dialog.set_content(Some(&toolbar));
+
+    let dialog_fechar = dialog.clone();
+    btn_cancel.connect_clicked(move |_| dialog_fechar.close());
+    let dialog_esc = dialog.clone();
+    let ctrl = gtk::EventControllerKey::new();
+    ctrl.connect_key_pressed(move |_, key, _, state| {
+        use gtk::gdk::Key;
+        if key == Key::Escape && state.is_empty() {
+            dialog_esc.close();
+            return gtk::glib::Propagation::Stop;
+        }
+        gtk::glib::Propagation::Proceed
+    });
+    dialog.add_controller(ctrl);
 
     fn le_acoes(
         sw_ignorar: &gtk::Switch,
@@ -1005,16 +1066,21 @@ fn rodar_teste(entrada: &gtk::TextView, app: &gtk::Entry, res: &gtk::Label, esta
 }
 
 fn abrir_teste(parent: &gtk::Window, estado: &Rc<RefCell<EstadoPagina>>) {
-    let dlg = gtk::Window::builder()
+    let dlg = adw::Window::builder()
         .modal(true)
         .transient_for(parent)
         .default_width(560)
         .default_height(480)
+        .title(&*t!("dash.regras.test_title"))
         .build();
-    dlg.set_title(Some(&t!("dash.regras.test_title")));
+    let toolbar = adw::ToolbarView::new();
+    let header = adw::HeaderBar::new();
+    let btn_fechar = gtk::Button::with_label(&t!("dash.regras.cancel"));
+    header.pack_start(&btn_fechar);
+    toolbar.add_top_bar(&header);
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    root.set_margin_top(12);
+    root.set_margin_top(6);
     root.set_margin_bottom(12);
     root.set_margin_start(18);
     root.set_margin_end(18);
@@ -1033,6 +1099,7 @@ fn abrir_teste(parent: &gtk::Window, estado: &Rc<RefCell<EstadoPagina>>) {
     entrada.set_wrap_mode(gtk::WrapMode::Word);
     let scroll_in = gtk::ScrolledWindow::new();
     scroll_in.set_child(Some(&entrada));
+    scroll_in.set_vexpand(true);
     root.append(&scroll_in);
 
     let res = gtk::Label::new(None);
@@ -1042,7 +1109,26 @@ fn abrir_teste(parent: &gtk::Window, estado: &Rc<RefCell<EstadoPagina>>) {
     res.add_css_class("monospace");
     root.append(&res);
 
-    dlg.set_child(Some(&root));
+    let scroll = gtk::ScrolledWindow::builder()
+        .vexpand(true)
+        .child(&root)
+        .build();
+    toolbar.set_content(Some(&scroll));
+    dlg.set_content(Some(&toolbar));
+
+    let dlg_fechar = dlg.clone();
+    btn_fechar.connect_clicked(move |_| dlg_fechar.close());
+    let dlg_esc = dlg.clone();
+    let ctrl = gtk::EventControllerKey::new();
+    ctrl.connect_key_pressed(move |_, key, _, state| {
+        use gtk::gdk::Key;
+        if key == Key::Escape && state.is_empty() {
+            dlg_esc.close();
+            return gtk::glib::Propagation::Stop;
+        }
+        gtk::glib::Propagation::Proceed
+    });
+    dlg.add_controller(ctrl);
 
     rodar_teste(&entrada, &app, &res, &estado.borrow());
     {
