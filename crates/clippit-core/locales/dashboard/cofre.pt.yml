@@ -1,0 +1,6 @@
+dash:
+  cofre:
+    ativacao_titulo: "Mostrar no lançador"
+    ativacao_desc: "Lista e atalho para abrir o cofre sem passar pelo painel"
+    ativacao_ligar_titulo: "Entrada do cofre no lançador"
+    ativacao_ligar_desc: "Funciona melhor com um atalho global em Atalhos"

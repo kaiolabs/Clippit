@@ -1,0 +1,6 @@
+dash:
+  cofre:
+    ativacao_titulo: "Show in launcher"
+    ativacao_desc: "List and shortcut to open the vault without opening settings"
+    ativacao_ligar_titulo: "Vault entry in launcher"
+    ativacao_ligar_desc: "Works best with a global shortcut under Shortcuts"
