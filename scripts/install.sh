@@ -210,7 +210,7 @@ if [[ "$AI" == "ask" ]]; then
     [[ "$r" =~ ^[Nn] ]] && AI="no" || AI="yes"
 fi
 if [[ "$AI" == "yes" ]]; then
-    say "Downloading the local AI (you can change models later in Settings → Corretor)"
+    say "Downloading the local AI (you can change models later in Settings → Artificial intelligence → Local models)"
     "$BIN/clippit-correct" --modelos | grep -q '"llama": null' && "$BIN/clippit-correct" --instalar-llama | tail -1
     "$BIN/clippit-correct" --baixar qwen3.5-0.8b | tail -1
     if command -v nvidia-smi >/dev/null || [ -e /dev/dri/renderD129 ]; then
@@ -218,9 +218,9 @@ if [[ "$AI" == "yes" ]]; then
     fi
     ok "AI ready"
 else
-    warn "AI skipped. Later: Settings → Corretor → Modelos, or ./scripts/install.sh --ai"
+    warn "AI skipped. Later: Settings → Artificial intelligence → Local models, or ./scripts/install.sh --ai"
 fi
 
 say "Done"
 echo "    Alt+Space  launcher      Alt+C  history      Alt+I  AI chat"
-echo "    Settings: open \"Clippit\" from the app menu (Funcionalidades lists everything)."
+echo "    Settings: open \"Clippit\" from the app menu (Launcher → Feature guide lists everything)."
