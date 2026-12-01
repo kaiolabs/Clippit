@@ -71,12 +71,12 @@ impl Dados {
 
 pub(crate) struct Janela {
     win: adw::Window,
-    barra: Barra,
+    pub(crate) barra: Barra,
     aviso: gtk::Label,
     aviso_nuvem: gtk::Button,
     pilha: gtk::Stack,
     estados: Estados,
-    lista: Lista,
+    pub(crate) lista: Lista,
     /// A coluna da direita: os detalhes do modelo e, embaixo, o nível de esforço dele.
     coluna: gtk::Box,
     detalhes: Detalhes,
@@ -684,6 +684,11 @@ impl Janela {
         } else {
             self.carregar_modelos(true);
         }
+    }
+
+    /// QA visual: força a busca/filtros atuais na lista.
+    pub(crate) fn refiltrar_qa(self: &Rc<Self>) {
+        self.refiltrar(true);
     }
 
     /// Aplica a busca, os filtros e a ordem à lista que o provedor mandou. `voltar_ao_topo`: o que a

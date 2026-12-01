@@ -51,17 +51,40 @@ fn qa_visual_seletor() {
 
     let provedores: Value = serde_json::from_str(PROVEDORES).expect("fixture de provedores");
     let modelos: Value = serde_json::from_str(MODELOS).expect("fixture de modelos");
-    popular_fixture(&ctrl, provedores, modelos);
+    let provedores_c = provedores.clone();
+    let modelos_c = modelos.clone();
+    popular_fixture(&ctrl, provedores_c, modelos_c);
     bombear(1200);
 
-    let arquivo = format!("{pasta}/{}", nome_arquivo(&prefixo, ""));
-    let mut gravou = salvar(&janela, &arquivo);
-    for _ in 0..4 {
-        if gravou {
-            break;
+    let gravar = |sufixo: &str| {
+        let arquivo = format!("{pasta}/{}", nome_arquivo(&prefixo, sufixo));
+        let mut gravou = salvar(&janela, &arquivo);
+        for _ in 0..4 {
+            if gravou {
+                break;
+            }
+            bombear(600);
+            gravou = salvar(&janela, &arquivo);
         }
-        bombear(600);
-        gravou = salvar(&janela, &arquivo);
-    }
-    assert!(gravou, "não desenhou {}", arquivo);
+        assert!(gravou, "não desenhou {arquivo}");
+    };
+
+    gravar("");
+    ctrl.lista.selecionar("openai/gpt-4o-mini");
+    bombear(400);
+    gravar("-detalhes");
+
+    ctrl.barra.busca.set_text("xyz-inexistente");
+    ctrl.refiltrar_qa();
+    bombear(400);
+    gravar("-vazio-filtro");
+
+    let so_sugeridos = serde_json::json!({
+        "modelos": modelos["modelos"].clone(),
+        "apenas_sugeridos": true,
+        "erro": "detalhe interno"
+    });
+    popular_fixture(&ctrl, provedores.clone(), so_sugeridos);
+    bombear(400);
+    gravar("-aviso");
 }
