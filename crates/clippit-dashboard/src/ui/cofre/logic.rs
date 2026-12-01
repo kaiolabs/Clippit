@@ -98,14 +98,24 @@ pub fn legenda_estado(estado: &VaultState) -> String {
 }
 
 pub fn mensagem_erro(err: &Error) -> String {
-    err.downcast_ref::<VaultFailure>()
-        .map(|vf| vf.message.clone())
-        .unwrap_or_else(|| err.to_string())
+    if let Some(vf) = err.downcast_ref::<VaultFailure>() {
+        return vf.message.clone();
+    }
+    let bruto = err.to_string();
+    if bruto.contains("Failed to connect")
+        || bruto.contains("Connection refused")
+        || bruto.contains("clippit-daemon")
+    {
+        eprintln!("IPC cofre: {bruto}");
+        return rust_i18n::t!("dash.cofre.erro_servico").into_owned();
+    }
+    bruto
 }
 
 /// Rótulo sugerido ao guardar texto novo (sem olhar o conteúdo).
 pub fn rotulo_segredo_padrao() -> String {
-    Local::now().format("Segredo %d/%m %H:%M").to_string()
+    let quando = Local::now().format("%d/%m %H:%M").to_string();
+    rust_i18n::t!("dash.cofre.rotulo_padrao", quando = quando).into_owned()
 }
 
 pub const CODIGO_SOURCE_NOT_REMOVED: &str = "source_not_removed";
@@ -349,6 +359,11 @@ mod tests {
 
     #[test]
     fn rotulo_padrao_nao_vazio() {
-        assert!(rotulo_segredo_padrao().starts_with("Segredo "));
+        crate::ui::testes_i18n::com_idioma("pt", || {
+            assert!(rotulo_segredo_padrao().starts_with("Segredo "));
+        });
+        crate::ui::testes_i18n::com_idioma("en", || {
+            assert!(rotulo_segredo_padrao().starts_with("Secret "));
+        });
     }
 }
