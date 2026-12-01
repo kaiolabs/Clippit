@@ -235,6 +235,12 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   defaults.
 
 ### Fixed
+- **Messages that send you to a Settings screen still used the old page names** (missing API key, cloud turned off,
+  daily limit reached, model or access to choose again, external agents, document folders, `install.sh`,
+  `uninstall.sh` and the Nix assertion about API keys): **Provedores de IA**, **Corretor**, **Documentos**, **Geral →
+  Inteligência artificial**. They now give the path in the rebuilt app, such as **Configurações → Inteligência
+  artificial → Nuvem e assinaturas**. A test checks the paths written in the Python backend against the names in the
+  app's dictionary, so a rename can't leave them behind again.
 - Clipboard daemon: with a copy rule that changes the text (trim, clean a link), the original text went through the
   privacy checks and the rules again on every 80 ms poll for as long as it stayed on the clipboard.
 - **The launcher did not open when the AI (or the chat) was turned off:** the start screen built the "Perguntar à
