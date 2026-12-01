@@ -788,6 +788,28 @@ _ditado_ocr() {
   _log_failures "$BASE/ditado-ocr-tail.log" "ditado global e OCR por região" || return 1
 }
 
+# Histórico do lançador: as coleções (chips sob a busca) são mais do que cabe numa linha. Elas têm que quebrar em
+# linhas, sem ficar cortadas na borda e sem barra de rolagem de lado.
+_historico_colecoes() {
+  local BASE="$1" log="$BASE/shell.log" mark0 ev="" i
+  mark0="$(_marca "$log")"
+  _exigir_ok "$BASE" colecoes-abrir.js || return 1
+  # As coleções chegam do clippit-busca falso depois do JS que abriu a tela, e o Shell só as aloca no quadro seguinte.
+  for i in $(seq 1 20); do
+    sleep 0.5
+    ev="$(_eval "$(_ler_js colecoes-medir.js)" "$BASE" 2>&1 || true)"
+    grep -q '"OK"' <<<"$ev" && break
+  done
+  if ! grep -q '"OK"' <<<"$ev"; then
+    echo "smoke: colecoes-medir.js falhou: $ev" >&2
+    return 1
+  fi
+  _exigir_ok "$BASE" lancador-fechar.js || return 1
+  sleep 0.5
+  tail -n +"$mark0" "$log" >"$BASE/colecoes-tail.log"
+  _log_failures "$BASE/colecoes-tail.log" "coleções do histórico" || return 1
+}
+
 _smoke() {
   local BASE="$1" log="$BASE/shell.log"
   if [ ! -f "$BASE/env.sh" ]; then
@@ -828,7 +850,7 @@ _smoke() {
   # canários do CI, onde o que interessa é saber o que funciona em cada versão do GNOME) as seguintes ainda rodam e o
   # fim lista todas as que falharam; o resultado continua sendo falha.
   local secao falhas=""
-  for secao in _turno_fundo _ditado_ocr _cofre; do
+  for secao in _turno_fundo _ditado_ocr _cofre _historico_colecoes; do
     if ! "$secao" "$BASE"; then
       falhas="$falhas ${secao#_}"
       [ "${GNOME_HEADLESS_SMOKE_CONTINUAR:-0}" = 1 ] || break

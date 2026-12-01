@@ -241,6 +241,10 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 - Codex: the "Reconnecting…" notices (it keeps trying on its own) were treated as a failure, and its error
   message was lost ("{}"). Claude Code: the subscription meter event (`rate_limit_event`, also sent when
   everything is fine) made every answer fail; only a rejected request now counts as a usage limit.
+- **Launcher, clipboard history:** the filter chips under the search (today, this week, pinned, images, links… and one
+  per app) no longer sit in a single row with a sideways scroll bar in the middle of the window, where the last chips
+  (the app ones) were cut off at the edge until you scrolled. The chips that do not fit now go to a second row, so all of
+  them are always visible.
 
 ### Security
 - **Daemon socket:** the clipboard daemon listens on an abstract Unix socket, which has no file permissions, so any
