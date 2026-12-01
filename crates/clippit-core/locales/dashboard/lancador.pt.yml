@@ -8,6 +8,7 @@ dash:
     navegador_busca_desc: "Mostra favoritos do Firefox e do Chromium ao buscar (somente leitura, sem rede)"
     navegador_historico_titulo: "Histórico do navegador"
     navegador_historico_desc: "Além dos favoritos, procura no histórico (desligado por padrão). Links com senha na URL ou parâmetros como token são ignorados."
+    ajuda_grupo: "Ajuda"
     guia_desc: "Tudo o que o Clippit faz, como funciona e as teclas de cada recurso"
     atalhos_titulo: "Atalhos do lançador"
     atalhos_desc: "Trocar a tecla que abre o lançador e as de dentro dele"
