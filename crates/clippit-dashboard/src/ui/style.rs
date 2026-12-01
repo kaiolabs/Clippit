@@ -105,6 +105,8 @@ window.clippit-dashboard .dim-label {
     font-size: 9pt;
     opacity: 1;
 }
+/* A descrição comprida de um grupo não encosta no botão do cabeçalho ("Nova regra…"). */
+window.clippit-dashboard preferencesgroup > box > box.header .description { margin-right: 20px; }
 window.clippit-dashboard list.boxed-list {
     background-color: alpha(white, 0.04); background-image: none;
     border: none;
@@ -302,6 +304,9 @@ label.clip-comando {
     font-size: 9pt; color: @clip_text; background-color: alpha(white, 0.06); background-image: none;
     border-radius: 6px; padding: 8px 10px; margin-top: 6px;
 }
+
+/* Linha que mostra um comando ou um trecho de configuração para copiar: o texto vai em fonte monoespaçada. */
+window.clippit-dashboard row.clip-linha-comando .subtitle { font-family: monospace; font-size: 9pt; }
 
 /* Seletor de modelos: cartões, lista em colunas, filtros em pílula e o rodapé da janela. */
 window.clippit-dashboard .clip-card {
