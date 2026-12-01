@@ -91,7 +91,7 @@ const compat = {
 };
 
 const CONTEXT_WORDS = 6;        // palavras do trecho anterior mandadas como contexto
-// Opções do painel do Clippit (seção Corretor), em ~/.config/clippit/corretor.conf:
+// Opções do painel do Clippit (seção Escrita), em ~/.config/clippit/corretor.conf:
 //   ativo = true|false              mostra o selo nos campos
 //   mostrar_indicador = true|false  ícone do Clippit na barra superior
 //   verificar_sozinho = true|false  false = só verifica ao clicar no selo
@@ -369,7 +369,7 @@ function soltarRecursosGlobais(dono) {
 // IA: "ia = false" desliga tudo; "ia_<tarefa> = false" só aquela função.
 const aiOn = task => confOn('ia') && confOn(`ia_${task}`);
 function aiOffNotice(what) {
-    Main.notify('Clippit', `${what} está desligado. Para ligar: Configurações do Clippit → Geral → Inteligência artificial.`);
+    Main.notify('Clippit', `${what} está desligado. Para ligar: Configurações do Clippit → Inteligência artificial.`);
 }
 
 const _CONF_OFF = new Set(['false', '0', 'nao', 'não', 'off', 'desligado', 'no']);
@@ -9172,7 +9172,7 @@ class Lancador {
         // Pergunta à IA: tela própria ou "? como faço…"
         if ((this._view === 'ia' || q.startsWith('?')) && !aiOn('chat')) {
             return [{id: 'ia-off', icon: 'starred-symbolic', score: 1000, title: 'A IA está desligada',
-                subtitle: 'Configurações do Clippit → Geral → Inteligência artificial', keepOpen: true, run: () => {}}];
+                subtitle: 'Configurações do Clippit → Inteligência artificial', keepOpen: true, run: () => {}}];
         }
         if (this._view === 'ia' || q.startsWith('?')) {
             const question = this._view === 'ia' ? q : q.slice(1).trim();
@@ -10742,7 +10742,7 @@ class Lancador {
 
         if (!ativo) {
             box.add_child(emptyState('file-text', '#6b7280', 'Documentos desligados',
-                'Escolha as pastas em Configurações → Documentos. Tudo fica no seu computador.'));
+                'Escolha as pastas em Configurações → Inteligência artificial → Documentos e busca. Tudo fica no seu computador.'));
             footActs.push({label: 'Abrir configurações', key: 'Return'});
             footActs.push({label: 'fechar', key: 'Escape'});
             this._foot.set('Documentos', 'file-text', footActs);
@@ -10750,7 +10750,7 @@ class Lancador {
         }
         if (!pastas.length) {
             box.add_child(emptyState('folder', '#6b7280', 'Nenhuma pasta configurada',
-                'Escolha as pastas em Configurações → Documentos. Tudo fica no seu computador.'));
+                'Escolha as pastas em Configurações → Inteligência artificial → Documentos e busca. Tudo fica no seu computador.'));
             footActs.push({label: 'Abrir configurações', key: 'Return'});
             footActs.push({label: 'fechar', key: 'Escape'});
             this._foot.set('Documentos', 'file-text', footActs);

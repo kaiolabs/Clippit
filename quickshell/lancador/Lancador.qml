@@ -425,7 +425,7 @@ Scope {
         const ql = Busca.fold(q);
         if ((view === "ia" || q.startsWith("?")) && !Conf.aiOn("chat"))
             return [{id: "ia-off", icon: "starred-symbolic", score: 1000, title: "A IA está desligada",
-                subtitle: "Configurações do Clippit → Geral → Inteligência artificial", keepOpen: true, run: () => {}}];
+                subtitle: "Configurações do Clippit → Inteligência artificial", keepOpen: true, run: () => {}}];
         if (view === "ia" || q.startsWith("?")) {
             const question = view === "ia" ? q : q.slice(1).trim();
             // The header says who will answer (the local model or the cloud one you picked).
