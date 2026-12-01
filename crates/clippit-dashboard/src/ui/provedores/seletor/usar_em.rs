@@ -84,11 +84,12 @@ impl UsarEm {
         self.checks.borrow_mut().clear();
         let set: HashSet<&str> = marcadas.iter().copied().collect();
         for linha in linhas {
-            let (id, nome, chave) = linha.tarefa;
+            let (id, chave) = linha.tarefa;
+            let nome = super::tarefas::nome(linha.tarefa);
             let valor = conf::get(chave).unwrap_or_default();
             let esforco = conf::get(&chave_esforco(id));
             let subtitulo = linha_usar_em(&valor, esforco.as_deref());
-            let check = gtk::CheckButton::with_label(nome);
+            let check = gtk::CheckButton::with_label(&nome);
             check.set_active(set.contains(id));
             check.set_sensitive(linha.habilitada);
             let row = gtk::ListBoxRow::new();

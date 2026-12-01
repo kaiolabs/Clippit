@@ -6,10 +6,14 @@
 use super::grupo::GrupoDinamico;
 use crate::ui::backend::run_async;
 use crate::ui::ia_ref::parse_json_resposta;
+use crate::ui::kit::estados::linha_carregando;
+use crate::ui::kit::linhas::{botao as botao_kit, grupo_com_acao, linha_acao, Estilo};
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
+use rust_i18n::t;
 use serde_json::Value;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -57,23 +61,33 @@ pub fn parse_conta(v: &Value) -> ContaResposta {
 
 pub fn texto_reinicia_em(reinicia_em: Option<i64>, agora: i64) -> String {
     let Some(epoch) = reinicia_em else {
-        return "reinício desconhecido".into();
+        return t!("dash.nuvem.contas_reinicio_desconhecido").into();
     };
     let falta = epoch - agora;
     if falta <= 0 {
-        return "reiniciou".into();
+        return t!("dash.nuvem.contas_reiniciou").into();
     }
     let dias = falta / 86_400;
     let horas = falta / 3600;
     let minutos = (falta % 3600) / 60;
     if dias > 0 {
-        // A janela da semana: "143 h 20 min" ninguém lê, "5 d 23 h" sim.
-        format!("reinicia em {dias} d {} h", (falta % 86_400) / 3600)
-    } else if horas > 0 {
-        format!("reinicia em {horas} h {minutos} min")
-    } else {
-        format!("reinicia em {minutos} min")
+        let horas_dia = (falta % 86_400) / 3600;
+        return t!(
+            "dash.nuvem.contas_reinicia_d_h",
+            dias = dias,
+            horas = horas_dia
+        )
+        .into();
     }
+    if horas > 0 {
+        return t!(
+            "dash.nuvem.contas_reinicia_h_min",
+            horas = horas,
+            minutos = minutos
+        )
+        .into();
+    }
+    t!("dash.nuvem.contas_reinicia_min", minutos = minutos).into()
 }
 
 pub fn classe_barra(usado_pct: Option<f64>) -> &'static str {
@@ -87,7 +101,7 @@ pub fn classe_barra(usado_pct: Option<f64>) -> &'static str {
 /// O nome curto de uma janela de limite, como nas barrinhas do Orca: 300 → "5h", 10080 → "sem", 43200 → "30d".
 pub fn nome_curto(janela_min: Option<i64>, nome: &str) -> String {
     match janela_min {
-        Some(10080) => "sem".into(),
+        Some(10080) => t!("dash.nuvem.contas_janela_sem").into(),
         Some(m) if m > 0 && m % 1440 == 0 => format!("{}d", m / 1440),
         Some(m) if m > 0 && m % 60 == 0 => format!("{}h", m / 60),
         Some(m) if m > 0 => format!("{m}min"),
@@ -110,40 +124,59 @@ pub fn texto_redefinicao(limites: &[LimiteUso], agora: i64) -> String {
     let horas = (falta % 86_400) / 3600;
     let minutos = (falta % 3600) / 60;
     if dias > 0 {
-        let d = if dias == 1 { "dia" } else { "dias" };
-        format!("Redefinição em {dias} {d} {horas} h")
-    } else if falta >= 3600 {
-        format!("Redefinição em {horas} h {minutos} min")
-    } else {
-        format!("Redefinição em {} min", minutos.max(1))
+        let dias_rotulo = if dias == 1 {
+            t!("dash.nuvem.dia_um")
+        } else {
+            t!("dash.nuvem.dia_varios")
+        };
+        return t!(
+            "dash.nuvem.contas_redefinicao_d_h",
+            dias = dias,
+            dias_rotulo = dias_rotulo,
+            horas = horas
+        )
+        .into();
     }
+    if falta >= 3600 {
+        return t!(
+            "dash.nuvem.contas_redefinicao_h_min",
+            horas = horas,
+            minutos = minutos
+        )
+        .into();
+    }
+    t!(
+        "dash.nuvem.contas_redefinicao_min",
+        minutos = minutos.max(1)
+    )
+    .into()
 }
 
 pub fn texto_atualizado(origem: &str, atualizado: i64, agora: i64) -> String {
     if origem == "último pedido" && atualizado > 0 {
         let min = ((agora - atualizado).max(0)) / 60;
-        format!("Dado do último uso · há {min} min")
+        t!("dash.nuvem.contas_dado_recente", min = min).into()
     } else {
         String::new()
     }
 }
 
-pub fn texto_sem_comando() -> &'static str {
-    "Esta versão do programa não informa o uso."
+pub fn texto_sem_comando() -> String {
+    t!("dash.nuvem.contas_erro_versao").into()
 }
 
 /// A saída de `--provedor-conta` como resposta; vazia (programa que não existe, que travou) vira o aviso.
 pub fn conta_de_saida(saida: &str) -> ContaResposta {
     if saida.trim().is_empty() {
         return ContaResposta {
-            erro: texto_sem_comando().into(),
+            erro: texto_sem_comando(),
             ..Default::default()
         };
     }
     let json = parse_json_resposta(saida);
     if json.is_null() {
         return ContaResposta {
-            erro: "Não consegui ler a resposta do Clippit.".into(),
+            erro: t!("dash.nuvem.contas_erro_leitura").into(),
             ..Default::default()
         };
     }
@@ -192,8 +225,10 @@ impl LinhaDaConta {
         let btn = gtk::Button::from_icon_name("view-refresh-symbolic");
         btn.set_valign(gtk::Align::Center);
         btn.add_css_class("flat");
-        btn.set_tooltip_text(Some("Atualizar o uso"));
-        btn.update_property(&[gtk::accessible::Property::Label("Atualizar o uso")]);
+        btn.set_tooltip_text(Some(&t!("dash.nuvem.contas_atualizar_tooltip")));
+        btn.update_property(&[gtk::accessible::Property::Label(&t!(
+            "dash.nuvem.contas_atualizar_acessivel"
+        ))]);
         row.add_suffix(&btn);
         let linha = Self { row, barras };
         btn.connect_clicked({
@@ -272,9 +307,9 @@ fn mostrar_conta(ui: &LinhaDaConta, nome: &str, conta: &ContaResposta) {
     }
     if sub.is_empty() {
         sub = if conta.limites.is_empty() {
-            "Conta conectada".into()
+            t!("dash.nuvem.contas_conectada").into()
         } else {
-            "Uso por janela de limite".into()
+            t!("dash.nuvem.contas_uso_janelas").into()
         };
     }
     ui.row.set_subtitle(&sub);
@@ -288,7 +323,7 @@ fn carregar_conta(ui: &LinhaDaConta, id: &str, nome: &str) {
     ui.limpar_barras();
     ui.row.remove_css_class("warning");
     ui.row.set_title(nome);
-    ui.row.set_subtitle("Lendo a conta…");
+    ui.row.set_subtitle(&t!("dash.nuvem.contas_lendo"));
     let ui = ui.clone();
     let nome_s = nome.to_string();
     run_async(&["--provedor-conta", id], move |saida| {
@@ -298,26 +333,43 @@ fn carregar_conta(ui: &LinhaDaConta, id: &str, nome: &str) {
 
 #[allow(clippy::type_complexity)]
 pub fn construir(atualizar_provedores: Rc<dyn Fn(Rc<dyn Fn(Value)>)>) -> adw::PreferencesGroup {
-    let grupo = adw::PreferencesGroup::new();
-    grupo.set_title("Contas e uso");
+    let btn_atualizar = botao_kit(&t!("dash.nuvem.contas_atualizar"), Estilo::Normal);
+    let grupo = grupo_com_acao(
+        &t!("dash.nuvem.contas_titulo"),
+        Some(&t!("dash.nuvem.contas_desc")),
+        &btn_atualizar,
+    );
     let linhas = GrupoDinamico::novo(&grupo);
+    type RepintarSlot = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+    let repintar_slot: RepintarSlot = Rc::new(RefCell::new(None));
 
-    let repintar = {
+    let repintar: Rc<dyn Fn()> = {
         let linhas = linhas.clone();
+        let repintar_slot_outer = repintar_slot.clone();
         Rc::new(move || {
             linhas.limpar();
-            let carregando = adw::ActionRow::new();
-            carregando.set_title("Carregando…");
-            linhas.adicionar(&carregando);
+            linhas.adicionar(&linha_carregando(&t!("dash.nuvem.contas_carregando")));
             atualizar_provedores(Rc::new({
                 let linhas = linhas.clone();
+                let repintar_slot = repintar_slot_outer.clone();
                 move |dados| {
                     linhas.limpar();
                     let contas = ids_logados(&dados);
                     if contas.is_empty() {
-                        let row = adw::ActionRow::new();
-                        row.set_title("Nenhuma conta de assinatura conectada.");
-                        linhas.adicionar(&row);
+                        linhas.adicionar(&linha_acao(
+                            &t!("dash.nuvem.contas_vazio_titulo"),
+                            &t!("dash.nuvem.contas_vazio_desc"),
+                            &t!("dash.nuvem.contas_conectar_acao"),
+                            Estilo::Normal,
+                            {
+                                let repintar_slot = repintar_slot.clone();
+                                move |_b| {
+                                    if let Some(r) = repintar_slot.borrow().clone() {
+                                        r();
+                                    }
+                                }
+                            },
+                        ));
                         return;
                     }
                     for (id, nome) in contas {
@@ -329,6 +381,12 @@ pub fn construir(atualizar_provedores: Rc<dyn Fn(Rc<dyn Fn(Value)>)>) -> adw::Pr
             }));
         })
     };
+    *repintar_slot.borrow_mut() = Some(repintar.clone());
+
+    {
+        let repintar_btn = repintar.clone();
+        btn_atualizar.connect_clicked(move |_b| repintar_btn());
+    }
 
     grupo.connect_map({
         let repintar = repintar.clone();
@@ -373,25 +431,33 @@ mod tests {
 
     #[test]
     fn reinicia_em_texto() {
-        let agora = 1_000_000i64;
-        assert_eq!(texto_reinicia_em(Some(agora - 10), agora), "reiniciou");
-        assert_eq!(
-            texto_reinicia_em(Some(agora + 130 * 60), agora),
-            "reinicia em 2 h 10 min"
-        );
-        assert_eq!(
-            texto_reinicia_em(Some(agora + 45 * 60), agora),
-            "reinicia em 45 min"
-        );
-        assert_eq!(
-            texto_reinicia_em(Some(agora + (5 * 24 + 23) * 3600 + 13 * 60), agora),
-            "reinicia em 5 d 23 h"
-        );
-        assert_eq!(
-            texto_reinicia_em(Some(agora + 24 * 3600), agora),
-            "reinicia em 1 d 0 h"
-        );
-        assert_eq!(texto_reinicia_em(None, agora), "reinício desconhecido");
+        crate::ui::testes_i18n::com_idioma("pt", || {
+            let agora = 1_000_000i64;
+            assert_eq!(
+                texto_reinicia_em(Some(agora - 10), agora),
+                t!("dash.nuvem.contas_reiniciou")
+            );
+            assert_eq!(
+                texto_reinicia_em(Some(agora + 130 * 60), agora),
+                t!("dash.nuvem.contas_reinicia_h_min", horas = 2, minutos = 10)
+            );
+            assert_eq!(
+                texto_reinicia_em(Some(agora + 45 * 60), agora),
+                t!("dash.nuvem.contas_reinicia_min", minutos = 45)
+            );
+            assert_eq!(
+                texto_reinicia_em(Some(agora + (5 * 24 + 23) * 3600 + 13 * 60), agora),
+                t!("dash.nuvem.contas_reinicia_d_h", dias = 5, horas = 23)
+            );
+            assert_eq!(
+                texto_reinicia_em(Some(agora + 24 * 3600), agora),
+                t!("dash.nuvem.contas_reinicia_d_h", dias = 1, horas = 0)
+            );
+            assert_eq!(
+                texto_reinicia_em(None, agora),
+                t!("dash.nuvem.contas_reinicio_desconhecido")
+            );
+        });
     }
 
     #[test]
@@ -403,53 +469,79 @@ mod tests {
 
     #[test]
     fn nomes_curtos_das_janelas() {
-        assert_eq!(nome_curto(Some(300), "x"), "5h");
-        assert_eq!(nome_curto(Some(10080), "x"), "sem");
-        assert_eq!(nome_curto(Some(43200), "x"), "30d");
-        assert_eq!(nome_curto(Some(45), "x"), "45min");
-        assert_eq!(nome_curto(None, "Semana"), "Semana");
+        crate::ui::testes_i18n::com_idioma("pt", || {
+            assert_eq!(nome_curto(Some(300), "x"), "5h");
+            assert_eq!(
+                nome_curto(Some(10080), "x"),
+                t!("dash.nuvem.contas_janela_sem")
+            );
+            assert_eq!(nome_curto(Some(43200), "x"), "30d");
+            assert_eq!(nome_curto(Some(45), "x"), "45min");
+            assert_eq!(nome_curto(None, "Semana"), "Semana");
+        });
     }
 
     #[test]
     fn redefinicao_e_a_janela_que_reinicia_primeiro() {
-        let agora = 1_000_000i64;
-        let lim = |em: Option<i64>| LimiteUso {
-            reinicia_em: em,
-            ..Default::default()
-        };
-        let limites = [
-            lim(Some(agora + 4 * 3600 + 40 * 60)),
-            lim(Some(agora + 24 * 3600 + 21 * 3600)),
-            lim(Some(agora - 5)),
-            lim(None),
-        ];
-        assert_eq!(
-            texto_redefinicao(&limites, agora),
-            "Redefinição em 4 h 40 min"
-        );
-        assert_eq!(
-            texto_redefinicao(&[lim(Some(agora + 12 * 86_400 + 13 * 3600))], agora),
-            "Redefinição em 12 dias 13 h"
-        );
-        assert_eq!(
-            texto_redefinicao(&[lim(Some(agora + 86_400 + 3600))], agora),
-            "Redefinição em 1 dia 1 h"
-        );
-        assert_eq!(
-            texto_redefinicao(&[lim(Some(agora + 30))], agora),
-            "Redefinição em 1 min"
-        );
-        assert_eq!(texto_redefinicao(&[lim(None)], agora), "");
+        crate::ui::testes_i18n::com_idioma("pt", || {
+            let agora = 1_000_000i64;
+            let lim = |em: Option<i64>| LimiteUso {
+                reinicia_em: em,
+                ..Default::default()
+            };
+            let limites = [
+                lim(Some(agora + 4 * 3600 + 40 * 60)),
+                lim(Some(agora + 24 * 3600 + 21 * 3600)),
+                lim(Some(agora - 5)),
+                lim(None),
+            ];
+            assert_eq!(
+                texto_redefinicao(&limites, agora),
+                t!(
+                    "dash.nuvem.contas_redefinicao_h_min",
+                    horas = 4,
+                    minutos = 40
+                )
+            );
+            assert_eq!(
+                texto_redefinicao(&[lim(Some(agora + 12 * 86_400 + 13 * 3600))], agora),
+                t!(
+                    "dash.nuvem.contas_redefinicao_d_h",
+                    dias = 12,
+                    dias_rotulo = t!("dash.nuvem.dia_varios"),
+                    horas = 13
+                )
+            );
+            assert_eq!(
+                texto_redefinicao(&[lim(Some(agora + 86_400 + 3600))], agora),
+                t!(
+                    "dash.nuvem.contas_redefinicao_d_h",
+                    dias = 1,
+                    dias_rotulo = t!("dash.nuvem.dia_um"),
+                    horas = 1
+                )
+            );
+            assert_eq!(
+                texto_redefinicao(&[lim(Some(agora + 30))], agora),
+                t!("dash.nuvem.contas_redefinicao_min", minutos = 1)
+            );
+            assert_eq!(texto_redefinicao(&[lim(None)], agora), "");
+        });
     }
 
     #[test]
     fn saida_vazia_vira_o_aviso_e_json_ruim_nao_quebra() {
-        assert_eq!(conta_de_saida("").erro, texto_sem_comando());
-        assert_eq!(conta_de_saida("  \n").erro, texto_sem_comando());
-        let ruim = conta_de_saida("isto não é json");
-        assert_eq!(ruim.erro, "Não consegui ler a resposta do Clippit.");
-        let log = conta_de_saida("stderr\n{\"conta\":\"a\"}");
-        assert_eq!(log.conta, "a");
+        crate::ui::testes_i18n::com_idioma("pt", || {
+            assert_eq!(conta_de_saida("").erro, texto_sem_comando());
+            assert_eq!(conta_de_saida("  \n").erro, texto_sem_comando());
+            let ruim = conta_de_saida("isto não é json");
+            assert_eq!(
+                ruim.erro,
+                rust_i18n::t!("dash.nuvem.contas_erro_leitura").to_string()
+            );
+            let log = conta_de_saida("stderr\n{\"conta\":\"a\"}");
+            assert_eq!(log.conta, "a");
+        });
     }
 
     #[test]

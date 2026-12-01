@@ -4,7 +4,7 @@
 //! ordenada aqui mesmo: buscar, ligar um filtro ou trocar a ordem é instantâneo, sem chamar o backend.
 
 use super::super::dialogos::consentir_nuvem;
-use super::super::SEM_RESPOSTA;
+use super::super::sem_resposta;
 use super::agente::{
     normalizar_acesso, normalizar_modo, CHAVE_ACESSO, CHAVE_AGENTE_COMPLETO, CHAVE_MODO,
 };
@@ -380,11 +380,12 @@ impl Janela {
 
     fn mapa_uso_no_provedor(&self, provedor_id: &str) -> HashMap<String, String> {
         let le = |chave: &str| conf::get(chave);
-        let mut por_modelo: HashMap<String, Vec<&'static str>> = HashMap::new();
-        for (_, nome, chave) in crate::ui::ia_ref::TAREFAS {
+        let mut por_modelo: HashMap<String, Vec<String>> = HashMap::new();
+        for (id, chave) in crate::ui::ia_ref::TAREFAS {
             if let Some((p, modelo)) = tarefas::em_uso(&le(chave).unwrap_or_default()) {
                 if p == provedor_id {
-                    por_modelo.entry(modelo).or_default().push(*nome);
+                    let nome = crate::ui::ia_ref::nome_tarefa(id);
+                    por_modelo.entry(modelo).or_default().push(nome);
                 }
             }
         }
@@ -418,7 +419,7 @@ impl Janela {
         }
         if todos.is_empty() {
             let texto = if resposta.is_null() {
-                SEM_RESPOSTA
+                sem_resposta()
             } else {
                 "Nenhum provedor está configurado."
             };
@@ -431,7 +432,7 @@ impl Janela {
             .tarefa
             .as_deref()
             .and_then(|id| TAREFAS.iter().find(|t| t.0 == id))
-            .and_then(|t| conf::get(t.2))
+            .and_then(|t| conf::get(t.1))
             .and_then(|valor| tarefas::em_uso(&valor).map(|(provedor, _)| provedor));
         let preferido = self.entrada.provedor.clone().or(da_tarefa);
         let inicial = indice_inicial(&todos, preferido.as_deref());
@@ -527,7 +528,12 @@ impl Janela {
             return;
         };
         if resposta.is_null() {
-            self.mostrar_mensagem("Não consegui listar os modelos", SEM_RESPOSTA, true, false);
+            self.mostrar_mensagem(
+                "Não consegui listar os modelos",
+                sem_resposta(),
+                true,
+                false,
+            );
             return;
         }
         let modelos = lista_do_json(&resposta);
@@ -578,8 +584,8 @@ impl Janela {
             .and_then(|tid| {
                 crate::ui::ia_ref::TAREFAS
                     .iter()
-                    .find(|(id, _, _)| *id == tid)
-                    .and_then(|(_, _, chave)| conf::get(chave))
+                    .find(|(id, _)| *id == tid)
+                    .and_then(|(_, chave)| conf::get(chave))
             })
             .and_then(|v| tarefas::em_uso(&v))
             .filter(|(p, _)| self.provedor_atual().is_some_and(|i| i.id == *p))
@@ -730,7 +736,7 @@ impl Janela {
                 colunas: self.dados.borrow().colunas,
                 em_uso: em_uso_alguma
                     && marcadas.iter().any(|t| {
-                        tarefas::em_uso(&conf::get(t.2).unwrap_or_default())
+                        tarefas::em_uso(&conf::get(t.1).unwrap_or_default())
                             .is_some_and(|(p, mid)| p == item.id && mid == m.id)
                     }),
                 usado_em: linha_detalhes_usado_em(
@@ -748,7 +754,7 @@ impl Janela {
         });
         let em_uso_unico = marcadas.len() == 1
             && modelo.as_ref().zip(marcadas.first()).is_some_and(|(m, t)| {
-                tarefas::em_uso(&conf::get(t.2).unwrap_or_default())
+                tarefas::em_uso(&conf::get(t.1).unwrap_or_default())
                     .is_some_and(|(p, id)| p == item.id && id == m.id)
             });
         let de_quem = modelo

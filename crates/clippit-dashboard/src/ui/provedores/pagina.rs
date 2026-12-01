@@ -1,4 +1,4 @@
-//! Monta a página "Provedores de IA" e refaz a lista de provedores quando algo muda.
+//! Monta a página "Nuvem e assinaturas" e refaz a lista de provedores quando algo muda.
 
 use super::apresentacao::Grupo;
 use super::formulario;
@@ -6,36 +6,67 @@ use super::grupo::Grupos;
 use super::lista::preencher;
 use super::memoria::Memoria;
 use super::nuvem;
-use super::{AtualizarLista, Contexto, SlotAtualizar, SEM_RESPOSTA};
+use super::{AtualizarLista, Contexto, SlotAtualizar};
 use crate::ui::backend::run_async;
+use crate::ui::conf;
 use crate::ui::ia_ref::{format_uso_hoje, parse_json_resposta};
+use crate::ui::kit::estados::{aviso, aviso_com_acao, linha_carregando};
+use crate::ui::kit::Pagina;
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
+use rust_i18n::t;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// Quanto tempo uma lista carregada vale ao abrir a página de novo.
 const RECARREGAR_DEPOIS_DE: Duration = Duration::from_secs(3);
 
 pub fn create_page() -> gtk::Widget {
-    let page = adw::PreferencesPage::new();
     let memoria = Memoria::nova();
     let grupos = Grupos::novo();
-    let carregando = adw::ActionRow::new();
-    carregando.set_title("Carregando…");
-    grupos.do_grupo(Grupo::ChavesDeApi).adicionar(&carregando);
-    grupos.mostrar_os_que_tem_linhas();
 
-    let nuvem = nuvem::construir();
+    let nuvem_ligada = Rc::new(Cell::new(conf::get_bool("nuvem", false)));
+    let faixa_off = Rc::new(RefCell::new(None::<adw::Banner>));
+    let faixa_servico = Rc::new(RefCell::new(None::<adw::Banner>));
+
+    let dependentes: Rc<RefCell<Vec<gtk::Widget>>> = Rc::new(RefCell::new(Vec::new()));
+
+    let aplicar_nuvem = {
+        let dependentes = dependentes.clone();
+        let faixa_off = faixa_off.clone();
+        let nuvem_ligada = nuvem_ligada.clone();
+        Rc::new(move |ligada: bool| {
+            nuvem_ligada.set(ligada);
+            for w in dependentes.borrow().iter() {
+                w.set_sensitive(ligada);
+            }
+            if let Some(b) = faixa_off.borrow().as_ref() {
+                b.set_revealed(!ligada);
+            }
+        })
+    };
+
+    let mut pagina = Pagina::nova();
+    let aviso_banner = aviso(&t!("dash.nuvem.aviso_desligada"));
+    aviso_banner.set_revealed(!nuvem_ligada.get());
+    *faixa_off.borrow_mut() = Some(aviso_banner.clone());
+    pagina = pagina.com(&aviso_banner);
+
+    let nuvem = nuvem::construir({
+        let aplicar = aplicar_nuvem.clone();
+        Rc::new(move |ligada| aplicar(ligada))
+    });
     let uso_row = nuvem.uso.clone();
-    page.add(&nuvem.grupo);
+    pagina = pagina.com(&nuvem.grupo);
 
     let dados_pagina: Rc<RefCell<serde_json::Value>> =
         Rc::new(RefCell::new(serde_json::Value::Null));
     let projetos = super::projetos::construir(dados_pagina.clone());
-    page.add(&projetos.grupo);
+    pagina = pagina.com(&projetos.grupo);
+    dependentes
+        .borrow_mut()
+        .push(projetos.grupo.clone().upcast());
     let projetos_dados_mudaram = projetos.dados_mudaram.clone();
 
     type AtualizarProvedoresCb = Rc<dyn Fn(Rc<dyn Fn(serde_json::Value)>)>;
@@ -56,40 +87,60 @@ pub fn create_page() -> gtk::Widget {
             });
         })
     };
-    page.add(&super::conta::construir(atualizar_para_conta));
-    for grupo in grupos.para_a_pagina() {
-        page.add(grupo);
-    }
+
+    let contas = super::conta::construir(atualizar_para_conta);
+    pagina = pagina.com(&contas);
+    dependentes.borrow_mut().push(contas.clone().upcast());
+
+    let carregando = linha_carregando(&t!("dash.nuvem.carregando"));
+    grupos.do_grupo(Grupo::ChavesDeApi).adicionar(&carregando);
+    grupos.mostrar_os_que_tem_linhas();
 
     let refresh_slot: SlotAtualizar = Rc::new(RefCell::new(None));
     let ultima_carga = Rc::new(Cell::new(Instant::now()));
+
+    let revelar_servico = {
+        let faixa_servico = faixa_servico.clone();
+        Rc::new(move |mostrar: bool| {
+            if let Some(b) = faixa_servico.borrow().as_ref() {
+                b.set_revealed(mostrar);
+            }
+        })
+    };
+
     let refresh: AtualizarLista = {
-        let (grupos, uso_row, memoria, refresh_slot, ultima_carga, dados_pagina) = (
+        let (grupos, uso_row, memoria, refresh_slot, ultima_carga, dados_pagina, revelar_servico) = (
             grupos.clone(),
             uso_row.clone(),
             memoria.clone(),
             refresh_slot.clone(),
             ultima_carga.clone(),
             dados_pagina.clone(),
+            revelar_servico.clone(),
         );
         let projetos_dados_mudaram = projetos_dados_mudaram.clone();
         Rc::new(move || {
             ultima_carga.set(Instant::now());
             run_async(&["--provedores"], {
-                let (grupos, uso_row, memoria, refresh_slot, dados_pagina) = (
+                let (grupos, uso_row, memoria, refresh_slot, dados_pagina, revelar_servico) = (
                     grupos.clone(),
                     uso_row.clone(),
                     memoria.clone(),
                     refresh_slot.clone(),
                     dados_pagina.clone(),
+                    revelar_servico.clone(),
                 );
                 let projetos_dados_mudaram = projetos_dados_mudaram.clone();
                 move |out| {
                     let dados = parse_json_resposta(&out);
                     grupos.limpar();
-                    if dados.is_null() {
-                        uso_row.set_subtitle("Não consegui carregar o uso");
+                    let indisponivel = dados.is_null();
+                    if indisponivel {
+                        eprintln!("❌ --provedores não respondeu ou devolveu JSON inválido");
+                        uso_row.set_subtitle(&t!("dash.nuvem.uso_erro"));
+                        revelar_servico(true);
                     } else {
+                        revelar_servico(false);
                         *dados_pagina.borrow_mut() = dados.clone();
                         projetos_dados_mudaram();
                         uso_row.set_subtitle(&format_uso_hoje(&dados["uso_hoje"]));
@@ -102,11 +153,8 @@ pub fn create_page() -> gtk::Widget {
                             preencher(&grupos, &dados, &ctx);
                         }
                     }
-                    if grupos.vazio() {
-                        let erro = adw::ActionRow::new();
-                        erro.set_title("Serviço indisponível");
-                        erro.set_subtitle(SEM_RESPOSTA);
-                        grupos.do_grupo(Grupo::ChavesDeApi).adicionar(&erro);
+                    if indisponivel || grupos.vazio() {
+                        revelar_servico(true);
                     }
                     grupos.mostrar_os_que_tem_linhas();
                 }
@@ -115,19 +163,39 @@ pub fn create_page() -> gtk::Widget {
     };
     *refresh_slot.borrow_mut() = Some(refresh.clone());
 
-    page.add(&formulario::construir(refresh.clone()));
+    let botao_add = formulario::botao_adicionar(refresh.clone());
+    grupos
+        .botao_chaves_cabecalho()
+        .set_header_suffix(Some(&botao_add));
 
-    // Primeira carga da lista.
+    for g in grupos.para_a_pagina() {
+        pagina = pagina.com(g);
+        dependentes.borrow_mut().push(g.clone().upcast());
+    }
+
+    let refresh_servico = refresh.clone();
+    let faixa_indisponivel = aviso_com_acao(
+        &t!("dash.nuvem.servico_indisponivel"),
+        &t!("dash.nuvem.tentar_de_novo"),
+        move || refresh_servico(),
+    );
+    faixa_indisponivel.set_revealed(false);
+    *faixa_servico.borrow_mut() = Some(faixa_indisponivel.clone());
+    pagina = pagina.com(&faixa_indisponivel);
+
+    let widget = pagina.construir();
+
+    aplicar_nuvem(nuvem_ligada.get());
+
     refresh();
 
-    // Abrir a página de novo também atualiza: dá para instalar o Codex num terminal e ver o painel notar.
-    // Quem troca de aba e volta logo em seguida não precisa de uma carga nova.
     let refresh_ao_abrir = refresh.clone();
-    page.connect_map(move |_| {
+    let widget_clone = widget.clone();
+    widget_clone.connect_map(move |_| {
         if ultima_carga.get().elapsed() > RECARREGAR_DEPOIS_DE {
             refresh_ao_abrir();
         }
     });
 
-    page.upcast()
+    widget
 }

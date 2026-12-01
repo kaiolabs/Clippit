@@ -45,7 +45,7 @@ fn provedor(p: &Value, ctx: &Contexto) -> adw::ExpanderRow {
     let cabecalho = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     cabecalho.set_valign(gtk::Align::Center);
     for (texto, tom) in selos(p) {
-        cabecalho.append(&selo(texto, tom));
+        cabecalho.append(&selo(&texto, tom));
     }
     if e_assinatura(p) {
         assinatura::montar(&exp, &cabecalho, p, ctx);

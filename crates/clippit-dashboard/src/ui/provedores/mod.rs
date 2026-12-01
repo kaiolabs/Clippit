@@ -1,4 +1,4 @@
-//! Página "Provedores de IA": nuvem, assinaturas, chaves de API, servidores locais e escolha de modelos.
+//! Página "Nuvem e assinaturas": nuvem, assinaturas, chaves de API, servidores locais e escolha de modelos.
 //!
 //! A página:
 //! - `pagina`: monta a página e refaz a lista de provedores
@@ -38,6 +38,7 @@ pub use pagina::create_page;
 pub use seletor::escolher_modelo_nuvem;
 
 use memoria::Memoria;
+use rust_i18n::t;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -45,9 +46,19 @@ use std::rc::Rc;
 type AtualizarLista = Rc<dyn Fn()>;
 type SlotAtualizar = Rc<RefCell<Option<AtualizarLista>>>;
 
-/// Quando o `clippit-correct` não responde (não instalado, travou, saiu com erro).
-const SEM_RESPOSTA: &str =
-    "Não consegui falar com o clippit-correct. Verifique se o Clippit está instalado.";
+/// Mensagem humana quando o serviço em segundo plano não responde (detalhe no `eprintln!`).
+pub(super) fn msg_sem_resposta() -> String {
+    t!("dash.nuvem.sem_resposta").into()
+}
+
+/// Compatível com o seletor até a outra trilha migrar os textos (mesmo conteúdo que [`sem_resposta`]).
+pub(crate) fn sem_resposta() -> &'static str {
+    use std::sync::OnceLock;
+    static TEXTO: OnceLock<Box<str>> = OnceLock::new();
+    TEXTO
+        .get_or_init(|| msg_sem_resposta().into_boxed_str())
+        .as_ref()
+}
 
 /// O que cada linha de provedor precisa para agir: refazer a lista, lembrar o que aconteceu e saber se o
 /// sistema tem chaveiro.

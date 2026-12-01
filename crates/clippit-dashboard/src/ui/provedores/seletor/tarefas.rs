@@ -3,10 +3,14 @@
 //! Funções puras: dá para testar sem abrir janela.
 
 use super::modelo::Modelo;
-use crate::ui::ia_ref::{parse_referencia_nuvem, rotulo_curto_nuvem, TAREFAS};
+use crate::ui::ia_ref::{nome_tarefa, parse_referencia_nuvem, rotulo_curto_nuvem, TAREFAS};
 
-/// `(id, nome, chave do corretor.conf)`, como em `ia_ref::TAREFAS`.
-pub type Tarefa = (&'static str, &'static str, &'static str);
+/// `(id, chave do corretor.conf)`; o nome vem de `nome_tarefa`.
+pub type Tarefa = (&'static str, &'static str);
+
+pub fn nome(tarefa: Tarefa) -> String {
+    nome_tarefa(tarefa.0)
+}
 
 pub const MOTIVO_CORRETOR_LENTO: &str =
     "Assinaturas são lentas demais para corrigir enquanto você digita.";
@@ -23,7 +27,7 @@ pub struct LinhaTarefa {
 pub fn linhas(oferecer_corretor: bool, provedor_rapido: bool) -> Vec<LinhaTarefa> {
     TAREFAS
         .iter()
-        .filter(|(id, _, _)| *id != "corretor" || oferecer_corretor)
+        .filter(|(id, _)| *id != "corretor" || oferecer_corretor)
         .map(|t| {
             if t.0 == "corretor" && !provedor_rapido {
                 LinhaTarefa {
@@ -73,7 +77,7 @@ pub fn selecao_inicial(linhas: &[LinhaTarefa], de_origem: Option<&str>) -> Vec<&
 
 #[cfg(test)]
 pub fn inicial(tarefas: &[Tarefa], de_origem: Option<&str>) -> usize {
-    let posicao = |alvo: &str| tarefas.iter().position(|(id, _, _)| *id == alvo);
+    let posicao = |alvo: &str| tarefas.iter().position(|(id, _)| *id == alvo);
     de_origem
         .and_then(posicao)
         .or_else(|| posicao("chat"))
@@ -173,6 +177,10 @@ mod tests {
 
     #[test]
     fn o_que_a_tarefa_usa_hoje() {
+        crate::ui::testes_i18n::com_idioma("pt", || o_que_a_tarefa_usa_hoje_corpo());
+    }
+
+    fn o_que_a_tarefa_usa_hoje_corpo() {
         assert_eq!(descrever_atual("", None), "Padrão (IA no computador)");
         assert_eq!(
             descrever_atual("cli-codex:gpt-6-luna", Some("low")),

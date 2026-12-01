@@ -1,0 +1,5 @@
+dash:
+  agentes:
+    conectar_titulo: "How to connect"
+    teste_titulo: "Test connection"
+    teste_desc: "Checks whether the external agent app can talk to Clippit on this computer."

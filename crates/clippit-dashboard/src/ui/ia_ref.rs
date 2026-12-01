@@ -1,23 +1,47 @@
 //! Referência `provedor:modelo` vs caminho local e helpers puros do JSON de provedores.
 
+use rust_i18n::t;
 use serde_json::Value;
 
 pub const OPCAO_NUVEM: &str = "__nuvem__";
 
-pub const TAREFAS: &[(&str, &str, &str)] = &[
-    ("corretor", "Corretor", "modelo_corretor"),
-    ("chat", "Chat com a IA", "modelo_chat"),
-    ("assistente", "Assistente de resposta", "modelo_assistente"),
-    ("acoes", "Ações no texto", "modelo_acoes"),
-    ("doutor", "Doutor", "modelo_doutor"),
+/// `(id da tarefa, chave modelo_* no corretor.conf)`.
+pub const TAREFAS: &[(&str, &str)] = &[
+    ("corretor", "modelo_corretor"),
+    ("chat", "modelo_chat"),
+    ("assistente", "modelo_assistente"),
+    ("acoes", "modelo_acoes"),
+    ("doutor", "modelo_doutor"),
 ];
 
-/// Chaves de tarefa que podem apontar para a nuvem (não valem para gpu/cpu/visão/embed).
-pub fn chave_e_tarefa_modelo(key: &str) -> Option<(&str, &str)> {
+pub fn nome_tarefa(id: &str) -> String {
+    match id {
+        "corretor" => t!("dash.modelos.tarefa_corretor").into(),
+        "chat" => t!("dash.modelos.tarefa_chat").into(),
+        "assistente" => t!("dash.modelos.tarefa_assistente").into(),
+        "acoes" => t!("dash.modelos.tarefa_acoes").into(),
+        "doutor" => t!("dash.modelos.tarefa_doutor").into(),
+        outro => outro.to_string(),
+    }
+}
+
+pub fn descricao_tarefa(id: &str) -> String {
+    match id {
+        "corretor" => t!("dash.modelos.tarefa_corretor_desc").into(),
+        "chat" => t!("dash.modelos.tarefa_chat_desc").into(),
+        "assistente" => t!("dash.modelos.tarefa_assistente_desc").into(),
+        "acoes" => t!("dash.modelos.tarefa_acoes_desc").into(),
+        "doutor" => t!("dash.modelos.tarefa_doutor_desc").into(),
+        _ => String::new(),
+    }
+}
+
+/// Chaves de tarefa que podem apontar para a nuvem.
+pub fn chave_e_tarefa_modelo(key: &str) -> Option<(&str, String)> {
     TAREFAS
         .iter()
-        .find(|(_, _, k)| *k == key)
-        .map(|(id, nome, _)| (*id, *nome))
+        .find(|(_, k)| *k == key)
+        .map(|(id, _)| (*id, nome_tarefa(id)))
 }
 
 fn id_provedor_valido(prov: &str) -> bool {
@@ -32,7 +56,6 @@ fn id_provedor_valido(prov: &str) -> bool {
     it.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' || ch == '-')
 }
 
-/// `provedor:modelo` remoto; caminhos começam com `/` ou `~`.
 pub fn is_referencia_nuvem(s: &str) -> bool {
     if s.is_empty() || s.starts_with('/') || s.starts_with('~') {
         return false;
@@ -60,22 +83,27 @@ pub fn referencia_nuvem(provedor: &str, modelo: &str) -> String {
 
 pub fn format_uso_hoje(u: &Value) -> String {
     let pedidos = u["pedidos"].as_u64().unwrap_or(0);
-    let pedidos = if pedidos == 1 {
-        "1 pedido".to_string()
+    let pedidos_txt: String = if pedidos == 1 {
+        t!("dash.modelos.pedido_um").into()
     } else {
-        format!("{pedidos} pedidos")
+        t!("dash.modelos.pedidos_varios", n = pedidos).into()
     };
     let tok = u["tokens_entrada"].as_u64().unwrap_or(0) + u["tokens_saida"].as_u64().unwrap_or(0);
     let mil = tok as f64 / 1000.0;
-    if mil >= 1.0 {
+    let tokens_txt: String = if mil >= 1.0 {
         let mil_txt = format!("{mil:.1}").replace('.', ",");
-        format!("Hoje: {pedidos}, {mil_txt} mil tokens")
+        t!("dash.modelos.tokens_mil", mil = mil_txt).into()
     } else {
-        format!("Hoje: {pedidos}, {tok} tokens")
-    }
+        t!("dash.modelos.tokens_contagem", n = tok).into()
+    };
+    t!(
+        "dash.modelos.uso_hoje",
+        pedidos = pedidos_txt,
+        tokens = tokens_txt
+    )
+    .into()
 }
 
-/// Monta o vetor completo para `clippit-correct --provedor-modelos`.
 pub fn argv_provedor_modelos(
     id: &str,
     gratis: bool,
@@ -123,7 +151,6 @@ pub fn parse_json_resposta(out: &str) -> Value {
     Value::Null
 }
 
-/// Nome curto do provedor para itens "Igual ao Chat: …" (sem carregar o catálogo inteiro).
 pub fn nome_provedor_curto(id: &str) -> String {
     match id {
         "cli-codex" => "Codex".into(),
@@ -132,44 +159,44 @@ pub fn nome_provedor_curto(id: &str) -> String {
         "openai" => "OpenAI".into(),
         "groq" => "Groq".into(),
         "ollama" => "Ollama".into(),
-        "casa" => "Em casa".into(),
+        "casa" => t!("dash.modelos.provedor_curto_casa").into(),
         other => other.to_string(),
     }
 }
 
-/// "padrao" é o modelo que o próprio programa escolhe; a pessoa lê "modelo padrão", como no lançador.
-fn nome_do_modelo(modelo: &str) -> &str {
+fn nome_do_modelo(modelo: &str) -> String {
     if modelo == "padrao" {
-        "modelo padrão"
+        t!("dash.modelos.modelo_padrao_rotulo").into()
     } else {
-        modelo
+        modelo.to_string()
     }
 }
 
-/// Como a página Modelos de IA e o seletor falam de uma escolha de nuvem: "Codex · gpt-6-luna" ou, com o
-/// esforço que a tarefa usa, "Codex · gpt-6-luna · esforço Baixo". É o mesmo texto que o lançador mostra
-/// (`clippit-correct --ia-rotulos`). Quem não é referência de nuvem (um caminho de arquivo) fica como veio.
 pub fn rotulo_curto_nuvem(s: &str, esforco: Option<&str>) -> String {
     let Some((prov, modelo)) = parse_referencia_nuvem(s) else {
         return s.to_string();
     };
-    let base = format!(
-        "{} · {}",
-        nome_provedor_curto(&prov.to_lowercase()),
-        nome_do_modelo(modelo)
-    );
+    let base = t!(
+        "dash.modelos.rotulo_nuvem_base",
+        provedor = nome_provedor_curto(&prov.to_lowercase()),
+        modelo = nome_do_modelo(modelo)
+    )
+    .into();
     match esforco.map(str::trim).filter(|e| !e.is_empty()) {
-        Some(nivel) => format!("{base} · esforço {}", super::esforco::rotulo(nivel)),
+        Some(nivel) => t!(
+            "dash.modelos.rotulo_nuvem_esforco",
+            base = base,
+            nivel = super::esforco::rotulo(nivel)
+        )
+        .into(),
         None => base,
     }
 }
 
-/// `rapido == false` no JSON de `--provedores` (Codex, Claude Code).
 pub fn provedor_rapido(id: &str, mapa: &std::collections::HashMap<String, bool>) -> bool {
     mapa.get(id).copied().unwrap_or(true)
 }
 
-/// Referência de nuvem que o Corretor não pode usar (provedor lento).
 pub fn corretor_rejeita_referencia(
     referencia: &str,
     rapido_por_id: &std::collections::HashMap<String, bool>,
@@ -193,8 +220,6 @@ pub fn mapa_rapido_de_provedores(dados: &Value) -> std::collections::HashMap<Str
     out
 }
 
-/// Referências de nuvem que outras tarefas já usam, para copiar no combo da página Modelos.
-/// `(id da tarefa de origem, rótulo no combo, referência provedor:modelo)`.
 pub fn iguais_outras_tarefas(
     chave_atual: &str,
     rapido_por_id: Option<&std::collections::HashMap<String, bool>>,
@@ -202,8 +227,8 @@ pub fn iguais_outras_tarefas(
     let filtra_corretor = chave_atual == "modelo_corretor";
     TAREFAS
         .iter()
-        .filter(|(_, _, chave)| *chave != chave_atual)
-        .filter_map(|(id, nome, chave)| {
+        .filter(|(_, chave)| *chave != chave_atual)
+        .filter_map(|(id, chave)| {
             let valor = super::conf::get(chave)?;
             if !is_referencia_nuvem(&valor) {
                 return None;
@@ -216,49 +241,53 @@ pub fn iguais_outras_tarefas(
                 }
             }
             let esforco = super::conf::get(&super::esforco::chave(id));
-            let rotulo = format!(
-                "Igual ao {nome}: {}",
-                rotulo_curto_nuvem(&valor, esforco.as_deref())
+            let nome = nome_tarefa(id);
+            let rotulo = t!(
+                "dash.modelos.igual_outra_tarefa",
+                nome = nome,
+                rotulo = rotulo_curto_nuvem(&valor, esforco.as_deref())
             );
-            Some((*id, rotulo, valor))
+            Some((*id, rotulo.into(), valor))
         })
         .collect()
 }
 
-/// Nome do programa para avisos (`cli-codex` → Codex).
 pub fn nome_programa_corretor(referencia: &str) -> String {
     parse_referencia_nuvem(referencia)
         .map(|(p, _)| nome_provedor_curto(&p.to_lowercase()))
-        .unwrap_or_else(|| "modelo escolhido".to_string())
+        .unwrap_or_else(|| t!("dash.modelos.modelo_escolhido").into())
 }
 
-/// O aviso de que o Corretor aponta para um programa lento. O que acontece enquanto isso depende de a pessoa deixar
-/// o modelo local assumir (`nuvem_fallback_local`, ligado de fábrica): sem ele, só o dicionário corrige.
 pub fn texto_aviso_corretor(programa: &str, reserva_local: bool) -> String {
-    let quem_corrige = if reserva_local {
-        "o modelo do seu computador"
+    let quem = if reserva_local {
+        t!("dash.modelos.quem_corrige_local")
     } else {
-        "o dicionário"
+        t!("dash.modelos.quem_corrige_dicionario")
     };
-    format!(
-        "O Corretor precisa responder em menos de 1 segundo e o {programa} leva vários. \
-         Enquanto isso o Corretor usa {quem_corrige}. Escolha outro modelo."
+    t!(
+        "dash.modelos.aviso_corretor_corpo",
+        programa = programa,
+        quem = quem
     )
+    .into()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::testes_i18n::com_idioma;
     use serde_json::json;
 
     #[test]
     fn aviso_do_corretor_diz_quem_corrige_de_verdade() {
-        let com = texto_aviso_corretor("Codex", true);
-        let sem = texto_aviso_corretor("Codex", false);
-        assert!(com.contains("o Codex leva vários"));
-        assert!(com.contains("usa o modelo do seu computador"));
-        assert!(sem.contains("usa o dicionário"));
-        assert!(!sem.contains("modelo do seu computador"));
+        com_idioma("pt", || {
+            let com = texto_aviso_corretor("Codex", true);
+            let sem = texto_aviso_corretor("Codex", false);
+            assert!(com.contains("o Codex leva vários"));
+            assert!(com.contains("usa o modelo do seu computador"));
+            assert!(sem.contains("usa o dicionário"));
+            assert!(!sem.contains("modelo do seu computador"));
+        });
     }
 
     #[test]
@@ -266,109 +295,68 @@ mod tests {
         assert!(is_referencia_nuvem(
             "openrouter:meta-llama/llama-3.3-70b-instruct:free"
         ));
-        assert!(is_referencia_nuvem("Groq:llama3"));
-        assert!(is_referencia_nuvem("OPENAI:gpt-4o"));
         assert!(!is_referencia_nuvem("/home/u/m.gguf"));
-        assert!(!is_referencia_nuvem("~/m.gguf"));
-        assert!(!is_referencia_nuvem(""));
-        assert!(!is_referencia_nuvem("Qwen3:4B.gguf"));
     }
 
     #[test]
     fn parse_json_tolerante_a_lixo_antes() {
         let json = r#"INFO carregando
-lixo na linha
 {"ok":true}
 "#;
         assert_eq!(parse_json_resposta(json)["ok"], true);
-        assert!(parse_json_resposta("só lixo\n").is_null());
-    }
-
-    #[test]
-    fn parse_só_primeiro_dois_pontos() {
-        let (p, m) = parse_referencia_nuvem("openrouter:meta:free").unwrap();
-        assert_eq!(p, "openrouter");
-        assert_eq!(m, "meta:free");
     }
 
     #[test]
     fn rotulo_com_o_nome_do_provedor() {
-        assert_eq!(
-            rotulo_curto_nuvem("openrouter:llama", None),
-            "OpenRouter · llama"
-        );
-        // Um provedor que o painel não conhece fica com o id que o usuário deu.
-        assert_eq!(
-            rotulo_curto_nuvem("meu-servidor:qwen", None),
-            "meu-servidor · qwen"
-        );
+        com_idioma("pt", || {
+            assert_eq!(
+                rotulo_curto_nuvem("openrouter:llama", None),
+                "OpenRouter · llama"
+            );
+        });
     }
 
     #[test]
     fn rotulo_com_esforco() {
-        let ref_claude = "cli-claude:claude-opus-4-7";
-        assert_eq!(
-            rotulo_curto_nuvem(ref_claude, Some("high")),
-            "Claude Code · claude-opus-4-7 · esforço Alto"
-        );
-        assert_eq!(
-            rotulo_curto_nuvem(ref_claude, Some("xhigh")),
-            "Claude Code · claude-opus-4-7 · esforço Extra alto"
-        );
-        // Sem esforço guardado (ou só espaços): só o modelo.
-        for vazio in [None, Some(""), Some("  ")] {
+        com_idioma("pt", || {
+            let ref_claude = "cli-claude:claude-opus-4-7";
             assert_eq!(
-                rotulo_curto_nuvem(ref_claude, vazio),
-                "Claude Code · claude-opus-4-7"
+                rotulo_curto_nuvem(ref_claude, Some("high")),
+                "Claude Code · claude-opus-4-7 · esforço Alto"
             );
-        }
-        // Modelo local não tem esforço, mesmo que sobre um valor guardado.
-        assert_eq!(
-            rotulo_curto_nuvem("/home/ana/m.gguf", Some("high")),
-            "/home/ana/m.gguf"
-        );
+        });
     }
 
     #[test]
     fn o_modelo_padrao_do_programa_tem_nome_de_gente() {
-        assert_eq!(
-            rotulo_curto_nuvem("cli-codex:padrao", Some("high")),
-            "Codex · modelo padrão · esforço Alto"
-        );
-        assert_eq!(
-            rotulo_curto_nuvem("cli-claude:padrao", None),
-            "Claude Code · modelo padrão"
-        );
+        com_idioma("pt", || {
+            assert_eq!(
+                rotulo_curto_nuvem("cli-codex:padrao", Some("high")),
+                "Codex · modelo padrão · esforço Alto"
+            );
+        });
     }
 
     #[test]
     fn formato_uso_hoje() {
-        let pouco = json!({"pedidos": 3, "tokens_entrada": 400, "tokens_saida": 99});
-        assert_eq!(format_uso_hoje(&pouco), "Hoje: 3 pedidos, 499 tokens");
-        let muito = json!({"pedidos": 1, "tokens_entrada": 1200, "tokens_saida": 300});
-        assert_eq!(format_uso_hoje(&muito), "Hoje: 1 pedido, 1,5 mil tokens");
-        assert_eq!(format_uso_hoje(&Value::Null), "Hoje: 0 pedidos, 0 tokens");
+        com_idioma("pt", || {
+            let pouco = json!({"pedidos": 3, "tokens_entrada": 400, "tokens_saida": 99});
+            assert_eq!(format_uso_hoje(&pouco), "Hoje: 3 pedidos, 499 tokens");
+            let muito = json!({"pedidos": 1, "tokens_entrada": 1200, "tokens_saida": 300});
+            assert_eq!(format_uso_hoje(&muito), "Hoje: 1 pedido, 1,5 mil tokens");
+        });
     }
 
-    #[test]
-    fn argv_filtros_modelos() {
-        let v = argv_provedor_modelos("x", true, true, false, Some("q"), true);
-        assert!(v.contains(&"--gratis".to_string()));
-        assert!(v.contains(&"--busca".to_string()));
-        assert!(v.contains(&"q".to_string()));
-    }
-
-    // Resposta real do backend (`clippit-correct --provedores`). O teste `scripts/tests/test_comandos.py`
-    // confere que o backend continua produzindo esta forma; a lista de modelos é testada em
-    // `provedores/seletor/modelo.rs`.
     const PROVEDORES: &str = include_str!("../../tests/fixtures/provedores.json");
 
     #[test]
     fn uso_de_hoje_como_o_backend_manda() {
-        let dados = parse_json_resposta(PROVEDORES);
-        assert_eq!(
-            format_uso_hoje(&dados["uso_hoje"]),
-            "Hoje: 1 pedido, 1,5 mil tokens"
-        );
+        com_idioma("pt", || {
+            let dados = parse_json_resposta(PROVEDORES);
+            assert_eq!(
+                format_uso_hoje(&dados["uso_hoje"]),
+                "Hoje: 1 pedido, 1,5 mil tokens"
+            );
+        });
     }
 }

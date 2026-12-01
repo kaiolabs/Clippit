@@ -24,7 +24,7 @@ fn esforco_normalizado(v: Option<String>) -> Option<String> {
 
 fn modelo_mudaria(tarefa: Tarefa, provedor: &str, modelo: &str, le: &LeConf) -> bool {
     let alvo = referencia_nuvem(provedor, modelo);
-    le(tarefa.2).unwrap_or_default().trim() != alvo
+    le(tarefa.1).unwrap_or_default().trim() != alvo
 }
 
 fn esforco_mudaria(
@@ -80,7 +80,7 @@ pub fn pares_gravacao(
             continue;
         }
         if muda_modelo {
-            out.push((tarefa.2.to_string(), alvo.clone()));
+            out.push((tarefa.1.to_string(), alvo.clone()));
         }
         if tem_menu_esforco {
             let chave = chave_esforco(tarefa.0);
@@ -214,23 +214,31 @@ pub fn decisao(
 }
 
 /// Nomes curtos das tarefas, na ordem do painel, que usam `provedor:modelo`.
-pub fn tarefas_no_modelo(provedor: &str, modelo: &str, le: &LeConf) -> Vec<&'static str> {
+pub fn tarefas_no_modelo(provedor: &str, modelo: &str, le: &LeConf) -> Vec<String> {
     let alvo = referencia_nuvem(provedor, modelo);
     TAREFAS
         .iter()
-        .filter(|(_, _, chave)| le(chave).as_deref().map(str::trim) == Some(alvo.as_str()))
-        .map(|(_, nome, _)| *nome)
+        .filter(|(_, chave)| le(chave).as_deref().map(str::trim) == Some(alvo.as_str()))
+        .map(|(id, _)| crate::ui::ia_ref::nome_tarefa(id))
         .collect()
 }
 
-pub fn selo_lista(nomes: &[&str]) -> String {
+pub fn selo_lista(nomes: &[impl AsRef<str>]) -> String {
     if nomes.is_empty() {
         return String::new();
     }
     if nomes.len() <= 2 {
-        format!("Em uso: {}", nomes.join(", "))
+        format!(
+            "Em uso: {}",
+            nomes
+                .iter()
+                .map(|n| n.as_ref())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
     } else {
-        format!("Em uso: {}, +{}", nomes[..2].join(", "), nomes.len() - 2)
+        let primeiros: Vec<&str> = nomes.iter().take(2).map(|n| n.as_ref()).collect();
+        format!("Em uso: {}, +{}", primeiros.join(", "), nomes.len() - 2)
     }
 }
 
