@@ -22,10 +22,14 @@ use crate::ui::backend::{restart_ai, run_async};
 use crate::ui::conf;
 use crate::ui::esforco::{chave as chave_do_esforco, nivel_inicial, Uso};
 use crate::ui::ia_ref::{argv_provedor_modelos, parse_json_resposta, TAREFAS};
+use crate::ui::kit::ajustes;
+use crate::ui::kit::dialogos;
+use crate::ui::kit::nav::{self, Destino};
 use adw::prelude::*;
 use gtk::glib;
 use gtk::prelude::*;
 use libadwaita as adw;
+use rust_i18n::t;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -65,10 +69,11 @@ impl Dados {
     }
 }
 
-struct Janela {
+pub(crate) struct Janela {
     win: adw::Window,
     barra: Barra,
     aviso: gtk::Label,
+    aviso_nuvem: gtk::Button,
     pilha: gtk::Stack,
     estados: Estados,
     lista: Lista,
@@ -98,12 +103,13 @@ struct Janela {
 }
 
 fn rotulo_botao_fechar(hb: &gtk::Widget) {
+    let fechar = t!("dash.seletor.fechar");
     let mut child = hb.first_child();
     while let Some(c) = child {
         if let Ok(btn) = c.clone().downcast::<gtk::Button>() {
             if btn.icon_name().as_deref() == Some("window-close-symbolic") {
-                btn.set_tooltip_text(Some("Fechar"));
-                btn.update_property(&[gtk::accessible::Property::Label("Fechar")]);
+                btn.set_tooltip_text(Some(&fechar));
+                btn.update_property(&[gtk::accessible::Property::Label(fechar.as_ref())]);
                 return;
             }
         }
@@ -111,16 +117,30 @@ fn rotulo_botao_fechar(hb: &gtk::Widget) {
     }
 }
 
-pub fn abrir(entrada: Entrada) {
+/// Monta a janela sem apresentá-la (QA visual e testes).
+pub(crate) fn construir(entrada: Entrada) -> (adw::Window, Rc<Janela>) {
     let janela = Janela::nova(entrada);
     janela.ligar();
-    // A janela é a dona dela mesma até fechar: os botões só guardam referências fracas.
     let dona = RefCell::new(Some(janela.clone()));
     janela.win.connect_close_request(move |_| {
         dona.borrow_mut().take();
         glib::Propagation::Proceed
     });
-    janela.win.present();
+    (janela.win.clone(), janela)
+}
+
+/// Preenche a janela com dados fictícios (QA visual, sem rede).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn popular_fixture(janela: &Rc<Janela>, provedores: Value, modelos: Value) {
+    janela.montando.set(true);
+    janela.receber_provedores(provedores);
+    janela.montando.set(false);
+    janela.receber_modelos(modelos);
+}
+
+pub fn abrir(entrada: Entrada) {
+    let (win, janela) = construir(entrada);
+    win.present();
     janela.barra.busca.grab_focus();
     janela.carregar_provedores();
 }
@@ -147,7 +167,7 @@ fn chamar0(fraco: &Weak<Janela>, f: fn(&Rc<Janela>)) -> impl Fn() + 'static {
 impl Janela {
     fn nova(entrada: Entrada) -> Rc<Janela> {
         let win = adw::Window::new();
-        win.set_title(Some("Escolher modelo"));
+        win.set_title(Some(&t!("dash.seletor.titulo")));
         // Alta o bastante para os três cartões da direita aparecerem inteiros; numa tela menor o gerenciador
         // de janelas encolhe, e a coluna rola.
         win.set_default_size(980, 860);
@@ -163,10 +183,17 @@ impl Janela {
         aviso.add_css_class("clip-aviso");
         aviso.set_wrap(true);
         aviso.set_xalign(0.0);
-        aviso.set_margin_start(16);
-        aviso.set_margin_end(16);
-        aviso.set_margin_bottom(10);
-        aviso.set_visible(false);
+        aviso.set_hexpand(true);
+        let aviso_nuvem = super::super::widgets::botao(&t!("dash.seletor.abrir_nuvem"));
+        aviso_nuvem.set_visible(false);
+        aviso_nuvem.set_valign(gtk::Align::Start);
+        let aviso_linha = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        aviso_linha.set_margin_start(16);
+        aviso_linha.set_margin_end(16);
+        aviso_linha.set_margin_bottom(10);
+        aviso_linha.set_visible(false);
+        aviso_linha.append(&aviso);
+        aviso_linha.append(&aviso_nuvem);
 
         let estados = estados();
         let lista = Lista::nova();
@@ -212,14 +239,14 @@ impl Janela {
         let cabecalho = adw::HeaderBar::new();
         if entrada.tarefa.as_deref() == Some("corretor") {
             cabecalho.set_title_widget(Some(&adw::WindowTitle::new(
-                "Escolher modelo para o Corretor",
-                "Só provedores que respondem em menos de 1 segundo",
+                &t!("dash.seletor.titulo_corretor"),
+                &t!("dash.seletor.subtitulo_corretor"),
             )));
         }
         cabecalho.connect_realize(|hb| rotulo_botao_fechar(hb.upcast_ref()));
         raiz.append(&cabecalho);
         raiz.append(&barra.raiz);
-        raiz.append(&aviso);
+        raiz.append(&aviso_linha);
         raiz.append(&centro);
         raiz.append(&rodape.raiz);
         win.set_content(Some(&raiz));
@@ -228,6 +255,7 @@ impl Janela {
             win,
             barra,
             aviso,
+            aviso_nuvem,
             pilha,
             estados,
             lista,
@@ -310,6 +338,21 @@ impl Janela {
         self.estados
             .limpar
             .connect_clicked(chamar(&fraco, Janela::limpar_filtros));
+        let ir_nuvem: Rc<dyn Fn()> = Rc::new({
+            let win = self.win.clone();
+            move || {
+                win.close();
+                nav::ir_para(Destino::IaNuvem);
+            }
+        });
+        self.estados.nuvem.connect_clicked({
+            let ir = ir_nuvem.clone();
+            move |_| ir()
+        });
+        self.aviso_nuvem.connect_clicked({
+            let ir = ir_nuvem.clone();
+            move |_| ir()
+        });
 
         let teclas = gtk::EventControllerKey::new();
         teclas.connect_key_pressed({
@@ -402,7 +445,7 @@ impl Janela {
     // ---- Carregar
 
     fn carregar_provedores(self: &Rc<Self>) {
-        self.mostrar_carregando("Carregando provedores…");
+        self.mostrar_carregando(&t!("dash.seletor.carregando_provedores"));
         let fraco = Rc::downgrade(self);
         run_async(&["--provedores"], move |saida| {
             if let Some(j) = fraco.upgrade() {
@@ -419,11 +462,17 @@ impl Janela {
         }
         if todos.is_empty() {
             let texto = if resposta.is_null() {
-                sem_resposta()
+                sem_resposta().to_string()
             } else {
-                "Nenhum provedor está configurado."
+                t!("dash.seletor.nenhum_provedor_configurado").into_owned()
             };
-            self.mostrar_mensagem("Não consegui listar os provedores", texto, true, false);
+            self.mostrar_mensagem(
+                &t!("dash.seletor.erro_listar_provedores"),
+                &texto,
+                true,
+                false,
+                false,
+            );
             return;
         }
         // O provedor de onde a pessoa veio; senão o do modelo que a tarefa usa hoje.
@@ -498,7 +547,10 @@ impl Janela {
         self.geracao.set(self.geracao.get().wrapping_add(1));
         let minha = self.geracao.get();
         self.barra.atualizar.set_sensitive(false);
-        self.aviso.set_visible(false);
+        if let Some(linha) = self.aviso.parent().and_downcast::<gtk::Box>() {
+            linha.set_visible(false);
+        }
+        self.aviso_nuvem.set_visible(false);
         // Os filtros voltam quando a lista chegar e se souber quais ela comporta.
         for chip in [&self.barra.gratis, &self.barra.tools, &self.barra.visao] {
             chip.set_visible(false);
@@ -506,7 +558,7 @@ impl Janela {
         self.dados.borrow_mut().modelos.clear();
         self.escolhido.borrow_mut().take();
         self.lista.preencher(&[], None);
-        self.mostrar_carregando("Carregando modelos…");
+        self.mostrar_carregando(&t!("dash.seletor.carregando_modelos"));
         self.barra.contador.set_text("");
         self.atualizar_painel();
 
@@ -529,10 +581,11 @@ impl Janela {
         };
         if resposta.is_null() {
             self.mostrar_mensagem(
-                "Não consegui listar os modelos",
+                &t!("dash.seletor.erro_listar_modelos"),
                 sem_resposta(),
                 true,
                 false,
+                self.provedor_atual().is_some_and(|p| !p.pronto()),
             );
             return;
         }
@@ -540,11 +593,17 @@ impl Janela {
         let aviso = aviso_da_lista(item.impedimento().as_deref(), &resposta);
         if modelos.is_empty() {
             let texto = if aviso.is_empty() {
-                "Este provedor não informou nenhum modelo."
+                t!("dash.seletor.nenhum_modelo_provedor").into_owned()
             } else {
-                aviso.as_str()
+                aviso
             };
-            self.mostrar_mensagem("Nenhum modelo para escolher", texto, true, false);
+            self.mostrar_mensagem(
+                &t!("dash.seletor.nenhum_modelo_escolher"),
+                &texto,
+                true,
+                false,
+                !item.pronto(),
+            );
             return;
         }
 
@@ -558,7 +617,13 @@ impl Janela {
             dados.ordens = ordens.clone();
         }
         self.aviso.set_text(&aviso);
-        self.aviso.set_visible(!aviso.is_empty());
+        let mostrar_aviso = !aviso.is_empty();
+        let precisa_nuvem = !item.pronto();
+        if let Some(linha) = self.aviso.parent().and_downcast::<gtk::Box>() {
+            linha.set_visible(mostrar_aviso || precisa_nuvem);
+        }
+        self.aviso.set_visible(mostrar_aviso);
+        self.aviso_nuvem.set_visible(precisa_nuvem);
 
         // Só os filtros e as ordens que este provedor sabe responder.
         self.montando.set(true);
@@ -669,16 +734,17 @@ impl Janela {
 
         let mut contador = resumo(visiveis.len() as u32, total as u32);
         if colunas.preco {
-            contador.push_str(" · preços em US$ por milhão de tokens");
+            contador.push_str(&t!("dash.seletor.contador_precos_sufixo"));
         }
         self.barra.contador.set_text(&contador);
 
         if visiveis.is_empty() {
             self.mostrar_mensagem(
-                "Nenhum modelo com esses filtros",
-                "Tente outras palavras ou tire algum filtro.",
+                &t!("dash.seletor.filtro_vazio_titulo"),
+                &t!("dash.seletor.filtro_vazio_texto"),
                 false,
                 !filtros.vazio(),
+                false,
             );
         } else {
             self.mostrar_lista();
@@ -689,21 +755,31 @@ impl Janela {
     // ---- O que a janela mostra
 
     fn mostrar_lista(&self) {
+        self.estados.nuvem.set_visible(false);
         self.pilha.set_visible_child_name("lista");
         self.coluna.set_visible(true);
     }
 
     fn mostrar_carregando(&self, texto: &str) {
+        self.estados.nuvem.set_visible(false);
         self.estados.texto_carregando.set_text(texto);
         self.pilha.set_visible_child_name("carregando");
         self.coluna.set_visible(false);
     }
 
-    fn mostrar_mensagem(&self, titulo: &str, texto: &str, tentar: bool, limpar: bool) {
+    fn mostrar_mensagem(
+        &self,
+        titulo: &str,
+        texto: &str,
+        tentar: bool,
+        limpar: bool,
+        mostrar_nuvem: bool,
+    ) {
         self.estados.titulo.set_text(titulo);
         self.estados.texto.set_text(texto);
         self.estados.tentar.set_visible(tentar);
         self.estados.limpar.set_visible(limpar);
+        self.estados.nuvem.set_visible(mostrar_nuvem);
         self.pilha.set_visible_child_name("mensagem");
         self.coluna.set_visible(false);
     }
@@ -889,16 +965,11 @@ impl Janela {
             (String::new(), String::new(), false)
         };
         if !item.rapido && marcadas.iter().any(|t| t.0 == "corretor") {
-            let dialog = adw::MessageDialog::new(
-                Some(&self.win),
-                Some("Corretor não pode usar este programa"),
-                Some(
-                    "O Corretor precisa responder em menos de 1 segundo. Escolha outro provedor para essa tarefa.",
-                ),
+            dialogos::informar(
+                &self.win,
+                &t!("dash.seletor.corretor_lento_titulo"),
+                &t!("dash.seletor.corretor_lento_corpo"),
             );
-            dialog.add_response("ok", "Entendi");
-            dialog.set_default_response(Some("ok"));
-            dialog.present();
             return;
         }
 
@@ -935,13 +1006,8 @@ impl Janela {
                     .iter()
                     .map(|(k, v)| (k.as_str(), v.as_str()))
                     .collect();
-                if let Err(e) = conf::set_many(&refs) {
-                    let dialog =
-                        adw::MessageDialog::new(Some(&win), Some("Não consegui gravar"), Some(&e));
-                    dialog.add_response("ok", "Entendi");
-                    dialog.set_default_response(Some("ok"));
-                    dialog.connect_response(None, |d, _| d.close());
-                    dialog.present();
+                if !ajustes::tentar_salvar_conf_varios(&refs) {
+                    eprintln!("seletor: não gravei modelo escolhido");
                     return;
                 }
                 restart_ai();

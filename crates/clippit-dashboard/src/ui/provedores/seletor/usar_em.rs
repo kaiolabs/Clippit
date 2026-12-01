@@ -5,6 +5,7 @@ use super::tarefas::{linha_usar_em, LinhaTarefa};
 use crate::ui::conf;
 use crate::ui::esforco::chave as chave_esforco;
 use gtk::prelude::*;
+use rust_i18n::t;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -28,7 +29,7 @@ impl UsarEm {
         menu.add_css_class("clip-btn");
         menu.set_valign(gtk::Align::Center);
 
-        let rotulo_menu = gtk::Label::new(Some("1 tarefa"));
+        let rotulo_menu = gtk::Label::new(Some(&t!("dash.seletor.uma_tarefa")));
         rotulo_menu.set_xalign(0.0);
         menu.set_child(Some(&rotulo_menu));
 
@@ -60,7 +61,7 @@ impl UsarEm {
         menu.set_popover(Some(&popover));
 
         let caixa = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let titulo = gtk::Label::new(Some("Usar em"));
+        let titulo = gtk::Label::new(Some(&t!("dash.seletor.usar_em")));
         titulo.add_css_class("clip-muted");
         caixa.append(&titulo);
         caixa.append(&menu);
@@ -107,7 +108,7 @@ impl UsarEm {
             detalhe.set_xalign(0.0);
             detalhe.set_margin_start(24);
             coluna.append(&detalhe);
-            if let Some(motivo) = linha.motivo {
+            if let Some(motivo) = &linha.motivo {
                 let aviso = gtk::Label::new(Some(motivo));
                 aviso.add_css_class("clip-warn");
                 aviso.set_wrap(true);
@@ -138,11 +139,11 @@ impl UsarEm {
     pub fn atualizar_rotulo(&self) {
         let n = self.marcadas().len();
         let texto = if n == 0 {
-            "Nenhuma tarefa".to_string()
+            t!("dash.seletor.nenhuma_tarefa").into_owned()
         } else if n == 1 {
-            "1 tarefa".to_string()
+            t!("dash.seletor.uma_tarefa").into_owned()
         } else {
-            format!("{n} tarefas")
+            t!("dash.seletor.n_tarefas", n = n).into_owned()
         };
         self.rotulo_menu.set_text(&texto);
     }
@@ -185,8 +186,8 @@ pub fn rodape_multi() -> RodapeMulti {
     dica.set_width_chars(24);
     dica.set_max_width_chars(64);
 
-    let cancelar = botao("Cancelar");
-    let usar = super::super::widgets::botao_primario("Usar este modelo");
+    let cancelar = botao(&t!("dash.seletor.cancelar"));
+    let usar = super::super::widgets::botao_primario(&t!("dash.seletor.usar_este_modelo"));
     usar.set_sensitive(false);
 
     let linha = gtk::Box::new(gtk::Orientation::Horizontal, 10);

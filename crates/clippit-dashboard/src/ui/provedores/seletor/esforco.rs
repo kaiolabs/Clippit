@@ -5,8 +5,8 @@
 //! o que cada nível quer dizer ficam em `crate::ui::esforco`.
 
 use crate::ui::esforco::{opcoes, opcoes_assinatura, Opcao};
-use rust_i18n::t;
 use gtk::prelude::*;
+use rust_i18n::t;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;

@@ -4,6 +4,7 @@
 //! `clippit-correct --provedor-modelos` e é filtrada na própria janela (instantâneo, sem chamar o
 //! backend a cada tecla).
 
+use rust_i18n::t;
 use serde_json::Value;
 use std::cmp::Ordering;
 
@@ -206,12 +207,12 @@ impl Ordem {
         ordens
     }
 
-    pub fn rotulo(self) -> &'static str {
+    pub fn rotulo(self) -> String {
         match self {
-            Ordem::DaLista => "Ordem da lista",
-            Ordem::Nome => "Nome (A–Z)",
-            Ordem::MenorPreco => "Menor preço",
-            Ordem::MaiorContexto => "Maior contexto",
+            Ordem::DaLista => t!("dash.seletor.ordem_lista").into_owned(),
+            Ordem::Nome => t!("dash.seletor.ordem_nome").into_owned(),
+            Ordem::MenorPreco => t!("dash.seletor.ordem_preco").into_owned(),
+            Ordem::MaiorContexto => t!("dash.seletor.ordem_contexto").into_owned(),
         }
     }
 
@@ -250,7 +251,7 @@ fn sem_dado_por_ultimo<T>(
 pub fn aviso_da_lista(impedimento: Option<&str>, resposta: &Value) -> String {
     if let Some(motivo) = impedimento {
         return match resposta["apenas_sugeridos"].as_bool() {
-            Some(true) => format!("{motivo} Abaixo, só os modelos sugeridos."),
+            Some(true) => format!("{motivo}{}", t!("dash.seletor.aviso_sugeridos_sufixo")),
             _ => motivo.to_string(),
         };
     }
@@ -259,12 +260,17 @@ pub fn aviso_da_lista(impedimento: Option<&str>, resposta: &Value) -> String {
     // consulta que falhou sem nenhuma lista guardada: a pessoa vê só a curta, do catálogo.
     match resposta["erro"].as_str().filter(|e| !e.is_empty()) {
         Some(erro) if resposta["do_cache"].as_bool() == Some(true) => {
-            format!("{erro} Mostrando a última lista guardada.")
+            eprintln!("seletor: erro ao listar modelos (cache): {erro}");
+            t!("dash.seletor.erro_lista_cache").into_owned()
         }
         Some(erro) if resposta["apenas_sugeridos"].as_bool() == Some(true) => {
-            format!("{erro} Abaixo, só os modelos sugeridos.")
+            eprintln!("seletor: erro ao listar modelos (sugeridos): {erro}");
+            t!("dash.seletor.erro_lista_so_sugeridos").into_owned()
         }
-        Some(erro) => erro.to_string(),
+        Some(erro) => {
+            eprintln!("seletor: erro ao listar modelos: {erro}");
+            t!("dash.seletor.erro_lista_generico").into_owned()
+        }
         None => String::new(),
     }
 }
@@ -272,12 +278,12 @@ pub fn aviso_da_lista(impedimento: Option<&str>, resposta: &Value) -> String {
 /// O contador acima da lista.
 pub fn resumo(visiveis: u32, total: u32) -> String {
     match (visiveis, total) {
-        (_, 0) => "Nenhum modelo".to_string(),
+        (_, 0) => t!("dash.seletor.resumo_nenhum").into_owned(),
         (v, t) if v == t => match t {
-            1 => "1 modelo".to_string(),
-            t => format!("{t} modelos"),
+            1 => t!("dash.seletor.resumo_um").into_owned(),
+            n => t!("dash.seletor.resumo_varios", n = n).into_owned(),
         },
-        (v, t) => format!("{v} de {t} modelos"),
+        (v, t) => t!("dash.seletor.resumo_parcial", visiveis = v, total = t).into_owned(),
     }
 }
 
@@ -286,9 +292,10 @@ pub fn contexto_curto(tokens: u64) -> String {
     if tokens >= 1_000_000 {
         let milhoes = format!("{:.1}", tokens as f64 / 1_000_000.0);
         let milhoes = milhoes.trim_end_matches(".0").replace('.', ",");
-        format!("{milhoes} M")
+        t!("dash.seletor.contexto_curto_m", n = milhoes).into_owned()
     } else if tokens >= 1000 {
-        format!("{} mil", (tokens + 500) / 1000)
+        let mil = (tokens + 500) / 1000;
+        t!("dash.seletor.contexto_curto_mil", n = mil).into_owned()
     } else {
         tokens.to_string()
     }
@@ -303,7 +310,7 @@ pub fn contexto_extenso(tokens: u64) -> String {
         .rev()
         .map(|grupo| grupo.iter().collect())
         .collect();
-    format!("{} tokens", grupos.join("."))
+    t!("dash.seletor.contexto_extenso", n = grupos.join(".")).into_owned()
 }
 
 /// Dólares por milhão de tokens como a pessoa lê: "3", "0,60", "0,0375".
@@ -330,18 +337,23 @@ pub fn dolares(v: f64) -> String {
 /// As colunas "Entrada" e "Saída" de um modelo: "US$ 3", "Grátis" ou "—" quando o provedor não informa.
 pub fn precos_curtos(m: &Modelo) -> (String, String) {
     if m.gratis {
-        return ("Grátis".to_string(), "Grátis".to_string());
+        let gratis = t!("dash.seletor.gratis").into_owned();
+        return (gratis.clone(), gratis);
     }
-    let um = |p: Option<f64>| p.map_or("—".to_string(), |v| format!("US$ {}", dolares(v)));
+    let um = |p: Option<f64>| {
+        p.map_or(t!("dash.seletor.preco_traco").into_owned(), |v| {
+            t!("dash.seletor.preco_prefixo", valor = dolares(v)).into_owned()
+        })
+    };
     (um(m.entrada), um(m.saida))
 }
 
 /// A linha de preço do painel de detalhes: "US$ 0,15 / 1 M tokens".
 pub fn preco_extenso(preco: Option<f64>, gratis: bool) -> String {
     match preco {
-        _ if gratis => "Grátis".to_string(),
-        Some(v) => format!("US$ {} / 1 M tokens", dolares(v)),
-        None => "Não informado".to_string(),
+        _ if gratis => t!("dash.seletor.gratis").into_owned(),
+        Some(v) => t!("dash.seletor.preco_extenso", valor = dolares(v)).into_owned(),
+        None => t!("dash.seletor.nao_informado").into_owned(),
     }
 }
 
@@ -498,19 +510,20 @@ mod tests {
 
     #[test]
     fn aviso_acima_da_lista() {
-        // Provedor sem chave: o que falta, e só as sugestões na lista.
-        let sem_chave = json!({"apenas_sugeridos": true, "erro": "Salve a chave de OpenAI para ver todos os modelos."});
+        crate::ui::testes_i18n::com_idioma("pt", aviso_acima_da_lista_corpo);
+    }
+
+    fn aviso_acima_da_lista_corpo() {
+        let sem_chave = json!({"apenas_sugeridos": true, "erro": "detalhe interno"});
         assert_eq!(
             aviso_da_lista(Some("OpenAI: Sem chave."), &sem_chave),
             "OpenAI: Sem chave. Abaixo, só os modelos sugeridos."
         );
-        // Sem chave mas com lista pública inteira (OpenRouter): só o que falta.
         let publica = json!({"apenas_sugeridos": false, "erro": null});
         assert_eq!(
             aviso_da_lista(Some("OpenRouter: Sem chave."), &publica),
             "OpenRouter: Sem chave."
         );
-        // Provedor pronto: nada a dizer, ou o que o backend contou.
         assert_eq!(aviso_da_lista(None, &publica), "");
         assert_eq!(
             aviso_da_lista(None, &json!({"erro": "", "do_cache": true})),
@@ -524,30 +537,23 @@ mod tests {
             ""
         );
         assert_eq!(
-            aviso_da_lista(
-                None,
-                &json!({"erro": "Sem conexão com X.", "do_cache": false})
-            ),
-            "Sem conexão com X."
+            aviso_da_lista(None, &json!({"erro": "erro bruto", "do_cache": false})),
+            "Não consegui buscar a lista de modelos. Verifique sua conexão e tente de novo."
         );
         assert_eq!(
-            aviso_da_lista(
-                None,
-                &json!({"erro": "Sem conexão com X.", "do_cache": true})
-            ),
-            "Sem conexão com X. Mostrando a última lista guardada."
+            aviso_da_lista(None, &json!({"erro": "erro bruto", "do_cache": true})),
+            "Não consegui atualizar a lista. Mostrando a última que ficou guardada no computador."
         );
-        // A consulta falhou e não há lista guardada: a pessoa vê só a curta, e o aviso diz isso.
         assert_eq!(
             aviso_da_lista(
                 None,
                 &json!({
-                    "erro": "Não consegui perguntar ao Claude Code quais modelos a sua conta tem.",
+                    "erro": "erro bruto",
                     "apenas_sugeridos": true,
                     "do_cache": false
                 })
             ),
-            "Não consegui perguntar ao Claude Code quais modelos a sua conta tem. Abaixo, só os modelos sugeridos."
+            "Não consegui buscar a lista completa. Abaixo, só os modelos sugeridos."
         );
         assert_eq!(aviso_da_lista(None, &Value::Null), "");
     }
@@ -660,7 +666,11 @@ mod tests {
 
     #[test]
     fn so_oferece_a_ordem_que_o_provedor_permite() {
-        let rotulos = |c: Colunas| -> Vec<&'static str> {
+        crate::ui::testes_i18n::com_idioma("pt", so_oferece_a_ordem_que_o_provedor_permite_corpo);
+    }
+
+    fn so_oferece_a_ordem_que_o_provedor_permite_corpo() {
+        let rotulos = |c: Colunas| -> Vec<String> {
             Ordem::disponiveis(c)
                 .into_iter()
                 .map(Ordem::rotulo)
@@ -699,26 +709,30 @@ mod tests {
 
     #[test]
     fn contador_da_lista() {
-        assert_eq!(resumo(0, 0), "Nenhum modelo");
-        assert_eq!(resumo(1, 1), "1 modelo");
-        assert_eq!(resumo(441, 441), "441 modelos");
-        assert_eq!(resumo(37, 441), "37 de 441 modelos");
-        assert_eq!(resumo(0, 441), "0 de 441 modelos");
+        crate::ui::testes_i18n::com_idioma("pt", || {
+            assert_eq!(resumo(0, 0), "Nenhum modelo");
+            assert_eq!(resumo(1, 1), "1 modelo");
+            assert_eq!(resumo(441, 441), "441 modelos");
+            assert_eq!(resumo(37, 441), "37 de 441 modelos");
+            assert_eq!(resumo(0, 441), "0 de 441 modelos");
+        });
     }
 
     #[test]
     fn contexto_na_coluna_e_por_extenso() {
-        assert_eq!(contexto_curto(512), "512");
-        assert_eq!(contexto_curto(8192), "8 mil");
-        assert_eq!(contexto_curto(128_000), "128 mil");
-        assert_eq!(contexto_curto(262_144), "262 mil");
-        assert_eq!(contexto_curto(1_000_000), "1 M");
-        assert_eq!(contexto_curto(1_048_576), "1 M");
-        assert_eq!(contexto_curto(1_500_000), "1,5 M");
-        assert_eq!(contexto_extenso(512), "512 tokens");
-        assert_eq!(contexto_extenso(8192), "8.192 tokens");
-        assert_eq!(contexto_extenso(262_144), "262.144 tokens");
-        assert_eq!(contexto_extenso(1_048_576), "1.048.576 tokens");
+        crate::ui::testes_i18n::com_idioma("pt", || {
+            assert_eq!(contexto_curto(512), "512");
+            assert_eq!(contexto_curto(8192), "8 mil");
+            assert_eq!(contexto_curto(128_000), "128 mil");
+            assert_eq!(contexto_curto(262_144), "262 mil");
+            assert_eq!(contexto_curto(1_000_000), "1 M");
+            assert_eq!(contexto_curto(1_048_576), "1 M");
+            assert_eq!(contexto_curto(1_500_000), "1,5 M");
+            assert_eq!(contexto_extenso(512), "512 tokens");
+            assert_eq!(contexto_extenso(8192), "8.192 tokens");
+            assert_eq!(contexto_extenso(262_144), "262.144 tokens");
+            assert_eq!(contexto_extenso(1_048_576), "1.048.576 tokens");
+        });
     }
 
     #[test]
@@ -737,21 +751,23 @@ mod tests {
 
     #[test]
     fn precos_na_coluna_e_por_extenso() {
-        let lista = do_backend();
-        assert_eq!(
-            precos_curtos(&lista[0]),
-            ("US$ 0,15".to_string(), "US$ 0,60".to_string())
-        );
-        assert_eq!(
-            precos_curtos(&lista[1]),
-            ("Grátis".to_string(), "Grátis".to_string())
-        );
-        assert_eq!(precos_curtos(&lista[2]), ("—".to_string(), "—".to_string()));
-        assert_eq!(
-            preco_extenso(lista[0].entrada, false),
-            "US$ 0,15 / 1 M tokens"
-        );
-        assert_eq!(preco_extenso(Some(0.0), true), "Grátis");
-        assert_eq!(preco_extenso(None, false), "Não informado");
+        crate::ui::testes_i18n::com_idioma("pt", || {
+            let lista = do_backend();
+            assert_eq!(
+                precos_curtos(&lista[0]),
+                ("US$ 0,15".to_string(), "US$ 0,60".to_string())
+            );
+            assert_eq!(
+                precos_curtos(&lista[1]),
+                ("Grátis".to_string(), "Grátis".to_string())
+            );
+            assert_eq!(precos_curtos(&lista[2]), ("—".to_string(), "—".to_string()));
+            assert_eq!(
+                preco_extenso(lista[0].entrada, false),
+                "US$ 0,15 / 1 M tokens"
+            );
+            assert_eq!(preco_extenso(Some(0.0), true), "Grátis");
+            assert_eq!(preco_extenso(None, false), "Não informado");
+        });
     }
 }
