@@ -377,3 +377,43 @@ pub fn pedir_texto_secreto(
     });
     win.present();
 }
+
+#[cfg(test)]
+pub(crate) fn janela_qa_senhas(titulo: &str, verbo: &str, rotulos: &[&str]) -> adw::Window {
+    let ancora = gtk::Window::new();
+    let (win, _cancel, salvar, err, conteudo, linhas) = janela_base(&ancora, titulo, verbo);
+    for rot in rotulos {
+        let row = adw::PasswordEntryRow::new();
+        row.set_title(rot);
+        conteudo.append(&row);
+        linhas.borrow_mut().push(row);
+    }
+    salvar.set_sensitive(true);
+    err.set_visible(false);
+    win
+}
+
+#[cfg(test)]
+pub(crate) fn janela_qa_guardar_texto() -> adw::Window {
+    let ancora = gtk::Window::new();
+    let (win, _cancel, salvar, err, conteudo, linhas) = janela_base(
+        &ancora,
+        &t!("dash.cofre.guardar_titulo"),
+        &t!("dash.cofre.save"),
+    );
+    let rotulo = adw::EntryRow::new();
+    rotulo.set_title(&t!("dash.cofre.label_placeholder"));
+    conteudo.append(&rotulo);
+    let sw = gtk::Switch::new();
+    let row_ml = adw::ActionRow::new();
+    row_ml.set_title(&t!("dash.cofre.multiline_switch"));
+    row_ml.add_suffix(&sw);
+    conteudo.append(&row_ml);
+    let senha = adw::PasswordEntryRow::new();
+    senha.set_title(&t!("dash.cofre.secret_text"));
+    conteudo.append(&senha);
+    linhas.borrow_mut().push(senha);
+    salvar.set_sensitive(true);
+    err.set_visible(false);
+    win
+}

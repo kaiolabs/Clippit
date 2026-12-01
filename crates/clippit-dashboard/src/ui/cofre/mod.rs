@@ -11,6 +11,9 @@ mod page;
 #[cfg(test)]
 pub(crate) mod qa;
 
+#[cfg(test)]
+mod regras_qa;
+
 pub use page::create_page;
 
 #[cfg(test)]

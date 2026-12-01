@@ -19,7 +19,7 @@ pub fn create_page() -> gtk::Widget {
     create_page_for(ClienteCofre::padrao())
 }
 
-pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
+fn montar_pagina(cliente: ClienteCofre) -> (gtk::Widget, Rc<ContextoUi>) {
     let banner_servico = estados::aviso_com_acao(
         &t!("dash.cofre.erro_servico"),
         &t!("dash.cofre.tentar_novamente"),
@@ -35,6 +35,12 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
     linha_estado.add_suffix(&selo_estado);
     linha_estado.set_activatable(false);
     g_estado.add(&linha_estado);
+    let (linha_import_estado, btn_import_estado) = linha_com_botao(
+        &t!("dash.cofre.import_estado_titulo"),
+        &t!("dash.cofre.import_estado_desc"),
+        &t!("dash.cofre.import"),
+    );
+    g_estado.add(&linha_import_estado);
 
     let btn_guardar = botao(&t!("dash.cofre.save_text_dots"), Estilo::Normal);
     let g_itens = grupo_com_acao(&t!("dash.cofre.group_items"), None, &btn_guardar);
@@ -59,18 +65,12 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
         &t!("dash.cofre.change_pass_dots"),
     );
     let (linha_exp, btn_exp) = linha_com_botao(
+        &t!("dash.cofre.export_backup_titulo"),
+        &t!("dash.cofre.export_backup_desc"),
         &t!("dash.cofre.export"),
-        &t!("dash.cofre.export_desc"),
-        &t!("dash.cofre.export"),
-    );
-    let (linha_imp, btn_imp) = linha_com_botao(
-        &t!("dash.cofre.import"),
-        &t!("dash.cofre.import_desc"),
-        &t!("dash.cofre.import"),
     );
     g_senha.add(&linha_troca);
     g_senha.add(&linha_exp);
-    g_senha.add(&linha_imp);
 
     let cfg = Config::load().unwrap_or_default();
     let g_opcoes = grupo(&t!("dash.cofre.grupo_opcoes"), None);
@@ -111,11 +111,12 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
         g_senha.clone(),
         linha_troca.clone(),
         linha_exp.clone(),
+        linha_import_estado.clone(),
         grupos_conteudo,
         btn_guardar,
         btn_troca,
         btn_exp,
-        btn_imp,
+        btn_import_estado,
     );
 
     let ctx_timer = Rc::clone(&ctx);
@@ -160,7 +161,16 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
     let widget = pagina.construir();
     widget.connect_map(move |_| ctx_refresh.recarregar());
     widget.connect_unmap(move |_| ctx_unmap.esconder_revelado());
-    widget
+    (widget, ctx)
+}
+
+pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
+    montar_pagina(cliente).0
+}
+
+#[cfg(test)]
+pub(crate) fn create_page_for_teste(cliente: ClienteCofre) -> (gtk::Widget, Rc<ContextoUi>) {
+    montar_pagina(cliente)
 }
 
 fn linha_com_botao(titulo: &str, subtitulo: &str, rotulo: &str) -> (adw::ActionRow, gtk::Button) {
