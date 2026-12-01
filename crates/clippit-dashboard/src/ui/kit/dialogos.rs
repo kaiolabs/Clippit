@@ -1,6 +1,10 @@
 //! Caixas de confirmação no padrão `AdwAlertDialog`: quem apaga ou muda algo tem o botão de confirmar em
 //! vermelho e o Enter cancela; quem só segue em frente tem o botão de confirmar em azul e o Enter confirma.
 //! Nenhuma tela monta o seu próprio diálogo: ou usa uma destas funções ou fala com o kit.
+//!
+//! `confirmar*` só chama de volta se o usuário aceitar. `perguntar*` chama de volta SEMPRE, dizendo se aceitou
+//! (`true`) ou cancelou/fechou (`false`): é o que a tela precisa quando tem algo a limpar nos dois casos, como os
+//! campos de senha do cofre.
 
 use adw::prelude::*;
 use libadwaita as adw;
@@ -16,14 +20,17 @@ pub fn confirmar(
     destrutiva: bool,
     ao_confirmar: impl FnOnce() + 'static,
 ) {
-    montar(
+    perguntar(
         pai,
         titulo,
         corpo,
-        None::<&gtk::Widget>,
         rotulo_confirmar,
         destrutiva,
-        ao_confirmar,
+        move |aceitou| {
+            if aceitou {
+                ao_confirmar();
+            }
+        },
     );
 }
 
@@ -38,6 +45,52 @@ pub fn confirmar_com_conteudo(
     destrutiva: bool,
     ao_confirmar: impl FnOnce() + 'static,
 ) {
+    perguntar_com_conteudo(
+        pai,
+        titulo,
+        corpo,
+        conteudo,
+        rotulo_confirmar,
+        destrutiva,
+        move |aceitou| {
+            if aceitou {
+                ao_confirmar();
+            }
+        },
+    );
+}
+
+/// Como `confirmar`, mas `ao_responder` roda sempre e recebe `true` se o usuário aceitou.
+pub fn perguntar(
+    pai: &impl IsA<gtk::Widget>,
+    titulo: &str,
+    corpo: &str,
+    rotulo_confirmar: &str,
+    destrutiva: bool,
+    ao_responder: impl FnOnce(bool) + 'static,
+) {
+    montar(
+        pai,
+        titulo,
+        corpo,
+        None::<&gtk::Widget>,
+        rotulo_confirmar,
+        destrutiva,
+        ao_responder,
+    );
+}
+
+/// Como `confirmar_com_conteudo`, mas `ao_responder` roda sempre e recebe `true` se o usuário aceitou. Aceitar,
+/// cancelar, apertar Esc e fechar a janela passam por aqui: é o lugar de limpar o que o conteúdo guardou.
+pub fn perguntar_com_conteudo(
+    pai: &impl IsA<gtk::Widget>,
+    titulo: &str,
+    corpo: &str,
+    conteudo: &impl IsA<gtk::Widget>,
+    rotulo_confirmar: &str,
+    destrutiva: bool,
+    ao_responder: impl FnOnce(bool) + 'static,
+) {
     montar(
         pai,
         titulo,
@@ -45,7 +98,7 @@ pub fn confirmar_com_conteudo(
         Some(conteudo),
         rotulo_confirmar,
         destrutiva,
-        ao_confirmar,
+        ao_responder,
     );
 }
 
@@ -65,7 +118,7 @@ fn montar(
     conteudo: Option<&impl IsA<gtk::Widget>>,
     rotulo_confirmar: &str,
     destrutiva: bool,
-    ao_confirmar: impl FnOnce() + 'static,
+    ao_responder: impl FnOnce(bool) + 'static,
 ) {
     let dialogo = adw::AlertDialog::new(Some(titulo), Some(corpo));
     dialogo.add_response("cancelar", &t!("kit.cancelar"));
@@ -83,8 +136,6 @@ fn montar(
     dialogo.set_close_response("cancelar");
     dialogo.set_extra_child(conteudo);
     dialogo.choose(pai, gtk::gio::Cancellable::NONE, move |resposta| {
-        if resposta == "confirmar" {
-            ao_confirmar();
-        }
+        ao_responder(resposta == "confirmar");
     });
 }
