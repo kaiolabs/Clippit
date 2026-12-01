@@ -20,13 +20,18 @@ use libadwaita as adw;
 use std::time::{Duration, Instant};
 
 /// Toda tela que o painel tem, com o nome que vai no arquivo.
-const TELAS: [(&str, Destino); 14] = [
+const TELAS: [(&str, Destino); 19] = [
     ("geral", Destino::Geral),
     ("atalhos", Destino::Atalhos),
+    ("atalhos-lancador", Destino::AtalhosLancador),
     ("privacidade", Destino::Privacidade),
     ("privacidade-regras", Destino::PrivacidadeRegras),
     ("privacidade-cofre", Destino::PrivacidadeCofre),
     ("escrita", Destino::Escrita),
+    ("escrita-selo", Destino::EscritaSelo),
+    ("escrita-apps", Destino::EscritaApps),
+    ("escrita-desempenho", Destino::EscritaDesempenho),
+    ("escrita-qualidade", Destino::EscritaQualidade),
     ("ia", Destino::Ia),
     ("ia-modelos", Destino::IaModelos),
     ("ia-nuvem", Destino::IaNuvem),

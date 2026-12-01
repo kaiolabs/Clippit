@@ -312,6 +312,11 @@ pub fn all(
     SHORTCUTS.iter().chain(INNER.iter())
 }
 
+/// Os ids de todos os atalhos que dá para trocar (é o que as outras telas usam para citar uma tecla).
+pub fn ids() -> impl Iterator<Item = &'static str> {
+    all().map(|s| s.0)
+}
+
 fn is_inner(id: &str) -> bool {
     INNER.iter().any(|s| s.0 == id)
 }

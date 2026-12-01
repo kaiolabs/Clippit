@@ -26,7 +26,7 @@ mod regras_form;
 mod shell;
 pub mod style;
 #[cfg(test)]
-mod testes_i18n;
+pub(crate) mod testes_i18n;
 #[cfg(test)]
 mod testes_padrao;
 

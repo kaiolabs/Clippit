@@ -362,6 +362,81 @@ fn textos_fixos(codigo: &str) -> Vec<(usize, String)> {
     achados
 }
 
+/// Onde termina o trecho que começa em `de` e vai até o `;` de primeiro nível (o de uma `const`).
+fn ate_ponto_e_virgula(codigo: &str, de: usize) -> &str {
+    let bytes = codigo.as_bytes();
+    let mut profundidade = 0usize;
+    let mut i = de;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => match fim_do_literal(codigo, i) {
+                Some(fim) => i = fim,
+                None => break,
+            },
+            b'(' | b'[' | b'{' => profundidade += 1,
+            b')' | b']' | b'}' => profundidade = profundidade.saturating_sub(1),
+            b';' if profundidade == 0 => return &codigo[de..i],
+            _ => {}
+        }
+        i += 1;
+    }
+    &codigo[de..]
+}
+
+/// Frase de tela dentro de uma tabela ou de um `match`: começa com maiúscula e tem mais de uma palavra ou uma
+/// letra acentuada. Ficou mais estrita que `parece_texto_de_tela` porque tabelas guardam muitos nomes técnicos
+/// (`"Escape"`, `"<Alt>space"`).
+fn parece_frase_de_tela(literal: &str) -> bool {
+    let texto = literal.trim();
+    texto.chars().next().is_some_and(char::is_uppercase)
+        && parece_texto_de_tela(texto)
+        && (texto.split_whitespace().count() > 1
+            || texto.chars().any(|c| c.is_alphabetic() && !c.is_ascii()))
+}
+
+/// Textos de tela guardados em `const`/`static` (tabelas de atalhos, listas de opções) e devolvidos por `match`:
+/// o texto tem que sair de uma função que chama `t!`, senão o inglês não existe.
+fn textos_em_tabelas(codigo: &str) -> Vec<(usize, String)> {
+    let mut achados = Vec::new();
+    let mut trechos: Vec<(usize, &str)> = Vec::new();
+    for palavra in ["const ", "static "] {
+        for (inicio, _) in codigo.match_indices(palavra) {
+            let comeco_da_linha = codigo[..inicio].rfind('\n').map_or(0, |p| p + 1);
+            let antes = codigo[comeco_da_linha..inicio].trim();
+            if !(antes.is_empty() || antes == "pub" || antes.starts_with("pub(")) {
+                continue;
+            }
+            if codigo[inicio + palavra.len()..].starts_with("fn ") {
+                continue;
+            }
+            let Some(igual) = codigo[inicio..].find('=') else {
+                continue;
+            };
+            let corpo_em = inicio + igual + 1;
+            trechos.push((corpo_em, ate_ponto_e_virgula(codigo, corpo_em)));
+        }
+    }
+    for (de, _) in codigo.match_indices("=> ") {
+        let depois = de + 3;
+        if codigo[depois..].starts_with('"') {
+            if let Some(fim) = fim_do_literal(codigo, depois) {
+                trechos.push((depois, &codigo[depois..=fim]));
+            }
+        }
+    }
+    for (em, trecho) in trechos {
+        for (desloc, literal) in literais_dentro(trecho) {
+            if parece_frase_de_tela(literal) {
+                let linha = codigo[..em + desloc].matches('\n').count() + 1;
+                achados.push((linha, literal.to_string()));
+            }
+        }
+    }
+    achados.sort();
+    achados.dedup();
+    achados
+}
+
 /// Junta as ocorrências de um texto proibido por arquivo, no formato `arquivo:linha: texto`.
 fn relatar(por_arquivo: Vec<(String, Vec<(usize, String)>)>) -> String {
     let mut saida = String::new();
@@ -410,6 +485,16 @@ fn o_leitor_de_textos_fixos_acerta() {
 }
 
 #[test]
+fn o_leitor_de_tabelas_acerta() {
+    let achados = textos_em_tabelas(
+        "pub const ATALHOS: &[(&str, &str, &str)] = &[\n    (\"lancador\", \"<Alt>space\", \"Abrir o lançador\"),\n    (\"fechar\", \"Escape\", \"Fechar\"),\n];\n\
+         const CSS: &str = \"box { color: red }\";\nfn rotulo(x: u8) -> String { match x { 0 => \"Desligado por padrão\", _ => \"Alt\" } }",
+    );
+    let textos: Vec<_> = achados.into_iter().map(|(_, t)| t).collect();
+    assert_eq!(textos, ["Abrir o lançador", "Desligado por padrão"]);
+}
+
+#[test]
 fn o_leitor_ignora_os_testes_mas_nao_o_que_vem_depois() {
     let codigo = sem_testes(
         "a.set_title(\"Fora\");\n#[cfg(test)]\nmod t {\n    fn x() { if true { b.set_title(\"Dentro de teste\"); } }\n}\n\
@@ -424,7 +509,13 @@ fn nenhum_texto_de_tela_fica_escrito_no_codigo() {
     let fontes = fontes_das_telas();
     let por_arquivo: Vec<_> = fontes
         .iter()
-        .map(|(arquivo, codigo)| (arquivo.clone(), textos_fixos(codigo)))
+        .map(|(arquivo, codigo)| {
+            let mut achados = textos_fixos(codigo);
+            achados.extend(textos_em_tabelas(codigo));
+            achados.sort();
+            achados.dedup();
+            (arquivo.clone(), achados)
+        })
         .filter(|(_, achados)| !achados.is_empty())
         .collect();
     let total: usize = por_arquivo.iter().map(|(_, a)| a.len()).sum();

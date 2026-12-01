@@ -314,7 +314,7 @@ fn resolve(t: &str) -> String {
     if out.contains("{historico}") {
         out = out.replace("{historico}", &history_key());
     }
-    for (id, ..) in super::atalhos::all() {
+    for id in super::atalhos::ids() {
         let tag = format!("{{{id}}}");
         if out.contains(&tag) {
             out = out.replace(&tag, &super::atalhos::pretty(&super::atalhos::current(id)));

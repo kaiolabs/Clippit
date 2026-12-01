@@ -69,6 +69,12 @@ pub fn secoes() -> Vec<Secao> {
 pub fn subpaginas() -> Vec<SubPagina> {
     vec![
         SubPagina {
+            destino: Destino::AtalhosLancador,
+            secao: Destino::Atalhos,
+            titulo: || t!("dash.nav.atalhos_lancador").to_string(),
+            construir: hotkeys::create_page_lancador,
+        },
+        SubPagina {
             destino: Destino::PrivacidadeRegras,
             secao: Destino::Privacidade,
             titulo: || t!("dash.nav.regras").to_string(),
@@ -79,6 +85,30 @@ pub fn subpaginas() -> Vec<SubPagina> {
             secao: Destino::Privacidade,
             titulo: || t!("dash.nav.cofre").to_string(),
             construir: cofre::create_page,
+        },
+        SubPagina {
+            destino: Destino::EscritaSelo,
+            secao: Destino::Escrita,
+            titulo: || t!("dash.nav.escrita_selo").to_string(),
+            construir: escrita::selo::create_page,
+        },
+        SubPagina {
+            destino: Destino::EscritaApps,
+            secao: Destino::Escrita,
+            titulo: || t!("dash.nav.escrita_apps").to_string(),
+            construir: escrita::apps::create_page,
+        },
+        SubPagina {
+            destino: Destino::EscritaDesempenho,
+            secao: Destino::Escrita,
+            titulo: || t!("dash.nav.escrita_desempenho").to_string(),
+            construir: escrita::desempenho::create_page,
+        },
+        SubPagina {
+            destino: Destino::EscritaQualidade,
+            secao: Destino::Escrita,
+            titulo: || t!("dash.nav.escrita_qualidade").to_string(),
+            construir: escrita::qualidade::create_page,
         },
         SubPagina {
             destino: Destino::IaModelos,

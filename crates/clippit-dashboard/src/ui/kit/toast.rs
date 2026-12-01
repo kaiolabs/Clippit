@@ -9,7 +9,7 @@ use libadwaita as adw;
 use std::cell::RefCell;
 
 thread_local! {
-    static SOBREPOSICAO: RefCell<Option<glib::WeakRef<adw::ToastOverlay>>> = RefCell::new(None);
+    static SOBREPOSICAO: RefCell<Option<glib::WeakRef<adw::ToastOverlay>>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn instalar(sobreposicao: &adw::ToastOverlay) {

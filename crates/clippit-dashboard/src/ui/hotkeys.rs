@@ -103,6 +103,11 @@ pub fn create_page() -> gtk::Widget {
     page.upcast()
 }
 
+/// Subpágina "Dentro do lançador": os atalhos que só valem com o lançador ou o chat abertos.
+pub fn create_page_lancador() -> gtk::Widget {
+    super::kit::Pagina::nova().construir()
+}
+
 fn pretty(modifier: &str) -> String {
     match modifier.to_lowercase().as_str() {
         "alt" => "Alt".into(),

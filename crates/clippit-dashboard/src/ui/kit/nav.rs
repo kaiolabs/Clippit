@@ -17,8 +17,13 @@ pub enum Destino {
     Ia,
     Lancador,
     // Subpáginas
+    AtalhosLancador,
     PrivacidadeRegras,
     PrivacidadeCofre,
+    EscritaSelo,
+    EscritaApps,
+    EscritaDesempenho,
+    EscritaQualidade,
     IaModelos,
     IaNuvem,
     IaAssistente,
@@ -38,7 +43,7 @@ pub(crate) trait Navegador {
 }
 
 thread_local! {
-    static NAVEGADOR: RefCell<Option<Rc<dyn Navegador>>> = RefCell::new(None);
+    static NAVEGADOR: RefCell<Option<Rc<dyn Navegador>>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn instalar(navegador: Rc<dyn Navegador>) {
