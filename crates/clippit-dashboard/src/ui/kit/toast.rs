@@ -1,7 +1,7 @@
-//! Avisos curtos no pé da janela ("Salvo", "Não consegui salvar…"), no padrão `AdwToast`.
+//! Avisos curtos no pé da janela ("Não consegui salvar…"), no padrão `AdwToast`.
 //!
-//! O painel instala uma única sobreposição na janela principal; qualquer página chama `mostrar`/`erro` sem
-//! precisar saber onde ela está.
+//! O painel instala uma única sobreposição na janela principal; qualquer página chama `erro` sem precisar saber
+//! onde ela está.
 
 use adw::prelude::*;
 use gtk::glib;
@@ -14,11 +14,6 @@ thread_local! {
 
 pub(crate) fn instalar(sobreposicao: &adw::ToastOverlay) {
     SOBREPOSICAO.with(|s| *s.borrow_mut() = Some(sobreposicao.downgrade()));
-}
-
-/// Confirmação rápida de algo que deu certo.
-pub fn mostrar(texto: &str) {
-    enviar(adw::Toast::new(texto));
 }
 
 /// Algo que falhou e o usuário precisa saber: fica mais tempo e passa na frente dos outros avisos.

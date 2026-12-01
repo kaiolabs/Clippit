@@ -4,9 +4,6 @@
 //! vazios, avisos e confirmações. Nenhuma página monta `gtk::Switch`, margens ou caixas de confirmação à mão,
 //! e nenhuma grava configuração por conta própria: quem grava é o `ajustes`, que avisa o usuário se falhar.
 
-// Transitório: enquanto as páginas migram para o kit, nem todo componente tem usuário ainda.
-#![allow(dead_code)]
-
 pub mod ajustes;
 pub mod arquivos;
 pub mod dialogos;

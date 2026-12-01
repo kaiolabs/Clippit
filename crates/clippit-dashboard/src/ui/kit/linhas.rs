@@ -3,8 +3,8 @@
 //! Regra de ouro: se a página precisa de um interruptor, um número, uma escolha, um texto, um botão ou um link
 //! para outra tela, ela pede aqui. Nada de `gtk::Switch` com margens à mão dentro da página.
 
+use super::ajustes;
 use super::nav::{self, Destino};
-use super::{ajustes, selos};
 use crate::ui::conf;
 use adw::prelude::*;
 use clippit_core::Config;
@@ -230,13 +230,4 @@ pub fn linha_link_resumo(
     linha.set_activatable(true);
     linha.connect_activated(move |_| nav::ir_para(destino));
     linha
-}
-
-/// Selo "Ligado"/"Desligado" para uma linha que só mostra o estado.
-pub fn selo_ligado(ligado: bool, rotulo_ligado: &str, rotulo_desligado: &str) -> gtk::Label {
-    if ligado {
-        selos::selo(rotulo_ligado, selos::Tom::Ligado)
-    } else {
-        selos::selo(rotulo_desligado, selos::Tom::Neutro)
-    }
 }

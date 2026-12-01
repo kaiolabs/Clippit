@@ -35,9 +35,6 @@ pub enum Destino {
 /// O que o painel sabe fazer de navegação; o `shell` implementa e instala.
 pub(crate) trait Navegador {
     fn ir_para(&self, destino: Destino);
-    /// Abre uma subpágina avulsa por cima da seção atual (para detalhes que não têm endereço próprio).
-    fn empurrar(&self, titulo: &str, pagina: gtk::Widget);
-    fn voltar(&self);
     /// Refaz a janela inteira, por exemplo depois de trocar o idioma.
     fn recarregar(&self);
 }
@@ -60,14 +57,6 @@ fn com_navegador(acao: impl FnOnce(&dyn Navegador)) {
 
 pub fn ir_para(destino: Destino) {
     com_navegador(|n| n.ir_para(destino));
-}
-
-pub fn empurrar(titulo: &str, pagina: gtk::Widget) {
-    com_navegador(|n| n.empurrar(titulo, pagina));
-}
-
-pub fn voltar() {
-    com_navegador(|n| n.voltar());
 }
 
 pub fn recarregar() {

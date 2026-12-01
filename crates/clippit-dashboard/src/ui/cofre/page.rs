@@ -180,18 +180,7 @@ impl ContextoUi {
             FaseCofre::Travado => selos::Tom::Aviso,
             FaseCofre::Aberto => selos::Tom::Ligado,
         };
-        self.selo_estado.set_text(&rotulo);
-        for classe in ["selo", "selo-ligado", "selo-aviso", "selo-destaque"] {
-            self.selo_estado.remove_css_class(classe);
-        }
-        let _ = tom;
-        self.selo_estado.add_css_class("selo");
-        match tom {
-            selos::Tom::Ligado => self.selo_estado.add_css_class("selo-ligado"),
-            selos::Tom::Aviso => self.selo_estado.add_css_class("selo-aviso"),
-            selos::Tom::Destaque => self.selo_estado.add_css_class("selo-destaque"),
-            selos::Tom::Neutro => {}
-        }
+        selos::atualizar(&self.selo_estado, &rotulo, tom);
         self.aplicar_fase(fase);
     }
 

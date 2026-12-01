@@ -10,8 +10,6 @@ pub enum Tom {
     Ligado,
     /// Pede atenção ("Falta entrar", "Não instalado").
     Aviso,
-    /// Destaque (a opção recomendada).
-    Destaque,
 }
 
 impl Tom {
@@ -20,17 +18,25 @@ impl Tom {
             Tom::Neutro => "off",
             Tom::Ligado => "on",
             Tom::Aviso => "warn",
-            Tom::Destaque => "accent",
         }
     }
 }
 
 pub fn selo(texto: &str, tom: Tom) -> gtk::Label {
-    let selo = gtk::Label::new(Some(texto));
+    let selo = gtk::Label::new(None);
     selo.add_css_class("clip-pill");
-    selo.add_css_class(tom.classe());
     selo.set_valign(gtk::Align::Center);
+    atualizar(&selo, texto, tom);
     selo
+}
+
+/// Troca o texto e o tom de um selo que já está na tela (o estado do cofre, por exemplo, muda sem refazer a linha).
+pub fn atualizar(selo: &gtk::Label, texto: &str, tom: Tom) {
+    selo.set_text(texto);
+    for antigo in [Tom::Neutro, Tom::Ligado, Tom::Aviso] {
+        selo.remove_css_class(antigo.classe());
+    }
+    selo.add_css_class(tom.classe());
 }
 
 /// Uma tecla de atalho ("Alt+K") desenhada como tecla.

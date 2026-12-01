@@ -32,11 +32,6 @@ impl Pagina {
         self
     }
 
-    /// Acrescenta um bloco depois de a página já ter sido montada em partes (por exemplo, dentro de um laço).
-    pub fn adicionar(&self, bloco: &impl IsA<gtk::Widget>) {
-        self.conteudo.append(bloco);
-    }
-
     pub fn construir(self) -> gtk::Widget {
         let coluna = adw::Clamp::builder()
             .maximum_size(LARGURA_MAXIMA_SP)

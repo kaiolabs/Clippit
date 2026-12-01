@@ -13,10 +13,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// Mesma largura das páginas montadas com o `kit::Pagina`, para as que ainda usam `AdwPreferencesPage`.
-const LARGURA_LEGADA_SP: i32 = 800;
-const LIMIAR_LEGADO_SP: i32 = 560;
-
 pub struct Painel {
     sobreposicao: adw::ToastOverlay,
     pilha: adw::NavigationView,
@@ -155,14 +151,6 @@ impl Navegador for Painel {
         }
     }
 
-    fn empurrar(&self, titulo: &str, pagina: gtk::Widget) {
-        self.pilha.push(&envolver(titulo, &pagina));
-    }
-
-    fn voltar(&self) {
-        self.pilha.pop();
-    }
-
     fn recarregar(&self) {
         let sobreposicao = self.sobreposicao.clone();
         let inicial = self.secao_atual.get().unwrap_or(Destino::Geral);
@@ -195,34 +183,8 @@ fn pagina_da_barra_lateral(barra: &gtk::ListBox) -> adw::NavigationPage {
 /// Põe uma página dentro de uma `AdwNavigationPage` com a sua própria barra de título (que ganha o botão de
 /// voltar sozinha quando a página está empilhada).
 fn envolver(titulo: &str, conteudo: &gtk::Widget) -> adw::NavigationPage {
-    largura_legada(conteudo);
     let vista = adw::ToolbarView::new();
     vista.add_top_bar(&adw::HeaderBar::new());
     vista.set_content(Some(conteudo));
     adw::NavigationPage::new(&vista, titulo)
-}
-
-/// As páginas que ainda são `AdwPreferencesPage` ficam com a mesma largura das demais. O `AdwClamp` interno
-/// delas não é exposto pela biblioteca, então é preciso achá-lo.
-fn largura_legada(pagina: &gtk::Widget) {
-    fn procurar(w: &gtk::Widget) -> Option<adw::Clamp> {
-        if let Some(c) = w.downcast_ref::<adw::Clamp>() {
-            return Some(c.clone());
-        }
-        let mut filho = w.first_child();
-        while let Some(f) = filho {
-            if let Some(c) = procurar(&f) {
-                return Some(c);
-            }
-            filho = f.next_sibling();
-        }
-        None
-    }
-    if !pagina.is::<adw::PreferencesPage>() {
-        return;
-    }
-    if let Some(clamp) = procurar(pagina) {
-        clamp.set_maximum_size(LARGURA_LEGADA_SP);
-        clamp.set_tightening_threshold(LIMIAR_LEGADO_SP);
-    }
 }
