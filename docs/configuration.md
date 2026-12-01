@@ -390,7 +390,7 @@ Two small additions to the launcher search. Both run locally; nothing here sends
 
 | Key | Default | Meaning |
 |---|---|---|
-| `devtools` | `true` | Developer toolbox in the launcher (`>` or command **Ferramentas de desenvolvedor**): JSON, Base64, URL, hashes (SHA-256/SHA-1/MD5 via `GLib.Checksum`), UUID v4 (from the system random generator), timestamps, case transforms, JWT decode (read-only, no signature check), counts. Purely local JS; entries over ~1 MiB are rejected. Turn off in **Settings → Funcionalidades**. |
+| `devtools` | `true` | Developer toolbox in the launcher (`>` or command **Ferramentas de desenvolvedor**): JSON, Base64, URL, hashes (SHA-256/SHA-1/MD5 via `GLib.Checksum`), UUID v4 (from the system random generator), timestamps, case transforms, JWT decode (read-only, no signature check), counts. Purely local JS; entries over ~1 MiB are rejected. Turn off in **Settings → Launcher**. |
 | `cofre` | `true` | Vault UI in the GNOME launcher: encrypted file for secrets (text only); **not** full-history encryption. Open via command **Cofre** or `atalho_cofre` when set. |
 | `cofre_limpar_copia_s` | `30` | After copying a vault secret to the clipboard, clear the clipboard after this many seconds **only if** the text is still unchanged (`0` = never). |
 | `atalho_cofre` | `desligado` | Global shortcut to open the vault in the launcher (only when `cofre=true`). |
