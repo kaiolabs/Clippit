@@ -21,7 +21,7 @@ dash:
     apagar_antigos_desc: "0 = nunca apagar por idade"
     apps_desc: "O Clippit não guarda nada do que vem desses apps. Use só o nome curto do app, sem caminho."
     apps_link_titulo: "Apps que não são copiados"
-    apps_link_desc: "O Clippit ignora o que vem desses apps, como gerenciadores de senha"
+    apps_link_desc: "Sua lista de apps; o Clippit ignora tudo o que vem deles"
     apps_resumo_nenhum: "Nenhum"
     apps_resumo_um: "1 app"
     apps_resumo_varios: "%{n} apps"

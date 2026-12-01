@@ -21,7 +21,7 @@ dash:
     apagar_antigos_desc: "0 = never delete by age"
     apps_desc: "Clippit saves nothing that comes from these apps. Use just the short app name, no path."
     apps_link_titulo: "Apps that are not copied"
-    apps_link_desc: "Clippit ignores what comes from these apps, such as password managers"
+    apps_link_desc: "Your own list of apps; Clippit ignores everything that comes from them"
     apps_resumo_nenhum: "None"
     apps_resumo_um: "1 app"
     apps_resumo_varios: "%{n} apps"
