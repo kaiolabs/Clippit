@@ -43,7 +43,8 @@ const TELAS: [(&str, Destino); 19] = [
 ];
 
 /// Deixa o GTK trabalhar por `ms`: estilo, medidas, desenho e as respostas que chegam de outras threads.
-fn bombear(ms: u64) {
+/// (Aberto ao crate para que janelas fora do painel, como o seletor de modelos, tenham o seu próprio teste de QA.)
+pub(crate) fn bombear(ms: u64) {
     let contexto = glib::MainContext::default();
     let fim = Instant::now() + Duration::from_millis(ms);
     while Instant::now() < fim {
@@ -54,7 +55,7 @@ fn bombear(ms: u64) {
 
 /// Grava a janela como está agora. Devolve `false` se ela não desenhou nada (acontece enquanto uma tela ainda
 /// está se montando); quem chama tenta de novo depois de esperar mais um pouco.
-fn salvar(janela: &adw::Window, caminho: &str) -> bool {
+pub(crate) fn salvar(janela: &adw::Window, caminho: &str) -> bool {
     let desenho = gtk::WidgetPaintable::new(Some(janela));
     let instantaneo = gtk::Snapshot::new();
     desenho.snapshot(
