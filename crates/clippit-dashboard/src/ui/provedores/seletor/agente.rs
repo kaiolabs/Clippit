@@ -2,6 +2,7 @@
 //!
 //! Funções puras sobre o bloco `agente` do JSON e sobre o `corretor.conf`.
 
+use rust_i18n::t;
 use serde_json::Value;
 
 pub const CHAVE_ACESSO: &str = "acesso_chat";
@@ -106,19 +107,31 @@ pub fn rotulo_acesso(agente: &Agente, id: &str) -> String {
 
 pub fn rotulo_acesso_id(id: &str) -> String {
     match id {
-        "perguntar" => "Pede aprovação".into(),
-        "leitura" => "Só ler".into(),
-        "edicoes" => "Aceitar edições".into(),
-        "automatico" => "Automático".into(),
-        "total" => "Acesso total".into(),
+        "perguntar" => t!("dash.seletor.acesso_perguntar").into_owned(),
+        "leitura" => t!("dash.seletor.acesso_leitura").into_owned(),
+        "edicoes" => t!("dash.seletor.acesso_edicoes").into_owned(),
+        "automatico" => t!("dash.seletor.acesso_automatico").into_owned(),
+        "total" => t!("dash.seletor.acesso_total").into_owned(),
         other => other.to_string(),
     }
 }
 
-pub fn rotulo_modo_curto(modo: &str) -> &'static str {
-    match modo {
-        MODO_TERMINAL => "Terminal",
-        _ => "Conversa no Clippit",
+pub fn descricao_acesso_id(id: &str) -> String {
+    match id {
+        "perguntar" => t!("dash.seletor.acesso_perguntar_desc").into_owned(),
+        "leitura" => t!("dash.seletor.acesso_leitura_desc").into_owned(),
+        "edicoes" => t!("dash.seletor.acesso_edicoes_desc").into_owned(),
+        "automatico" => t!("dash.seletor.acesso_automatico_desc").into_owned(),
+        "total" => t!("dash.seletor.acesso_total_desc").into_owned(),
+        other => other.to_string(),
+    }
+}
+
+pub fn rotulo_modo_curto(modo: &str) -> String {
+    if modo == MODO_TERMINAL {
+        t!("dash.seletor.modo_terminal").into_owned()
+    } else {
+        t!("dash.seletor.modo_conversa").into_owned()
     }
 }
 
@@ -202,11 +215,13 @@ mod tests {
 
     #[test]
     fn resumo_curto_para_a_pagina_modelos() {
-        let a = agente_claude();
-        assert_eq!(
-            resumo_acesso_modo(&a, "perguntar", MODO_CONVERSA),
-            "Pedir aprovação · Conversa no Clippit"
-        );
+        crate::ui::testes_i18n::com_idioma("pt", || {
+            let a = agente_claude();
+            assert_eq!(
+                resumo_acesso_modo(&a, "perguntar", MODO_CONVERSA),
+                "Pedir aprovação · Conversa no Clippit"
+            );
+        });
     }
 
     #[test]

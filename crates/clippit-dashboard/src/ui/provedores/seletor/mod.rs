@@ -19,6 +19,9 @@ mod provedor;
 mod tarefas;
 mod usar_em;
 
+#[cfg(test)]
+mod qa_visual;
+
 use gtk::prelude::*;
 use janela::{abrir, Entrada};
 use serde_json::Value;

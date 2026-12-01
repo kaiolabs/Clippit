@@ -4,6 +4,7 @@
 
 use super::super::apresentacao::{estado_provedor_estatico, titulo_provedor, Tom};
 use super::agente::{parse_agente_provedor, Agente};
+use rust_i18n::t;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -58,13 +59,27 @@ impl ItemProvedor {
         if self.pronto() {
             return None;
         }
-        let o_que_fazer = match self.estado {
-            "Sem chave" => "Salve a chave de API em Provedores de IA para usar este provedor.",
-            "Não instalado" => "Instale o programa em Provedores de IA para usar este provedor.",
-            "Falta entrar" => "Entre na sua conta em Provedores de IA para usar este provedor.",
-            _ => "Veja o que falta em Provedores de IA para usar este provedor.",
+        let sem_chave = t!("dash.nuvem.selo_sem_chave");
+        let nao_instalado = t!("dash.nuvem.selo_nao_instalado");
+        let falta_entrar = t!("dash.nuvem.selo_falta_entrar");
+        let o_que_fazer = if self.estado == sem_chave.as_ref() {
+            t!("dash.seletor.impedimento_sem_chave")
+        } else if self.estado == nao_instalado.as_ref() {
+            t!("dash.seletor.impedimento_nao_instalado")
+        } else if self.estado == falta_entrar.as_ref() {
+            t!("dash.seletor.impedimento_falta_entrar")
+        } else {
+            t!("dash.seletor.impedimento_generico")
         };
-        Some(format!("{}: {}. {o_que_fazer}", self.nome, self.estado))
+        Some(
+            t!(
+                "dash.seletor.impedimento_resumo",
+                nome = self.nome,
+                estado = self.estado,
+                acao = o_que_fazer
+            )
+            .into_owned(),
+        )
     }
 }
 
@@ -144,7 +159,7 @@ mod tests {
 
     #[test]
     fn nome_estado_e_capacidades_como_na_pagina() {
-        crate::ui::testes_i18n::com_idioma("pt", || nome_estado_e_capacidades_como_na_pagina_corpo());
+        crate::ui::testes_i18n::com_idioma("pt", nome_estado_e_capacidades_como_na_pagina_corpo);
     }
 
     fn nome_estado_e_capacidades_como_na_pagina_corpo() {
@@ -191,13 +206,19 @@ mod tests {
 
     #[test]
     fn so_o_pronto_pode_receber_um_modelo() {
+        crate::ui::testes_i18n::com_idioma("pt", so_o_pronto_pode_receber_um_modelo_corpo);
+    }
+
+    fn so_o_pronto_pode_receber_um_modelo_corpo() {
         let todos = itens(&dados());
         let por_id = |id: &str| todos.iter().find(|i| i.id == id).unwrap().clone();
         assert_eq!(por_id("openai").impedimento(), None);
         assert_eq!(por_id("ollama").impedimento(), None);
         assert_eq!(
             por_id("openrouter").impedimento().as_deref(),
-            Some("OpenRouter: Sem chave. Salve a chave de API em Provedores de IA para usar este provedor.")
+            Some(
+                "OpenRouter: Sem chave. Salve a chave de API em Nuvem e assinaturas para usar este provedor."
+            )
         );
         let codex = por_id("cli-codex").impedimento().unwrap();
         assert!(

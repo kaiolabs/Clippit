@@ -4,6 +4,7 @@
 use super::super::widgets::botao;
 use super::modelo::{contexto_extenso, preco_extenso, Colunas, Modelo};
 use gtk::prelude::*;
+use rust_i18n::t;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -50,7 +51,7 @@ impl Detalhes {
         let conteudo = gtk::Box::new(gtk::Orientation::Vertical, 0);
         raiz.set_child(Some(&conteudo));
 
-        let vazio = gtk::Label::new(Some("Selecione um modelo para ver os detalhes."));
+        let vazio = gtk::Label::new(Some(&t!("dash.seletor.selecione_modelo")));
         vazio.add_css_class("clip-muted");
         vazio.set_wrap(true);
         vazio.set_justify(gtk::Justification::Center);
@@ -89,8 +90,8 @@ impl Detalhes {
         corpo.append(&descricao);
 
         let acoes = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let copiar = botao("Copiar id");
-        let em_uso = gtk::Label::new(Some("Em uso nesta tarefa"));
+        let copiar = botao(&t!("dash.seletor.copiar_id"));
+        let em_uso = gtk::Label::new(Some(&t!("dash.seletor.em_uso_tarefa")));
         em_uso.add_css_class("clip-pill");
         em_uso.add_css_class("accent");
         em_uso.set_valign(gtk::Align::Center);
@@ -110,9 +111,7 @@ impl Detalhes {
         fatos.set_margin_top(4);
         corpo.append(&fatos);
 
-        let sem_dados = gtk::Label::new(Some(
-            "Este provedor só informa o nome do modelo: não há contexto nem preço para mostrar.",
-        ));
+        let sem_dados = gtk::Label::new(Some(&t!("dash.seletor.sem_dados_provedor")));
         sem_dados.add_css_class("clip-muted");
         sem_dados.set_wrap(true);
         sem_dados.set_xalign(0.0);
@@ -121,19 +120,23 @@ impl Detalhes {
         let avisos = gtk::Box::new(gtk::Orientation::Vertical, 8);
         corpo.append(&avisos);
 
+        let rotulo_copiar = t!("dash.seletor.copiar_id").into_owned();
+        let rotulo_copiado = t!("dash.seletor.copiado").into_owned();
         let para_copiar = Rc::new(RefCell::new(String::new()));
         copiar.connect_clicked({
             let para_copiar = para_copiar.clone();
+            let rotulo_copiar = rotulo_copiar.clone();
             move |b| {
                 if let Some(tela) = gtk::gdk::Display::default() {
                     tela.clipboard().set_text(&para_copiar.borrow());
                 }
-                b.set_label("Copiado");
+                b.set_label(&rotulo_copiado);
                 let b = b.clone();
+                let rotulo_copiar = rotulo_copiar.clone();
                 gtk::glib::timeout_add_local_once(
                     std::time::Duration::from_millis(1500),
                     move || {
-                        b.set_label("Copiar id");
+                        b.set_label(&rotulo_copiar);
                     },
                 );
             }
@@ -184,26 +187,41 @@ impl Detalhes {
         while let Some(filho) = self.fatos.first_child() {
             self.fatos.remove(&filho);
         }
-        let mut linhas: Vec<(&str, String)> = Vec::new();
+        let gratis_rotulo = t!("dash.seletor.gratis");
+        let mut linhas: Vec<(String, String)> = Vec::new();
         if c.colunas.contexto {
             linhas.push((
-                "Contexto",
-                m.contexto
-                    .map_or("Não informado".to_string(), contexto_extenso),
+                t!("dash.seletor.rotulo_contexto").into_owned(),
+                m.contexto.map_or(
+                    t!("dash.seletor.nao_informado").into_owned(),
+                    contexto_extenso,
+                ),
             ));
         }
         if c.colunas.preco {
-            linhas.push(("Entrada", preco_extenso(m.entrada, m.gratis)));
-            linhas.push(("Saída", preco_extenso(m.saida, m.gratis)));
+            linhas.push((
+                t!("dash.seletor.rotulo_entrada").into_owned(),
+                preco_extenso(m.entrada, m.gratis),
+            ));
+            linhas.push((
+                t!("dash.seletor.rotulo_saida").into_owned(),
+                preco_extenso(m.saida, m.gratis),
+            ));
         }
         if c.colunas.tools {
-            linhas.push(("Ferramentas", sim_ou_nao(m.tools)));
+            linhas.push((
+                t!("dash.seletor.rotulo_ferramentas").into_owned(),
+                sim_ou_nao(m.tools),
+            ));
         }
         if c.colunas.visao {
-            linhas.push(("Visão", sim_ou_nao(m.visao)));
+            linhas.push((
+                t!("dash.seletor.rotulo_visao").into_owned(),
+                sim_ou_nao(m.visao),
+            ));
         }
         for (i, (rotulo, valor)) in linhas.iter().enumerate() {
-            let r = gtk::Label::new(Some(rotulo));
+            let r = gtk::Label::new(Some(rotulo.as_str()));
             r.add_css_class("clip-muted");
             r.set_xalign(0.0);
             r.set_yalign(0.0);
@@ -211,7 +229,7 @@ impl Detalhes {
             v.set_wrap(true);
             v.set_xalign(0.0);
             v.set_hexpand(true);
-            if m.gratis && valor == "Grátis" {
+            if m.gratis && valor == &*gratis_rotulo {
                 v.add_css_class("clip-gratis");
             }
             self.fatos.attach(&r, 0, i as i32, 1, 1);
@@ -242,11 +260,10 @@ fn sem_nada_a_mostrar(colunas: Colunas, m: &Modelo) -> bool {
 
 fn sim_ou_nao(v: Option<bool>) -> String {
     match v {
-        Some(true) => "Sim",
-        Some(false) => "Não",
-        None => "Não informado",
+        Some(true) => t!("dash.seletor.sim").into_owned(),
+        Some(false) => t!("dash.seletor.nao").into_owned(),
+        None => t!("dash.seletor.nao_informado").into_owned(),
     }
-    .to_string()
 }
 
 #[cfg(test)]
@@ -255,9 +272,11 @@ mod tests {
 
     #[test]
     fn sim_nao_ou_nao_informado() {
-        assert_eq!(sim_ou_nao(Some(true)), "Sim");
-        assert_eq!(sim_ou_nao(Some(false)), "Não");
-        assert_eq!(sim_ou_nao(None), "Não informado");
+        crate::ui::testes_i18n::com_idioma("pt", || {
+            assert_eq!(sim_ou_nao(Some(true)), "Sim");
+            assert_eq!(sim_ou_nao(Some(false)), "Não");
+            assert_eq!(sim_ou_nao(None), "Não informado");
+        });
     }
 
     #[test]
