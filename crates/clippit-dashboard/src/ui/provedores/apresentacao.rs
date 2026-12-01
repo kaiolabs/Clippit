@@ -363,10 +363,12 @@ mod tests {
             subtitulo_provedor(&provedor_json("groq")),
             "Inferência muito rápida (tem plano gratuito)."
         );
-        assert_eq!(
-            subtitulo_provedor(&provedor_json("casa")),
-            "Adicionado por você"
-        );
+        crate::ui::testes_i18n::com_idioma("pt", || {
+            assert_eq!(
+                subtitulo_provedor(&provedor_json("casa")),
+                "Adicionado por você"
+            );
+        });
         assert_eq!(subtitulo_provedor(&json!({"descricao": ""})), "");
     }
 
