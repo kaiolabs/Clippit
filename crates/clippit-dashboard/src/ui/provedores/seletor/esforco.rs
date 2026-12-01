@@ -5,6 +5,7 @@
 //! o que cada nível quer dizer ficam em `crate::ui::esforco`.
 
 use crate::ui::esforco::{opcoes, opcoes_assinatura, Opcao};
+use rust_i18n::t;
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -42,12 +43,12 @@ impl Esforco {
         corpo.set_margin_bottom(14);
         raiz.append(&corpo);
 
-        let titulo = gtk::Label::new(Some("Esforço"));
+        let titulo = gtk::Label::new(Some(&t!("dash.modelos.esforco_chip")));
         titulo.add_css_class("clip-nome");
         titulo.set_xalign(0.0);
         corpo.append(&titulo);
 
-        let ajuda = gtk::Label::new(Some("Quanto o modelo raciocina antes de responder."));
+        let ajuda = gtk::Label::new(Some(&t!("dash.modelos.esforco_cartao_desc")));
         ajuda.add_css_class("clip-muted");
         ajuda.set_wrap(true);
         ajuda.set_xalign(0.0);

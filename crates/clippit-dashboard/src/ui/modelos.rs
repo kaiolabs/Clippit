@@ -6,10 +6,17 @@ use super::backend::{corrector, run_async, stream};
 use super::conf;
 use super::esforco;
 use super::ia_ref::{
-    chave_e_tarefa_modelo, corretor_rejeita_referencia, iguais_outras_tarefas, is_referencia_nuvem,
-    mapa_rapido_de_provedores, nome_programa_corretor, parse_referencia_nuvem, rotulo_curto_nuvem,
-    texto_aviso_corretor, OPCAO_NUVEM,
+    chave_e_tarefa_modelo, corretor_rejeita_referencia, descricao_tarefa, iguais_outras_tarefas,
+    is_referencia_nuvem, mapa_rapido_de_provedores, nome_programa_corretor, nome_tarefa,
+    parse_referencia_nuvem, rotulo_curto_nuvem, texto_aviso_corretor, OPCAO_NUVEM,
 };
+use super::kit::ajustes;
+use super::kit::arquivos::{escolher_arquivo, Filtro};
+use super::kit::dialogos::informar;
+use super::kit::linhas::{botao, grupo, linha_com_selos, linha_link, Estilo};
+use super::kit::nav::Destino;
+use super::kit::pagina::Pagina;
+use super::kit::selos::{selo, Tom};
 use super::provedores;
 use super::provedores::seletor::agente::{
     rotulo_acesso_id, rotulo_modo_curto, CHAVE_ACESSO, CHAVE_MODO,
@@ -18,6 +25,7 @@ use super::style;
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
+use rust_i18n::t;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -58,8 +66,8 @@ type Refazer = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 struct ModelChoice {
     row: adw::ComboRow,
     key: &'static str,
-    kind: &'static str,                  // texto, visao ou embed
-    default_label: Option<&'static str>, // opção sem arquivo (valor vazio)
+    kind: &'static str,            // texto, visao ou embed
+    default_label: Option<String>, // opção sem arquivo (valor vazio)
     permite_nuvem: bool,
     /// Terceiro campo: copiar `esforco_<tarefa>` desta tarefa ao escolher.
     options: RefCell<Vec<(String, String, Option<&'static str>)>>,
@@ -80,8 +88,8 @@ impl ModelChoice {
         rapido: &HashMap<String, bool>,
     ) {
         let mut opts: Vec<(String, String, Option<&'static str>)> = Vec::new();
-        if let Some(d) = self.default_label {
-            opts.push((d.to_string(), String::new(), None));
+        if let Some(d) = &self.default_label {
+            opts.push((d.clone(), String::new(), None));
         }
         for m in locals
             .iter()
@@ -111,7 +119,11 @@ impl ModelChoice {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
-            opts.push((format!("{name} (arquivo escolhido)"), cur.clone(), None));
+            opts.push((
+                t!("dash.modelos.arquivo_escolhido", nome = name).into(),
+                cur.clone(),
+                None,
+            ));
         }
         if self.permite_nuvem {
             for (origem, rotulo, referencia) in iguais_outras_tarefas(self.key, Some(rapido)) {
@@ -119,9 +131,17 @@ impl ModelChoice {
                     opts.push((rotulo, referencia, Some(origem)));
                 }
             }
-            opts.push(("Escolher modelo…".into(), OPCAO_NUVEM.into(), None));
+            opts.push((
+                t!("dash.modelos.opcao_escolher_modelo").into(),
+                OPCAO_NUVEM.into(),
+                None,
+            ));
         }
-        opts.push(("Escolher arquivo…".into(), PICK.into(), None));
+        opts.push((
+            t!("dash.modelos.opcao_escolher_arquivo").into(),
+            PICK.into(),
+            None,
+        ));
         self.filling.set(true);
         let names: Vec<&str> = opts.iter().map(|o| o.0.as_str()).collect();
         self.row.set_model(Some(&gtk::StringList::new(&names)));
@@ -159,12 +179,11 @@ impl ModelChoice {
         let guardado = conf::get(&chave)
             .map(|n| n.trim().to_string())
             .filter(|n| !n.is_empty());
-        chip.set_label(&format!(
-            "Esforço · {}",
-            guardado
-                .as_deref()
-                .map_or("Auto".to_string(), esforco::rotulo_pilula)
-        ));
+        let nivel = guardado.as_deref().map_or_else(
+            || t!("dash.modelos.esforco_auto").into(),
+            esforco::rotulo_pilula,
+        );
+        chip.set_label(&t!("dash.modelos.esforco_chip_rotulo", nivel = nivel));
         chip.set_popover(Some(&popover_esforco(
             &niveis,
             guardado.as_deref(),
@@ -181,19 +200,17 @@ impl ModelChoice {
     }
 }
 
-/// Onde cada tarefa de IA é usada, para quem escolhe o modelo saber o que está trocando.
-const DESCRICAO_CORRETOR: &str = "Corrige o que você digita em qualquer campo (Alt+O e Alt+S)";
-const DESCRICAO_CHAT: &str = "Conversa do Alt+I e o \"?\" no lançador";
-const DESCRICAO_ASSISTENTE: &str = "Alt+K: lê a conversa em foco e sugere a sua resposta";
-const DESCRICAO_ACOES: &str = "Alt+A: resume, traduz, explica ou reescreve o texto selecionado";
-const DESCRICAO_DOUTOR: &str = "Analisa os erros novos do Clippit em segundo plano";
-
 /// A descrição do Chat, com o que ele faz quando o modelo é um programa que trabalha sozinho.
 fn subtitulo_chat(agente: &str) -> String {
     if agente.is_empty() {
-        DESCRICAO_CHAT.to_string()
+        descricao_tarefa("chat")
     } else {
-        format!("{DESCRICAO_CHAT} · {agente}")
+        t!(
+            "dash.modelos.chat_agente",
+            chat = descricao_tarefa("chat"),
+            agente = agente
+        )
+        .into()
     }
 }
 
@@ -231,7 +248,7 @@ fn popover_esforco(
     corpo.set_margin_top(12);
     corpo.set_margin_bottom(12);
     corpo.set_size_request(300, -1);
-    let titulo = gtk::Label::new(Some("Esforço"));
+    let titulo = gtk::Label::new(Some(&t!("dash.modelos.esforco_chip")));
     titulo.add_css_class("clip-nome");
     titulo.set_xalign(0.0);
     corpo.append(&titulo);
@@ -259,9 +276,10 @@ fn popover_esforco(
     let montando = Rc::new(Cell::new(true));
     let mut primeiro: Option<gtk::ToggleButton> = None;
     for (i, nivel) in linhas.iter().enumerate() {
-        let texto = nivel
-            .as_deref()
-            .map_or("Auto".to_string(), esforco::rotulo_pilula);
+        let texto = nivel.as_deref().map_or_else(
+            || t!("dash.modelos.esforco_auto").into(),
+            esforco::rotulo_pilula,
+        );
         let b = gtk::ToggleButton::with_label(&texto);
         b.add_css_class("clip-nivel");
         b.set_focus_on_click(false);
@@ -284,16 +302,17 @@ fn popover_esforco(
                     return;
                 }
                 let nivel = linhas[i].clone();
-                frase.set_text(match &nivel {
+                let texto = match &nivel {
                     Some(n) => esforco::descricao(n),
-                    None => "O programa decide o nível de esforço para esta tarefa.",
-                });
+                    None => t!("dash.modelos.esforco_decide_tarefa").into(),
+                };
+                frase.set_text(&texto);
                 if montando.get() {
                     return;
                 }
                 let novo = nivel.unwrap_or_default();
                 if conf::get(&chave).unwrap_or_default().trim() != novo {
-                    conf::set(&chave, &novo);
+                    ajustes::salvar_conf(&chave, &novo);
                 }
                 let f = refazer.borrow().clone();
                 if let Some(f) = f {
@@ -305,10 +324,11 @@ fn popover_esforco(
     }
     montando.set(false);
     // A pílula que já nasce ligada não dispara o aviso: a frase dela entra aqui.
-    frase.set_text(match &linhas[posicao] {
+    let frase_inicial = match &linhas[posicao] {
         Some(n) => esforco::descricao(n),
-        None => "O programa decide o nível de esforço para esta tarefa.",
-    });
+        None => t!("dash.modelos.esforco_decide_tarefa").into(),
+    };
+    frase.set_text(&frase_inicial);
     pop.set_child(Some(&corpo));
     pop
 }
@@ -322,7 +342,7 @@ fn esquecer_esforco(key: &str) {
     };
     let chave = esforco::chave(tarefa);
     if conf::get(&chave).is_some_and(|v| !v.trim().is_empty()) {
-        conf::set(&chave, "");
+        ajustes::salvar_conf(&chave, "");
     }
 }
 
@@ -387,7 +407,6 @@ fn label_factory(compact: bool) -> gtk::SignalListItemFactory {
 type Choices = Rc<RefCell<Vec<(Rc<ModelChoice>, String)>>>;
 
 pub fn create_page() -> gtk::Widget {
-    let page = adw::PreferencesPage::new();
     let data = Rc::new(RefCell::new(info()));
     let rapido: Rc<RefCell<HashMap<String, bool>>> = Rc::new(RefCell::new(HashMap::new()));
     let choices: Choices = Rc::new(RefCell::new(Vec::new()));
@@ -427,7 +446,7 @@ pub fn create_page() -> gtk::Widget {
                       subtitle: &str,
                       key: &'static str,
                       kind: &'static str,
-                      default_label: Option<&'static str>,
+                      default_label: Option<String>,
                       fallback: String,
                       permite_nuvem: bool| {
         let row = adw::ComboRow::new();
@@ -441,8 +460,10 @@ pub fn create_page() -> gtk::Widget {
             b.add_css_class("clip-nivel");
             b.set_valign(gtk::Align::Center);
             b.set_visible(false);
-            b.set_tooltip_text(Some("Quanto o modelo raciocina nesta tarefa"));
-            b.update_property(&[gtk::accessible::Property::Label("Esforço do modelo")]);
+            b.set_tooltip_text(Some(&t!("dash.modelos.esforco_chip_tooltip")));
+            b.update_property(&[gtk::accessible::Property::Label(&t!(
+                "dash.modelos.esforco_chip_acessivel"
+            ))]);
             row.add_suffix(&b);
             b
         });
@@ -518,16 +539,13 @@ pub fn create_page() -> gtk::Widget {
                 && corretor_rejeita_referencia(&value, &rapido2.borrow())
             {
                 let parent = crate::ui::janela_de_cima(r);
-                let dialog = adw::MessageDialog::new(
-                    parent.as_ref(),
-                    Some("Corretor não pode usar este programa"),
-                    Some(
-                        "O Corretor precisa responder em menos de 1 segundo. Escolha outro modelo.",
-                    ),
-                );
-                dialog.add_response("ok", "Entendi");
-                dialog.set_default_response(Some("ok"));
-                dialog.present();
+                if let Some(p) = parent.as_ref() {
+                    informar(
+                        p,
+                        &t!("dash.modelos.dialog_corretor_titulo"),
+                        &t!("dash.modelos.dialog_corretor_corpo"),
+                    );
+                }
                 let (c3, data3, fallback3, rapido3) = (
                     c2.clone(),
                     data2.clone(),
@@ -540,17 +558,17 @@ pub fn create_page() -> gtk::Widget {
                 return;
             }
             if conf::get(key).unwrap_or_default() != value {
-                conf::set(key, &value);
+                ajustes::salvar_conf(key, &value);
                 if let Some(origem) = copiar_esforco_de {
                     let de = conf::get(&esforco::chave(origem));
                     let para = chave_e_tarefa_modelo(key).map(|(t, _)| esforco::chave(t));
                     if let (Some(para), Some(nivel)) = (para, de) {
                         if nivel.trim().is_empty() {
                             if conf::get(&para).is_some_and(|v| !v.trim().is_empty()) {
-                                conf::set(&para, "");
+                                ajustes::salvar_conf(&para, "");
                             }
                         } else {
-                            conf::set(&para, &nivel);
+                            ajustes::salvar_conf(&para, &nivel);
                         }
                     }
                 } else if !is_referencia_nuvem(&value) {
@@ -582,56 +600,68 @@ pub fn create_page() -> gtk::Widget {
     let d = data.borrow().clone();
 
     // ---- Onde roda
-    let run = adw::PreferencesGroup::new();
-    run.set_title("Onde roda");
-    run.set_description(Some(
-        "Os modelos locais rodam no seu computador. A nuvem só é usada se você ligar em Provedores de IA.",
+    let run = grupo(
+        &t!("dash.modelos.onde_titulo"),
+        Some(&t!("dash.modelos.onde_desc")),
+    );
+    run.add(&linha_link(
+        &t!("dash.modelos.nuvem_link_titulo"),
+        &t!("dash.modelos.nuvem_link_desc"),
+        Destino::IaNuvem,
     ));
     if d["llama"].is_null() {
         run.add(&download_row(
-            "Motor da IA (llama.cpp)",
-            "Ainda não instalado: sem ele os modelos não rodam",
+            &t!("dash.modelos.motor_titulo"),
+            &t!("dash.modelos.motor_nao_instalado"),
             false,
             vec!["--instalar-llama".into()],
             refresh.clone(),
         ));
+    } else {
+        run.add(&linha_com_selos(
+            &t!("dash.modelos.motor_titulo"),
+            &t!("dash.modelos.motor_instalado"),
+            &[selo(&t!("dash.modelos.selo_instalado"), Tom::Ligado)],
+        ));
     }
     let device = adw::ComboRow::new();
-    device.set_title("Placa ou processador");
-    device.set_subtitle("Automático usa a placa NVIDIA só quando ela está livre");
-    let mut options: Vec<(&'static str, &'static str)> = vec![("auto", "Automático")];
+    device.set_title(&t!("dash.modelos.placa_titulo"));
+    device.set_subtitle(&t!("dash.modelos.placa_desc"));
+    let mut options: Vec<(String, String)> =
+        vec![("auto".into(), t!("dash.modelos.device_auto").into())];
     for g in gpus(&d) {
         match g.as_str() {
-            "nvidia" => options.push(("nvidia", "Placa de vídeo NVIDIA")),
-            "amd" => options.push(("amd", "Placa de vídeo AMD")),
-            "intel" => options.push(("intel", "Placa integrada Intel")),
+            "nvidia" => options.push(("nvidia".into(), t!("dash.modelos.device_nvidia").into())),
+            "amd" => options.push(("amd".into(), t!("dash.modelos.device_amd").into())),
+            "intel" => options.push(("intel".into(), t!("dash.modelos.device_intel").into())),
             _ => {}
         }
     }
-    options.push(("cpu", "Só processador"));
-    device.set_model(Some(&gtk::StringList::new(
-        &options.iter().map(|o| o.1).collect::<Vec<_>>(),
-    )));
+    options.push(("cpu".into(), t!("dash.modelos.device_cpu").into()));
+    let rotulos: Vec<&str> = options.iter().map(|(_, r)| r.as_str()).collect();
+    device.set_model(Some(&gtk::StringList::new(&rotulos)));
+    let ids = Rc::new(options.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>());
     let current = conf::get("device").unwrap_or_else(|| "auto".into());
-    device.set_selected(options.iter().position(|o| o.0 == current).unwrap_or(0) as u32);
+    device.set_selected(ids.iter().position(|id| id == &current).unwrap_or(0) as u32);
+    let ids_sel = ids.clone();
     device.connect_selected_notify(move |row| {
-        conf::set("device", options[row.selected() as usize].0);
-        restart_ai();
+        if let Some(id) = ids_sel.get(row.selected() as usize) {
+            ajustes::salvar_conf("device", id);
+            restart_ai();
+        }
     });
     run.add(&device);
-    page.add(&run);
 
     // ---- Modelo padrão
-    let def = adw::PreferencesGroup::new();
-    def.set_title("Modelo padrão");
-    def.set_description(Some(
-        "Usado pelas tarefas que estão em \"Padrão\" logo abaixo.",
-    ));
+    let def = grupo(
+        &t!("dash.modelos.padrao_titulo"),
+        Some(&t!("dash.modelos.padrao_desc")),
+    );
     let esc = &d["escolhidos"];
     add_choice(
         &def,
-        "Na placa de vídeo",
-        "Maior = mais esperto, mas usa mais memória da placa",
+        &t!("dash.modelos.gpu_titulo"),
+        &t!("dash.modelos.gpu_desc"),
         "model_gpu",
         "texto",
         None,
@@ -640,33 +670,32 @@ pub fn create_page() -> gtk::Widget {
     );
     add_choice(
         &def,
-        "No processador",
-        "Usado em modo jogo ou sem placa livre; pequeno é mais rápido",
+        &t!("dash.modelos.cpu_titulo"),
+        &t!("dash.modelos.cpu_desc"),
         "model_cpu",
         "texto",
         None,
         esc["cpu"].as_str().unwrap_or("").into(),
         false,
     );
-    page.add(&def);
 
     // ---- Um modelo por tarefa
-    let tasks = adw::PreferencesGroup::new();
-    tasks.set_title("Modelo de cada tarefa");
-    tasks.set_description(Some(
-        "Trocar de modelo entre uma tarefa e outra leva alguns segundos. Um modelo que não cabe na placa roda no processador.",
-    ));
+    let tasks = grupo(
+        &t!("dash.modelos.tarefas_titulo"),
+        Some(&t!("dash.modelos.tarefas_desc")),
+    );
     let banner_corretor = adw::ActionRow::new();
     banner_corretor.set_visible(false);
     banner_corretor.add_css_class("clip-aviso");
-    banner_corretor.set_title("Este modelo não serve para o Corretor");
+    banner_corretor.set_title(&t!("dash.modelos.aviso_corretor_titulo"));
     let aviso_icone = gtk::Image::from_icon_name("dialog-warning-symbolic");
     aviso_icone.add_css_class("clip-aviso-icone");
     banner_corretor.add_prefix(&aviso_icone);
-    let banner_btn = gtk::Button::with_label("Trocar modelo");
+    let banner_btn = botao(&t!("dash.modelos.trocar_modelo"), Estilo::Normal);
     banner_btn.add_css_class("clip-nivel");
-    banner_btn.set_valign(gtk::Align::Center);
-    banner_btn.update_property(&[gtk::accessible::Property::Label("Trocar modelo")]);
+    banner_btn.update_property(&[gtk::accessible::Property::Label(&t!(
+        "dash.modelos.trocar_modelo"
+    ))]);
     banner_corretor.add_suffix(&banner_btn);
     tasks.add(&banner_corretor);
     let atualizar_banner = {
@@ -687,71 +716,50 @@ pub fn create_page() -> gtk::Widget {
         })
     };
     *ao_refazer.borrow_mut() = Some(atualizar_banner.clone());
-    banner_btn.connect_clicked({
-        let page = page.clone();
-        move |_| {
-            let win = page.root().and_downcast::<gtk::Window>();
-            provedores::escolher_modelo_nuvem(win, Some("corretor"), Rc::new(|_| {}));
-        }
-    });
-    for (key, title, descricao) in [
-        ("modelo_corretor", "Corretor", DESCRICAO_CORRETOR),
-        ("modelo_chat", "Chat com a IA", DESCRICAO_CHAT),
-        (
-            "modelo_assistente",
-            "Assistente de resposta",
-            DESCRICAO_ASSISTENTE,
-        ),
-        ("modelo_acoes", "Ações no texto", DESCRICAO_ACOES),
-        ("modelo_doutor", "Doutor", DESCRICAO_DOUTOR),
-    ] {
+    for (id, key) in super::ia_ref::TAREFAS {
         add_choice(
             &tasks,
-            title,
-            descricao,
+            &nome_tarefa(id),
+            &descricao_tarefa(id),
             key,
             "texto",
-            Some("Padrão"),
+            Some(t!("dash.modelos.opcao_padrao").into()),
             String::new(),
             true,
         );
     }
-    page.add(&tasks);
 
     // ---- Visão e busca
-    let extra = adw::PreferencesGroup::new();
-    extra.set_title("Visão e busca");
+    let extra = grupo(&t!("dash.modelos.visao_titulo"), None);
     add_choice(
         &extra,
-        "Visão (ler prints e imagens)",
-        "Automático = o mmproj que combina com o modelo da placa",
+        &t!("dash.modelos.visao_linha_titulo"),
+        &t!("dash.modelos.visao_linha_desc"),
         "model_visao",
         "visao",
-        Some("Automático"),
+        Some(t!("dash.modelos.opcao_automatico").into()),
         String::new(),
         false,
     );
     add_choice(
         &extra,
-        "Busca por significado",
-        "Acha respostas parecidas para o assistente (Alt+K)",
+        &t!("dash.modelos.embed_titulo"),
+        &t!("dash.modelos.embed_desc"),
         "model_embed",
         "embed",
-        Some("Padrão (Qwen3 Embedding)"),
+        Some(t!("dash.modelos.opcao_padrao_embed").into()),
         String::new(),
         false,
     );
-    page.add(&extra);
 
     // ---- Baixar
-    let dl = adw::PreferencesGroup::new();
-    dl.set_title("Baixar modelos");
-    dl.set_description(Some(
-        "Ficam em ~/.local/share/clippit/models. Qualquer modelo GGUF funciona.",
-    ));
+    let dl = grupo(
+        &t!("dash.modelos.baixar_titulo"),
+        Some(&t!("dash.modelos.baixar_desc")),
+    );
     let more = adw::ExpanderRow::new();
-    more.set_title("Recomendados");
-    more.set_subtitle("Testados com o Clippit");
+    more.set_title(&t!("dash.modelos.recomendados_titulo"));
+    more.set_subtitle(&t!("dash.modelos.recomendados_desc"));
     more.add_suffix(&style::seta_expansor(&more));
     for m in d["catalogo"].as_array().into_iter().flatten() {
         more.add_row(&download_row(
@@ -766,10 +774,8 @@ pub fn create_page() -> gtk::Widget {
 
     // Qualquer modelo do Hugging Face: link ou "org/repositório".
     let search = adw::EntryRow::new();
-    search.set_title(
-        "Outro modelo: link ou repositório do Hugging Face (ex.: unsloth/Qwen3.5-9B-GGUF)",
-    );
-    let go = gtk::Button::with_label("Procurar");
+    search.set_title(&t!("dash.modelos.busca_hf_titulo"));
+    let go = botao(&t!("dash.modelos.busca_procurar"), Estilo::Normal);
     go.add_css_class("clip-btn");
     go.set_valign(gtk::Align::Center);
     search.add_suffix(&go);
@@ -792,22 +798,20 @@ pub fn create_page() -> gtk::Widget {
                 dl.remove(&r);
             }
             go.set_sensitive(false);
-            go.set_label("Procurando…");
+            go.set_label(&t!("dash.modelos.busca_procurando"));
             let (dl, results, refresh, go) =
                 (dl.clone(), results.clone(), refresh.clone(), go.clone());
             run_async(&["--hf-arquivos", text.trim()], move |out| {
                 go.set_sensitive(true);
-                go.set_label("Procurar");
+                go.set_label(&t!("dash.modelos.busca_procurar"));
                 let v: Value = serde_json::from_str(&out).unwrap_or(Value::Null);
-                let err = if v.is_null() {
-                    Some("não consegui falar com o Hugging Face")
-                } else {
-                    v["erro"].as_str()
-                };
-                if let Some(e) = err {
+                if v.is_null() || v.get("erro").is_some() {
+                    if let Some(det) = v.get("erro").and_then(|e| e.as_str()) {
+                        eprintln!("HF: {det}");
+                    }
                     let row = adw::ActionRow::new();
-                    row.set_title("Nada encontrado");
-                    row.set_subtitle(e);
+                    row.set_title(&t!("dash.modelos.busca_vazio_titulo"));
+                    row.set_subtitle(&t!("dash.modelos.busca_erro_hf"));
                     dl.add(&row);
                     results.borrow_mut().push(row);
                     return;
@@ -816,15 +820,15 @@ pub fn create_page() -> gtk::Widget {
                     let size = f["mb"]
                         .as_u64()
                         .map(|mb| format!("{mb} MB"))
-                        .unwrap_or_else(|| "tamanho desconhecido".into());
+                        .unwrap_or_else(|| t!("dash.modelos.tamanho_desconhecido").into());
                     let name = f["arquivo"].as_str().unwrap_or("");
                     let low = name.to_lowercase();
                     let hint = if low.contains("mmproj") {
-                        " · visão"
+                        t!("dash.modelos.hint_visao").into()
                     } else if low.contains("embed") {
-                        " · busca"
+                        t!("dash.modelos.hint_busca").into()
                     } else {
-                        ""
+                        String::new()
                     };
                     let row = download_row(
                         name,
@@ -847,7 +851,21 @@ pub fn create_page() -> gtk::Widget {
         go.connect_clicked(move |_| find());
     }
     search.connect_entry_activated(move |_| find());
-    page.add(&dl);
+    let widget = Pagina::nova()
+        .com(&run)
+        .com(&def)
+        .com(&tasks)
+        .com(&extra)
+        .com(&dl)
+        .construir();
+
+    banner_btn.connect_clicked({
+        let widget = widget.clone();
+        move |_| {
+            let win = widget.root().and_downcast::<gtk::Window>();
+            provedores::escolher_modelo_nuvem(win, Some("corretor"), Rc::new(|_| {}));
+        }
+    });
 
     run_async(&["--provedores"], {
         let rapido = rapido.clone();
@@ -860,7 +878,7 @@ pub fn create_page() -> gtk::Widget {
     });
 
     // A escolha de uma tarefa também muda na página Provedores: ao voltar para esta, mostra o gravado.
-    page.connect_map({
+    widget.connect_map({
         let preencher = preencher.clone();
         let atualizar_banner = atualizar_banner.clone();
         move |_| {
@@ -869,7 +887,7 @@ pub fn create_page() -> gtk::Widget {
         }
     });
 
-    page.upcast()
+    widget
 }
 
 /// Linha com Baixar (mostra a porcentagem e, no fim, atualiza as listas de modelos).
@@ -883,12 +901,14 @@ fn download_row(
     let row = adw::ActionRow::new();
     row.set_title(title);
     row.set_subtitle(subtitle);
-    let label = if args.first().map(|a| a.as_str()) == Some("--instalar-llama") {
-        "Instalar"
+    let rotulo_inicial: String = if done {
+        t!("dash.modelos.btn_baixado").into()
+    } else if args.first().map(|a| a.as_str()) == Some("--instalar-llama") {
+        t!("dash.modelos.btn_instalar").into()
     } else {
-        "Baixar"
+        t!("dash.modelos.btn_baixar").into()
     };
-    let btn = gtk::Button::with_label(if done { "Baixado" } else { label });
+    let btn = botao(&rotulo_inicial, Estilo::Normal);
     btn.add_css_class("clip-btn");
     btn.set_valign(gtk::Align::Center);
     btn.set_sensitive(!done);
@@ -906,11 +926,12 @@ fn download_row(
                 }
             },
             move |ok| {
-                b2.set_label(if ok {
-                    "Pronto"
+                let rotulo: String = if ok {
+                    t!("dash.modelos.btn_pronto").into()
                 } else {
-                    "Falhou — tente de novo"
-                });
+                    t!("dash.modelos.btn_falhou").into()
+                };
+                b2.set_label(&rotulo);
                 b2.set_sensitive(!ok);
                 if ok {
                     refresh();
@@ -924,28 +945,19 @@ fn download_row(
 
 /// "Escolher arquivo…": qualquer .gguf do computador.
 fn pick_file(row: &adw::ComboRow, key: &'static str, refresh: Rc<dyn Fn()>) {
-    let parent = row.root().and_downcast::<gtk::Window>();
-    let dialog = gtk::FileChooserNative::new(
-        Some("Escolher um modelo (.gguf)"),
-        parent.as_ref(),
-        gtk::FileChooserAction::Open,
-        Some("Escolher"),
-        Some("Cancelar"),
+    let refresh2 = refresh.clone();
+    escolher_arquivo(
+        row,
+        &t!("dash.modelos.escolher_gguf_titulo"),
+        Some(Filtro {
+            nome: &t!("dash.modelos.filtro_gguf"),
+            padroes: &["*.gguf"],
+        }),
+        move |path| {
+            ajustes::salvar_conf(key, &path.to_string_lossy());
+            restart_ai();
+            refresh2();
+        },
     );
-    let filter = gtk::FileFilter::new();
-    filter.set_name(Some("Modelos GGUF"));
-    filter.add_pattern("*.gguf");
-    dialog.add_filter(&filter);
-    let keep = Rc::new(RefCell::new(Some(dialog.clone())));
-    dialog.connect_response(move |d, resp| {
-        if resp == gtk::ResponseType::Accept {
-            if let Some(path) = d.file().and_then(|f| f.path()) {
-                conf::set(key, &path.to_string_lossy());
-                restart_ai();
-            }
-        }
-        refresh(); // volta a mostrar a escolha atual (ou a nova)
-        keep.borrow_mut().take();
-    });
-    dialog.show();
+    refresh();
 }
