@@ -2,6 +2,9 @@
 
 use super::janela_de_cima;
 use super::kit::dialogos;
+use super::kit::estados;
+use super::kit::linhas::{botao, grupo, grupo_com_acao, linha_acao, linha_info, Estilo};
+use super::kit::toast;
 use super::kit::Pagina;
 use super::regras_form::{formatar_erro, formatar_resumo_regra, indice_tipo_opcao, tipo_de_indice};
 use adw::prelude::*;
@@ -55,7 +58,7 @@ fn path_regras() -> PathBuf {
 
 fn validar_arquivo(arq: &ArquivoRegras) -> Result<(), String> {
     if arq.regra.len() > 100 {
-        return Err(t!("rules.limit_rules").to_string());
+        return Err(t!("dash.regras.limit_rules").to_string());
     }
     for regra in &arq.regra {
         let erros = validar_regra(regra);
@@ -72,23 +75,23 @@ fn gravar_estado(
     substituir_confirmado: bool,
 ) -> Result<(), String> {
     if est.disco_invalido && !substituir_confirmado {
-        return Err(t!(
-            "rules.read_error",
-            detail = est.disco_invalido_msg.as_deref().unwrap_or("")
-        )
-        .to_string());
+        return Err(t!("dash.regras.replace_file_body").into_owned());
     }
     validar_arquivo(&est.arq)?;
-    gravar_arquivo(path, &est.arq).map_err(|e| t!("rules.save_error", detail = e).to_string())
+    gravar_arquivo(path, &est.arq).map_err(|e| {
+        eprintln!("Erro ao gravar regras: {e}");
+        t!("dash.regras.aviso_gravar").into_owned()
+    })
 }
 
-fn mostrar_erro_ler(est: &EstadoPagina, aviso: &gtk::Label) {
+fn mostrar_erro_ler(est: &EstadoPagina, aviso: &adw::Banner) {
     if est.disco_invalido {
-        let det = est.disco_invalido_msg.as_deref().unwrap_or("TOML");
-        aviso.set_text(&t!("rules.read_error", detail = det));
-        aviso.set_visible(true);
+        if let Some(det) = est.disco_invalido_msg.as_deref() {
+            eprintln!("Arquivo de regras ilegível: {det}");
+        }
+        aviso.set_revealed(true);
     } else {
-        aviso.set_visible(false);
+        aviso.set_revealed(false);
     }
 }
 
@@ -121,7 +124,7 @@ fn depois_de_gravar(
     path: &Rc<PathBuf>,
     estado: &Rc<RefCell<EstadoPagina>>,
     substituir_ok: &Rc<RefCell<bool>>,
-    aviso_disco: &gtk::Label,
+    aviso_disco: &adw::Banner,
 ) {
     {
         let st = estado.borrow();
@@ -129,8 +132,7 @@ fn depois_de_gravar(
         redesenhar_lista(lista, &st, err, path, estado, substituir_ok, aviso_disco);
     }
     if let Err(e) = resultado {
-        err.set_text(&e);
-        err.set_visible(true);
+        toast::erro(&e);
     }
 }
 
@@ -142,7 +144,7 @@ fn redesenhar_lista(
     path: &Rc<PathBuf>,
     estado: &Rc<RefCell<EstadoPagina>>,
     substituir_ok: &Rc<RefCell<bool>>,
-    aviso_disco: &gtk::Label,
+    aviso_disco: &adw::Banner,
 ) {
     while let Some(row) = lista.row_at_index(0) {
         lista.remove(&row);
@@ -150,23 +152,28 @@ fn redesenhar_lista(
     err.set_visible(false);
     let arq = &est.arq;
     if arq.regra.is_empty() {
-        let row = adw::ActionRow::new();
-        row.set_title(&t!("rules.empty_title"));
-        row.set_subtitle(&t!("rules.empty_desc"));
+        let row = linha_info(
+            &t!("dash.regras.empty_title"),
+            &t!("dash.regras.empty_desc"),
+        );
         row.set_activatable(false);
         lista.append(&row);
         return;
     }
+    let total = arq.regra.len();
     for (i, regra) in arq.regra.iter().enumerate() {
         let partes = partes_resumo(regra);
         let resumo = formatar_resumo_regra(regra, &partes);
         let row = adw::ActionRow::new();
         row.set_title(&regra.nome);
         row.set_subtitle(&resumo);
+        row.set_activatable(true);
 
         let sw = gtk::Switch::new();
         sw.set_active(regra.ativa);
         sw.set_valign(gtk::Align::Center);
+        let ativar = t!("dash.regras.ativar_titulo");
+        sw.set_tooltip_text(Some(&ativar));
         let idx = i;
         let lista_c = lista.clone();
         let err_c = err.clone();
@@ -187,27 +194,109 @@ fn redesenhar_lista(
         });
         row.add_suffix(&sw);
 
-        let del = gtk::Button::from_icon_name("user-trash-symbolic");
-        del.set_valign(gtk::Align::Center);
-        let lista_d = lista.clone();
-        let err_d = err.clone();
-        let path_d = path.clone();
-        let estado_d = estado.clone();
-        let sub_d = substituir_ok.clone();
-        let aviso_d = aviso_disco.clone();
+        let menu = gtk::MenuButton::new();
+        menu.set_icon_name("view-more-symbolic");
+        menu.set_valign(gtk::Align::Center);
+        menu.add_css_class("flat");
+        let menu_dica = t!("dash.regras.menu_mais_tooltip");
+        menu.set_tooltip_text(Some(&menu_dica));
+        let pop = gtk::Popover::new();
+        let vbox = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        pop.set_child(Some(&vbox));
+        let pop_fecha = pop.clone();
+
+        let lista_m = lista.clone();
+        let err_m = err.clone();
+        let path_m = path.clone();
+        let estado_m = estado.clone();
+        let sub_m = substituir_ok.clone();
+        let aviso_m = aviso_disco.clone();
+        let estado_e = estado.clone();
+        let path_e = path.clone();
+        let lista_e = lista.clone();
+        let err_e = err.clone();
+        let sub_e = substituir_ok.clone();
+        let aviso_e = aviso_disco.clone();
         let nome_del = regra.nome.clone();
-        del.connect_clicked(move |b| {
-            let lista_i = lista_d.clone();
-            let err_i = err_d.clone();
+        row.connect_activated(move |r| {
+            abrir_editor(
+                r,
+                Some(idx),
+                &estado_e,
+                &path_e,
+                &lista_e,
+                &err_e,
+                &sub_e,
+                &aviso_e,
+            );
+        });
+
+        if i > 0 {
+            let b = gtk::Button::with_label(&t!("dash.regras.subir_tooltip"));
+            b.add_css_class("flat");
+            let lista_u = lista_m.clone();
+            let err_u = err_m.clone();
+            let path_u = path_m.clone();
+            let estado_u = estado_m.clone();
+            let sub_u = sub_m.clone();
+            let aviso_u = aviso_m.clone();
+            let pop_u = pop_fecha.clone();
+            b.connect_clicked(move |_| {
+                pop_u.popdown();
+                let resultado = aplicar_e_gravar(&path_u, &estado_u, *sub_u.borrow(), |arq| {
+                    reordenar(&mut arq.regra, idx, MoverDirecao::Cima);
+                });
+                depois_de_gravar(
+                    resultado, &lista_u, &err_u, &path_u, &estado_u, &sub_u, &aviso_u,
+                );
+            });
+            vbox.append(&b);
+        }
+        if i + 1 < total {
+            let b = gtk::Button::with_label(&t!("dash.regras.descer_tooltip"));
+            b.add_css_class("flat");
+            let lista_dn = lista_m.clone();
+            let err_dn = err_m.clone();
+            let path_dn = path_m.clone();
+            let estado_dn = estado_m.clone();
+            let sub_dn = sub_m.clone();
+            let aviso_dn = aviso_m.clone();
+            let pop_dn = pop_fecha.clone();
+            b.connect_clicked(move |_| {
+                pop_dn.popdown();
+                let resultado = aplicar_e_gravar(&path_dn, &estado_dn, *sub_dn.borrow(), |arq| {
+                    reordenar(&mut arq.regra, idx, MoverDirecao::Baixo);
+                });
+                depois_de_gravar(
+                    resultado, &lista_dn, &err_dn, &path_dn, &estado_dn, &sub_dn, &aviso_dn,
+                );
+            });
+            vbox.append(&b);
+        }
+        let b_del = gtk::Button::with_label(&t!("dash.regras.delete"));
+        b_del.add_css_class("flat");
+        b_del.add_css_class("destructive-action");
+        let lista_d = lista_m.clone();
+        let err_d = err_m.clone();
+        let path_d = path_m.clone();
+        let estado_d = estado_m.clone();
+        let sub_d = sub_m.clone();
+        let aviso_d = aviso_m.clone();
+        let menu_btn = menu.clone();
+        let pop_del = pop_fecha.clone();
+        b_del.connect_clicked(move |_| {
+            pop_del.popdown();
             let path_i = path_d.clone();
             let estado_i = estado_d.clone();
             let sub_i = sub_d.clone();
+            let lista_i = lista_d.clone();
+            let err_i = err_d.clone();
             let aviso_i = aviso_d.clone();
             dialogos::confirmar(
-                b,
-                &t!("rules.delete_confirm_title"),
-                &t!("rules.delete_confirm_body", name = nome_del),
-                &t!("rules.delete"),
+                &menu_btn,
+                &t!("dash.regras.delete_confirm_title"),
+                &t!("dash.regras.delete_confirm_body", name = nome_del),
+                &t!("dash.regras.delete"),
                 true,
                 move || {
                     let resultado = aplicar_e_gravar(&path_i, &estado_i, *sub_i.borrow(), |arq| {
@@ -221,67 +310,9 @@ fn redesenhar_lista(
                 },
             );
         });
-        row.add_suffix(&del);
-
-        let up = gtk::Button::from_icon_name("go-up-symbolic");
-        up.set_sensitive(i > 0);
-        up.set_valign(gtk::Align::Center);
-        let lista_u = lista.clone();
-        let err_u = err.clone();
-        let path_u = path.clone();
-        let estado_u = estado.clone();
-        let sub_u = substituir_ok.clone();
-        let aviso_u = aviso_disco.clone();
-        up.connect_clicked(move |_| {
-            let resultado = aplicar_e_gravar(&path_u, &estado_u, *sub_u.borrow(), |arq| {
-                reordenar(&mut arq.regra, idx, MoverDirecao::Cima);
-            });
-            depois_de_gravar(
-                resultado, &lista_u, &err_u, &path_u, &estado_u, &sub_u, &aviso_u,
-            );
-        });
-        row.add_suffix(&up);
-
-        let down = gtk::Button::from_icon_name("go-down-symbolic");
-        down.set_sensitive(i + 1 < arq.regra.len());
-        down.set_valign(gtk::Align::Center);
-        let lista_dn = lista.clone();
-        let err_dn = err.clone();
-        let path_dn = path.clone();
-        let estado_dn = estado.clone();
-        let sub_dn = substituir_ok.clone();
-        let aviso_dn = aviso_disco.clone();
-        down.connect_clicked(move |_| {
-            let resultado = aplicar_e_gravar(&path_dn, &estado_dn, *sub_dn.borrow(), |arq| {
-                reordenar(&mut arq.regra, idx, MoverDirecao::Baixo);
-            });
-            depois_de_gravar(
-                resultado, &lista_dn, &err_dn, &path_dn, &estado_dn, &sub_dn, &aviso_dn,
-            );
-        });
-        row.add_suffix(&down);
-
-        let edit = gtk::Button::from_icon_name("document-edit-symbolic");
-        edit.set_valign(gtk::Align::Center);
-        let estado_e = estado.clone();
-        let path_e = path.clone();
-        let lista_e = lista.clone();
-        let err_e = err.clone();
-        let sub_e = substituir_ok.clone();
-        let aviso_e = aviso_disco.clone();
-        edit.connect_clicked(move |b| {
-            abrir_editor(
-                b,
-                Some(idx),
-                &estado_e,
-                &path_e,
-                &lista_e,
-                &err_e,
-                &sub_e,
-                &aviso_e,
-            );
-        });
-        row.add_suffix(&edit);
+        vbox.append(&b_del);
+        menu.set_popover(Some(&pop));
+        row.add_suffix(&menu);
 
         lista.append(&row);
     }
@@ -292,60 +323,27 @@ pub fn create_page() -> gtk::Widget {
     let estado = Rc::new(RefCell::new(EstadoPagina::carregar(&path)));
     let substituir_ok = Rc::new(RefCell::new(false));
 
-    let mut pagina = Pagina::nova();
-
-    let intro = adw::PreferencesGroup::new();
-    intro.set_title(&t!("rules.page_title"));
-    intro.set_description(Some(&t!("rules.page_desc")));
-
-    let aviso = gtk::Label::new(Some(&t!("rules.clipboard_notice")));
-    aviso.set_wrap(true);
-    aviso.set_xalign(0.0);
-    aviso.set_margin_start(18);
-    aviso.set_margin_end(18);
-    aviso.add_css_class("dim-label");
-    intro.add(&aviso);
+    let aviso_disco = estados::aviso(&t!("dash.regras.aviso_arquivo"));
+    aviso_disco.set_revealed(false);
 
     let err_lbl = gtk::Label::new(None);
-    err_lbl.add_css_class("error");
-    err_lbl.set_wrap(true);
     err_lbl.set_visible(false);
-    err_lbl.set_xalign(0.0);
-    err_lbl.set_margin_start(18);
-    err_lbl.set_margin_end(18);
-    intro.add(&err_lbl);
 
-    let aviso_disco = gtk::Label::new(None);
-    aviso_disco.set_wrap(true);
-    aviso_disco.add_css_class("warning");
-    aviso_disco.set_visible(false);
-    aviso_disco.set_xalign(0.0);
-    aviso_disco.set_margin_start(18);
-    aviso_disco.set_margin_end(18);
-    intro.add(&aviso_disco);
-
-    pagina = pagina.com(&intro);
-
-    let lista_grp = adw::PreferencesGroup::new();
-    lista_grp.set_title(&t!("rules.group_list"));
+    let btn_nova = botao(&t!("dash.regras.nova_regra_botao"), Estilo::Principal);
+    let lista_grp = grupo_com_acao(
+        &t!("dash.regras.group_list"),
+        Some(&t!("dash.regras.grupo_list_desc")),
+        &btn_nova,
+    );
     let lista = gtk::ListBox::new();
     lista.add_css_class("boxed-list");
     lista.set_selection_mode(gtk::SelectionMode::None);
     lista_grp.add(&lista);
-    pagina = pagina.com(&lista_grp);
 
-    let barra = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    barra.set_margin_start(18);
-    barra.set_margin_end(18);
-    barra.set_margin_top(6);
-    let btn_nova = gtk::Button::with_label(&t!("rules.btn_new"));
-    let btn_sug = gtk::Button::with_label(&t!("rules.btn_suggestions"));
-    let btn_test = gtk::Button::with_label(&t!("rules.btn_test"));
-    btn_nova.add_css_class("suggested-action");
-    barra.append(&btn_nova);
-    barra.append(&btn_sug);
-    barra.append(&btn_test);
-    intro.add(&barra);
+    let ferramentas = grupo(
+        &t!("dash.regras.ferramentas_titulo"),
+        Some(&t!("dash.regras.ferramentas_desc")),
+    );
 
     mostrar_erro_ler(&estado.borrow(), &aviso_disco);
     redesenhar_lista(
@@ -367,8 +365,7 @@ pub fn create_page() -> gtk::Widget {
     btn_nova.connect_clicked(move |b| {
         let st = estado_n.borrow();
         if !pode_adicionar_regra(st.arq.regra.len()) {
-            err_n.set_text(&t!("rules.limit_rules"));
-            err_n.set_visible(true);
+            toast::erro(&t!("dash.regras.limit_rules"));
             return;
         }
         drop(st);
@@ -383,22 +380,39 @@ pub fn create_page() -> gtk::Widget {
     let err_s = err_lbl.clone();
     let sub_s = substituir_ok.clone();
     let aviso_s = aviso_disco.clone();
-    btn_sug.connect_clicked(move |_| {
-        let resultado = aplicar_e_gravar(&path_s, &estado_s, *sub_s.borrow(), |arq| {
-            adicionar_sugestoes(arq, sugestoes_desligadas())
-        });
-        depois_de_gravar(
-            resultado, &lista_s, &err_s, &path_s, &estado_s, &sub_s, &aviso_s,
-        );
-    });
+    ferramentas.add(&linha_acao(
+        &t!("dash.regras.sugestoes_titulo"),
+        &t!("dash.regras.sugestoes_desc"),
+        &t!("dash.regras.sugestoes_botao"),
+        Estilo::Normal,
+        move |_| {
+            let resultado = aplicar_e_gravar(&path_s, &estado_s, *sub_s.borrow(), |arq| {
+                adicionar_sugestoes(arq, sugestoes_desligadas())
+            });
+            depois_de_gravar(
+                resultado, &lista_s, &err_s, &path_s, &estado_s, &sub_s, &aviso_s,
+            );
+        },
+    ));
 
-    btn_test.connect_clicked(move |b| {
-        if let Some(win) = janela_de_cima(b) {
-            abrir_teste(&win, &estado);
-        }
-    });
+    let estado_t = estado.clone();
+    ferramentas.add(&linha_acao(
+        &t!("dash.regras.testar_titulo"),
+        &t!("dash.regras.testar_desc"),
+        &t!("dash.regras.testar_botao"),
+        Estilo::Normal,
+        move |b| {
+            if let Some(win) = janela_de_cima(b) {
+                abrir_teste(&win, &estado_t);
+            }
+        },
+    ));
 
-    pagina.construir()
+    Pagina::nova()
+        .com(&aviso_disco)
+        .com(&lista_grp)
+        .com(&ferramentas)
+        .construir()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -412,7 +426,7 @@ fn salvar_apos_edicao(
     dialog: &gtk::Window,
     lista: &gtk::ListBox,
     err_global: &gtk::Label,
-    aviso_disco: &gtk::Label,
+    aviso_disco: &adw::Banner,
     err_local: &gtk::Label,
 ) {
     // Trabalha numa cópia: se a gravação falhar, o estado da página não ganha a regra e salvar de novo
@@ -420,7 +434,7 @@ fn salvar_apos_edicao(
     let mut st = estado.borrow().clone();
     if novo {
         if !pode_adicionar_regra(st.arq.regra.len()) {
-            err_local.set_text(&t!("rules.limit_rules"));
+            err_local.set_text(&t!("dash.regras.limit_rules"));
             err_local.set_visible(true);
             return;
         }
@@ -435,7 +449,7 @@ fn salvar_apos_edicao(
     }
     let confirma = *substituir_ok.borrow();
     if st.disco_invalido && !confirma {
-        err_local.set_text(&t!("rules.replace_file_body"));
+        err_local.set_text(&t!("dash.regras.replace_file_body"));
         err_local.set_visible(true);
         return;
     }
@@ -475,7 +489,7 @@ fn abrir_editor(
     lista: &gtk::ListBox,
     err_global: &gtk::Label,
     substituir_ok: &Rc<RefCell<bool>>,
-    aviso_disco: &gtk::Label,
+    aviso_disco: &adw::Banner,
 ) {
     let parent = janela_de_cima(widget);
     let rascunho = match indice {
@@ -495,7 +509,7 @@ fn abrir_editor(
                 para: String::new(),
             }),
         None => RegraToml {
-            nome: t!("rules.new_rule_default_name").to_string(),
+            nome: t!("dash.regras.new_rule_default_name").to_string(),
             ativa: true,
             reescrever: false,
             quando: QuandoToml::default(),
@@ -507,9 +521,9 @@ fn abrir_editor(
     let novo = indice.is_none();
 
     let titulo = if novo {
-        t!("rules.edit_title_new").to_string()
+        t!("dash.regras.edit_title_new").to_string()
     } else {
-        t!("rules.edit_title_edit").to_string()
+        t!("dash.regras.edit_title_edit").to_string()
     };
     let dialog = gtk::Window::builder()
         .modal(true)
@@ -523,7 +537,7 @@ fn abrir_editor(
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let header = adw::HeaderBar::new();
-    let btn_save = gtk::Button::with_label(&t!("rules.save"));
+    let btn_save = gtk::Button::with_label(&t!("dash.regras.save"));
     btn_save.add_css_class("suggested-action");
     header.pack_end(&btn_save);
     root.append(&header);
@@ -547,41 +561,41 @@ fn abrir_editor(
 
     let grp_nome = adw::PreferencesGroup::new();
     let row_nome = adw::EntryRow::new();
-    row_nome.set_title(&t!("rules.field_name"));
+    row_nome.set_title(&t!("dash.regras.field_name"));
     row_nome.set_text(&rascunho.nome);
     grp_nome.add(&row_nome);
     content.append(&grp_nome);
 
     let grp_quando = adw::PreferencesGroup::new();
-    grp_quando.set_title(&t!("rules.group_when"));
+    grp_quando.set_title(&t!("dash.regras.group_when"));
     let row_app = adw::EntryRow::new();
-    row_app.set_title(&t!("rules.field_app"));
+    row_app.set_title(&t!("dash.regras.field_app"));
     row_app.set_text(&rascunho.quando.app);
     row_app.set_show_apply_button(false);
     grp_quando.add(&row_app);
 
     let row_tipo = adw::ComboRow::new();
     let tipos = gtk::StringList::new(&[
-        &t!("rules.type_any"),
-        &t!("rules.type_text"),
-        &t!("rules.type_url"),
-        &t!("rules.type_email"),
-        &t!("rules.type_color"),
-        &t!("rules.type_code"),
-        &t!("rules.type_path"),
+        &t!("dash.regras.type_any"),
+        &t!("dash.regras.type_text"),
+        &t!("dash.regras.type_url"),
+        &t!("dash.regras.type_email"),
+        &t!("dash.regras.type_color"),
+        &t!("dash.regras.type_code"),
+        &t!("dash.regras.type_path"),
     ]);
     row_tipo.set_model(Some(&tipos));
-    row_tipo.set_title(&t!("rules.field_type"));
+    row_tipo.set_title(&t!("dash.regras.field_type"));
     row_tipo.set_selected(indice_tipo_opcao(&rascunho.quando.tipo));
     grp_quando.add(&row_tipo);
 
     let row_contem = adw::EntryRow::new();
-    row_contem.set_title(&t!("rules.field_contains"));
+    row_contem.set_title(&t!("dash.regras.field_contains"));
     row_contem.set_text(&rascunho.quando.contem);
     grp_quando.add(&row_contem);
 
     let row_regex = adw::EntryRow::new();
-    row_regex.set_title(&t!("rules.field_regex"));
+    row_regex.set_title(&t!("dash.regras.field_regex"));
     row_regex.set_text(&rascunho.quando.regex);
     grp_quando.add(&row_regex);
 
@@ -594,7 +608,7 @@ fn abrir_editor(
     content.append(&grp_quando);
 
     let grp_acoes = adw::PreferencesGroup::new();
-    grp_acoes.set_title(&t!("rules.group_actions"));
+    grp_acoes.set_title(&t!("dash.regras.group_actions"));
 
     let acoes = acoes_de_regra(&rascunho);
 
@@ -617,37 +631,37 @@ fn abrir_editor(
     }
 
     let sw_ignorar = acao_row(
-        &t!("rules.action_ignore"),
-        &t!("rules.action_ignore_desc"),
+        &t!("dash.regras.action_ignore"),
+        &t!("dash.regras.action_ignore_desc"),
         acoes.ignorar,
         &grp_acoes,
     );
     let sw_limpar = acao_row(
-        &t!("rules.action_clean_url"),
-        &t!("rules.action_clean_url_desc"),
+        &t!("dash.regras.action_clean_url"),
+        &t!("dash.regras.action_clean_url_desc"),
         acoes.limpar_url,
         &grp_acoes,
     );
     let sw_aparar = acao_row(
-        &t!("rules.action_trim"),
-        &t!("rules.action_trim_desc"),
+        &t!("dash.regras.action_trim"),
+        &t!("dash.regras.action_trim_desc"),
         acoes.aparar,
         &grp_acoes,
     );
     let sw_subst = acao_row(
-        &t!("rules.action_replace"),
-        &t!("rules.action_replace_desc"),
+        &t!("dash.regras.action_replace"),
+        &t!("dash.regras.action_replace_desc"),
         acoes.substituir,
         &grp_acoes,
     );
     let sw_fixar = acao_row(
-        &t!("rules.action_pin"),
-        &t!("rules.action_pin_desc"),
+        &t!("dash.regras.action_pin"),
+        &t!("dash.regras.action_pin_desc"),
         acoes.fixar,
         &grp_acoes,
     );
 
-    let hint_ignorar = gtk::Label::new(Some(&t!("rules.ignore_blocks_hint")));
+    let hint_ignorar = gtk::Label::new(Some(&t!("dash.regras.ignore_blocks_hint")));
     hint_ignorar.set_wrap(true);
     hint_ignorar.set_xalign(0.0);
     hint_ignorar.add_css_class("dim-label");
@@ -656,11 +670,11 @@ fn abrir_editor(
 
     let grp_subst = adw::PreferencesGroup::new();
     let row_de = adw::EntryRow::new();
-    row_de.set_title(&t!("rules.field_replace_from"));
+    row_de.set_title(&t!("dash.regras.field_replace_from"));
     row_de.set_text(&rascunho.de);
     grp_subst.add(&row_de);
     let row_para = adw::EntryRow::new();
-    row_para.set_title(&t!("rules.field_replace_to"));
+    row_para.set_title(&t!("dash.regras.field_replace_to"));
     row_para.set_text(&rascunho.para);
     grp_subst.add(&row_para);
     let subst_err = gtk::Label::new(None);
@@ -919,9 +933,9 @@ fn abrir_editor(
             };
             dialogos::confirmar(
                 &pai_w,
-                &t!("rules.replace_file_title"),
-                &t!("rules.replace_file_body"),
-                &t!("rules.replace"),
+                &t!("dash.regras.replace_file_title"),
+                &t!("dash.regras.replace_file_body"),
+                &t!("dash.regras.replace"),
                 true,
                 move || {
                     *sub_x.borrow_mut() = true;
@@ -956,7 +970,7 @@ fn rodar_teste(entrada: &gtk::TextView, app: &gtk::Entry, res: &gtk::Label, esta
     let (start, end) = buf.bounds();
     let texto = buf.text(&start, &end, true).to_string();
     if texto.chars().count() > MAX_TEXTO_TESTE {
-        res.set_text(&t!("rules.test_too_long", max = MAX_TEXTO_TESTE));
+        res.set_text(&t!("dash.regras.test_too_long", max = MAX_TEXTO_TESTE));
         return;
     }
     let app_t = app.text().to_string();
@@ -970,21 +984,21 @@ fn rodar_teste(entrada: &gtk::TextView, app: &gtk::Entry, res: &gtk::Label, esta
         },
     );
     if r.regras_aplicadas.is_empty() {
-        res.set_text(&t!("rules.test_no_match"));
+        res.set_text(&t!("dash.regras.test_no_match"));
         return;
     }
     let nomes = r.regras_aplicadas.join(", ");
     if r.ignorar {
         res.set_text(&format!(
             "{}\n{}",
-            t!("rules.test_matched", names = nomes),
-            t!("rules.test_ignored")
+            t!("dash.regras.test_matched", names = nomes),
+            t!("dash.regras.test_ignored")
         ));
     } else {
         res.set_text(&format!(
             "{}\n{}\n{}",
-            t!("rules.test_matched", names = nomes),
-            t!("rules.test_result"),
+            t!("dash.regras.test_matched", names = nomes),
+            t!("dash.regras.test_result"),
             r.texto_final
         ));
     }
@@ -997,7 +1011,7 @@ fn abrir_teste(parent: &gtk::Window, estado: &Rc<RefCell<EstadoPagina>>) {
         .default_width(560)
         .default_height(480)
         .build();
-    dlg.set_title(Some(&t!("rules.test_title")));
+    dlg.set_title(Some(&t!("dash.regras.test_title")));
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     root.set_margin_top(12);
@@ -1005,13 +1019,13 @@ fn abrir_teste(parent: &gtk::Window, estado: &Rc<RefCell<EstadoPagina>>) {
     root.set_margin_start(18);
     root.set_margin_end(18);
 
-    let intro = gtk::Label::new(Some(&t!("rules.test_intro")));
+    let intro = gtk::Label::new(Some(&t!("dash.regras.test_intro")));
     intro.set_wrap(true);
     intro.set_xalign(0.0);
     root.append(&intro);
 
     let app = gtk::Entry::new();
-    app.set_placeholder_text(Some(&t!("rules.test_app_hint")));
+    app.set_placeholder_text(Some(&t!("dash.regras.test_app_hint")));
     root.append(&app);
 
     let entrada = gtk::TextView::new();
