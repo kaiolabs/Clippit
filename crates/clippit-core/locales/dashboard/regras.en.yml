@@ -85,7 +85,7 @@ dash:
     sugestoes_titulo: "Ready-made suggestions"
     sugestoes_desc: "Adds common rules that are not in your list yet"
     sugestoes_botao: "Add…"
-    testar_titulo: "Test rules…"
+    testar_titulo: "Test rules"
     testar_desc: "See what would happen with sample text"
     testar_botao: "Test…"
     aviso_arquivo: "The rules file has an error and was not loaded. Saving a rule replaces the file."

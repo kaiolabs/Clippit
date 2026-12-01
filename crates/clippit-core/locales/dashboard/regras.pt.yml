@@ -85,7 +85,7 @@ dash:
     sugestoes_titulo: "Sugestões prontas"
     sugestoes_desc: "Adiciona regras comuns que ainda não existem"
     sugestoes_botao: "Adicionar…"
-    testar_titulo: "Testar regras…"
+    testar_titulo: "Testar regras"
     testar_desc: "Vê o que aconteceria com um texto de exemplo"
     testar_botao: "Testar…"
     aviso_arquivo: "O arquivo de regras está com erro e não foi carregado. Salvar uma regra substitui o arquivo."

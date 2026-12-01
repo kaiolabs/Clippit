@@ -3,7 +3,8 @@
 use super::janela_de_cima;
 use super::kit::dialogos;
 use super::kit::estados;
-use super::kit::linhas::{botao, grupo, grupo_com_acao, linha_acao, linha_info, Estilo};
+use super::kit::linhas::menu_da_linha;
+use super::kit::linhas::{botao, grupo, grupo_com_acao, linha_acao, linha_info, AcaoMenu, Estilo};
 use super::kit::toast;
 use super::kit::Pagina;
 use super::regras_form::{formatar_erro, formatar_resumo_regra, indice_tipo_opcao, tipo_de_indice};
@@ -21,6 +22,30 @@ use rust_i18n::t;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+
+#[derive(Clone)]
+struct CtxLista {
+    lista: gtk::ListBox,
+    err: gtk::Label,
+    path: Rc<PathBuf>,
+    estado: Rc<RefCell<EstadoPagina>>,
+    substituir_ok: Rc<RefCell<bool>>,
+    aviso: adw::Banner,
+}
+
+impl CtxLista {
+    fn depois(&self, resultado: Result<(), String>) {
+        depois_de_gravar(
+            resultado,
+            &self.lista,
+            &self.err,
+            &self.path,
+            &self.estado,
+            &self.substituir_ok,
+            &self.aviso,
+        );
+    }
+}
 
 #[derive(Clone)]
 struct EstadoPagina {
@@ -150,6 +175,14 @@ fn redesenhar_lista(
         lista.remove(&row);
     }
     err.set_visible(false);
+    let cx = Rc::new(CtxLista {
+        lista: lista.clone(),
+        err: err.clone(),
+        path: path.clone(),
+        estado: estado.clone(),
+        substituir_ok: substituir_ok.clone(),
+        aviso: aviso_disco.clone(),
+    });
     let arq = &est.arq;
     if arq.regra.is_empty() {
         let row = linha_info(
@@ -175,145 +208,93 @@ fn redesenhar_lista(
         let ativar = t!("dash.regras.ativar_titulo");
         sw.set_tooltip_text(Some(&ativar));
         let idx = i;
-        let lista_c = lista.clone();
-        let err_c = err.clone();
-        let path_c = path.clone();
-        let estado_c = estado.clone();
-        let sub_ok = substituir_ok.clone();
-        let aviso_c = aviso_disco.clone();
+        let cx_sw = cx.clone();
         sw.connect_active_notify(move |s| {
             let ativa = s.is_active();
-            let resultado = aplicar_e_gravar(&path_c, &estado_c, *sub_ok.borrow(), |arq| {
-                if let Some(a) = arq.regra.get_mut(idx) {
-                    a.ativa = ativa;
-                }
-            });
-            depois_de_gravar(
-                resultado, &lista_c, &err_c, &path_c, &estado_c, &sub_ok, &aviso_c,
+            let resultado = aplicar_e_gravar(
+                &cx_sw.path,
+                &cx_sw.estado,
+                *cx_sw.substituir_ok.borrow(),
+                |arq| {
+                    if let Some(a) = arq.regra.get_mut(idx) {
+                        a.ativa = ativa;
+                    }
+                },
             );
+            cx_sw.depois(resultado);
         });
         row.add_suffix(&sw);
 
-        let menu = gtk::MenuButton::new();
-        menu.set_icon_name("view-more-symbolic");
-        menu.set_valign(gtk::Align::Center);
-        menu.add_css_class("flat");
-        let menu_dica = t!("dash.regras.menu_mais_tooltip");
-        let menu_acessivel = t!("dash.regras.menu_mais_rotulo");
-        menu.set_tooltip_text(Some(&menu_dica));
-        menu.update_property(&[gtk::accessible::Property::Label(menu_acessivel.as_ref())]);
-        let pop = gtk::Popover::new();
-        let vbox = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        pop.set_child(Some(&vbox));
-        let pop_fecha = pop.clone();
-
-        let lista_m = lista.clone();
-        let err_m = err.clone();
-        let path_m = path.clone();
-        let estado_m = estado.clone();
-        let sub_m = substituir_ok.clone();
-        let aviso_m = aviso_disco.clone();
-        let estado_e = estado.clone();
-        let path_e = path.clone();
-        let lista_e = lista.clone();
-        let err_e = err.clone();
-        let sub_e = substituir_ok.clone();
-        let aviso_e = aviso_disco.clone();
-        let nome_del = regra.nome.clone();
+        let cx_ed = cx.clone();
         row.connect_activated(move |r| {
             abrir_editor(
                 r,
                 Some(idx),
-                &estado_e,
-                &path_e,
-                &lista_e,
-                &err_e,
-                &sub_e,
-                &aviso_e,
+                &cx_ed.estado,
+                &cx_ed.path,
+                &cx_ed.lista,
+                &cx_ed.err,
+                &cx_ed.substituir_ok,
+                &cx_ed.aviso,
             );
         });
 
+        let mut acoes_menu = Vec::new();
         if i > 0 {
-            let b = gtk::Button::with_label(&t!("dash.regras.subir_tooltip"));
-            b.add_css_class("flat");
-            let lista_u = lista_m.clone();
-            let err_u = err_m.clone();
-            let path_u = path_m.clone();
-            let estado_u = estado_m.clone();
-            let sub_u = sub_m.clone();
-            let aviso_u = aviso_m.clone();
-            let pop_u = pop_fecha.clone();
-            b.connect_clicked(move |_| {
-                pop_u.popdown();
-                let resultado = aplicar_e_gravar(&path_u, &estado_u, *sub_u.borrow(), |arq| {
-                    reordenar(&mut arq.regra, idx, MoverDirecao::Cima);
-                });
-                depois_de_gravar(
-                    resultado, &lista_u, &err_u, &path_u, &estado_u, &sub_u, &aviso_u,
-                );
-            });
-            vbox.append(&b);
+            let c = cx.clone();
+            acoes_menu.push(AcaoMenu::nova(
+                &t!("dash.regras.subir_tooltip"),
+                move || {
+                    let resultado =
+                        aplicar_e_gravar(&c.path, &c.estado, *c.substituir_ok.borrow(), |arq| {
+                            reordenar(&mut arq.regra, idx, MoverDirecao::Cima);
+                        });
+                    c.depois(resultado);
+                },
+            ));
         }
         if i + 1 < total {
-            let b = gtk::Button::with_label(&t!("dash.regras.descer_tooltip"));
-            b.add_css_class("flat");
-            let lista_dn = lista_m.clone();
-            let err_dn = err_m.clone();
-            let path_dn = path_m.clone();
-            let estado_dn = estado_m.clone();
-            let sub_dn = sub_m.clone();
-            let aviso_dn = aviso_m.clone();
-            let pop_dn = pop_fecha.clone();
-            b.connect_clicked(move |_| {
-                pop_dn.popdown();
-                let resultado = aplicar_e_gravar(&path_dn, &estado_dn, *sub_dn.borrow(), |arq| {
-                    reordenar(&mut arq.regra, idx, MoverDirecao::Baixo);
-                });
-                depois_de_gravar(
-                    resultado, &lista_dn, &err_dn, &path_dn, &estado_dn, &sub_dn, &aviso_dn,
-                );
-            });
-            vbox.append(&b);
+            let c = cx.clone();
+            acoes_menu.push(AcaoMenu::nova(
+                &t!("dash.regras.descer_tooltip"),
+                move || {
+                    let resultado =
+                        aplicar_e_gravar(&c.path, &c.estado, *c.substituir_ok.borrow(), |arq| {
+                            reordenar(&mut arq.regra, idx, MoverDirecao::Baixo);
+                        });
+                    c.depois(resultado);
+                },
+            ));
         }
-        let b_del = gtk::Button::with_label(&t!("dash.regras.delete"));
-        b_del.add_css_class("flat");
-        b_del.add_css_class("destructive-action");
-        let lista_d = lista_m.clone();
-        let err_d = err_m.clone();
-        let path_d = path_m.clone();
-        let estado_d = estado_m.clone();
-        let sub_d = sub_m.clone();
-        let aviso_d = aviso_m.clone();
-        let menu_btn = menu.clone();
-        let pop_del = pop_fecha.clone();
-        b_del.connect_clicked(move |_| {
-            pop_del.popdown();
-            let path_i = path_d.clone();
-            let estado_i = estado_d.clone();
-            let sub_i = sub_d.clone();
-            let lista_i = lista_d.clone();
-            let err_i = err_d.clone();
-            let aviso_i = aviso_d.clone();
+        let nome_del = regra.nome.clone();
+        let c_del = cx.clone();
+        let row_ref = row.clone();
+        acoes_menu.push(AcaoMenu::perigosa(&t!("dash.regras.delete"), move || {
+            let c = c_del.clone();
+            let nome = nome_del.clone();
+            let pai = row_ref.clone();
             dialogos::confirmar(
-                &menu_btn,
+                &pai,
                 &t!("dash.regras.delete_confirm_title"),
-                &t!("dash.regras.delete_confirm_body", name = nome_del),
+                &t!("dash.regras.delete_confirm_body", name = nome),
                 &t!("dash.regras.delete"),
                 true,
                 move || {
-                    let resultado = aplicar_e_gravar(&path_i, &estado_i, *sub_i.borrow(), |arq| {
-                        if idx < arq.regra.len() {
-                            arq.regra.remove(idx);
-                        }
-                    });
-                    depois_de_gravar(
-                        resultado, &lista_i, &err_i, &path_i, &estado_i, &sub_i, &aviso_i,
+                    let resultado = aplicar_e_gravar(
+                        &c.path,
+                        &c.estado,
+                        *c.substituir_ok.borrow(),
+                        |arq| {
+                            if idx < arq.regra.len() {
+                                arq.regra.remove(idx);
+                            }
+                        },
                     );
+                    c.depois(resultado);
                 },
             );
-        });
-        vbox.append(&b_del);
-        menu.set_popover(Some(&pop));
+        }));
+        let menu = menu_da_linha(&t!("dash.regras.menu_mais_tooltip"), acoes_menu);
         row.add_suffix(&menu);
 
         lista.append(&row);

@@ -191,14 +191,12 @@ pub fn linha_acao(
 }
 
 /// Uma opção do menu "⋯" de uma linha ("Renomear", "Apagar").
-#[allow(dead_code)] // até as páginas do cofre e das regras passarem a usar (rodada de correção)
 pub struct AcaoMenu {
     rotulo: String,
     perigosa: bool,
     ao_escolher: Rc<dyn Fn()>,
 }
 
-#[allow(dead_code)]
 impl AcaoMenu {
     pub fn nova(rotulo: &str, ao_escolher: impl Fn() + 'static) -> Self {
         Self {
@@ -219,7 +217,6 @@ impl AcaoMenu {
 
 /// O botão "⋯" que abre as opções de uma linha. `dica` é a dica e o rótulo para leitor de tela ("Mais ações").
 /// O menu fecha antes de a opção rodar; quem usa o põe com `linha.add_suffix(&menu)`.
-#[allow(dead_code)]
 pub fn menu_da_linha(dica: &str, acoes: Vec<AcaoMenu>) -> gtk::MenuButton {
     let menu = gtk::MenuButton::new();
     menu.set_icon_name("view-more-symbolic");
