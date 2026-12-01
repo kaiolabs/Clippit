@@ -26,7 +26,6 @@ dash:
     apps_restaurar_titulo: "Default list"
     apps_restaurar_desc: "Brings back common password managers"
     apps_restaurar_botao: "Restore…"
-    apps_remover_tooltip: "Remove from list"
     apps_remover_rotulo: "Remove %{nome}"
     pausa_titulo: "Pause capture"
     pausa_desc: "Stop recording copies for a while; what is already in history stays"

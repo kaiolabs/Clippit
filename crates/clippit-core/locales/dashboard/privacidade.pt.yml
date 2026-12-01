@@ -26,7 +26,6 @@ dash:
     apps_restaurar_titulo: "Lista padrão"
     apps_restaurar_desc: "Volta os gerenciadores de senha comuns"
     apps_restaurar_botao: "Restaurar…"
-    apps_remover_tooltip: "Remover da lista"
     apps_remover_rotulo: "Remover %{nome}"
     pausa_titulo: "Pausar captura"
     pausa_desc: "Pare de gravar cópias por um tempo; o que já está no histórico permanece"
