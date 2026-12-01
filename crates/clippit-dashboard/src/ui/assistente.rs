@@ -6,7 +6,7 @@ use crate::ui::kit::arquivos;
 use crate::ui::kit::dialogos;
 use crate::ui::kit::linhas::{
     botao, grupo, grupo_com_acao, linha_acao, linha_info, linha_liga_conf, linha_link, linha_texto,
-    Estilo,
+    nota, Estilo,
 };
 use crate::ui::kit::nav::Destino;
 use crate::ui::kit::Pagina;
@@ -280,17 +280,18 @@ pub fn create_page() -> gtk::Widget {
     let tecla = super::atalhos::pretty(&super::atalhos::current("assistente"));
     let desc = t!("dash.assistente.pagina_desc", atalho = tecla);
 
-    let voce = grupo(
-        "",
-        Some(&format!("{desc}\n{}", t!("dash.assistente.nomes_desc"))),
-    );
+    let voce = grupo(&t!("dash.assistente.como_funciona_grupo"), None);
     voce.add(&linha_link(
         &t!("dash.assistente.atalho_titulo"),
         &t!("dash.assistente.atalho_resumo", tecla = tecla),
         Destino::Atalhos,
     ));
-    voce.add(&linha_texto(
+    let nomes = grupo(
         &t!("dash.assistente.nomes_titulo"),
+        Some(&t!("dash.assistente.nomes_desc")),
+    );
+    nomes.add(&linha_texto(
+        &t!("dash.assistente.nomes_campo"),
         &conf::get("nomes").unwrap_or_default(),
         |texto| ajustes::salvar_conf("nomes", texto.trim()),
     ));
@@ -313,7 +314,7 @@ pub fn create_page() -> gtk::Widget {
     refazer_ctx();
     ctx_grupo.add(&linha_acao(
         &t!("dash.assistente.contextos_abrir_pasta"),
-        &t!("dash.assistente.contextos_abrir_pasta_desc"),
+        &t!("dash.assistente.contextos_abrir_pasta_resumo"),
         &t!("dash.assistente.contextos_abrir_pasta_botao"),
         Estilo::Normal,
         |_| {
@@ -430,7 +431,9 @@ pub fn create_page() -> gtk::Widget {
     aprendizado.add(&linha_treino);
 
     let pagina = Pagina::nova()
+        .com(&nota(&desc))
         .com(&voce)
+        .com(&nomes)
         .com(&ctx_grupo)
         .com(&aprendizado)
         .construir();
