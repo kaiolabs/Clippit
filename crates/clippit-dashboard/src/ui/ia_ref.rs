@@ -295,15 +295,29 @@ mod tests {
         assert!(is_referencia_nuvem(
             "openrouter:meta-llama/llama-3.3-70b-instruct:free"
         ));
+        assert!(is_referencia_nuvem("Groq:llama3"));
+        assert!(is_referencia_nuvem("OPENAI:gpt-4o"));
         assert!(!is_referencia_nuvem("/home/u/m.gguf"));
+        assert!(!is_referencia_nuvem("~/m.gguf"));
+        assert!(!is_referencia_nuvem(""));
+        assert!(!is_referencia_nuvem("Qwen3:4B.gguf"));
     }
 
     #[test]
     fn parse_json_tolerante_a_lixo_antes() {
         let json = r#"INFO carregando
+lixo na linha
 {"ok":true}
 "#;
         assert_eq!(parse_json_resposta(json)["ok"], true);
+        assert!(parse_json_resposta("só lixo\n").is_null());
+    }
+
+    #[test]
+    fn parse_só_primeiro_dois_pontos() {
+        let (p, m) = parse_referencia_nuvem("openrouter:meta:free").unwrap();
+        assert_eq!(p, "openrouter");
+        assert_eq!(m, "meta:free");
     }
 
     #[test]
@@ -312,6 +326,11 @@ mod tests {
             assert_eq!(
                 rotulo_curto_nuvem("openrouter:llama", None),
                 "OpenRouter · llama"
+            );
+            // Um provedor que o painel não conhece fica com o id que o usuário deu.
+            assert_eq!(
+                rotulo_curto_nuvem("meu-servidor:qwen", None),
+                "meu-servidor · qwen"
             );
         });
     }
@@ -324,6 +343,22 @@ mod tests {
                 rotulo_curto_nuvem(ref_claude, Some("high")),
                 "Claude Code · claude-opus-4-7 · esforço Alto"
             );
+            assert_eq!(
+                rotulo_curto_nuvem(ref_claude, Some("xhigh")),
+                "Claude Code · claude-opus-4-7 · esforço Extra alto"
+            );
+            // Sem esforço guardado (ou só espaços): só o modelo.
+            for vazio in [None, Some(""), Some("  ")] {
+                assert_eq!(
+                    rotulo_curto_nuvem(ref_claude, vazio),
+                    "Claude Code · claude-opus-4-7"
+                );
+            }
+            // Modelo local não tem esforço, mesmo que sobre um valor guardado.
+            assert_eq!(
+                rotulo_curto_nuvem("/home/ana/m.gguf", Some("high")),
+                "/home/ana/m.gguf"
+            );
         });
     }
 
@@ -333,6 +368,10 @@ mod tests {
             assert_eq!(
                 rotulo_curto_nuvem("cli-codex:padrao", Some("high")),
                 "Codex · modelo padrão · esforço Alto"
+            );
+            assert_eq!(
+                rotulo_curto_nuvem("cli-claude:padrao", None),
+                "Claude Code · modelo padrão"
             );
         });
     }
@@ -344,9 +383,21 @@ mod tests {
             assert_eq!(format_uso_hoje(&pouco), "Hoje: 3 pedidos, 499 tokens");
             let muito = json!({"pedidos": 1, "tokens_entrada": 1200, "tokens_saida": 300});
             assert_eq!(format_uso_hoje(&muito), "Hoje: 1 pedido, 1,5 mil tokens");
+            assert_eq!(format_uso_hoje(&Value::Null), "Hoje: 0 pedidos, 0 tokens");
         });
     }
 
+    #[test]
+    fn argv_filtros_modelos() {
+        let v = argv_provedor_modelos("x", true, true, false, Some("q"), true);
+        assert!(v.contains(&"--gratis".to_string()));
+        assert!(v.contains(&"--busca".to_string()));
+        assert!(v.contains(&"q".to_string()));
+    }
+
+    // Resposta real do backend (`clippit-correct --provedores`). O teste `scripts/tests/test_comandos.py`
+    // confere que o backend continua produzindo esta forma; a lista de modelos é testada em
+    // `provedores/seletor/modelo.rs`.
     const PROVEDORES: &str = include_str!("../../tests/fixtures/provedores.json");
 
     #[test]
