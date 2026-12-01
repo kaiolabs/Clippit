@@ -11,7 +11,8 @@ use gtk::prelude::*;
 use libadwaita as adw;
 use rust_i18n::t;
 use serde_json::json;
-pub(super) fn botao_adicionar(refresh: AtualizarLista) -> gtk::Button {
+
+pub(crate) fn botao_adicionar(refresh: AtualizarLista) -> gtk::Button {
     let b = botao(&t!("dash.nuvem.adicionar_provedor"), Estilo::Normal);
     b.connect_clicked({
         let refresh = refresh.clone();
@@ -25,16 +26,25 @@ fn endereco_valido(url: &str) -> bool {
     t.starts_with("https://") || t.starts_with("http://")
 }
 
+/// Abre o formulário para o QA visual (sem rede ao confirmar).
+#[cfg(test)]
+pub(crate) fn abrir_qa(pai: &adw::Window, refresh: AtualizarLista) {
+    abrir_dialogo(pai, refresh);
+}
+
 fn abrir(origem: &gtk::Button, refresh: AtualizarLista) {
-    let pai = janela_de_cima(origem);
-    let Some(pai) = pai else {
+    let Some(pai) = janela_de_cima(origem).and_then(|w| w.downcast::<adw::Window>().ok()) else {
         return;
     };
+    abrir_dialogo(&pai, refresh);
+}
+
+fn abrir_dialogo(pai: &adw::Window, refresh: AtualizarLista) {
     let titulo_janela = t!("dash.nuvem.form_titulo");
     let win = adw::Window::builder()
         .title(&*titulo_janela)
         .modal(true)
-        .transient_for(&pai)
+        .transient_for(pai)
         .default_width(440)
         .default_height(400)
         .build();

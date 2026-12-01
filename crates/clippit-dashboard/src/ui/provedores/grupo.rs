@@ -96,6 +96,7 @@ impl Grupos {
         self.locais.limpar();
     }
 
+    #[allow(dead_code)]
     pub(super) fn vazio(&self) -> bool {
         self.assinaturas.vazio() && self.chaves.vazio() && self.locais.vazio()
     }
