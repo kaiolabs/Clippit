@@ -1,7 +1,13 @@
 dash:
   lancador:
     procura_titulo: "O que o lançador procura"
-    procura_desc: "Escolha o que aparece quando você busca no lançador."
+    procura_desc: "Escolha o que aparece quando você busca no lançador. Os dados ficam no seu computador; o Clippit não grava essas URLs no histórico da área de transferência nem no índice semântico."
+    devtools_titulo: "Ferramentas de desenvolvedor"
+    devtools_desc: "JSON, Base64, URL, hash, UUID e JWT (só leitura) no lançador com >"
+    navegador_busca_titulo: "Navegador na busca"
+    navegador_busca_desc: "Mostra favoritos do Firefox e do Chromium ao buscar (somente leitura, sem rede)"
+    navegador_historico_titulo: "Histórico do navegador"
+    navegador_historico_desc: "Além dos favoritos, procura no histórico (desligado por padrão). Links com senha na URL ou parâmetros como token são ignorados."
     guia_desc: "Tudo o que o Clippit faz, como funciona e as teclas de cada recurso"
     atalhos_titulo: "Atalhos do lançador"
     atalhos_desc: "Trocar a tecla que abre o lançador e as de dentro dele"

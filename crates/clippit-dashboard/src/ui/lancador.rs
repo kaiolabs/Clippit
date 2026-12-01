@@ -1,6 +1,6 @@
 //! Lançador: o que ele procura. O guia com todas as funcionalidades abre a partir daqui.
 
-use super::kit::linhas::{grupo, linha_liga_conf, linha_link, nota};
+use super::kit::linhas::{grupo, linha_liga_conf, linha_link};
 use super::kit::{Destino, Pagina};
 use adw::prelude::*;
 use libadwaita as adw;
@@ -12,24 +12,23 @@ pub fn create_page() -> gtk::Widget {
         Some(&t!("dash.lancador.procura_desc")),
     );
     procura.add(&linha_liga_conf(
-        &t!("func.devtools_title"),
-        &t!("func.devtools_desc"),
+        &t!("dash.lancador.devtools_titulo"),
+        &t!("dash.lancador.devtools_desc"),
         "devtools",
         true,
     ));
     procura.add(&linha_liga_conf(
-        &t!("func.navegador_busca_title"),
-        &t!("func.navegador_busca_desc"),
+        &t!("dash.lancador.navegador_busca_titulo"),
+        &t!("dash.lancador.navegador_busca_desc"),
         "navegador_busca",
         false,
     ));
     procura.add(&linha_liga_conf(
-        &t!("func.navegador_historico_title"),
-        &t!("func.navegador_historico_desc"),
+        &t!("dash.lancador.navegador_historico_titulo"),
+        &t!("dash.lancador.navegador_historico_desc"),
         "navegador_historico",
         false,
     ));
-    procura.add(&nota(&t!("func.navegador_privacy")));
 
     let ajuda = grupo("", None);
     ajuda.add(&linha_link(
