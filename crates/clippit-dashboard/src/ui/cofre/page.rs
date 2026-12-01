@@ -6,6 +6,11 @@ use super::logic::{
     rotulo_origem, rotulo_segredo_padrao, validar_senha_par, FaseCofre, Geracao, ResultadoMoverUi,
 };
 use crate::ui::janela_de_cima;
+use crate::ui::kit::ajustes;
+use crate::ui::kit::arquivos;
+use crate::ui::kit::dialogos;
+use crate::ui::kit::linhas::{grupo, linha_numero};
+use crate::ui::kit::Pagina;
 use adw::prelude::*;
 use clippit_core::{tools, Config};
 use clippit_ipc::secret::Secret;
@@ -57,12 +62,11 @@ fn texto_origem(origem: &str) -> String {
 }
 
 fn aviso(parent: Option<&gtk::Window>, titulo: &str, texto: &str) {
-    let dialog = adw::MessageDialog::new(parent, Some(titulo), Some(texto));
-    dialog.add_response("ok", &t!("vault.ok"));
-    dialog.set_default_response(Some("ok"));
-    dialog.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
-    dialog.connect_response(None, |_, _| {});
-    dialog.present();
+    if let Some(p) = parent {
+        dialogos::informar(p, titulo, texto);
+    } else {
+        eprintln!("{titulo}: {texto}");
+    }
 }
 
 fn confirmar(
@@ -71,18 +75,13 @@ fn confirmar(
     texto: &str,
     depois: impl FnOnce(bool) + 'static,
 ) {
-    let dialog = adw::MessageDialog::new(parent, Some(titulo), Some(texto));
-    dialog.add_response("cancelar", &t!("vault.cancel"));
-    dialog.add_response("confirmar", &t!("vault.confirm"));
-    dialog.set_default_response(Some("confirmar"));
-    dialog.set_response_appearance("confirmar", adw::ResponseAppearance::Destructive);
-    let ao = Rc::new(RefCell::new(Some(depois)));
-    dialog.connect_response(None, move |_, resp| {
-        if let Some(f) = ao.borrow_mut().take() {
-            f(resp == "confirmar");
-        }
+    let Some(p) = parent else {
+        depois(false);
+        return;
+    };
+    dialogos::confirmar(p, titulo, texto, &t!("vault.confirm"), true, move || {
+        depois(true)
     });
-    dialog.present();
 }
 
 struct ContextoUi {
@@ -843,121 +842,96 @@ impl ContextoUi {
     }
 
     fn exportar(&self, widget: &impl IsA<gtk::Widget>) {
-        let parent = janela_de_cima(widget);
-        let chooser = gtk::FileChooserNative::new(
-            Some(&t!("vault.export_title")),
-            parent.as_ref(),
-            gtk::FileChooserAction::Save,
-            Some(&t!("vault.save")),
-            Some(&t!("vault.cancel")),
-        );
-        chooser.set_current_name("clippit-cofre-backup.cofre");
         let ctx = self.clone_ctx();
-        chooser.connect_response(move |c, resp| {
-            if resp != gtk::ResponseType::Accept {
-                c.destroy();
-                return;
-            }
-            let Some(file) = c.file().and_then(|f| f.path()) else {
-                c.destroy();
-                return;
-            };
-            let path = file.to_string_lossy().into_owned();
-            c.destroy();
-            let ctx2 = ctx.clone_ctx();
-            let cli = ctx2.cliente.clone();
-            let ctx_ui = ctx2.clone_ctx();
-            let dicas = [
-                t!("vault.passphrase_file").to_string(),
-                t!("vault.passphrase_file_confirm").to_string(),
-            ];
-            ctx2.dialogo_senha(&t!("vault.export_pass"), &dicas, move |senhas| {
-                // Duas vezes: um erro de digitação aqui deixaria o backup impossível de abrir.
-                let mut it = senhas.into_iter();
-                let (Some(pass), Some(confirma)) = (it.next(), it.next()) else {
-                    return;
-                };
-                if let Err(code) = validar_senha_par(pass.expose(), confirma.expose()) {
-                    let msg = match code {
-                        "weak" => t!("vault.error_weak").to_string(),
-                        _ => t!("vault.error_mismatch").to_string(),
+        arquivos::salvar_como(
+            widget,
+            &t!("vault.export_title"),
+            "clippit-cofre-backup.cofre",
+            move |file| {
+                let path = file.to_string_lossy().into_owned();
+                let ctx2 = ctx.clone_ctx();
+                let cli = ctx2.cliente.clone();
+                let ctx_ui = ctx2.clone_ctx();
+                let dicas = [
+                    t!("vault.passphrase_file").to_string(),
+                    t!("vault.passphrase_file_confirm").to_string(),
+                ];
+                ctx2.dialogo_senha(&t!("vault.export_pass"), &dicas, move |senhas| {
+                    // Duas vezes: um erro de digitação aqui deixaria o backup impossível de abrir.
+                    let mut it = senhas.into_iter();
+                    let (Some(pass), Some(confirma)) = (it.next(), it.next()) else {
+                        return;
                     };
-                    ctx_ui.mostrar_erro(&msg);
-                    return;
-                }
-                em_fundo(
-                    move || {
-                        cli.exportar(&path, pass).map_err(|e| mensagem_erro(&e))?;
-                        Ok(())
-                    },
-                    move |r| match r {
-                        Ok(()) => aviso(
-                            ctx_ui.raiz().as_ref(),
-                            &t!("vault.done_title"),
-                            &t!("vault.exported"),
-                        ),
-                        Err(e) => ctx_ui.mostrar_erro(&e),
-                    },
-                );
-            });
-        });
+                    if let Err(code) = validar_senha_par(pass.expose(), confirma.expose()) {
+                        let msg = match code {
+                            "weak" => t!("vault.error_weak").to_string(),
+                            _ => t!("vault.error_mismatch").to_string(),
+                        };
+                        ctx_ui.mostrar_erro(&msg);
+                        return;
+                    }
+                    em_fundo(
+                        move || {
+                            cli.exportar(&path, pass).map_err(|e| mensagem_erro(&e))?;
+                            Ok(())
+                        },
+                        move |r| match r {
+                            Ok(()) => aviso(
+                                ctx_ui.raiz().as_ref(),
+                                &t!("vault.done_title"),
+                                &t!("vault.exported"),
+                            ),
+                            Err(e) => ctx_ui.mostrar_erro(&e),
+                        },
+                    );
+                });
+            },
+        );
     }
 
     fn importar(&self, widget: &impl IsA<gtk::Widget>) {
-        let parent = janela_de_cima(widget);
-        let chooser = gtk::FileChooserNative::new(
-            Some(&t!("vault.import_title")),
-            parent.as_ref(),
-            gtk::FileChooserAction::Open,
-            Some(&t!("vault.open")),
-            Some(&t!("vault.cancel")),
-        );
-        let filtro = gtk::FileFilter::new();
-        filtro.add_pattern("*.cofre");
-        filtro.set_name(Some("Clippit cofre"));
-        chooser.add_filter(&filtro);
         let ctx = self.clone_ctx();
-        chooser.connect_response(move |c, resp| {
-            if resp != gtk::ResponseType::Accept {
-                c.destroy();
-                return;
-            }
-            let Some(file) = c.file().and_then(|f| f.path()) else {
-                c.destroy();
-                return;
-            };
-            let path = file.to_string_lossy().into_owned();
-            c.destroy();
-            let ctx2 = ctx.clone_ctx();
-            let cli = ctx2.cliente.clone();
-            let ctx_ui = ctx2.clone_ctx();
-            let dicas = [t!("vault.passphrase_file").to_string()];
-            ctx2.dialogo_senha(&t!("vault.import_pass"), &dicas, move |senhas| {
-                // Sem o campo (ou sem nada digitado) não há o que tentar: não vai um pedido de senha vazia ao daemon.
-                let Some(pass) = senhas.into_iter().next().filter(|p| !p.expose().is_empty())
-                else {
-                    ctx_ui.mostrar_erro(&t!("vault.error_pass_empty"));
-                    return;
-                };
-                em_fundo(
-                    move || {
-                        let (a, s) = cli.importar(&path, pass).map_err(|e| mensagem_erro(&e))?;
-                        Ok((a, s))
-                    },
-                    move |r| match r {
-                        Ok((a, s)) => {
-                            aviso(
-                                ctx_ui.raiz().as_ref(),
-                                &t!("vault.done_title"),
-                                &t!("vault.imported", added = a, skipped = s),
-                            );
-                            ctx_ui.recarregar();
-                        }
-                        Err(e) => ctx_ui.mostrar_erro(&e),
-                    },
-                );
-            });
-        });
+        arquivos::escolher_arquivo(
+            widget,
+            &t!("vault.import_title"),
+            Some(arquivos::Filtro {
+                nome: "Clippit cofre",
+                padroes: &["*.cofre"],
+            }),
+            move |file| {
+                let path = file.to_string_lossy().into_owned();
+                let ctx2 = ctx.clone_ctx();
+                let cli = ctx2.cliente.clone();
+                let ctx_ui = ctx2.clone_ctx();
+                let dicas = [t!("vault.passphrase_file").to_string()];
+                ctx2.dialogo_senha(&t!("vault.import_pass"), &dicas, move |senhas| {
+                    // Sem o campo (ou sem nada digitado) não há o que tentar: não vai um pedido de senha vazia ao daemon.
+                    let Some(pass) = senhas.into_iter().next().filter(|p| !p.expose().is_empty())
+                    else {
+                        ctx_ui.mostrar_erro(&t!("vault.error_pass_empty"));
+                        return;
+                    };
+                    em_fundo(
+                        move || {
+                            let (a, s) =
+                                cli.importar(&path, pass).map_err(|e| mensagem_erro(&e))?;
+                            Ok((a, s))
+                        },
+                        move |r| match r {
+                            Ok((a, s)) => {
+                                aviso(
+                                    ctx_ui.raiz().as_ref(),
+                                    &t!("vault.done_title"),
+                                    &t!("vault.imported", added = a, skipped = s),
+                                );
+                                ctx_ui.recarregar();
+                            }
+                            Err(e) => ctx_ui.mostrar_erro(&e),
+                        },
+                    );
+                });
+            },
+        );
     }
 }
 
@@ -966,12 +940,7 @@ pub fn create_page() -> gtk::Widget {
 }
 
 pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
-    let page = adw::PreferencesPage::new();
-    page.set_hexpand(true);
-    page.set_vexpand(true);
-    page.set_width_request(680);
-
-    page.add(&super::ativacao::grupo_ativacao());
+    let mut pagina = Pagina::nova().com(&super::ativacao::grupo_ativacao());
 
     let g_info = adw::PreferencesGroup::new();
     g_info.set_title(&t!("vault.group_about"));
@@ -982,7 +951,7 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
     info.set_margin_end(18);
     info.add_css_class("dim-label");
     g_info.add(&info);
-    page.add(&g_info);
+    pagina = pagina.com(&g_info);
 
     let g_status = adw::PreferencesGroup::new();
     let status = gtk::Label::new(Some(""));
@@ -999,7 +968,7 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
     erro.add_css_class("error");
     erro.set_visible(false);
     g_status.add(&erro);
-    page.add(&g_status);
+    pagina = pagina.com(&g_status);
 
     // --- Sem cofre
     let g_sem = adw::PreferencesGroup::new();
@@ -1015,7 +984,7 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
     btn_criar.set_margin_start(18);
     btn_criar.set_halign(gtk::Align::Start);
     g_sem.add(&btn_criar);
-    page.add(&g_sem);
+    pagina = pagina.com(&g_sem);
 
     // --- Travado
     let g_trav = adw::PreferencesGroup::new();
@@ -1028,7 +997,7 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
     btn_des.set_margin_start(18);
     btn_des.set_halign(gtk::Align::Start);
     g_trav.add(&btn_des);
-    page.add(&g_trav);
+    pagina = pagina.com(&g_trav);
 
     // --- Aberto
     let g_aberto = adw::PreferencesGroup::new();
@@ -1078,7 +1047,7 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
     bx_ac.set_margin_start(18);
     g_acoes.add(&bx_ac);
     g_aberto.add(&g_acoes);
-    page.add(&g_aberto);
+    pagina = pagina.com(&g_aberto);
 
     let ctx = Rc::new(ContextoUi {
         cliente,
@@ -1132,37 +1101,29 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
     g_aberto.set_visible(false);
 
     let ctx_refresh = ctx.clone();
-    page.connect_map(move |_| ctx_refresh.recarregar());
     let ctx_unmap = ctx.clone();
-    page.connect_unmap(move |_| {
-        ctx_unmap.esconder_revelado();
-        // Quem digitou a senha e saiu da aba sem confirmar não a deixa guardada no campo até voltar.
-        limpar_senha(&senha1);
-        limpar_senha(&senha2);
-        limpar_senha(&senha_u);
-    });
 
     let cfg = Config::load().unwrap_or_default();
-    let g_auto = adw::PreferencesGroup::new();
-    g_auto.set_title(&t!("vault.group_auto_lock"));
-    let spin = gtk::SpinButton::with_range(0.0, 24.0 * 60.0, 1.0);
-    spin.set_value(cfg.vault.auto_lock_minutes as f64);
-    spin.set_valign(gtk::Align::Center);
-    // O «trava em N s» do status vem do daemon, que lê a configuração a cada consulta: depois de mudar o tempo
-    // pede o status de novo (uma vez só, esperando a pessoa parar de clicar nas setas).
+    let g_auto = grupo(
+        &t!("vault.group_auto_lock"),
+        Some(&t!("vault.auto_lock_desc")),
+    );
     let timer_status: Rc<RefCell<Option<gtk::glib::SourceId>>> = Rc::new(RefCell::new(None));
-    spin.connect_value_changed({
-        let ctx = ctx.clone();
-        move |s| {
-            let v = s.value() as u32;
-            if let Ok(mut c) = Config::load() {
-                c.vault.auto_lock_minutes = v;
-                let _ = c.save();
-            }
-            if let Some(id) = timer_status.borrow_mut().take() {
+    let ctx_timer = ctx.clone();
+    let timer_guard = timer_status.clone();
+    g_auto.add(&linha_numero(
+        &t!("vault.auto_lock"),
+        &t!("vault.auto_lock_desc"),
+        0.0,
+        24.0 * 60.0,
+        1.0,
+        cfg.vault.auto_lock_minutes as f64,
+        move |v| {
+            ajustes::salvar_config(|c| c.vault.auto_lock_minutes = v as u32);
+            if let Some(id) = timer_guard.borrow_mut().take() {
                 id.remove();
             }
-            let ctx = ctx.clone();
+            let ctx = ctx_timer.clone();
             let guardado = timer_status.clone();
             let id = gtk::glib::timeout_add_local_once(
                 std::time::Duration::from_millis(600),
@@ -1172,28 +1133,17 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
                 },
             );
             *timer_status.borrow_mut() = Some(id);
-        }
-    });
-    let bloco_auto = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    bloco_auto.set_margin_start(18);
-    bloco_auto.set_margin_end(18);
-    bloco_auto.set_margin_top(6);
-    bloco_auto.set_margin_bottom(6);
-    let tit_auto = gtk::Label::new(Some(&t!("vault.auto_lock")));
-    tit_auto.set_xalign(0.0);
-    tit_auto.add_css_class("title-4");
-    let desc_auto = gtk::Label::new(Some(&t!("vault.auto_lock_desc")));
-    desc_auto.set_xalign(0.0);
-    desc_auto.set_wrap(true);
-    desc_auto.set_wrap_mode(pango::WrapMode::Word);
-    desc_auto.set_max_width_chars(60);
-    desc_auto.add_css_class("dim-label");
-    spin.set_halign(gtk::Align::Start);
-    bloco_auto.append(&tit_auto);
-    bloco_auto.append(&desc_auto);
-    bloco_auto.append(&spin);
-    g_auto.add(&bloco_auto);
-    page.add(&g_auto);
+        },
+    ));
+    pagina = pagina.com(&g_auto);
 
-    page.upcast()
+    let widget = pagina.construir();
+    widget.connect_map(move |_| ctx_refresh.recarregar());
+    widget.connect_unmap(move |_| {
+        ctx_unmap.esconder_revelado();
+        limpar_senha(&senha1);
+        limpar_senha(&senha2);
+        limpar_senha(&senha_u);
+    });
+    widget
 }

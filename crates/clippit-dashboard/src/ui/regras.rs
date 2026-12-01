@@ -1,6 +1,8 @@
 //! Página Regras ao copiar (contrato C11).
 
 use super::janela_de_cima;
+use super::kit::dialogos;
+use super::kit::Pagina;
 use super::regras_form::{formatar_erro, formatar_resumo_regra, indice_tipo_opcao, tipo_de_indice};
 use adw::prelude::*;
 use clippit_core::rules::{
@@ -195,35 +197,29 @@ fn redesenhar_lista(
         let aviso_d = aviso_disco.clone();
         let nome_del = regra.nome.clone();
         del.connect_clicked(move |b| {
-            let parent = janela_de_cima(b);
-            let dialog = adw::MessageDialog::new(
-                parent.as_ref(),
-                Some(&t!("rules.delete_confirm_title")),
-                Some(&t!("rules.delete_confirm_body", name = nome_del)),
-            );
-            dialog.add_response("cancel", &t!("rules.cancel"));
-            dialog.add_response("ok", &t!("rules.delete"));
-            dialog.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
             let lista_i = lista_d.clone();
             let err_i = err_d.clone();
             let path_i = path_d.clone();
             let estado_i = estado_d.clone();
             let sub_i = sub_d.clone();
             let aviso_i = aviso_d.clone();
-            dialog.connect_response(None, move |_, r| {
-                if r != "ok" {
-                    return;
-                }
-                let resultado = aplicar_e_gravar(&path_i, &estado_i, *sub_i.borrow(), |arq| {
-                    if idx < arq.regra.len() {
-                        arq.regra.remove(idx);
-                    }
-                });
-                depois_de_gravar(
-                    resultado, &lista_i, &err_i, &path_i, &estado_i, &sub_i, &aviso_i,
-                );
-            });
-            dialog.present();
+            dialogos::confirmar(
+                b,
+                &t!("rules.delete_confirm_title"),
+                &t!("rules.delete_confirm_body", name = nome_del),
+                &t!("rules.delete"),
+                true,
+                move || {
+                    let resultado = aplicar_e_gravar(&path_i, &estado_i, *sub_i.borrow(), |arq| {
+                        if idx < arq.regra.len() {
+                            arq.regra.remove(idx);
+                        }
+                    });
+                    depois_de_gravar(
+                        resultado, &lista_i, &err_i, &path_i, &estado_i, &sub_i, &aviso_i,
+                    );
+                },
+            );
         });
         row.add_suffix(&del);
 
@@ -296,7 +292,7 @@ pub fn create_page() -> gtk::Widget {
     let estado = Rc::new(RefCell::new(EstadoPagina::carregar(&path)));
     let substituir_ok = Rc::new(RefCell::new(false));
 
-    let page = adw::PreferencesPage::new();
+    let mut pagina = Pagina::nova();
 
     let intro = adw::PreferencesGroup::new();
     intro.set_title(&t!("rules.page_title"));
@@ -328,7 +324,7 @@ pub fn create_page() -> gtk::Widget {
     aviso_disco.set_margin_end(18);
     intro.add(&aviso_disco);
 
-    page.add(&intro);
+    pagina = pagina.com(&intro);
 
     let lista_grp = adw::PreferencesGroup::new();
     lista_grp.set_title(&t!("rules.group_list"));
@@ -336,7 +332,7 @@ pub fn create_page() -> gtk::Widget {
     lista.add_css_class("boxed-list");
     lista.set_selection_mode(gtk::SelectionMode::None);
     lista_grp.add(&lista);
-    page.add(&lista_grp);
+    pagina = pagina.com(&lista_grp);
 
     let barra = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     barra.set_margin_start(18);
@@ -402,7 +398,7 @@ pub fn create_page() -> gtk::Widget {
         }
     });
 
-    page.upcast()
+    pagina.construir()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -908,14 +904,6 @@ fn abrir_editor(
         }
         let precisa_confirmar = estado_c.borrow().disco_invalido && !*sub_c.borrow();
         if precisa_confirmar {
-            let confirm = adw::MessageDialog::new(
-                parent_save.as_ref(),
-                Some(&t!("rules.replace_file_title")),
-                Some(&t!("rules.replace_file_body")),
-            );
-            confirm.add_response("cancel", &t!("rules.cancel"));
-            confirm.add_response("ok", &t!("rules.replace"));
-            confirm.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
             let estado_x = estado_c.clone();
             let path_x = path_c.clone();
             let sub_x = sub_c.clone();
@@ -925,26 +913,33 @@ fn abrir_editor(
             let aviso_x = aviso_c.clone();
             let err_lx = err_loc.clone();
             let regra_confirmar = r.clone();
-            confirm.connect_response(None, move |_, resp| {
-                if resp != "ok" {
-                    return;
-                }
-                *sub_x.borrow_mut() = true;
-                salvar_apos_edicao(
-                    novo,
-                    indice,
-                    regra_confirmar.clone(),
-                    &estado_x,
-                    &path_x,
-                    &sub_x,
-                    &dlg_x,
-                    &lista_x,
-                    &err_gx,
-                    &aviso_x,
-                    &err_lx,
-                );
-            });
-            confirm.present();
+            let novo_c = novo;
+            let Some(pai_w) = parent_save.clone() else {
+                return;
+            };
+            dialogos::confirmar(
+                &pai_w,
+                &t!("rules.replace_file_title"),
+                &t!("rules.replace_file_body"),
+                &t!("rules.replace"),
+                true,
+                move || {
+                    *sub_x.borrow_mut() = true;
+                    salvar_apos_edicao(
+                        novo_c,
+                        indice,
+                        regra_confirmar.clone(),
+                        &estado_x,
+                        &path_x,
+                        &sub_x,
+                        &dlg_x,
+                        &lista_x,
+                        &err_gx,
+                        &aviso_x,
+                        &err_lx,
+                    );
+                },
+            );
             return;
         }
         salvar_apos_edicao(

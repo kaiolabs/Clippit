@@ -10,43 +10,15 @@ use clippit_core::{t, Config, HistoryManager};
 use gtk::prelude::*;
 use libadwaita as adw;
 
-use super::kit::linhas::{grupo, linha_link};
-use super::kit::Destino;
-
-fn save(change: impl FnOnce(&mut Config)) {
-    if let Ok(mut cfg) = Config::load() {
-        change(&mut cfg);
-        if let Err(e) = cfg.save() {
-            eprintln!("❌ Erro ao salvar: {}", e);
-        }
-    }
-}
+use super::kit::dialogos;
+use super::kit::linhas::{grupo, linha_acao, linha_liga_config, linha_link, linha_numero, Estilo};
+use super::kit::{ajustes, Destino, Pagina};
 
 fn db_path() -> std::path::PathBuf {
     let mut db = dirs::data_local_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
     db.push("clippit");
     db.push("history.db");
     db
-}
-
-fn switch_row(
-    title: &str,
-    subtitle: &str,
-    on: bool,
-    apply: impl Fn(&mut Config, bool) + 'static,
-) -> adw::ActionRow {
-    let row = adw::ActionRow::new();
-    row.set_title(title);
-    row.set_subtitle(subtitle);
-    let sw = gtk::Switch::new();
-    sw.set_active(on);
-    sw.set_valign(gtk::Align::Center);
-    sw.connect_active_notify(move |s| {
-        save(|c| apply(c, s.is_active()));
-    });
-    row.add_suffix(&sw);
-    row.set_activatable_widget(Some(&sw));
-    row
 }
 
 fn historico() -> Option<HistoryManager> {
@@ -105,60 +77,57 @@ fn mais_protecao() -> adw::PreferencesGroup {
 
 pub fn create_page() -> gtk::Widget {
     let config = Config::load().unwrap_or_default();
-    let page = adw::PreferencesPage::new();
-
-    page.add(&mais_protecao());
+    let mut pagina = Pagina::nova().com(&mais_protecao());
 
     let protecao = adw::PreferencesGroup::new();
     protecao.set_title(&t!("privacy.title"));
     protecao.set_description(Some(&t!("privacy.description")));
-    protecao.add(&switch_row(
+    protecao.add(&linha_liga_config(
         &t!("privacy.ignore_sensitive"),
         &t!("privacy.ignore_sensitive_desc"),
         config.privacy.ignore_sensitive_apps,
         |c, v| c.privacy.ignore_sensitive_apps = v,
     ));
-    protecao.add(&switch_row(
+    protecao.add(&linha_liga_config(
         &t!("privacy.detect_secrets"),
         &t!("privacy.detect_secrets_desc"),
         config.privacy.detect_secrets,
         |c, v| c.privacy.detect_secrets = v,
     ));
-    protecao.add(&switch_row(
+    protecao.add(&linha_liga_config(
         &t!("privacy.store_source_title"),
         &t!("privacy.store_source_title_desc"),
         config.history.store_source_title,
         |c, v| c.history.store_source_title = v,
     ));
-    protecao.add(&switch_row(
+    protecao.add(&linha_liga_config(
         &t!("privacy.store_html"),
         &t!("privacy.store_html_desc"),
         config.history.store_html,
         |c, v| c.history.store_html = v,
     ));
-    page.add(&protecao);
+    pagina = pagina.com(&protecao);
 
     let retencao = adw::PreferencesGroup::new();
     retencao.set_title(&t!("privacy.retention_title"));
-    retencao.add(&switch_row(
+    retencao.add(&linha_liga_config(
         &t!("privacy.clear_on_exit"),
         &t!("privacy.clear_on_exit_desc"),
         config.privacy.clear_on_exit,
         |c, v| c.privacy.clear_on_exit = v,
     ));
-    let dias_row = adw::ActionRow::new();
-    dias_row.set_title(&t!("privacy.auto_delete_days"));
-    dias_row.set_subtitle(&t!("privacy.auto_delete_days_desc"));
-    let spin = gtk::SpinButton::with_range(0.0, 3650.0, 1.0);
-    spin.set_value(config.privacy.auto_delete_days as f64);
-    spin.set_valign(gtk::Align::Center);
-    spin.connect_value_changed(|s| {
-        let v = s.value() as u32;
-        save(|c| c.privacy.auto_delete_days = v);
-    });
-    dias_row.add_suffix(&spin);
-    retencao.add(&dias_row);
-    page.add(&retencao);
+    retencao.add(&linha_numero(
+        &t!("privacy.auto_delete_days"),
+        &t!("privacy.auto_delete_days_desc"),
+        0.0,
+        3650.0,
+        1.0,
+        config.privacy.auto_delete_days as f64,
+        |v| {
+            ajustes::salvar_config(|c| c.privacy.auto_delete_days = v as u32);
+        },
+    ));
+    pagina = pagina.com(&retencao);
 
     let apps = adw::PreferencesGroup::new();
     apps.set_title(&t!("privacy.ignored_apps"));
@@ -180,7 +149,7 @@ pub fn create_page() -> gtk::Widget {
             let name = app.clone();
             let list_ref = list.clone();
             rm.connect_clicked(move |_| {
-                save(|c| c.privacy.ignored_apps.retain(|a| a != &name));
+                ajustes::salvar_config(|c| c.privacy.ignored_apps.retain(|a| a != &name));
                 preencher_apps_ignorados(&list_ref);
             });
             row.add_suffix(&rm);
@@ -204,7 +173,7 @@ pub fn create_page() -> gtk::Widget {
             if t.is_empty() {
                 return;
             }
-            save(|c| {
+            ajustes::salvar_config(|c| {
                 if !c.privacy.ignored_apps.iter().any(|a| a == &t) {
                     c.privacy.ignored_apps.push(t);
                 }
@@ -224,13 +193,13 @@ pub fn create_page() -> gtk::Widget {
     let restore_btn = gtk::Button::with_label(&t!("privacy.restore_defaults"));
     let list_restore = list.clone();
     restore_btn.connect_clicked(move |_| {
-        save(|c| c.privacy.ignored_apps = default_ignored_apps());
+        ajustes::salvar_config(|c| c.privacy.ignored_apps = default_ignored_apps());
         preencher_apps_ignorados(&list_restore);
     });
     restore_row.add_suffix(&restore_btn);
     apps.add(&restore_row);
     apps.add(&list);
-    page.add(&apps);
+    pagina = pagina.com(&apps);
 
     let pausa = adw::PreferencesGroup::new();
     pausa.set_title(&t!("privacy.pause_title"));
@@ -292,87 +261,74 @@ pub fn create_page() -> gtk::Widget {
         btn_box.append(b);
     }
     pausa.add(&btn_box);
-    page.add(&pausa);
+    pagina = pagina.com(&pausa);
 
     let acoes = adw::PreferencesGroup::new();
     acoes.set_title(&t!("privacy.actions_title"));
     acoes.set_description(Some(&t!("privacy.pinned_kept")));
 
-    let clear_hour = adw::ActionRow::new();
-    clear_hour.set_title(&t!("privacy.clear_last_hour"));
-    let btn_h = gtk::Button::with_label(&t!("privacy.clear_button"));
-    btn_h.add_css_class("clip-danger");
-    btn_h.connect_clicked(|b| {
-        let dialog = adw::MessageDialog::new(
-            b.root().and_downcast_ref::<gtk::Window>(),
-            Some(&t!("privacy.clear_last_hour")),
-            Some(&t!("privacy.pinned_kept")),
-        );
-        dialog.add_response("cancelar", "Cancelar");
-        dialog.add_response("ok", &t!("privacy.clear_button"));
-        dialog.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
-        dialog.connect_response(None, |_, r| {
-            if r != "ok" {
-                return;
-            }
-            if let Some(h) = historico() {
-                let fixados = ids_fixados_no_banco();
-                let desde = Utc::now() - Duration::hours(1);
-                match h.delete_since(desde, &fixados) {
-                    Ok(n) => {
-                        eprintln!("✅ Removidos {n} itens da última hora");
-                        // Os vetores da busca por significado vêm do texto apagado: refaz do zero.
-                        if n > 0 {
-                            apagar_vetores_historico();
+    acoes.add(&linha_acao(
+        &t!("privacy.clear_last_hour"),
+        &t!("privacy.pinned_kept"),
+        &t!("privacy.clear_button"),
+        Estilo::Perigo,
+        |b| {
+            dialogos::confirmar(
+                b,
+                &t!("privacy.clear_last_hour"),
+                &t!("privacy.pinned_kept"),
+                &t!("privacy.clear_button"),
+                true,
+                || {
+                    if let Some(h) = historico() {
+                        let fixados = ids_fixados_no_banco();
+                        let desde = Utc::now() - Duration::hours(1);
+                        match h.delete_since(desde, &fixados) {
+                            Ok(n) => {
+                                eprintln!("Removidos {n} itens da última hora");
+                                if n > 0 {
+                                    apagar_vetores_historico();
+                                }
+                            }
+                            Err(e) => eprintln!("{e}"),
                         }
                     }
-                    Err(e) => eprintln!("❌ {e}"),
-                }
-            }
-        });
-        dialog.present();
-    });
-    clear_hour.add_suffix(&btn_h);
-    acoes.add(&clear_hour);
+                },
+            );
+        },
+    ));
 
-    let clear_all = adw::ActionRow::new();
-    clear_all.set_title(&t!("privacy.clear_all"));
-    clear_all.set_subtitle(&t!("privacy.clear_all_desc"));
-    let btn_a = gtk::Button::with_label(&t!("privacy.clear_button"));
-    btn_a.add_css_class("clip-danger");
-    btn_a.connect_clicked(|b| {
-        let dialog = adw::MessageDialog::new(
-            b.root().and_downcast_ref::<gtk::Window>(),
-            Some(&t!("privacy.clear_dialog_title")),
-            Some(&format!(
-                "{} {}",
-                t!("privacy.clear_dialog_message"),
-                t!("privacy.pinned_kept")
-            )),
-        );
-        dialog.add_response("cancelar", "Cancelar");
-        dialog.add_response("apagar", &t!("privacy.delete"));
-        dialog.set_response_appearance("apagar", adw::ResponseAppearance::Destructive);
-        dialog.connect_response(None, |_, r| {
-            if r != "apagar" {
-                return;
-            }
-            if let Some(h) = historico() {
-                let fixados = ids_fixados_no_banco();
-                match h.clear_except(&fixados) {
-                    Ok(n) => {
-                        eprintln!("✅ Histórico apagado ({n} itens)");
-                        apagar_vetores_historico();
+    let corpo_limpar = format!(
+        "{} {}",
+        t!("privacy.clear_dialog_message"),
+        t!("privacy.pinned_kept")
+    );
+    acoes.add(&linha_acao(
+        &t!("privacy.clear_all"),
+        &t!("privacy.clear_all_desc"),
+        &t!("privacy.clear_button"),
+        Estilo::Perigo,
+        |b| {
+            dialogos::confirmar(
+                b,
+                &t!("privacy.clear_dialog_title"),
+                &corpo_limpar,
+                &t!("privacy.delete"),
+                true,
+                || {
+                    if let Some(h) = historico() {
+                        let fixados = ids_fixados_no_banco();
+                        match h.clear_except(&fixados) {
+                            Ok(n) => {
+                                eprintln!("Histórico apagado ({n} itens)");
+                                apagar_vetores_historico();
+                            }
+                            Err(e) => eprintln!("{e}"),
+                        }
                     }
-                    Err(e) => eprintln!("❌ {e}"),
-                }
-            }
-        });
-        dialog.present();
-    });
-    clear_all.add_suffix(&btn_a);
-    acoes.add(&clear_all);
-    page.add(&acoes);
-
-    page.upcast()
+                },
+            );
+        },
+    ));
+    pagina.com(&acoes).construir()
 }
