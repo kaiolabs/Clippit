@@ -103,8 +103,12 @@ fn rolagem_da_tela(janela: &adw::Window) -> Option<gtk::ScrolledWindow> {
 /// grupo ela fica sem o cartão de fundo e sem o espaçamento do painel. Devolve quantas achou.
 fn conferir_linhas_em_grupos(janela: &adw::Window, nome: &str) -> usize {
     fn percorrer(w: &gtk::Widget, nome: &str, achadas: &mut usize) {
+        let na_barra_lateral = w
+            .ancestor(gtk::ListBox::static_type())
+            .is_some_and(|l| l.has_css_class("clip-sidebar"));
         if w.is_mapped()
             && w.is::<adw::PreferencesRow>()
+            && !na_barra_lateral
             && w.ancestor(adw::PreferencesGroup::static_type()).is_none()
         {
             let titulo = w

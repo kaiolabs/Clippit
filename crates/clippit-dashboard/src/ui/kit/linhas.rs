@@ -9,6 +9,7 @@ use crate::ui::conf;
 use adw::prelude::*;
 use clippit_core::Config;
 use libadwaita as adw;
+use std::rc::Rc;
 
 /// Como o botão de uma linha de ação aparece.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,6 +188,67 @@ pub fn linha_acao(
     botao.connect_clicked(move |b| ao_clicar(b));
     linha.add_suffix(&botao);
     linha
+}
+
+/// Uma opção do menu "⋯" de uma linha ("Renomear", "Apagar").
+#[allow(dead_code)] // até as páginas do cofre e das regras passarem a usar (rodada de correção)
+pub struct AcaoMenu {
+    rotulo: String,
+    perigosa: bool,
+    ao_escolher: Rc<dyn Fn()>,
+}
+
+#[allow(dead_code)]
+impl AcaoMenu {
+    pub fn nova(rotulo: &str, ao_escolher: impl Fn() + 'static) -> Self {
+        Self {
+            rotulo: rotulo.to_string(),
+            perigosa: false,
+            ao_escolher: Rc::new(ao_escolher),
+        }
+    }
+
+    /// A opção que apaga ou desfaz algo (texto vermelho). Quem usa ainda confirma com `dialogos::confirmar`.
+    pub fn perigosa(rotulo: &str, ao_escolher: impl Fn() + 'static) -> Self {
+        Self {
+            perigosa: true,
+            ..Self::nova(rotulo, ao_escolher)
+        }
+    }
+}
+
+/// O botão "⋯" que abre as opções de uma linha. `dica` é a dica e o rótulo para leitor de tela ("Mais ações").
+/// O menu fecha antes de a opção rodar; quem usa o põe com `linha.add_suffix(&menu)`.
+#[allow(dead_code)]
+pub fn menu_da_linha(dica: &str, acoes: Vec<AcaoMenu>) -> gtk::MenuButton {
+    let menu = gtk::MenuButton::new();
+    menu.set_icon_name("view-more-symbolic");
+    menu.set_valign(gtk::Align::Center);
+    menu.add_css_class("flat");
+    menu.set_tooltip_text(Some(dica));
+    menu.update_property(&[gtk::accessible::Property::Label(dica)]);
+    let popover = gtk::Popover::new();
+    let caixa = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    for acao in acoes {
+        let item = gtk::Button::with_label(&acao.rotulo);
+        item.add_css_class("flat");
+        item.add_css_class("clip-menu-item");
+        if acao.perigosa {
+            item.add_css_class("perigo");
+        }
+        if let Some(rotulo) = item.child().and_downcast::<gtk::Label>() {
+            rotulo.set_xalign(0.0);
+        }
+        let (popover, ao_escolher) = (popover.clone(), acao.ao_escolher);
+        item.connect_clicked(move |_| {
+            popover.popdown();
+            ao_escolher();
+        });
+        caixa.append(&item);
+    }
+    popover.set_child(Some(&caixa));
+    menu.set_popover(Some(&popover));
+    menu
 }
 
 /// Linha com selos à direita ("Experimental", "Falta entrar").

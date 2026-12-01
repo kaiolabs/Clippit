@@ -202,6 +202,9 @@ window.clippit-dashboard button.destructive-action {
 }
 window.clippit-dashboard button.clip-danger:hover,
 window.clippit-dashboard button.destructive-action:hover { background-color: alpha(@clip_danger, 0.20); background-image: none; }
+/* Opções do menu "⋯" de uma linha (kit::linhas::menu_da_linha). */
+popover button.clip-menu-item { padding: 6px 14px; border-radius: 6px; font-size: 9pt; min-height: 0; }
+popover button.clip-menu-item.perigo { color: @clip_danger; }
 window.clippit-dashboard button.clip-icon {
     min-width: 28px;
     min-height: 28px;
