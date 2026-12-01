@@ -10,4 +10,5 @@ dash:
     modo_ia: "Perguntar à IA"
     limpar_titulo: "Limpar a transcrição com IA"
     limpar_desc: "Ajusta pontuação e hesitações; se falhar, usa o texto cru."
-    nota_nuvem: "«Perguntar à IA» e «Limpar a transcrição» enviam o texto transcrito ao provedor de IA se você usa a nuvem em Nuvem e assinaturas."
+    nuvem_titulo: "Texto na nuvem"
+    nuvem_desc: "Perguntar à IA e limpar a transcrição usam o provedor de Nuvem e assinaturas, se estiver ligado"

@@ -110,6 +110,7 @@ dash:
       tecla_ctrl_z: "Ctrl+Z"
       tecla_ctrl_s: "Ctrl+S"
     apps:
+      grupo: "Lista de apps"
       grupo_desc: "Nos apps desta lista o selo do corretor não aparece."
       adicionar: "Escolher app…"
       digitar_titulo: "Ou digite o nome do app (como firefox)"

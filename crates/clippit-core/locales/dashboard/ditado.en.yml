@@ -10,4 +10,5 @@ dash:
     modo_ia: "Ask the AI"
     limpar_titulo: "Clean up the transcript with AI"
     limpar_desc: "Fixes punctuation and filler words; if it fails, the raw text is used."
-    nota_nuvem: "\"Ask the AI\" and \"Clean up the transcript\" send the transcribed text to your AI provider if you use the cloud in Cloud and subscriptions."
+    nuvem_titulo: "Cloud text"
+    nuvem_desc: "Ask the AI and clean-up use your cloud provider from Cloud and subscriptions, when enabled"

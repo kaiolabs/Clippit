@@ -110,6 +110,7 @@ dash:
       tecla_ctrl_z: "Ctrl+Z"
       tecla_ctrl_s: "Ctrl+S"
     apps:
+      grupo: "App list"
       grupo_desc: "In these apps the checker badge does not appear."
       adicionar: "Choose app…"
       digitar_titulo: "Or type the app name (like firefox)"

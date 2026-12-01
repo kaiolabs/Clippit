@@ -9,7 +9,11 @@ use rust_i18n::t;
 
 pub fn create_page() -> gtk::Widget {
     let escolher = botao(&t!("dash.escrita.apps.adicionar"), Estilo::Normal);
-    let grupo = grupo_com_acao("", Some(&t!("dash.escrita.apps.grupo_desc")), &escolher);
+    let grupo = grupo_com_acao(
+        &t!("dash.escrita.apps.grupo"),
+        Some(&t!("dash.escrita.apps.grupo_desc")),
+        &escolher,
+    );
     let recarregar = lista::preencher(
         &grupo,
         Textos {
