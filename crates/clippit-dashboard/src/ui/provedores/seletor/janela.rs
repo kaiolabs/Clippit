@@ -130,7 +130,7 @@ pub(crate) fn construir(entrada: Entrada) -> (adw::Window, Rc<Janela>) {
 }
 
 /// Preenche a janela com dados fictícios (QA visual, sem rede).
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn popular_fixture(janela: &Rc<Janela>, provedores: Value, modelos: Value) {
     janela.montando.set(true);
     janela.receber_provedores(provedores);
@@ -687,6 +687,7 @@ impl Janela {
     }
 
     /// QA visual: força a busca/filtros atuais na lista.
+    #[cfg(test)]
     pub(crate) fn refiltrar_qa(self: &Rc<Self>) {
         self.refiltrar(true);
     }

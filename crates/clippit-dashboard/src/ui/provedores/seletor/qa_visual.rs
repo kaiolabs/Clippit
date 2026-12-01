@@ -2,7 +2,6 @@
 
 use super::janela::{construir, popular_fixture, Entrada};
 use crate::ui::qa_visual::{bombear, salvar};
-use crate::ui::style;
 use adw::prelude::*;
 use libadwaita as adw;
 use serde_json::Value;
@@ -15,29 +14,9 @@ fn nome_arquivo(prefixo: &str, sufixo: &str) -> String {
     format!("{prefixo}-escolher-modelo{sufixo}.png")
 }
 
-fn medida(nome: &str, padrao: i32) -> i32 {
-    std::env::var(nome)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(padrao)
-}
-
-#[test]
-#[ignore = "precisa de display (Broadway, X11 ou Wayland); veja ui/qa_visual.rs"]
-fn qa_visual_seletor() {
-    let pasta = std::env::var("CLIPPIT_QA_DIR").expect("defina CLIPPIT_QA_DIR");
-    let idioma = std::env::var("CLIPPIT_QA_IDIOMA").unwrap_or_else(|_| "pt".into());
-    let prefixo = match std::env::var("CLIPPIT_QA_ROTULO") {
-        Ok(rotulo) if !rotulo.is_empty() => format!("{idioma}-{rotulo}"),
-        _ => idioma.clone(),
-    };
-    std::fs::create_dir_all(&pasta).expect("criar a pasta de saída");
-
-    adw::init().expect("libadwaita");
-    clippit_core::set_language(&idioma);
-    adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
-    style::install();
-
+/// Desenha a janela com dados falsos, um PNG por estado. Quem chama (o `qa_visual` do painel, que já iniciou o GTK, o
+/// idioma e o tema nesta mesma thread) passa a pasta e o prefixo dos arquivos.
+pub(crate) fn desenhar(pasta: &str, prefixo: &str, largura: i32, altura: i32) {
     let entrada = Entrada {
         parent: None,
         provedor: Some("openai".into()),
@@ -45,8 +24,8 @@ fn qa_visual_seletor() {
         ao_terminar: Rc::new(|_| {}),
     };
     let (janela, ctrl) = construir(entrada);
-    janela.set_default_width(medida("CLIPPIT_QA_LARGURA", 1120));
-    janela.set_default_height(medida("CLIPPIT_QA_ALTURA", 800));
+    janela.set_default_width(largura);
+    janela.set_default_height(altura);
     janela.present();
 
     let provedores: Value = serde_json::from_str(PROVEDORES).expect("fixture de provedores");
@@ -57,7 +36,7 @@ fn qa_visual_seletor() {
     bombear(1200);
 
     let gravar = |sufixo: &str| {
-        let arquivo = format!("{pasta}/{}", nome_arquivo(&prefixo, sufixo));
+        let arquivo = format!("{pasta}/{}", nome_arquivo(prefixo, sufixo));
         let mut gravou = salvar(&janela, &arquivo);
         for _ in 0..4 {
             if gravou {
@@ -87,4 +66,6 @@ fn qa_visual_seletor() {
     popular_fixture(&ctrl, provedores.clone(), so_sugeridos);
     bombear(400);
     gravar("-aviso");
+    janela.close();
+    bombear(300);
 }

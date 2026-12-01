@@ -171,4 +171,12 @@ fn qa_visual() {
         bombear(900);
         salvar_tela(&janela, &pasta, &prefixo, nome);
     }
+
+    // Janelas fora do painel precisam do mesmo processo (o GTK só aceita uma thread), então desenham aqui.
+    super::provedores::seletor::qa_visual::desenhar(
+        &pasta,
+        &prefixo,
+        medida("CLIPPIT_QA_LARGURA", 1120),
+        medida("CLIPPIT_QA_ALTURA", 800),
+    );
 }

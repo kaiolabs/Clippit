@@ -20,7 +20,7 @@ mod tarefas;
 mod usar_em;
 
 #[cfg(test)]
-mod qa_visual;
+pub(crate) mod qa_visual;
 
 use gtk::prelude::*;
 use janela::{abrir, Entrada};
