@@ -281,7 +281,7 @@ pub fn create_page() -> gtk::Widget {
     let desc = t!("dash.assistente.pagina_desc", atalho = tecla);
 
     let voce = grupo(
-        &t!("dash.assistente.grupo"),
+        "",
         Some(&format!("{desc}\n{}", t!("dash.assistente.nomes_desc"))),
     );
     voce.add(&linha_link(

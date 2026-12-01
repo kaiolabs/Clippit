@@ -156,8 +156,10 @@ pub fn mensagem_de_falha(v: &Value) -> Option<String> {
             Some(t!("dash.documentos.indice_erro_comunicacao").to_string())
         }
         Some("erro") => {
-            eprintln!("documentos: falha com detalhe: {detalhe}");
-            Some(t!("dash.documentos.indice_erro_detalhe", detalhe = detalhe).to_string())
+            if !detalhe.is_empty() {
+                eprintln!("documentos: falha com detalhe: {detalhe}");
+            }
+            Some(t!("dash.documentos.indice_erro_comunicacao").to_string())
         }
         Some("desligado") => Some(t!("dash.documentos.indice_desligado").to_string()),
         Some("sem_pastas") => Some(t!("dash.documentos.indice_sem_pastas").to_string()),
@@ -651,7 +653,7 @@ mod tests {
             assert_eq!(
                 mensagem_de_falha(&json!({"ok": false, "motivo": "erro", "detalhe": "HTTP 502"}))
                     .unwrap(),
-                t!("dash.documentos.indice_erro_detalhe", detalhe = "HTTP 502")
+                t!("dash.documentos.indice_erro_comunicacao")
             );
             assert_eq!(
                 mensagem_de_falha(&json!({"ok": false, "motivo": "erro"})).unwrap(),
@@ -671,12 +673,12 @@ mod tests {
     }
 
     #[test]
-    fn status_com_falha_mostra_o_motivo() {
+    fn status_com_falha_nao_mostra_erro_cru() {
         com_idioma("pt", || {
             let s = formatar_linha_status(
                 &json!({"ativo": false, "arquivos": 0, "trechos": 0, "motivo": "erro", "detalhe": "timeout"}),
             );
-            assert!(s.contains("timeout"), "{s}");
+            assert_eq!(s, t!("dash.documentos.indice_erro_comunicacao"));
         });
     }
 

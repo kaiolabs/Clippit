@@ -1,6 +1,5 @@
 dash:
   assistente:
-    grupo: "Reply assistant"
     pagina_desc: "%{atalho} reads the focused window's conversation and suggests your next message. The screenshot is discarded right after it is read."
     atalho_titulo: "Shortcut"
     atalho_resumo: "%{tecla} — change in Shortcuts"

@@ -1,6 +1,5 @@
 dash:
   assistente:
-    grupo: "Assistente de resposta"
     pagina_desc: "%{atalho} lê a conversa da janela em foco e sugere a sua próxima mensagem. A captura de tela é apagada logo depois de lida."
     atalho_titulo: "Atalho"
     atalho_resumo: "%{tecla} — trocar em Atalhos"
