@@ -10,7 +10,7 @@ dash:
     grupo_abrir_titulo: "Abrir"
     grupo_escrever_titulo: "Escrever e corrigir"
     grupo_fila_titulo: "Fila de colagem e ditado"
-    grupo_lancador_titulo: "Dentro do lançador"
+    grupo_lancador_titulo: "Na janela"
     grupo_chat_titulo: "No chat da IA"
     grupo_historico_titulo: "No histórico"
     grupo_fila_inner_titulo: "Na fila de colagem"
