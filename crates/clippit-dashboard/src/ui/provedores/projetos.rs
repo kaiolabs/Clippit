@@ -510,14 +510,20 @@ mod tests {
 
     #[test]
     fn opcoes_esforco_projeto_padrao_e_atual() {
-        let op = opcoes_esforco_projeto(&[], "high");
-        assert_eq!(op.len(), 2);
-        assert_eq!(op[0].rotulo, "Padrão");
-        assert!(op[1].rotulo.contains("(atual)"));
-        let com_nivel = opcoes_esforco_projeto(&["low".into(), "high".into()], "");
-        assert_eq!(com_nivel.len(), 3);
-        let fora = opcoes_esforco_projeto(&["low".into()], "max");
-        assert!(fora.iter().any(|o| o.rotulo.contains("(atual)")));
+        crate::ui::testes_i18n::com_idioma("pt", || {
+            let op = opcoes_esforco_projeto(&[], "high");
+            assert_eq!(op.len(), 2);
+            assert_eq!(op[0].rotulo, t!("dash.nuvem.projetos_padrao").as_ref());
+            assert!(op[1]
+                .rotulo
+                .contains(t!("dash.nuvem.projetos_atual").as_ref()));
+            let com_nivel = opcoes_esforco_projeto(&["low".into(), "high".into()], "");
+            assert_eq!(com_nivel.len(), 3);
+            let fora = opcoes_esforco_projeto(&["low".into()], "max");
+            assert!(fora
+                .iter()
+                .any(|o| { o.rotulo.contains(t!("dash.nuvem.projetos_atual").as_ref()) }));
+        });
     }
 
     #[test]
