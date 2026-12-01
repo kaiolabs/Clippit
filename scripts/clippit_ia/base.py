@@ -30,7 +30,8 @@ def esforco_valido(valor) -> str:
     return texto if _ESFORCO.match(texto) else ""
 
 
-# Os nomes que o painel (`ui/esforco.rs`) usa para os níveis; um teste confere que os dois não se afastam.
+# Os nomes que o painel usa para os níveis (`dash.modelos.esforco_*`, em `locales/dashboard/modelos.pt.yml`); um teste
+# confere que os dois não se afastam.
 _ROTULOS_ESFORCO = {"none": "Nenhum", "minimal": "Mínimo", "low": "Baixo", "medium": "Médio", "high": "Alto",
                     "xhigh": "Extra alto", "max": "Máximo"}
 
