@@ -175,10 +175,6 @@ pub fn rotulo_selo_some_seg(v: u32) -> String {
     t!("dash.escrita.selo_some_custom", v = v).to_string()
 }
 
-pub fn rotulo_chave_personalizado(v: &str) -> String {
-    t!("dash.escrita.selo_tamanho_custom", v = v).to_string()
-}
-
 fn inserir_personalizado_u32(
     valor: u32,
     presets: &[u32],
@@ -211,30 +207,6 @@ pub fn montar_combo_u32(
     }
     let (rotulos, valores_conf, indice) =
         inserir_personalizado_u32(valor, presets, rotulo_preset, rotulo_extra);
-    ListaCombo {
-        rotulos,
-        valores_conf,
-        indice,
-    }
-}
-
-pub fn montar_combo_str(
-    valor: &str,
-    presets: &[(&str, &str)],
-    rotulo_extra: fn(&str) -> String,
-) -> ListaCombo {
-    if let Some(i) = presets.iter().position(|(k, _)| *k == valor) {
-        return ListaCombo {
-            rotulos: presets.iter().map(|(_, l)| (*l).to_string()).collect(),
-            valores_conf: presets.iter().map(|(k, _)| (*k).to_string()).collect(),
-            indice: i,
-        };
-    }
-    let mut rotulos: Vec<String> = presets.iter().map(|(_, l)| (*l).to_string()).collect();
-    let mut valores_conf: Vec<String> = presets.iter().map(|(k, _)| (*k).to_string()).collect();
-    rotulos.push(rotulo_extra(valor));
-    valores_conf.push(valor.to_string());
-    let indice = rotulos.len() - 1;
     ListaCombo {
         rotulos,
         valores_conf,

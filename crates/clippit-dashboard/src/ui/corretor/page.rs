@@ -19,7 +19,6 @@ use crate::ui::kit::linhas::{
 };
 use crate::ui::kit::nav::Destino;
 use crate::ui::kit::selos;
-use crate::ui::modelos::{self, restart_ai};
 use adw::prelude::*;
 use libadwaita as adw;
 use rust_i18n::t;
@@ -211,7 +210,11 @@ pub fn grupo_mais_ajustes() -> adw::PreferencesGroup {
         || {
             let tam = selo_tamanho_bruto(conf::get("selo_tamanho").as_deref());
             let pos = selo_posicao_bruto(conf::get("selo_posicao").as_deref());
-            format!("{tam} · {pos}")
+            format!(
+                "{} · {}",
+                crate::ui::corretor_conf::rotulo_selo_tamanho(&tam),
+                crate::ui::corretor_conf::rotulo_selo_posicao(&pos)
+            )
         },
     ));
     g.add(&linha_link_resumo(
@@ -544,20 +547,15 @@ pub fn grupo_modelo_local() -> (adw::PreferencesGroup, Rc<dyn Fn()>) {
     ligar_combo(&montando, &threads_row, threads_lista, gravar_threads);
     g.add(&threads_row);
 
-    let refresh_timer = {
-        let pill = pill.clone();
-        let refresh = refresh.clone();
-        gtk::glib::timeout_add_seconds_local(3, move || {
-            if pill.root().is_none() {
-                return gtk::glib::ControlFlow::Break;
-            }
-            refresh();
-            gtk::glib::ControlFlow::Continue
-        });
-    };
-    let _ = refresh_timer;
-    let _ = modelos::info();
-    let _ = restart_ai;
+    let pill_timer = pill.clone();
+    let refresh_timer = refresh.clone();
+    gtk::glib::timeout_add_seconds_local(3, move || {
+        if pill_timer.root().is_none() {
+            return gtk::glib::ControlFlow::Break;
+        }
+        refresh_timer();
+        gtk::glib::ControlFlow::Continue
+    });
 
     (g, refresh)
 }
@@ -615,4 +613,3 @@ pub fn grupo_qualidade(_widget_pai: &impl gtk::prelude::IsA<gtk::Widget>) -> adw
     ));
     g
 }
-
