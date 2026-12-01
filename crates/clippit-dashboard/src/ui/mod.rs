@@ -27,6 +27,8 @@ mod shell;
 pub mod style;
 #[cfg(test)]
 mod testes_i18n;
+#[cfg(test)]
+mod testes_padrao;
 
 use gtk::prelude::*;
 

@@ -8,6 +8,7 @@
 #![allow(dead_code)]
 
 pub mod ajustes;
+pub mod arquivos;
 pub mod dialogos;
 pub mod estados;
 pub mod linhas;

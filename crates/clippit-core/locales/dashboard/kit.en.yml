@@ -2,3 +2,5 @@ kit:
   cancelar: "Cancel"
   entendi: "Got it"
   erro_salvar: "Couldn't save. Please try again."
+  escolher: "Choose"
+  salvar: "Save"

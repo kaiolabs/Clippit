@@ -1,29 +1,33 @@
 //! Gravação das configurações. Há dois arquivos (o `config.toml` do Clippit e o `corretor.conf` que a extensão e
 //! a IA também leem); as páginas gravam sempre por aqui, e quem falhar é avisado na tela, não só no terminal.
+//! `salvar_conf` não devolve nada, para caber direto no fechamento de um interruptor ou de uma escolha
+//! (`|v| ajustes::salvar_conf("chave", v)`); as outras devolvem `true` se gravou, para a tela que depende do
+//! resultado (fechar uma janela, mostrar "salvo") decidir o que fazer.
 
 use super::toast;
 use crate::ui::conf;
 use clippit_core::Config;
 use rust_i18n::t;
 
-/// Grava uma chave do `corretor.conf`.
+/// Grava uma chave do `corretor.conf`. Se o resultado importa, use `salvar_conf_varios`.
 pub fn salvar_conf(chave: &str, valor: &str) {
-    if let Err(e) = conf::set_many(&[(chave, valor)]) {
-        eprintln!("❌ Não gravei {chave} no corretor.conf: {e}");
-        toast::erro(&t!("kit.erro_salvar"));
-    }
+    salvar_conf_varios(&[(chave, valor)]);
 }
 
 /// Grava vários valores do `corretor.conf` de uma vez (um arquivo só, uma troca só).
-pub fn salvar_conf_varios(valores: &[(&str, &str)]) {
-    if let Err(e) = conf::set_many(valores) {
-        eprintln!("❌ Não gravei o corretor.conf: {e}");
-        toast::erro(&t!("kit.erro_salvar"));
+pub fn salvar_conf_varios(valores: &[(&str, &str)]) -> bool {
+    match conf::set_many(valores) {
+        Ok(()) => true,
+        Err(e) => {
+            let chaves: Vec<&str> = valores.iter().map(|(chave, _)| *chave).collect();
+            eprintln!("❌ Não gravei {} no corretor.conf: {e}", chaves.join(", "));
+            toast::erro(&t!("kit.erro_salvar"));
+            false
+        }
     }
 }
 
 /// Relê o `config.toml`, aplica a mudança e grava (relê antes para não apagar o que outra janela mudou).
-/// Devolve `true` se gravou.
 pub fn salvar_config(mudanca: impl FnOnce(&mut Config)) -> bool {
     let resultado = Config::load().and_then(|mut cfg| {
         mudanca(&mut cfg);

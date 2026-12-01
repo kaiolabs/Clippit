@@ -86,7 +86,11 @@ fn chaves_usadas() -> BTreeMap<String, PathBuf> {
     );
     let mut saida = BTreeMap::new();
     for caminho in fontes {
-        if caminho.file_name().and_then(|n| n.to_str()) == Some("testes_i18n.rs") {
+        // Os testes citam chaves de mentira (`t!("dash.ia.x")`) para provar que sabem ler.
+        if matches!(
+            caminho.file_name().and_then(|n| n.to_str()),
+            Some("testes_i18n.rs" | "testes_padrao.rs")
+        ) {
             continue;
         }
         let texto = std::fs::read_to_string(&caminho).expect("ler fonte");
