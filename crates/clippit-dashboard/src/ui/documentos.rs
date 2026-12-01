@@ -497,7 +497,7 @@ pub fn create_page() -> gtk::Widget {
 
     let linha_indexar = linha_acao(
         &t!("dash.documentos.indice_acao_titulo"),
-        &t!("dash.documentos.indice_desc"),
+        &t!("dash.documentos.indice_acao_desc"),
         &t!("dash.documentos.indice_indexar"),
         Estilo::Principal,
         {
@@ -510,6 +510,10 @@ pub fn create_page() -> gtk::Widget {
         },
     );
     g_indice.add(&linha_indexar);
+    g_indice.add(&linha_info(
+        &t!("dash.documentos.ignorados_titulo"),
+        &t!("dash.documentos.ignorados_desc"),
+    ));
 
     let atualizar_indexar_sensivel = {
         let linha_docs = linha_ativo.clone();
@@ -553,17 +557,11 @@ pub fn create_page() -> gtk::Widget {
         },
     ));
 
-    let ignorados = linha_info(
-        &t!("dash.documentos.ignorados_titulo"),
-        &t!("dash.documentos.ignorados_desc"),
-    );
-
     let widget = pagina
         .com(&g_ativo)
         .com(&g_pastas)
         .com(&g_indice)
         .com(&g_hist)
-        .com(&ignorados)
         .construir();
 
     widget.connect_map({

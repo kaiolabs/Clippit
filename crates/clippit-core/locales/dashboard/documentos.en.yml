@@ -21,6 +21,7 @@ dash:
     indice_status_titulo: "Index status"
     indice_indexar: "Index now"
     indice_acao_titulo: "Refresh index"
+    indice_acao_desc: "Scan folders again and refresh the local index"
     indice_carregando: "Checking…"
     indice_indexando: "Indexing…"
     indice_pronto: "Ready: %{n} files · %{trechos} snippets"

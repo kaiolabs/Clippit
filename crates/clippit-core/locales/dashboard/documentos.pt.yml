@@ -21,6 +21,7 @@ dash:
     indice_status_titulo: "Situação do índice"
     indice_indexar: "Indexar agora"
     indice_acao_titulo: "Atualizar índice"
+    indice_acao_desc: "Varre de novo as pastas e atualiza o índice local"
     indice_carregando: "Consultando…"
     indice_indexando: "Indexando…"
     indice_pronto: "Pronto: %{n} arquivos · %{trechos} trechos"
