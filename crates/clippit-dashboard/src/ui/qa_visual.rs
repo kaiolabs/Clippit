@@ -11,6 +11,10 @@
 //!
 //! `CLIPPIT_QA_LARGURA` e `CLIPPIT_QA_ALTURA` mudam o tamanho da janela (padrão 1120×800, o da janela real; o
 //! Broadway sem navegador limita a 1024×768) e `CLIPPIT_QA_ROTULO` entra no nome dos arquivos (`pt-estreito-geral.png`).
+//!
+//! O teste liga o GTK sem animações e com 96 dpi por conta própria (`preparar_gtk`), e confere por código as duas
+//! coisas que a imagem não garante: toda linha dentro de um grupo e a barra lateral na seção certa. Se achar
+//! problema, falha no fim, depois de gravar todas as imagens.
 
 use super::kit::nav::{self, Destino};
 use super::style;
@@ -129,6 +133,49 @@ fn conferir_linhas_em_grupos(janela: &adw::Window, nome: &str) -> usize {
     achadas
 }
 
+/// Avisa se a linha escolhida na barra lateral não é a da seção da tela aberta (a das subpáginas é a da seção
+/// delas). Confere o estado do GTK, não a imagem. Devolve quantas achou errada (0 ou 1).
+fn conferir_barra_lateral(janela: &adw::Window, nome: &str, destino: Destino) -> usize {
+    fn achar(w: &gtk::Widget) -> Option<gtk::ListBox> {
+        if let Some(lista) = w.downcast_ref::<gtk::ListBox>() {
+            if lista.has_css_class("clip-sidebar") {
+                return Some(lista.clone());
+            }
+        }
+        let mut filho = w.first_child();
+        while let Some(f) = filho {
+            if let Some(lista) = achar(&f) {
+                return Some(lista);
+            }
+            filho = f.next_sibling();
+        }
+        None
+    }
+    let esperada = super::shell::posicao_na_barra(destino).map(|p| p as i32);
+    let escolhida = achar(janela.upcast_ref())
+        .and_then(|lista| lista.selected_row())
+        .map(|linha| linha.index());
+    if escolhida == esperada {
+        return 0;
+    }
+    println!(
+        "qa_visual: BARRA LATERAL ERRADA em {nome}: esperada {esperada:?}, escolhida {escolhida:?}"
+    );
+    1
+}
+
+/// Deixa o GTK previsível num display sem navegador (Broadway), onde quase não saem quadros novos:
+/// - sem animações: a transição do CSS ficaria parada no meio do caminho na imagem (a barra lateral com o destaque
+///   da tela anterior, um botão com a cor trocada…);
+/// - com a resolução de um desktop comum (96 dpi): sem ela as medidas em `sp` da libadwaita valem quase 0 e o
+///   layout inteiro encolhe até o mínimo.
+fn preparar_gtk() {
+    if let Some(config) = gtk::Settings::default() {
+        config.set_property("gtk-enable-animations", false);
+        config.set_property("gtk-xft-dpi", 98_304_i32);
+    }
+}
+
 /// Grava a tela de cima até embaixo: um arquivo por "página" de rolagem (`nome.png`, `nome-2.png`…).
 pub(crate) fn salvar_tela(janela: &adw::Window, pasta: &str, prefixo: &str, nome: &str) {
     let rolagem = rolagem_da_tela(janela);
@@ -186,6 +233,7 @@ fn qa_visual() {
     std::fs::create_dir_all(&pasta).expect("criar a pasta de saída");
 
     adw::init().expect("libadwaita");
+    preparar_gtk();
     clippit_core::set_language(&idioma);
     adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
     style::install();
@@ -201,14 +249,17 @@ fn qa_visual() {
     bombear(1500);
 
     let mut soltas = 0;
+    let mut barras_erradas = 0;
     for (nome, destino) in TELAS {
         nav::ir_para(destino);
-        // A animação de empilhar a subpágina dura ~250 ms; o resto é medir e desenhar.
+        // Medir e desenhar a tela nova leva um tempo, ainda mais a primeira vez (a página é montada na hora).
         bombear(900);
         soltas += conferir_linhas_em_grupos(&janela, nome);
+        barras_erradas += conferir_barra_lateral(&janela, nome, destino);
         salvar_tela(&janela, &pasta, &prefixo, nome);
     }
     println!("qa_visual: linhas fora de grupo: {soltas}");
+    println!("qa_visual: barras laterais erradas: {barras_erradas}");
 
     // Janelas fora do painel precisam do mesmo processo (o GTK só aceita uma thread), então desenham aqui.
     let (largura, altura) = (
@@ -219,4 +270,11 @@ fn qa_visual() {
     super::cofre::qa::desenhar(&pasta, &prefixo, largura, altura);
     super::provedores::qa_visual::desenhar_nuvem(&janela, &pasta, &prefixo, largura, altura);
     super::corretor::cenas_qa::desenhar(&janela, &pasta, &prefixo, largura, altura);
+
+    // Só depois de gravar tudo: quem olha as imagens precisa delas inclusive quando algo está errado.
+    assert_eq!(
+        soltas + barras_erradas,
+        0,
+        "o QA visual achou problemas (veja as linhas \"qa_visual:\" acima)"
+    );
 }
