@@ -125,7 +125,7 @@ pub(crate) fn desenhar_nuvem(
     let formulario = janela_com_pagina(&titulo_nuvem, dados_populados(), true, largura, altura);
     formulario.present();
     bombear(400);
-  let stub = Rc::new(|| ());
+    let stub = Rc::new(|| ());
     super::formulario::abrir_qa(&formulario, stub);
     bombear(500);
     let arquivo = format!("{pasta}/{prefixo}-ia-nuvem-adicionar.png");

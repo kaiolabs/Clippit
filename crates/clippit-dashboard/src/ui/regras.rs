@@ -280,16 +280,12 @@ fn redesenhar_lista(
                 &t!("dash.regras.delete"),
                 true,
                 move || {
-                    let resultado = aplicar_e_gravar(
-                        &c.path,
-                        &c.estado,
-                        *c.substituir_ok.borrow(),
-                        |arq| {
+                    let resultado =
+                        aplicar_e_gravar(&c.path, &c.estado, *c.substituir_ok.borrow(), |arq| {
                             if idx < arq.regra.len() {
                                 arq.regra.remove(idx);
                             }
-                        },
-                    );
+                        });
                     c.depois(resultado);
                 },
             );

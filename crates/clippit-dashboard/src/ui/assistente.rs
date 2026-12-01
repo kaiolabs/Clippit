@@ -17,6 +17,9 @@ use rust_i18n::t;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// Função sem argumentos que várias partes da página guardam (atualizar um resumo, refazer uma lista).
+type Refazer = Rc<dyn Fn()>;
+
 struct Ctx {
     name: String,
     apps: Vec<String>,
@@ -147,7 +150,7 @@ fn criar_contexto(nome: &str) -> Option<std::path::PathBuf> {
     Some(path)
 }
 
-fn janela_novo_contexto(origem: &impl IsA<gtk::Widget>, ao_criar: Rc<dyn Fn()>) {
+fn janela_novo_contexto(origem: &impl IsA<gtk::Widget>, ao_criar: Refazer) {
     let win = adw::Window::new();
     win.set_title(Some(&t!("dash.assistente.contextos_novo_titulo")));
     win.set_modal(true);
@@ -303,7 +306,7 @@ pub fn create_page() -> gtk::Widget {
         &btn_novo,
     );
     let linhas_ctx: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::default();
-    let refazer_ctx: Rc<dyn Fn()> = {
+    let refazer_ctx: Refazer = {
         let (g, l) = (ctx_grupo.clone(), linhas_ctx.clone());
         Rc::new(move || preencher_contextos(&g, &l))
     };
@@ -350,7 +353,7 @@ pub fn create_page() -> gtk::Widget {
             conf::open(&dir);
         },
     );
-    let apagar_ao_clicar: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
+    let apagar_ao_clicar: Rc<RefCell<Option<Refazer>>> = Rc::default();
     let linha_apagar = linha_acao(
         &t!("dash.assistente.aprendido_apagar"),
         &t!("dash.assistente.aprendido_apagar_resumo"),
@@ -383,7 +386,7 @@ pub fn create_page() -> gtk::Widget {
         let sensibilidade_aprendido = linha_aprendido.clone();
         let sensibilidade_apagar = linha_apagar.clone();
         let mapa_aprendido = linha_aprendido.clone();
-        let refresh: Rc<dyn Fn()> = Rc::new(move || {
+        let refresh: Refazer = Rc::new(move || {
             linha_resumo.borrow().set_subtitle(&resumo_aprendido());
             let (resp, _, words, fixes, ppl, _) = learned_json();
             let tem_algo = resp + words + fixes + ppl > 0;
