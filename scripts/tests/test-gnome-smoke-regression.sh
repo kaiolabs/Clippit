@@ -84,7 +84,7 @@ _caso() {
 if [ "$#" -gt 0 ]; then
   CASOS=("$@")
 else
-  CASOS=(orientation cofre-segredo cofre-disable cofre-criar-erro cofre-busca cofre-lembrar cofre-mascara ocr-origem)
+  CASOS=(orientation cofre-segredo cofre-disable cofre-criar-erro cofre-busca cofre-lembrar cofre-mascara ocr-origem colecoes)
 fi
 
 for c in "${CASOS[@]}"; do
@@ -100,6 +100,11 @@ for c in "${CASOS[@]}"; do
     ocr-origem)
       _caso ocr-origem patch-ocr-origem-regression.mjs smoke \
         'seções que falharam: ditado_ocr \(GNOME' continuar
+      ;;
+    # Só a seção das coleções do histórico reprova: as anteriores passam, e ela é a última.
+    colecoes)
+      _caso colecoes patch-colecoes-regression.mjs smoke \
+        'seções que falharam: historico_colecoes \(GNOME'
       ;;
     *)
       echo "caso desconhecido: $c" >&2

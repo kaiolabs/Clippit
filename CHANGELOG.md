@@ -338,7 +338,6 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   defaults.
 
 ### Fixed
-- **Launcher history filter chips** no longer show a horizontal scrollbar.
 - **Messages that send you to a Settings screen still used the old page names** (missing API key, cloud turned off,
   daily limit reached, model or access to choose again, external agents, document folders, `install.sh`,
   `uninstall.sh` and the Nix assertion about API keys): **Provedores de IA**, **Corretor**, **Documentos**, **Geral →
@@ -378,6 +377,10 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   bus stayed taken. The new version then logged "não consegui reservar <Alt>p" and the **old code kept answering
   `Alt+P`** (and the other keys) until you logged out. Every step of the shutdown now runs on its own, and a component
   that fails has its keys, key timers, shortcut listener and D-Bus name released by force.
+- **Launcher, clipboard history:** the filter chips under the search (today, this week, pinned, images, links… and one
+  per app) no longer sit in a single row with a sideways scroll bar in the middle of the window, where the last chips
+  (the app ones) were cut off at the edge until you scrolled. The chips that do not fit now go to a second row, so all of
+  them are always visible.
 
 ### Security
 - **Daemon socket:** the clipboard daemon listens on an abstract Unix socket, which has no file permissions, so any

@@ -167,6 +167,9 @@ jobs:
       - name: History vault (launcher screen, locking, secret copies)
         run: node scripts/test-cofre.mjs
 
+      - name: History filter chips (rows instead of a sideways scroll bar)
+        run: node scripts/test-colecoes-linhas.mjs
+
       - name: Hunspell and dictionaries for the corrector tests
         run: |
           sudo apt-get update \

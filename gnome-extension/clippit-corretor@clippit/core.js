@@ -3498,6 +3498,33 @@ async function filaJuntarTextos(itens, buscarPorId) {
 }
 // @historico-rico:end
 
+// ---- Coleções do histórico: chips em linhas -------------------------------
+
+// Espaço entre dois chips (na horizontal e na vertical) e recuo da barra nas laterais do lançador.
+const COLECOES_FOLGA = 6;
+const COLECOES_RECUO = 10;
+
+// @colecoes-linhas:begin (scripts/test-colecoes-linhas.mjs)
+// Reparte os chips das coleções em linhas. `larguras` traz a largura natural de cada chip, `disponivel` a largura de uma
+// linha e `folga` o espaço entre dois chips. Um chip só desce para a linha de baixo quando não cabe mais na de cima
+// (rolar de lado escondia os últimos); o chip mais largo que a linha fica sozinho em uma. Devolve, para cada linha,
+// os índices dos chips dela, na ordem original.
+function colecoesEmLinhas(larguras, disponivel, folga) {
+    const linhas = [];
+    let usado = 0;
+    larguras.forEach((largura, i) => {
+        if (linhas.length && usado + folga + largura <= disponivel) {
+            linhas[linhas.length - 1].push(i);
+            usado += folga + largura;
+        } else {
+            linhas.push([i]);
+            usado = largura;
+        }
+    });
+    return linhas;
+}
+// @colecoes-linhas:end
+
 // ---- Busca aproximada ----------------------------------------------------
 
 const fold = s => (s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -5464,19 +5491,11 @@ class Lancador {
         // Categorias do seletor de emoji (só aparece nessa tela).
         this._emojiBar = new St.BoxLayout({style: LSTYLE.emojiBar, visible: false});
         panel.add_child(this._emojiBar);
-        // Coleções do histórico (chips sob a busca).
-        // EXTERNAL: rola de lado (roda do mouse, setas, o chip escolhido entra na área visível) mas sem desenhar a barra
-        // de rolagem, que aparecia como um fio azul sobre os chips.
-        this._colecoesBar = new St.ScrollView({
-            hscrollbar_policy: St.PolicyType.EXTERNAL, vscrollbar_policy: St.PolicyType.NEVER,
-            overlay_scrollbars: true, visible: false, style: 'padding: 0 10px 4px 10px;',
+        // Coleções do histórico (chips sob a busca): uma coluna de linhas, ver `_paintColecoes`.
+        this._colecoesBar = compat.box({
+            vertical: true, visible: false,
+            style: `spacing: ${COLECOES_FOLGA}px; padding: 0 ${COLECOES_RECUO}px ${COLECOES_FOLGA}px ${COLECOES_RECUO}px;`,
         });
-        this._colecoesBox = new St.BoxLayout({style: 'spacing: 6px;'});
-        if (this._colecoesBar.set_child)
-            this._colecoesBar.set_child(this._colecoesBox);
-        else
-            this._colecoesBar.add_actor(this._colecoesBox);
-        smoothScroll(this._colecoesBar, () => this._colecoesBox?.hadjustment); // a roda do mouse anda de lado
         panel.add_child(this._colecoesBar);
         this._colecaoSel = 0;
         this._colecaoId = '';
@@ -5735,8 +5754,6 @@ class Lancador {
             this._loadColecoes();
         }
         this._colecoesBar.visible = view === 'historico';
-        if (view === 'historico')
-            this._colecoesBox.hadjustment?.set_value?.(0);
         this._sel = 0;
         if (view === 'docs') {
             this._docsResposta = '';
@@ -5751,6 +5768,7 @@ class Lancador {
         if (view === 'historico') {
             this._colecaoSel = 0;
             this._colecaoId = '';
+            this._paintColecoes(); // "Todas" já aparece; as outras entram quando o clippit-busca responder
         }
         if (view === 'atividade') {
             this._atividade = null;
@@ -5784,70 +5802,60 @@ class Lancador {
             this._colecoesCache = [];
         }
         // O lançador pode ter fechado enquanto o processo rodava: os widgets já foram destruídos.
-        if (!this._panel || !this._colecoesBox)
+        if (!this._panel || !this._colecoesBar)
             return;
         this._paintColecoes();
     }
 
+    // Desenha os chips das coleções em linhas: o que não cabe na largura do lançador desce para a linha de baixo, então
+    // todos ficam à vista sem barra de rolagem (antes a barra rolava de lado e o último chip ficava cortado na borda).
     _paintColecoes() {
-        this._colecoesBox?.destroy_all_children();
-        if (!this._colecoesBox)
+        const barra = this._colecoesBar;
+        barra?.destroy_all_children();
+        if (!barra)
             return;
         const todos = [{id: '', nome: 'Todas', icone: 'list', contagem: null}, ...(this._colecoesCache ?? [])];
-        todos.forEach((c, i) => {
-            const on = i === this._colecaoSel;
-            const btn = new St.Button({
-                style: `${TX.tiny} padding: 4px 10px; border-radius: 6px;`
-                    + `background-color: ${on ? 'rgba(76,157,255,0.2)' : 'rgba(255,255,255,0.06)'}; color: ${on ? C.accent : T.text2};`,
-                reactive: true, can_focus: false, track_hover: true,
-            });
-            const row = new St.BoxLayout({style: 'spacing: 4px;'});
-            row.add_child(new St.Icon({gicon: lucide(c.icone || 'list', on ? 'acc' : 'g'), icon_size: 12,
-                y_align: Clutter.ActorAlign.CENTER}));
-            let label = c.nome;
-            if (c.contagem != null)
-                label += ` (${c.contagem})`;
-            // Sem reticências: o chip mantém o tamanho do texto e a barra rola de lado quando não cabe tudo.
-            const lbl = new St.Label({text: label, y_align: Clutter.ActorAlign.CENTER});
-            lbl.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-            row.add_child(lbl);
-            btn.set_child(row);
-            btn.connect('clicked', () => {
-                this._colecaoSel = i;
-                this._colecaoId = c.id;
-                this._paintColecoes();
-                this._searchAsync(this._entry.text.trim());
-            });
-            this._colecoesBox.add_child(btn);
-            if (on)
-                this._colecaoBtnAtivo = btn;
-        });
-        this._revelarColecaoAtiva();
+        const chips = todos.map((c, i) => this._chipColecao(c, i));
+        // O tamanho de um chip só existe depois que ele está na tela: entram na barra, são medidos e passam para as
+        // linhas. Tudo acontece antes do próximo quadro, então nada pisca.
+        chips.forEach(chip => barra.add_child(chip));
+        const larguras = chips.map(chip => chip.get_preferred_width(-1)[1]);
+        const disponivel = (this._W ?? LAUNCH_WIDTH) - 2 - 2 * COLECOES_RECUO; // 2 = a borda do lançador
+        for (const indices of colecoesEmLinhas(larguras, disponivel, COLECOES_FOLGA)) {
+            const linha = new St.BoxLayout({style: `spacing: ${COLECOES_FOLGA}px;`});
+            barra.add_child(linha);
+            for (const i of indices) {
+                barra.remove_child(chips[i]);
+                linha.add_child(chips[i]);
+            }
+        }
     }
 
-    // Leva o chip da coleção escolhida para dentro da área visível da barra (que rola de lado).
-    _revelarColecaoAtiva() {
-        if (this._colecaoRevelaId)
-            GLib.source_remove(this._colecaoRevelaId);
-        this._colecaoRevelaId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 40, () => {
-            this._colecaoRevelaId = 0;
-            const btn = this._colecaoBtnAtivo;
-            const adj = this._colecoesBox?.hadjustment;
-            if (!btn || !adj || !btn.get_parent())
-                return GLib.SOURCE_REMOVE;
-            const margem = 12;
-            let alvo = adj.value;
-            if (btn.x < alvo)
-                alvo = btn.x - margem;
-            else if (btn.x + btn.width > alvo + adj.page_size)
-                alvo = btn.x + btn.width - adj.page_size + margem;
-            alvo = Math.max(adj.lower, Math.min(Math.max(adj.lower, adj.upper - adj.page_size), alvo));
-            if (Math.abs(alvo - adj.value) > 1) {
-                adj.remove_transition?.('value');
-                adj.ease(alvo, {duration: 160, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
-            }
-            return GLib.SOURCE_REMOVE;
+    _chipColecao(c, i) {
+        const on = i === this._colecaoSel;
+        const btn = new St.Button({
+            style: `${TX.tiny} padding: 4px 10px; border-radius: 6px;`
+                + `background-color: ${on ? 'rgba(76,157,255,0.2)' : 'rgba(255,255,255,0.06)'}; color: ${on ? C.accent : T.text2};`,
+            reactive: true, can_focus: false, track_hover: true,
         });
+        const row = new St.BoxLayout({style: 'spacing: 4px;'});
+        row.add_child(new St.Icon({gicon: lucide(c.icone || 'list', on ? 'acc' : 'g'), icon_size: 12,
+            y_align: Clutter.ActorAlign.CENTER}));
+        let label = c.nome;
+        if (c.contagem != null)
+            label += ` (${c.contagem})`;
+        // Sem reticências: o chip mantém o tamanho do texto; o que não cabe na linha vai para a de baixo.
+        const lbl = new St.Label({text: label, y_align: Clutter.ActorAlign.CENTER});
+        lbl.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        row.add_child(lbl);
+        btn.set_child(row);
+        btn.connect('clicked', () => {
+            this._colecaoSel = i;
+            this._colecaoId = c.id;
+            this._paintColecoes();
+            this._searchAsync(this._entry.text.trim());
+        });
+        return btn;
     }
 
     _moverColecao(d) {
@@ -8530,11 +8538,6 @@ class Lancador {
             GLib.source_remove(this._semDebounceId);
             this._semDebounceId = 0;
         }
-        if (this._colecaoRevelaId) {
-            GLib.source_remove(this._colecaoRevelaId);
-            this._colecaoRevelaId = 0;
-        }
-        this._colecaoBtnAtivo = null;
         this._fecharPainelAcoes();
         if (this._fixId) {
             GLib.source_remove(this._fixId);
@@ -8554,7 +8557,6 @@ class Lancador {
             this._c.setSuspended?.(false);
         }
         // Os filhos do painel morreram com ele: quem ainda chamar `_paintColecoes` depois não pode tocar neles.
-        this._colecoesBox = null;
         this._colecoesBar = null;
         this._fix = null;
         this._devSrc = '';
