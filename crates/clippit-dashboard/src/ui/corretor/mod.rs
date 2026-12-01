@@ -1,15 +1,14 @@
 //! Página "Corretor": o corretor de texto que aparece ao lado do campo
 //! (extensão do GNOME + modelo local). As opções vão para o corretor.conf.
 
-mod apps;
-mod page;
+pub mod apps;
+pub mod page;
 
 use super::conf;
+use crate::ui::kit::ajustes;
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
-
-pub use page::create_page;
 
 pub fn switch_row(
     title: &str,
@@ -26,7 +25,7 @@ pub fn switch_row(
     sw.set_valign(gtk::Align::Center);
     let key = key.to_string();
     sw.connect_state_set(move |_, on| {
-        conf::set(&key, if on { "true" } else { "false" });
+        ajustes::salvar_conf(&key, ajustes::texto_bool(on));
         gtk::glib::Propagation::Proceed
     });
     row.set_activatable_widget(Some(&sw));
