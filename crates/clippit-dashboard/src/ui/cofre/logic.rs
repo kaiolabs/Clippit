@@ -98,9 +98,18 @@ pub fn legenda_estado(estado: &VaultState) -> String {
 }
 
 pub fn mensagem_erro(err: &Error) -> String {
-    err.downcast_ref::<VaultFailure>()
-        .map(|vf| vf.message.clone())
-        .unwrap_or_else(|| err.to_string())
+    if let Some(vf) = err.downcast_ref::<VaultFailure>() {
+        return vf.message.clone();
+    }
+    let bruto = err.to_string();
+    if bruto.contains("Failed to connect")
+        || bruto.contains("Connection refused")
+        || bruto.contains("clippit-daemon")
+    {
+        eprintln!("IPC cofre: {bruto}");
+        return rust_i18n::t!("dash.cofre.erro_servico").into_owned();
+    }
+    bruto
 }
 
 /// Rótulo sugerido ao guardar texto novo (sem olhar o conteúdo).

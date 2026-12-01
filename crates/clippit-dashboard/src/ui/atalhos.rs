@@ -62,7 +62,7 @@ pub const INNER: &[(&str, &str)] = &[
 ];
 
 /// Atalhos globais agrupados na página principal.
-pub const MAIN_GROUPS: &[(&'static str, &[&str])] = &[
+pub const MAIN_GROUPS: &[(&str, &[&str])] = &[
     (
         "abrir",
         &["lancador", "ia", "emoji", "snippets", "cofre", "assistente"],
@@ -84,7 +84,7 @@ pub const MAIN_GROUPS: &[(&'static str, &[&str])] = &[
 ];
 
 /// Atalhos de dentro do lançador, por grupo.
-pub const INNER_GROUPS: &[(&'static str, &[&str])] = &[
+pub const INNER_GROUPS: &[(&str, &[&str])] = &[
     (
         "lancador",
         &["fechar", "voltar", "lado", "copiar", "menu_acoes"],

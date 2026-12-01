@@ -53,11 +53,11 @@ where
 
 fn texto_origem(origem: &str) -> String {
     match rotulo_origem(origem) {
-        "manual" => t!("vault.origin_manual").to_string(),
-        "historico" => t!("vault.origin_historico").to_string(),
-        "fixado" => t!("vault.origin_fixado").to_string(),
-        "importado" => t!("vault.origin_importado").to_string(),
-        _ => t!("vault.origin_outro").to_string(),
+        "manual" => t!("dash.cofre.origin_manual").to_string(),
+        "historico" => t!("dash.cofre.origin_historico").to_string(),
+        "fixado" => t!("dash.cofre.origin_fixado").to_string(),
+        "importado" => t!("dash.cofre.origin_importado").to_string(),
+        _ => t!("dash.cofre.origin_outro").to_string(),
     }
 }
 
@@ -79,9 +79,14 @@ fn confirmar(
         depois(false);
         return;
     };
-    dialogos::confirmar(p, titulo, texto, &t!("vault.confirm"), true, move || {
-        depois(true)
-    });
+    dialogos::confirmar(
+        p,
+        titulo,
+        texto,
+        &t!("dash.cofre.confirm"),
+        true,
+        move || depois(true),
+    );
 }
 
 struct ContextoUi {
@@ -119,13 +124,15 @@ impl ContextoUi {
 
     fn atualizar_status(&self, fase: FaseCofre, itens: Option<usize>, trava_em: Option<u64>) {
         let texto = match fase {
-            FaseCofre::SemCofre => t!("vault.status_none").to_string(),
-            FaseCofre::Travado => t!("vault.status_locked").to_string(),
+            FaseCofre::SemCofre => t!("dash.cofre.status_none").to_string(),
+            FaseCofre::Travado => t!("dash.cofre.status_locked").to_string(),
             FaseCofre::Aberto => {
                 let n = itens.unwrap_or(0);
                 match trava_em {
-                    Some(s) => t!("vault.status_unlocked_timer", count = n, secs = s).to_string(),
-                    None => t!("vault.status_unlocked", count = n).to_string(),
+                    Some(s) => {
+                        t!("dash.cofre.status_unlocked_timer", count = n, secs = s).to_string()
+                    }
+                    None => t!("dash.cofre.status_unlocked", count = n).to_string(),
                 }
             }
         };
@@ -179,7 +186,7 @@ impl ContextoUi {
             tit.set_xalign(0.0);
             tit.add_css_class("heading");
             let sub = gtk::Label::new(Some(&t!(
-                "vault.item_line",
+                "dash.cofre.item_line",
                 origin = texto_origem(&meta.origin),
                 date = formatar_data_ms(meta.created_ms),
                 chars = meta.chars
@@ -189,17 +196,17 @@ impl ContextoUi {
             let botoes = gtk::Box::new(gtk::Orientation::Horizontal, 6);
             let id = meta.id.clone();
             let ctx = self.clone_ctx();
-            let btn_rev = gtk::Button::with_label(&t!("vault.reveal"));
+            let btn_rev = gtk::Button::with_label(&t!("dash.cofre.reveal"));
             btn_rev.add_css_class("flat");
             btn_rev.connect_clicked(move |b| ctx.revelar_item(&id, b));
             let ctx2 = self.clone_ctx();
             let id2 = meta.id.clone();
-            let btn_ren = gtk::Button::with_label(&t!("vault.rename"));
+            let btn_ren = gtk::Button::with_label(&t!("dash.cofre.rename"));
             btn_ren.add_css_class("flat");
             btn_ren.connect_clicked(move |_| ctx2.renomear_item(&id2));
             let ctx3 = self.clone_ctx();
             let id3 = meta.id.clone();
-            let btn_del = gtk::Button::with_label(&t!("vault.delete"));
+            let btn_del = gtk::Button::with_label(&t!("dash.cofre.delete"));
             btn_del.add_css_class("flat");
             btn_del.add_css_class("destructive-action");
             btn_del.connect_clicked(move |_| ctx3.apagar_item(&id3));
@@ -220,7 +227,7 @@ impl ContextoUi {
             self.candidatos.remove(&row);
         }
         if items.is_empty() {
-            let vazio = gtk::Label::new(Some(&t!("vault.candidates_empty")));
+            let vazio = gtk::Label::new(Some(&t!("dash.cofre.candidates_empty")));
             vazio.set_xalign(0.0);
             vazio.add_css_class("dim-label");
             let row = gtk::ListBoxRow::new();
@@ -233,7 +240,7 @@ impl ContextoUi {
             let row = gtk::ListBoxRow::new();
             let bx = gtk::Box::new(gtk::Orientation::Vertical, 4);
             let linha = gtk::Label::new(Some(&t!(
-                "vault.candidate_line",
+                "dash.cofre.candidate_line",
                 preview = c.preview,
                 reason = c.reason,
                 chars = c.chars,
@@ -241,7 +248,7 @@ impl ContextoUi {
             )));
             linha.set_xalign(0.0);
             linha.set_wrap(true);
-            let btn = gtk::Button::with_label(&t!("vault.move_to_vault"));
+            let btn = gtk::Button::with_label(&t!("dash.cofre.move_to_vault"));
             btn.add_css_class("suggested-action");
             btn.set_halign(gtk::Align::Start);
             let referencia = c.reference.clone();
@@ -321,8 +328,8 @@ impl ContextoUi {
         let c = confirma.text().to_string();
         if let Err(code) = validar_senha_par(&s, &c) {
             let msg = match code {
-                "weak" => t!("vault.error_weak").to_string(),
-                _ => t!("vault.error_mismatch").to_string(),
+                "weak" => t!("dash.cofre.error_weak").to_string(),
+                _ => t!("dash.cofre.error_mismatch").to_string(),
             };
             self.mostrar_erro(&msg);
             limpar_senha(senha);
@@ -412,7 +419,7 @@ impl ContextoUi {
                     }
                     Err(e) => {
                         let parent = widget.root().and_downcast::<gtk::Window>();
-                        aviso(parent.as_ref(), &t!("vault.error_title"), &e);
+                        aviso(parent.as_ref(), &t!("dash.cofre.error_title"), &e);
                     }
                 }
             },
@@ -421,22 +428,22 @@ impl ContextoUi {
 
     fn renomear_item(&self, id: &str) {
         let dialogo = gtk::Dialog::builder()
-            .title(t!("vault.rename_title").to_string())
+            .title(t!("dash.cofre.rename_title").to_string())
             .modal(true)
             .build();
         if let Some(w) = self.raiz() {
             dialogo.set_transient_for(Some(&w));
         }
         let entry = gtk::Entry::new();
-        entry.set_placeholder_text(Some(&t!("vault.label_placeholder")));
+        entry.set_placeholder_text(Some(&t!("dash.cofre.label_placeholder")));
         let content = dialogo.content_area();
         content.set_margin_top(12);
         content.set_margin_bottom(12);
         content.set_margin_start(12);
         content.set_margin_end(12);
         content.append(&entry);
-        dialogo.add_button(&t!("vault.cancel"), gtk::ResponseType::Cancel);
-        dialogo.add_button(&t!("vault.save"), gtk::ResponseType::Accept);
+        dialogo.add_button(&t!("dash.cofre.cancel"), gtk::ResponseType::Cancel);
+        dialogo.add_button(&t!("dash.cofre.save"), gtk::ResponseType::Accept);
         let ctx = self.clone_ctx();
         let id_item = id.to_string();
         dialogo.connect_response(move |d, resp| {
@@ -467,8 +474,8 @@ impl ContextoUi {
         let id = id.to_string();
         confirmar(
             parent.as_ref(),
-            &t!("vault.delete_title"),
-            &t!("vault.delete_body"),
+            &t!("dash.cofre.delete_title"),
+            &t!("dash.cofre.delete_body"),
             move |ok| {
                 if !ok {
                     return;
@@ -491,7 +498,7 @@ impl ContextoUi {
     fn dialogo_destravar(&self, widget: &impl IsA<gtk::Widget>, depois: impl FnOnce() + 'static) {
         let parent = janela_de_cima(widget).or_else(|| self.raiz());
         let dialogo = gtk::Dialog::builder()
-            .title(t!("vault.unlock").to_string())
+            .title(t!("dash.cofre.unlock").to_string())
             .modal(true)
             .build();
         if let Some(ref w) = parent {
@@ -502,13 +509,13 @@ impl ContextoUi {
         bx.set_margin_bottom(12);
         bx.set_margin_start(12);
         bx.set_margin_end(12);
-        let dica = gtk::Label::new(Some(&t!("vault.unlock_before_move")));
+        let dica = gtk::Label::new(Some(&t!("dash.cofre.unlock_before_move")));
         dica.set_wrap(true);
         dica.set_xalign(0.0);
         bx.append(&dica);
         let senha = gtk::PasswordEntry::new();
         senha.set_show_peek_icon(true);
-        senha.set_placeholder_text(Some(&t!("vault.passphrase")));
+        senha.set_placeholder_text(Some(&t!("dash.cofre.passphrase")));
         bx.append(&senha);
         let err_lbl = gtk::Label::new(None);
         err_lbl.set_wrap(true);
@@ -517,8 +524,8 @@ impl ContextoUi {
         err_lbl.set_visible(false);
         bx.append(&err_lbl);
         dialogo.content_area().append(&bx);
-        dialogo.add_button(&t!("vault.cancel"), gtk::ResponseType::Cancel);
-        dialogo.add_button(&t!("vault.unlock"), gtk::ResponseType::Accept);
+        dialogo.add_button(&t!("dash.cofre.cancel"), gtk::ResponseType::Cancel);
+        dialogo.add_button(&t!("dash.cofre.unlock"), gtk::ResponseType::Accept);
         dialogo.set_default_response(gtk::ResponseType::Accept);
         let ctx = self.clone_ctx();
         let ao = Rc::new(RefCell::new(Some(depois)));
@@ -572,8 +579,8 @@ impl ContextoUi {
         let referencia = referencia.to_string();
         confirmar(
             parent.as_ref(),
-            &t!("vault.move_title"),
-            &t!("vault.move_body"),
+            &t!("dash.cofre.move_title"),
+            &t!("dash.cofre.move_body"),
             move |ok| {
                 if !ok {
                     return;
@@ -622,7 +629,7 @@ impl ContextoUi {
     fn abrir_dialogo_guardar_texto(&self) {
         let parent = self.raiz();
         let dialogo = gtk::Dialog::builder()
-            .title(t!("vault.group_add").to_string())
+            .title(t!("dash.cofre.group_add").to_string())
             .modal(true)
             .build();
         if let Some(ref w) = parent {
@@ -635,16 +642,16 @@ impl ContextoUi {
         bx.set_margin_end(12);
         let rotulo = gtk::Entry::new();
         rotulo.set_text(&rotulo_segredo_padrao());
-        rotulo.set_placeholder_text(Some(&t!("vault.label_placeholder")));
+        rotulo.set_placeholder_text(Some(&t!("dash.cofre.label_placeholder")));
         bx.append(&rotulo);
         let sw = gtk::Switch::new();
         sw.set_valign(gtk::Align::Center);
         let row_ml = adw::ActionRow::new();
-        row_ml.set_title(&t!("vault.multiline_switch"));
+        row_ml.set_title(&t!("dash.cofre.multiline_switch"));
         row_ml.add_suffix(&sw);
         row_ml.set_activatable_widget(Some(&sw));
         bx.append(&row_ml);
-        let aviso_ml = gtk::Label::new(Some(&t!("vault.multiline_warn")));
+        let aviso_ml = gtk::Label::new(Some(&t!("dash.cofre.multiline_warn")));
         aviso_ml.set_wrap(true);
         aviso_ml.set_xalign(0.0);
         aviso_ml.add_css_class("warning");
@@ -652,7 +659,7 @@ impl ContextoUi {
         bx.append(&aviso_ml);
         let senha_linha = gtk::PasswordEntry::new();
         senha_linha.set_show_peek_icon(true);
-        senha_linha.set_placeholder_text(Some(&t!("vault.secret_text")));
+        senha_linha.set_placeholder_text(Some(&t!("dash.cofre.secret_text")));
         bx.append(&senha_linha);
         let texto_ml = gtk::TextView::new();
         texto_ml.set_height_request(100);
@@ -683,8 +690,8 @@ impl ContextoUi {
             }
         });
         dialogo.content_area().append(&bx);
-        dialogo.add_button(&t!("vault.cancel"), gtk::ResponseType::Cancel);
-        dialogo.add_button(&t!("vault.save"), gtk::ResponseType::Accept);
+        dialogo.add_button(&t!("dash.cofre.cancel"), gtk::ResponseType::Cancel);
+        dialogo.add_button(&t!("dash.cofre.save"), gtk::ResponseType::Accept);
         let ctx = self.clone_ctx();
         dialogo.connect_response(move |d, resp| {
             let limpar = || {
@@ -702,7 +709,7 @@ impl ContextoUi {
                     senha_linha.text().to_string()
                 };
                 if s.is_empty() {
-                    ctx.mostrar_erro(&t!("vault.error_empty_text"));
+                    ctx.mostrar_erro(&t!("dash.cofre.error_empty_text"));
                     limpar();
                     d.destroy();
                     return;
@@ -731,8 +738,8 @@ impl ContextoUi {
                             if duplicado {
                                 aviso(
                                     ctx2.raiz().as_ref(),
-                                    &t!("vault.done_title"),
-                                    &t!("vault.already_there"),
+                                    &t!("dash.cofre.done_title"),
+                                    &t!("dash.cofre.already_there"),
                                 );
                             }
                         }
@@ -771,8 +778,8 @@ impl ContextoUi {
             campos.push(e);
         }
         dialogo.content_area().append(&bx);
-        dialogo.add_button(&t!("vault.cancel"), gtk::ResponseType::Cancel);
-        dialogo.add_button(&t!("vault.ok"), gtk::ResponseType::Accept);
+        dialogo.add_button(&t!("dash.cofre.cancel"), gtk::ResponseType::Cancel);
+        dialogo.add_button(&t!("dash.cofre.ok"), gtk::ResponseType::Accept);
         let ao_aceitar = Rc::new(RefCell::new(Some(depois)));
         dialogo.connect_response(move |d, resp| {
             if resp == gtk::ResponseType::Accept {
@@ -799,11 +806,11 @@ impl ContextoUi {
     fn trocar_senha(&self) {
         let ctx = self.clone_ctx();
         let dicas = [
-            t!("vault.passphrase_current").to_string(),
-            t!("vault.passphrase_new").to_string(),
-            t!("vault.passphrase_new_confirm").to_string(),
+            t!("dash.cofre.passphrase_current").to_string(),
+            t!("dash.cofre.passphrase_new").to_string(),
+            t!("dash.cofre.passphrase_new_confirm").to_string(),
         ];
-        self.dialogo_senha(&t!("vault.change_pass_title"), &dicas, move |senhas| {
+        self.dialogo_senha(&t!("dash.cofre.change_pass_title"), &dicas, move |senhas| {
             if senhas.len() < 3 {
                 return;
             }
@@ -812,8 +819,8 @@ impl ContextoUi {
             let conf = senhas[2].expose().to_string();
             if let Err(code) = validar_senha_par(&nova, &conf) {
                 let msg = match code {
-                    "weak" => t!("vault.error_weak").to_string(),
-                    _ => t!("vault.error_mismatch").to_string(),
+                    "weak" => t!("dash.cofre.error_weak").to_string(),
+                    _ => t!("dash.cofre.error_mismatch").to_string(),
                 };
                 ctx.mostrar_erro(&msg);
                 return;
@@ -830,8 +837,8 @@ impl ContextoUi {
                     Ok(()) => {
                         aviso(
                             ctx2.raiz().as_ref(),
-                            &t!("vault.done_title"),
-                            &t!("vault.pass_changed"),
+                            &t!("dash.cofre.done_title"),
+                            &t!("dash.cofre.pass_changed"),
                         );
                         ctx2.recarregar();
                     }
@@ -845,7 +852,7 @@ impl ContextoUi {
         let ctx = self.clone_ctx();
         arquivos::salvar_como(
             widget,
-            &t!("vault.export_title"),
+            &t!("dash.cofre.export_title"),
             "clippit-cofre-backup.cofre",
             move |file| {
                 let path = file.to_string_lossy().into_owned();
@@ -853,10 +860,10 @@ impl ContextoUi {
                 let cli = ctx2.cliente.clone();
                 let ctx_ui = ctx2.clone_ctx();
                 let dicas = [
-                    t!("vault.passphrase_file").to_string(),
-                    t!("vault.passphrase_file_confirm").to_string(),
+                    t!("dash.cofre.passphrase_file").to_string(),
+                    t!("dash.cofre.passphrase_file_confirm").to_string(),
                 ];
-                ctx2.dialogo_senha(&t!("vault.export_pass"), &dicas, move |senhas| {
+                ctx2.dialogo_senha(&t!("dash.cofre.export_pass"), &dicas, move |senhas| {
                     // Duas vezes: um erro de digitação aqui deixaria o backup impossível de abrir.
                     let mut it = senhas.into_iter();
                     let (Some(pass), Some(confirma)) = (it.next(), it.next()) else {
@@ -864,8 +871,8 @@ impl ContextoUi {
                     };
                     if let Err(code) = validar_senha_par(pass.expose(), confirma.expose()) {
                         let msg = match code {
-                            "weak" => t!("vault.error_weak").to_string(),
-                            _ => t!("vault.error_mismatch").to_string(),
+                            "weak" => t!("dash.cofre.error_weak").to_string(),
+                            _ => t!("dash.cofre.error_mismatch").to_string(),
                         };
                         ctx_ui.mostrar_erro(&msg);
                         return;
@@ -878,8 +885,8 @@ impl ContextoUi {
                         move |r| match r {
                             Ok(()) => aviso(
                                 ctx_ui.raiz().as_ref(),
-                                &t!("vault.done_title"),
-                                &t!("vault.exported"),
+                                &t!("dash.cofre.done_title"),
+                                &t!("dash.cofre.exported"),
                             ),
                             Err(e) => ctx_ui.mostrar_erro(&e),
                         },
@@ -893,7 +900,7 @@ impl ContextoUi {
         let ctx = self.clone_ctx();
         arquivos::escolher_arquivo(
             widget,
-            &t!("vault.import_title"),
+            &t!("dash.cofre.import_title"),
             Some(arquivos::Filtro {
                 nome: "Clippit cofre",
                 padroes: &["*.cofre"],
@@ -903,12 +910,12 @@ impl ContextoUi {
                 let ctx2 = ctx.clone_ctx();
                 let cli = ctx2.cliente.clone();
                 let ctx_ui = ctx2.clone_ctx();
-                let dicas = [t!("vault.passphrase_file").to_string()];
-                ctx2.dialogo_senha(&t!("vault.import_pass"), &dicas, move |senhas| {
+                let dicas = [t!("dash.cofre.passphrase_file").to_string()];
+                ctx2.dialogo_senha(&t!("dash.cofre.import_pass"), &dicas, move |senhas| {
                     // Sem o campo (ou sem nada digitado) não há o que tentar: não vai um pedido de senha vazia ao daemon.
                     let Some(pass) = senhas.into_iter().next().filter(|p| !p.expose().is_empty())
                     else {
-                        ctx_ui.mostrar_erro(&t!("vault.error_pass_empty"));
+                        ctx_ui.mostrar_erro(&t!("dash.cofre.error_pass_empty"));
                         return;
                     };
                     em_fundo(
@@ -921,8 +928,8 @@ impl ContextoUi {
                             Ok((a, s)) => {
                                 aviso(
                                     ctx_ui.raiz().as_ref(),
-                                    &t!("vault.done_title"),
-                                    &t!("vault.imported", added = a, skipped = s),
+                                    &t!("dash.cofre.done_title"),
+                                    &t!("dash.cofre.imported", added = a, skipped = s),
                                 );
                                 ctx_ui.recarregar();
                             }
@@ -942,16 +949,15 @@ pub fn create_page() -> gtk::Widget {
 pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
     let mut pagina = Pagina::nova().com(&super::ativacao::grupo_ativacao());
 
-    let g_info = adw::PreferencesGroup::new();
-    g_info.set_title(&t!("vault.group_about"));
-    let info = gtk::Label::new(Some(&t!("vault.about")));
-    info.set_wrap(true);
-    info.set_xalign(0.0);
-    info.set_margin_start(18);
-    info.set_margin_end(18);
-    info.add_css_class("dim-label");
-    g_info.add(&info);
-    pagina = pagina.com(&g_info);
+    let protege = grupo(
+        &t!("dash.cofre.protege_titulo"),
+        Some(&t!("dash.cofre.protege_desc")),
+    );
+    let limites = grupo(
+        &t!("dash.cofre.protege_nao_titulo"),
+        Some(&t!("dash.cofre.nao_protege_desc")),
+    );
+    pagina = pagina.com(&protege).com(&limites);
 
     let g_status = adw::PreferencesGroup::new();
     let status = gtk::Label::new(Some(""));
@@ -972,14 +978,14 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
 
     // --- Sem cofre
     let g_sem = adw::PreferencesGroup::new();
-    g_sem.set_title(&t!("vault.group_create"));
+    g_sem.set_title(&t!("dash.cofre.group_create"));
     let senha1 = gtk::PasswordEntry::new();
-    senha1.set_placeholder_text(Some(&t!("vault.passphrase")));
+    senha1.set_placeholder_text(Some(&t!("dash.cofre.passphrase")));
     let senha2 = gtk::PasswordEntry::new();
-    senha2.set_placeholder_text(Some(&t!("vault.passphrase_confirm")));
+    senha2.set_placeholder_text(Some(&t!("dash.cofre.passphrase_confirm")));
     g_sem.add(&senha1);
     g_sem.add(&senha2);
-    let btn_criar = gtk::Button::with_label(&t!("vault.create"));
+    let btn_criar = gtk::Button::with_label(&t!("dash.cofre.create"));
     btn_criar.add_css_class("suggested-action");
     btn_criar.set_margin_start(18);
     btn_criar.set_halign(gtk::Align::Start);
@@ -988,11 +994,11 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
 
     // --- Travado
     let g_trav = adw::PreferencesGroup::new();
-    g_trav.set_title(&t!("vault.group_unlock"));
+    g_trav.set_title(&t!("dash.cofre.group_unlock"));
     let senha_u = gtk::PasswordEntry::new();
-    senha_u.set_placeholder_text(Some(&t!("vault.passphrase")));
+    senha_u.set_placeholder_text(Some(&t!("dash.cofre.passphrase")));
     g_trav.add(&senha_u);
-    let btn_des = gtk::Button::with_label(&t!("vault.unlock"));
+    let btn_des = gtk::Button::with_label(&t!("dash.cofre.unlock"));
     btn_des.add_css_class("suggested-action");
     btn_des.set_margin_start(18);
     btn_des.set_halign(gtk::Align::Start);
@@ -1001,7 +1007,7 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
 
     // --- Aberto
     let g_aberto = adw::PreferencesGroup::new();
-    g_aberto.set_title(&t!("vault.group_items"));
+    g_aberto.set_title(&t!("dash.cofre.group_items"));
     let lista = gtk::ListBox::new();
     lista.set_selection_mode(gtk::SelectionMode::None);
     g_aberto.add(&lista);
@@ -1015,8 +1021,8 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
     g_aberto.add(&revelado);
 
     let g_add = adw::PreferencesGroup::new();
-    g_add.set_title(&t!("vault.group_add"));
-    let btn_add = gtk::Button::with_label(&t!("vault.save_text"));
+    g_add.set_title(&t!("dash.cofre.group_add"));
+    let btn_add = gtk::Button::with_label(&t!("dash.cofre.save_text"));
     btn_add.add_css_class("suggested-action");
     btn_add.set_margin_start(18);
     btn_add.set_halign(gtk::Align::Start);
@@ -1024,22 +1030,22 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
     g_aberto.add(&g_add);
 
     let g_cand = adw::PreferencesGroup::new();
-    g_cand.set_title(&t!("vault.group_candidates"));
-    g_cand.set_description(Some(&t!("vault.candidates_desc")));
+    g_cand.set_title(&t!("dash.cofre.group_candidates"));
+    g_cand.set_description(Some(&t!("dash.cofre.candidates_desc")));
     let candidatos = gtk::ListBox::new();
     candidatos.set_selection_mode(gtk::SelectionMode::None);
     g_cand.add(&candidatos);
     g_aberto.add(&g_cand);
 
     let g_acoes = adw::PreferencesGroup::new();
-    let btn_travar = gtk::Button::with_label(&t!("vault.lock"));
+    let btn_travar = gtk::Button::with_label(&t!("dash.cofre.lock"));
     btn_travar.add_css_class("destructive-action");
     btn_travar.set_margin_start(18);
     btn_travar.set_halign(gtk::Align::Start);
     let bx_ac = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let btn_troca = gtk::Button::with_label(&t!("vault.change_pass"));
-    let btn_exp = gtk::Button::with_label(&t!("vault.export"));
-    let btn_imp = gtk::Button::with_label(&t!("vault.import"));
+    let btn_troca = gtk::Button::with_label(&t!("dash.cofre.change_pass"));
+    let btn_exp = gtk::Button::with_label(&t!("dash.cofre.export"));
+    let btn_imp = gtk::Button::with_label(&t!("dash.cofre.import"));
     bx_ac.append(&btn_travar);
     bx_ac.append(&btn_troca);
     bx_ac.append(&btn_exp);
@@ -1105,15 +1111,15 @@ pub fn create_page_for(cliente: ClienteCofre) -> gtk::Widget {
 
     let cfg = Config::load().unwrap_or_default();
     let g_auto = grupo(
-        &t!("vault.group_auto_lock"),
-        Some(&t!("vault.auto_lock_desc")),
+        &t!("dash.cofre.group_auto_lock"),
+        Some(&t!("dash.cofre.auto_lock_desc")),
     );
     let timer_status: Rc<RefCell<Option<gtk::glib::SourceId>>> = Rc::new(RefCell::new(None));
     let ctx_timer = ctx.clone();
     let timer_guard = timer_status.clone();
     g_auto.add(&linha_numero(
-        &t!("vault.auto_lock"),
-        &t!("vault.auto_lock_desc"),
+        &t!("dash.cofre.auto_lock"),
+        &t!("dash.cofre.trava_subtitulo"),
         0.0,
         24.0 * 60.0,
         1.0,
