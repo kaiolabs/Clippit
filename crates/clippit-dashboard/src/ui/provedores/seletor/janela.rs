@@ -4,7 +4,7 @@
 //! ordenada aqui mesmo: buscar, ligar um filtro ou trocar a ordem é instantâneo, sem chamar o backend.
 
 use super::super::dialogos::consentir_nuvem;
-use super::super::SEM_RESPOSTA;
+use super::super::sem_resposta;
 use super::agente::{
     normalizar_acesso, normalizar_modo, CHAVE_ACESSO, CHAVE_AGENTE_COMPLETO, CHAVE_MODO,
 };
@@ -419,7 +419,7 @@ impl Janela {
         }
         if todos.is_empty() {
             let texto = if resposta.is_null() {
-                SEM_RESPOSTA
+                sem_resposta()
             } else {
                 "Nenhum provedor está configurado."
             };
@@ -528,7 +528,12 @@ impl Janela {
             return;
         };
         if resposta.is_null() {
-            self.mostrar_mensagem("Não consegui listar os modelos", SEM_RESPOSTA, true, false);
+            self.mostrar_mensagem(
+                "Não consegui listar os modelos",
+                sem_resposta(),
+                true,
+                false,
+            );
             return;
         }
         let modelos = lista_do_json(&resposta);

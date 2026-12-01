@@ -2,7 +2,7 @@
 //!
 //! Funções puras sobre o JSON do `clippit-correct --provedores`.
 
-use super::super::apresentacao::{estado_provedor, titulo_provedor, Tom};
+use super::super::apresentacao::{estado_provedor_estatico, titulo_provedor, Tom};
 use super::agente::{parse_agente_provedor, Agente};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -26,7 +26,7 @@ pub struct ItemProvedor {
 impl ItemProvedor {
     pub fn do_json(p: &Value) -> Option<ItemProvedor> {
         let id = p["id"].as_str().filter(|s| !s.is_empty())?;
-        let (estado, tom) = estado_provedor(p);
+        let (estado, tom) = estado_provedor_estatico(p);
         Some(ItemProvedor {
             id: id.to_string(),
             nome: titulo_provedor(p),
@@ -144,6 +144,10 @@ mod tests {
 
     #[test]
     fn nome_estado_e_capacidades_como_na_pagina() {
+        crate::ui::testes_i18n::com_idioma("pt", || nome_estado_e_capacidades_como_na_pagina_corpo());
+    }
+
+    fn nome_estado_e_capacidades_como_na_pagina_corpo() {
         let todos = itens(&dados());
         let por_id = |id: &str| todos.iter().find(|i| i.id == id).unwrap().clone();
         let claude = por_id("cli-claude");

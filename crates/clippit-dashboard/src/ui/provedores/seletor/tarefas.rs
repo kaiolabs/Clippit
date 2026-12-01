@@ -177,6 +177,10 @@ mod tests {
 
     #[test]
     fn o_que_a_tarefa_usa_hoje() {
+        crate::ui::testes_i18n::com_idioma("pt", || o_que_a_tarefa_usa_hoje_corpo());
+    }
+
+    fn o_que_a_tarefa_usa_hoje_corpo() {
         assert_eq!(descrever_atual("", None), "Padrão (IA no computador)");
         assert_eq!(
             descrever_atual("cli-codex:gpt-6-luna", Some("low")),
