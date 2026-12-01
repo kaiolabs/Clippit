@@ -9,6 +9,7 @@ pub mod arquivos;
 pub mod dialogos;
 pub mod estados;
 pub mod linhas;
+pub mod lista;
 pub mod nav;
 pub mod pagina;
 pub mod selos;

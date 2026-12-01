@@ -87,6 +87,12 @@ pub fn subpaginas() -> Vec<SubPagina> {
             construir: cofre::create_page,
         },
         SubPagina {
+            destino: Destino::PrivacidadeApps,
+            secao: Destino::Privacidade,
+            titulo: || t!("dash.nav.privacidade_apps").to_string(),
+            construir: privacy::create_page_apps,
+        },
+        SubPagina {
             destino: Destino::EscritaSelo,
             secao: Destino::Escrita,
             titulo: || t!("dash.nav.escrita_selo").to_string(),

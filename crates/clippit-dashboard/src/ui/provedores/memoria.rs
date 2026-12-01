@@ -111,6 +111,7 @@ impl Memoria {
 mod tests {
     use super::*;
     use crate::ui::provedores::tarefa::Servico;
+    use crate::ui::testes_i18n::com_idioma;
     use serde_json::json;
     use std::cell::Cell;
 
@@ -196,19 +197,22 @@ mod tests {
 
     #[test]
     fn desenho_pode_ler_a_memoria() {
-        let m = Memoria::nova();
-        let lido = Rc::new(RefCell::new(None));
-        let (fraca, l) = (Rc::downgrade(&m), lido.clone());
-        m.registrar_desenho(
-            "groq",
-            Rc::new(move || {
-                if let Some(m) = fraca.upgrade() {
-                    *l.borrow_mut() = m.teste("groq");
-                }
-            }),
-        );
-        m.definir_teste("groq", Teste::rodando());
-        m.redesenhar("groq");
-        assert_eq!(*lido.borrow(), Some(Teste::rodando()));
+        // O texto do teste "rodando" é traduzido; o idioma é global, então a comparação roda com ele fixo.
+        com_idioma("pt", || {
+            let m = Memoria::nova();
+            let lido = Rc::new(RefCell::new(None));
+            let (fraca, l) = (Rc::downgrade(&m), lido.clone());
+            m.registrar_desenho(
+                "groq",
+                Rc::new(move || {
+                    if let Some(m) = fraca.upgrade() {
+                        *l.borrow_mut() = m.teste("groq");
+                    }
+                }),
+            );
+            m.definir_teste("groq", Teste::rodando());
+            m.redesenhar("groq");
+            assert_eq!(*lido.borrow(), Some(Teste::rodando()));
+        });
     }
 }

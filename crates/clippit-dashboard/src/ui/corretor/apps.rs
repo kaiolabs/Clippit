@@ -8,7 +8,7 @@ use crate::ui::corretor_conf::{
     adicionar_app, formatar_apps_ignorados, normalizar_app_id, parse_apps_ignorados, remover_app,
 };
 use crate::ui::kit::ajustes;
-use crate::ui::kit::linhas::linha_info;
+use crate::ui::kit::lista::Item;
 use adw::prelude::*;
 use gtk::gio;
 use gtk::prelude::*;
@@ -91,53 +91,26 @@ fn gravar(apps: &[String]) {
     ajustes::salvar_conf("apps_ignorados", &formatar_apps_ignorados(apps));
 }
 
-type Linhas = Rc<RefCell<Vec<adw::ActionRow>>>;
-
-/// Refaz a lista de apps ignorados da página.
-pub fn preencher(grupo: &adw::PreferencesGroup, linhas: &Linhas) {
-    for r in linhas.borrow_mut().drain(..) {
-        grupo.remove(&r);
-    }
-    let ids = ler();
-    if ids.is_empty() {
-        let row = linha_info(
-            &t!("dash.escrita.apps.vazio_titulo"),
-            &t!("dash.escrita.apps.vazio_desc"),
-        );
-        grupo.add(&row);
-        linhas.borrow_mut().push(row);
-        return;
-    }
+/// Os apps da lista como itens da `kit::lista`: com o nome e o ícone de quem está instalado e só o id de quem não está.
+pub fn itens() -> Vec<Item> {
     let instalados = listar_apps();
-    for id in ids {
-        let app = achar(&instalados, &id);
-        let row = adw::ActionRow::new();
-        match app {
-            Some(a) => {
-                row.set_title(&gtk::glib::markup_escape_text(&a.nome));
-                row.set_subtitle(&gtk::glib::markup_escape_text(&id));
+    ler()
+        .into_iter()
+        .map(|id| {
+            let app = achar(&instalados, &id);
+            Item {
+                titulo: app.map_or_else(|| id.clone(), |a| a.nome.clone()),
+                subtitulo: app.map_or_else(String::new, |_| id.clone()),
+                icone: Some(imagem_do_app(app)),
+                valor: id,
             }
-            None => row.set_title(&gtk::glib::markup_escape_text(&id)),
-        }
-        row.add_prefix(&imagem_do_app(app));
-        let rm = gtk::Button::from_icon_name("user-trash-symbolic");
-        rm.add_css_class("flat");
-        rm.set_valign(gtk::Align::Center);
-        rm.set_tooltip_text(Some(&t!("dash.escrita.apps.remover")));
-        rm.update_property(&[gtk::accessible::Property::Label(&t!(
-            "dash.escrita.apps.remover"
-        ))]);
-        rm.connect_clicked({
-            let (grupo, linhas, id) = (grupo.clone(), linhas.clone(), id.clone());
-            move |_| {
-                gravar(&remover_app(&ler(), &id));
-                preencher(&grupo, &linhas);
-            }
-        });
-        row.add_suffix(&rm);
-        grupo.add(&row);
-        linhas.borrow_mut().push(row);
-    }
+        })
+        .collect()
+}
+
+/// Tira um app da lista.
+pub fn remover_id(id: &str) {
+    gravar(&remover_app(&ler(), id));
 }
 
 /// Acrescenta um id digitado à mão.

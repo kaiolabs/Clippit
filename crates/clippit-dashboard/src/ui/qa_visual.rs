@@ -20,13 +20,14 @@ use libadwaita as adw;
 use std::time::{Duration, Instant};
 
 /// Toda tela que o painel tem, com o nome que vai no arquivo.
-const TELAS: [(&str, Destino); 19] = [
+const TELAS: [(&str, Destino); 20] = [
     ("geral", Destino::Geral),
     ("atalhos", Destino::Atalhos),
     ("atalhos-lancador", Destino::AtalhosLancador),
     ("privacidade", Destino::Privacidade),
     ("privacidade-regras", Destino::PrivacidadeRegras),
     ("privacidade-cofre", Destino::PrivacidadeCofre),
+    ("privacidade-apps", Destino::PrivacidadeApps),
     ("escrita", Destino::Escrita),
     ("escrita-selo", Destino::EscritaSelo),
     ("escrita-apps", Destino::EscritaApps),
@@ -77,11 +78,11 @@ pub(crate) fn salvar(janela: &adw::Window, caminho: &str) -> bool {
     true
 }
 
-/// A rolagem principal da tela aberta: a maior rolagem visível que não é a da barra lateral.
+/// A rolagem principal da tela aberta: entre as visíveis, a de conteúdo mais alto (a barra lateral é bem mais baixa).
 fn rolagem_da_tela(janela: &adw::Window) -> Option<gtk::ScrolledWindow> {
     fn juntar(w: &gtk::Widget, achadas: &mut Vec<gtk::ScrolledWindow>) {
         if let Some(r) = w.downcast_ref::<gtk::ScrolledWindow>() {
-            if r.is_mapped() && !r.child().is_some_and(|c| c.has_css_class("clip-sidebar")) {
+            if r.is_mapped() {
                 achadas.push(r.clone());
             }
         }
@@ -93,7 +94,35 @@ fn rolagem_da_tela(janela: &adw::Window) -> Option<gtk::ScrolledWindow> {
     }
     let mut achadas = Vec::new();
     juntar(janela.upcast_ref(), &mut achadas);
-    achadas.into_iter().max_by_key(|r| r.height())
+    achadas
+        .into_iter()
+        .max_by_key(|r| r.vadjustment().upper() as i64)
+}
+
+/// Avisa de toda linha (`AdwPreferencesRow`: ação, interruptor, escolha, campo…) que está fora de um grupo: sem o
+/// grupo ela fica sem o cartão de fundo e sem o espaçamento do painel. Devolve quantas achou.
+fn conferir_linhas_em_grupos(janela: &adw::Window, nome: &str) -> usize {
+    fn percorrer(w: &gtk::Widget, nome: &str, achadas: &mut usize) {
+        if w.is_mapped()
+            && w.is::<adw::PreferencesRow>()
+            && w.ancestor(adw::PreferencesGroup::static_type()).is_none()
+        {
+            let titulo = w
+                .downcast_ref::<adw::PreferencesRow>()
+                .map(|r| r.title().to_string())
+                .unwrap_or_default();
+            println!("qa_visual: LINHA FORA DE GRUPO em {nome}: \"{titulo}\"");
+            *achadas += 1;
+        }
+        let mut filho = w.first_child();
+        while let Some(f) = filho {
+            percorrer(&f, nome, achadas);
+            filho = f.next_sibling();
+        }
+    }
+    let mut achadas = 0;
+    percorrer(janela.upcast_ref(), nome, &mut achadas);
+    achadas
 }
 
 /// Grava a tela de cima até embaixo: um arquivo por "página" de rolagem (`nome.png`, `nome-2.png`…).
@@ -162,15 +191,20 @@ fn qa_visual() {
         .default_height(medida("CLIPPIT_QA_ALTURA", 800))
         .content(&super::create_content())
         .build();
+    // Como na janela de verdade (main.rs): sem a classe, as 85 regras `window.clippit-dashboard …` do CSS não valem.
+    janela.add_css_class("clippit-dashboard");
     janela.present();
     bombear(1500);
 
+    let mut soltas = 0;
     for (nome, destino) in TELAS {
         nav::ir_para(destino);
         // A animação de empilhar a subpágina dura ~250 ms; o resto é medir e desenhar.
         bombear(900);
+        soltas += conferir_linhas_em_grupos(&janela, nome);
         salvar_tela(&janela, &pasta, &prefixo, nome);
     }
+    println!("qa_visual: linhas fora de grupo: {soltas}");
 
     // Janelas fora do painel precisam do mesmo processo (o GTK só aceita uma thread), então desenham aqui.
     super::provedores::seletor::qa_visual::desenhar(

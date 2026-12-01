@@ -35,7 +35,6 @@ const MOSTRAM_TEXTO: &[&str] = &[
     "Button::with_label(",
     "add_response(",
     // kit
-    "toast::mostrar(",
     "toast::erro(",
     "grupo(",
     "grupo_com_acao(",
@@ -52,7 +51,6 @@ const MOSTRAM_TEXTO: &[&str] = &[
     "linha_link(",
     "linha_link_resumo(",
     "selo(",
-    "selo_ligado(",
     "botao(",
     "estado_vazio(",
     "aviso(",

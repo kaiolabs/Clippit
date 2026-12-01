@@ -20,6 +20,7 @@ pub enum Destino {
     AtalhosLancador,
     PrivacidadeRegras,
     PrivacidadeCofre,
+    PrivacidadeApps,
     EscritaSelo,
     EscritaApps,
     EscritaDesempenho,

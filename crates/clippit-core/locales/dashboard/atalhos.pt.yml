@@ -4,7 +4,6 @@ dash:
     trocar: "Trocar"
     lancador_link_titulo: "Dentro do lançador"
     lancador_link_desc: "Atalhos que só valem com o lançador ou o chat abertos"
-    historico_grupo: "Histórico"
     historico_titulo: "Abrir o histórico do que você copiou"
     historico_desc: "Funciona em qualquer lugar do sistema"
     grupo_abrir_titulo: "Abrir"

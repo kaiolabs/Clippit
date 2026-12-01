@@ -4,7 +4,6 @@ dash:
     trocar: "Change"
     lancador_link_titulo: "Inside the launcher"
     lancador_link_desc: "Shortcuts that only work with the launcher or chat open"
-    historico_grupo: "History"
     historico_titulo: "Open clipboard history"
     historico_desc: "Works anywhere on the system"
     grupo_abrir_titulo: "Open"

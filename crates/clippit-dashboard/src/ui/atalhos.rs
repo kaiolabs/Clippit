@@ -4,6 +4,8 @@
 
 use super::conf;
 use crate::ui::kit::ajustes;
+use crate::ui::kit::linhas::{botao, linha_info, Estilo};
+use crate::ui::kit::selos::tecla;
 use adw::prelude::*;
 use clippit_core::Config;
 use gtk::prelude::*;
@@ -698,15 +700,9 @@ pub fn capturar_historico(parent: Option<&gtk::Window>, on_done: impl Fn(String)
 
 /// Linha de atalho com o botão Trocar (para a tela Atalhos).
 pub fn editable_row(id: &'static str) -> adw::ActionRow {
-    let row = adw::ActionRow::new();
-    row.set_title(&titulo(id));
-    row.set_subtitle(&descricao(id));
-    let key = gtk::Label::new(Some(&pretty(&current(id))));
-    key.add_css_class("clip-key");
-    key.set_valign(gtk::Align::Center);
-    let btn = gtk::Button::with_label(&t!("dash.atalhos.trocar"));
-    btn.add_css_class("clip-btn");
-    btn.set_valign(gtk::Align::Center);
+    let row = linha_info(&titulo(id), &descricao(id));
+    let key = tecla(&pretty(&current(id)));
+    let btn = botao(&t!("dash.atalhos.trocar"), Estilo::Normal);
     let k = key.clone();
     btn.connect_clicked(move |b| {
         let k = k.clone();

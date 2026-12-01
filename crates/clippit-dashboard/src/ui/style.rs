@@ -160,6 +160,10 @@ window.clippit-dashboard spinbutton > button {
     min-width: 26px;
 }
 window.clippit-dashboard spinbutton > button:hover { color: @clip_text; background-color: alpha(white, 0.06); background-image: none; }
+/* AdwSpinRow: o campo ocupa o fim da linha inteiro; sem fundo próprio, o número e os botões ficam sobre o fundo da linha. */
+window.clippit-dashboard row.spin spinbutton {
+    background: none; background-image: none; border: none; border-radius: 0; box-shadow: none; outline: none;
+}
 
 window.clippit-dashboard scale trough { background-color: alpha(white, 0.10); background-image: none; min-height: 4px; border-radius: 4px; }
 window.clippit-dashboard scale highlight { background-color: @clip_accent; background-image: none; border-radius: 4px; }

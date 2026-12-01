@@ -13,9 +13,10 @@ use rust_i18n::t;
 
 use super::kit::dialogos;
 use super::kit::linhas::{
-    botao, grupo, linha_acao, linha_info, linha_liga_config, linha_link, linha_numero, linha_texto,
-    Estilo,
+    botao, grupo, linha_acao, linha_info, linha_liga_config, linha_link, linha_link_resumo,
+    linha_numero, Estilo,
 };
+use super::kit::lista::{self, Extra, Item, Textos};
 use super::kit::{ajustes, Destino, Pagina};
 
 fn db_path() -> std::path::PathBuf {
@@ -75,75 +76,64 @@ fn mais_protecao() -> adw::PreferencesGroup {
     g
 }
 
-fn preencher_lista_apps(lista: &gtk::ListBox) {
-    while let Some(row) = lista.row_at_index(0) {
-        lista.remove(&row);
-    }
-    let cfg = Config::load().unwrap_or_default();
-    for app in &cfg.privacy.ignored_apps {
-        let row = adw::ActionRow::new();
-        row.set_title(app);
-        let rm = gtk::Button::from_icon_name("list-remove-symbolic");
-        rm.set_valign(gtk::Align::Center);
-        rm.add_css_class("flat");
-        let rotulo = t!("dash.privacidade.apps_remover_rotulo", nome = app);
-        rm.set_tooltip_text(Some(&rotulo));
-        let name = app.clone();
-        let lista_ref = lista.clone();
-        rm.connect_clicked(move |_| {
-            ajustes::salvar_config(|c| c.privacy.ignored_apps.retain(|a| a != &name));
-            preencher_lista_apps(&lista_ref);
-        });
-        row.add_suffix(&rm);
-        row.set_activatable_widget(Some(&rm));
-        lista.append(&row);
+fn apps_ignorados() -> Vec<String> {
+    Config::load().unwrap_or_default().privacy.ignored_apps
+}
+
+/// "Nenhum", "1 app", "12 apps": o resumo que a linha da página principal mostra.
+fn resumo_apps() -> String {
+    match apps_ignorados().len() {
+        0 => t!("dash.privacidade.apps_resumo_nenhum").into_owned(),
+        1 => t!("dash.privacidade.apps_resumo_um").into_owned(),
+        n => t!("dash.privacidade.apps_resumo_varios", n = n).into_owned(),
     }
 }
 
-fn grupo_apps_ignorados() -> adw::PreferencesGroup {
-    let apps = grupo(
-        &t!("dash.privacidade.apps_titulo"),
-        Some(&t!("dash.privacidade.apps_desc")),
-    );
-
-    let lista = gtk::ListBox::new();
-    lista.set_selection_mode(gtk::SelectionMode::None);
-    lista.add_css_class("boxed-list");
-    preencher_lista_apps(&lista);
-
-    let lista_ref = lista.clone();
-    let entrada = linha_texto(
-        &t!("dash.privacidade.apps_adicionar_titulo"),
-        "",
-        move |texto| {
-            let nome = texto.trim();
-            if nome.is_empty() {
-                return;
-            }
+/// Subpágina "Apps que não são copiados": a lista de apps de que o Clippit não guarda nada.
+pub fn create_page_apps() -> gtk::Widget {
+    let apps = grupo("", Some(&t!("dash.privacidade.apps_desc")));
+    let restaurar: Extra = Box::new(|recarregar| {
+        linha_acao(
+            &t!("dash.privacidade.apps_restaurar_titulo"),
+            &t!("dash.privacidade.apps_restaurar_desc"),
+            &t!("dash.privacidade.apps_restaurar_botao"),
+            Estilo::Normal,
+            move |b| {
+                let recarregar = recarregar.clone();
+                dialogos::confirmar(
+                    b,
+                    &t!("dash.privacidade.apps_restaurar_confirm_titulo"),
+                    &t!("dash.privacidade.apps_restaurar_confirm_corpo"),
+                    &t!("dash.privacidade.apps_restaurar_confirm_botao"),
+                    true,
+                    move || {
+                        ajustes::salvar_config(|c| c.privacy.ignored_apps = default_ignored_apps());
+                        recarregar();
+                    },
+                );
+            },
+        )
+    });
+    lista::preencher(
+        &apps,
+        Textos {
+            adicionar: t!("dash.privacidade.apps_adicionar_titulo").into_owned(),
+            vazio_titulo: t!("dash.privacidade.apps_vazio_titulo").into_owned(),
+            vazio_descricao: t!("dash.privacidade.apps_vazio_desc").into_owned(),
+            remover: t!("dash.privacidade.apps_remover_dica").into_owned(),
+        },
+        vec![restaurar],
+        || apps_ignorados().iter().map(|a| Item::texto(a)).collect(),
+        |nome| {
             ajustes::salvar_config(|c| {
                 if !c.privacy.ignored_apps.iter().any(|a| a == nome) {
                     c.privacy.ignored_apps.push(nome.to_string());
                 }
             });
-            preencher_lista_apps(&lista_ref);
         },
+        |nome| ajustes::salvar_config(|c| c.privacy.ignored_apps.retain(|a| a != nome)),
     );
-    apps.add(&entrada);
-    apps.add(&lista);
-    apps.add(&linha_acao(
-        &t!("dash.privacidade.apps_restaurar_titulo"),
-        &t!("dash.privacidade.apps_restaurar_desc"),
-        &t!("dash.privacidade.apps_restaurar_botao"),
-        Estilo::Normal,
-        {
-            let lista_ref = lista.clone();
-            move |_| {
-                ajustes::salvar_config(|c| c.privacy.ignored_apps = default_ignored_apps());
-                preencher_lista_apps(&lista_ref);
-            }
-        },
-    ));
-    apps
+    Pagina::nova().com(&apps).construir()
 }
 
 fn grupo_pausa() -> adw::PreferencesGroup {
@@ -155,17 +145,13 @@ fn grupo_pausa() -> adw::PreferencesGroup {
         &t!("dash.privacidade.pausa_estado_titulo"),
         &t!("dash.privacidade.pausa_inativa"),
     );
-    pausa.add(&status);
-
-    let linha_retomar = linha_info(
-        &t!("dash.privacidade.pausa_retomar_titulo"),
-        &t!("dash.privacidade.pausa_retomar_desc"),
-    );
     let botao_retomar = botao(
         &t!("dash.privacidade.pausa_retomar_botao"),
         Estilo::Principal,
     );
+    status.add_suffix(&botao_retomar);
     atualizar_status_pausa(&status, &botao_retomar);
+    pausa.add(&status);
 
     let pausas: [(String, String, String, i64); 2] = [
         (
@@ -216,8 +202,6 @@ fn grupo_pausa() -> adw::PreferencesGroup {
         let _ = remover_pausa();
         atualizar_status_pausa(&status_ref, &botao_weak);
     });
-    linha_retomar.add_suffix(&botao_retomar);
-    pausa.add(&linha_retomar);
 
     let status_fraco = status.downgrade();
     let retomar_fraco = botao_retomar.downgrade();
@@ -246,6 +230,12 @@ pub fn create_page() -> gtk::Widget {
         &t!("dash.privacidade.ignorar_sensiveis_desc"),
         config.privacy.ignore_sensitive_apps,
         |c, v| c.privacy.ignore_sensitive_apps = v,
+    ));
+    armazenamento.add(&linha_link_resumo(
+        &t!("dash.privacidade.apps_link_titulo"),
+        &t!("dash.privacidade.apps_link_desc"),
+        Destino::PrivacidadeApps,
+        resumo_apps,
     ));
     armazenamento.add(&linha_liga_config(
         &t!("dash.privacidade.detectar_segredos_titulo"),
@@ -352,7 +342,6 @@ pub fn create_page() -> gtk::Widget {
         .com(&mais_protecao())
         .com(&armazenamento)
         .com(&retencao)
-        .com(&grupo_apps_ignorados())
         .com(&grupo_pausa())
         .com(&acoes)
         .construir()
