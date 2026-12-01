@@ -74,7 +74,7 @@ fn achar<'a>(apps: &'a [AppInstalado], id: &str) -> Option<&'a AppInstalado> {
         .or_else(|| apps.iter().find(|a| a.classe.as_deref() == Some(id)))
 }
 
-fn imagem_do_app(app: Option<&AppInstalado>) -> gtk::Image {
+pub(crate) fn imagem_do_app(app: Option<&AppInstalado>) -> gtk::Image {
     let img = match app.and_then(|a| a.icone.as_ref()) {
         Some(icone) => gtk::Image::from_gicon(icone),
         None => gtk::Image::from_icon_name("application-x-executable-symbolic"),

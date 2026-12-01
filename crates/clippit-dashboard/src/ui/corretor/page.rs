@@ -568,7 +568,10 @@ pub fn grupo_modelo_local() -> (adw::PreferencesGroup, Rc<dyn Fn()>) {
 }
 
 pub fn grupo_qualidade(_widget_pai: &impl gtk::prelude::IsA<gtk::Widget>) -> adw::PreferencesGroup {
-    let g = grupo("", Some(&t!("dash.escrita.qualidade.grupo_desc")));
+    let g = grupo(
+        &t!("dash.escrita.qualidade.grupo"),
+        Some(&t!("dash.escrita.qualidade.grupo_desc")),
+    );
     let prova_holder: Rc<RefCell<Option<adw::ActionRow>>> = Rc::default();
     let atualizar_nota = {
         let prova_holder = prova_holder.clone();

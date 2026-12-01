@@ -218,4 +218,5 @@ fn qa_visual() {
     super::provedores::seletor::qa_visual::desenhar(&pasta, &prefixo, largura, altura);
     super::cofre::qa::desenhar(&pasta, &prefixo, largura, altura);
     super::provedores::qa_visual::desenhar_nuvem(&janela, &pasta, &prefixo, largura, altura);
+    super::corretor::cenas_qa::desenhar(&janela, &pasta, &prefixo, largura, altura);
 }

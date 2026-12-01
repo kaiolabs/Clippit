@@ -3,7 +3,8 @@
 
 use crate::ui::conf;
 use crate::ui::kit::ajustes;
-use crate::ui::kit::linhas::{grupo, linha_escolha, linha_liga_conf, nota};
+use crate::ui::kit::linhas::{grupo, linha_escolha, linha_liga_conf, linha_link};
+use crate::ui::kit::nav::Destino;
 use adw::prelude::*;
 use libadwaita as adw;
 use rust_i18n::t;
@@ -33,6 +34,10 @@ pub fn grupo_ditado() -> adw::PreferencesGroup {
         "ditado_limpar",
         false,
     ));
-    g.add(&nota(&t!("dash.ditado.nota_nuvem")));
+    g.add(&linha_link(
+        &t!("dash.ditado.nuvem_titulo"),
+        &t!("dash.ditado.nuvem_desc"),
+        Destino::IaNuvem,
+    ));
     g
 }

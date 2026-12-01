@@ -6,7 +6,7 @@ use crate::ui::kit::arquivos;
 use crate::ui::kit::dialogos;
 use crate::ui::kit::linhas::{
     botao, grupo, grupo_com_acao, linha_acao, linha_info, linha_liga_conf, linha_link, linha_texto,
-    Estilo,
+    nota, Estilo,
 };
 use crate::ui::kit::nav::Destino;
 use crate::ui::kit::Pagina;
@@ -280,17 +280,18 @@ pub fn create_page() -> gtk::Widget {
     let tecla = super::atalhos::pretty(&super::atalhos::current("assistente"));
     let desc = t!("dash.assistente.pagina_desc", atalho = tecla);
 
-    let voce = grupo(
-        "",
-        Some(&format!("{desc}\n{}", t!("dash.assistente.nomes_desc"))),
-    );
+    let voce = grupo(&t!("dash.assistente.como_funciona_grupo"), None);
     voce.add(&linha_link(
         &t!("dash.assistente.atalho_titulo"),
         &t!("dash.assistente.atalho_resumo", tecla = tecla),
         Destino::Atalhos,
     ));
-    voce.add(&linha_texto(
+    let nomes = grupo(
         &t!("dash.assistente.nomes_titulo"),
+        Some(&t!("dash.assistente.nomes_desc")),
+    );
+    nomes.add(&linha_texto(
+        &t!("dash.assistente.nomes_campo"),
         &conf::get("nomes").unwrap_or_default(),
         |texto| ajustes::salvar_conf("nomes", texto.trim()),
     ));
@@ -313,7 +314,7 @@ pub fn create_page() -> gtk::Widget {
     refazer_ctx();
     ctx_grupo.add(&linha_acao(
         &t!("dash.assistente.contextos_abrir_pasta"),
-        &t!("dash.assistente.contextos_abrir_pasta_desc"),
+        &t!("dash.assistente.contextos_abrir_pasta_resumo"),
         &t!("dash.assistente.contextos_abrir_pasta_botao"),
         Estilo::Normal,
         |_| {
@@ -333,9 +334,14 @@ pub fn create_page() -> gtk::Widget {
         "aprender",
         true,
     ));
-    let linha_aprendido = linha_acao(
+    let linha_resumo = Rc::new(RefCell::new(linha_info(
         &t!("dash.assistente.aprendido_titulo"),
         &resumo_aprendido(),
+    )));
+    aprendizado.add(&*linha_resumo.borrow());
+    let linha_aprendido = linha_acao(
+        &t!("dash.assistente.aprendido_pasta_titulo"),
+        &t!("dash.assistente.aprendido_pasta_desc"),
         &t!("dash.assistente.aprendido_ver"),
         Estilo::Normal,
         |_| {
@@ -344,21 +350,19 @@ pub fn create_page() -> gtk::Widget {
             conf::open(&dir);
         },
     );
-    aprendizado.add(&linha_aprendido);
-    let btn_apagar = botao(&t!("dash.assistente.aprendido_apagar"), Estilo::Perigo);
-    {
-        let linha = linha_aprendido.clone();
-        let btn_apagar_ref = btn_apagar.clone();
-        let refresh: Rc<dyn Fn()> = Rc::new(move || {
-            linha.set_subtitle(&resumo_aprendido());
-            let (resp, _, words, fixes, ppl, _) = learned_json();
-            btn_apagar_ref.set_sensitive(resp + words + fixes + ppl > 0);
-        });
-        refresh();
-        btn_apagar.connect_clicked({
-            let refresh = refresh.clone();
+    let apagar_ao_clicar: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
+    let linha_apagar = linha_acao(
+        &t!("dash.assistente.aprendido_apagar"),
+        &t!("dash.assistente.aprendido_apagar_resumo"),
+        &t!("dash.assistente.aprendido_apagar_confirmar"),
+        Estilo::Perigo,
+        {
+            let apagar_ao_clicar = apagar_ao_clicar.clone();
             move |b| {
-                let refresh = refresh.clone();
+                let refresh = apagar_ao_clicar
+                    .borrow()
+                    .clone()
+                    .unwrap_or_else(|| Rc::new(|| {}));
                 dialogos::confirmar(
                     b,
                     &t!("dash.assistente.aprendido_apagar_titulo"),
@@ -372,10 +376,27 @@ pub fn create_page() -> gtk::Widget {
                     },
                 );
             }
+        },
+    );
+    {
+        let linha_resumo = linha_resumo.clone();
+        let sensibilidade_aprendido = linha_aprendido.clone();
+        let sensibilidade_apagar = linha_apagar.clone();
+        let mapa_aprendido = linha_aprendido.clone();
+        let refresh: Rc<dyn Fn()> = Rc::new(move || {
+            linha_resumo.borrow().set_subtitle(&resumo_aprendido());
+            let (resp, _, words, fixes, ppl, _) = learned_json();
+            let tem_algo = resp + words + fixes + ppl > 0;
+            sensibilidade_aprendido.set_sensitive(tem_algo);
+            sensibilidade_apagar.set_sensitive(tem_algo);
         });
-        linha_aprendido.add_suffix(&btn_apagar);
-        linha_aprendido.connect_map(move |_| refresh());
+        *apagar_ao_clicar.borrow_mut() = Some(refresh.clone());
+        refresh();
+        let refresh_map = refresh.clone();
+        mapa_aprendido.connect_map(move |_| refresh_map());
     }
+    aprendizado.add(&linha_aprendido);
+    aprendizado.add(&linha_apagar);
 
     let treino_holder: Rc<RefCell<Option<adw::ActionRow>>> = Rc::default();
     let linha_treino = linha_acao(
@@ -430,7 +451,9 @@ pub fn create_page() -> gtk::Widget {
     aprendizado.add(&linha_treino);
 
     let pagina = Pagina::nova()
+        .com(&nota(&desc))
         .com(&voce)
+        .com(&nomes)
         .com(&ctx_grupo)
         .com(&aprendizado)
         .construir();

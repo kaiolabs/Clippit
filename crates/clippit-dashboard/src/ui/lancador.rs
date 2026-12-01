@@ -30,7 +30,7 @@ pub fn create_page() -> gtk::Widget {
         false,
     ));
 
-    let ajuda = grupo("", None);
+    let ajuda = grupo(&t!("dash.lancador.ajuda_grupo"), None);
     ajuda.add(&linha_link(
         &t!("dash.nav.guia"),
         &t!("dash.lancador.guia_desc"),
