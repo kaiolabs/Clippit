@@ -2,315 +2,391 @@
 //! Cada item abre para mostrar os passos e as teclas. Tem busca no topo.
 
 use super::style;
+use crate::ui::kit::estados::estado_vazio;
+use crate::ui::kit::linhas::{botao, grupo, Estilo};
+use crate::ui::kit::{nav, Destino, Pagina};
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
+use rust_i18n::t;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-struct Feature {
-    titulo: &'static str,
-    resumo: &'static str,
-    teclas: &'static [&'static str],
-    passos: &'static [&'static str],
+struct Funcionalidade {
+    titulo: String,
+    resumo: String,
+    teclas: Vec<String>,
+    passos: Vec<String>,
+    abrir: Option<Destino>,
 }
 
-const GRUPOS: &[(&str, &[Feature])] = &[
-    ("Lançador", &[
-        Feature {
-            titulo: "Lançador",
-            resumo: "Apps, arquivos, sites e comandos num lugar só",
-            teclas: &["{lancador}"],
-            passos: &[
-                "Aperte {lancador} e digite o nome de um app, de um arquivo ou um site.",
-                "Enter abre. {fechar} fecha. Clicar fora volta para a janela de trás sem perder o que você digitou.",
-                "{voltar} (com o campo vazio) volta para o início.",
+struct Grupo {
+    titulo: String,
+    itens: Vec<Funcionalidade>,
+}
+
+macro_rules! passos {
+    ($($chave:literal),+ $(,)?) => {
+        vec![$(t!($chave).into_owned()),+]
+    };
+}
+
+fn rotulo_abrir(destino: Destino) -> String {
+    match destino {
+        Destino::Geral => t!("dash.guia.abrir_geral"),
+        Destino::Lancador => t!("dash.guia.abrir_lancador"),
+        Destino::Atalhos => t!("dash.guia.abrir_atalhos"),
+        Destino::Privacidade => t!("dash.guia.abrir_privacidade"),
+        Destino::PrivacidadeCofre => t!("dash.guia.abrir_cofre"),
+        Destino::Escrita => t!("dash.guia.abrir_escrita"),
+        Destino::Ia => t!("dash.guia.abrir_ia"),
+        Destino::IaAssistente => t!("dash.guia.abrir_assistente"),
+        Destino::IaDocumentos => t!("dash.guia.abrir_documentos"),
+        Destino::EscritaDesempenho => t!("dash.guia.abrir_desempenho"),
+        _ => t!("dash.guia.abrir_geral"),
+    }
+    .into_owned()
+}
+
+fn grupos() -> Vec<Grupo> {
+    vec![
+        Grupo {
+            titulo: t!("dash.guia.grupo_lancador").into_owned(),
+            itens: vec![
+                Funcionalidade {
+                    titulo: t!("dash.guia.lancador_titulo").into_owned(),
+                    resumo: t!("dash.guia.lancador_resumo").into_owned(),
+                    teclas: vec!["{lancador}".into()],
+                    passos: passos![
+                        "dash.guia.lancador_passo1",
+                        "dash.guia.lancador_passo2",
+                        "dash.guia.lancador_passo3",
+                    ],
+                    abrir: None,
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.contas_titulo").into_owned(),
+                    resumo: t!("dash.guia.contas_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos![
+                        "dash.guia.contas_passo1",
+                        "dash.guia.contas_passo2",
+                        "dash.guia.contas_passo3",
+                    ],
+                    abrir: None,
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.controles_titulo").into_owned(),
+                    resumo: t!("dash.guia.controles_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos![
+                        "dash.guia.controles_passo1",
+                        "dash.guia.controles_passo2",
+                        "dash.guia.controles_passo3",
+                    ],
+                    abrir: None,
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.emoji_titulo").into_owned(),
+                    resumo: t!("dash.guia.emoji_resumo").into_owned(),
+                    teclas: vec!["{emoji}".into(), ":".into()],
+                    passos: passos![
+                        "dash.guia.emoji_passo1",
+                        "dash.guia.emoji_passo2",
+                        "dash.guia.emoji_passo3",
+                    ],
+                    abrir: None,
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.snippets_titulo").into_owned(),
+                    resumo: t!("dash.guia.snippets_resumo").into_owned(),
+                    teclas: vec!["{snippets}".into(), ";".into()],
+                    passos: passos![
+                        "dash.guia.snippets_passo1",
+                        "dash.guia.snippets_passo2",
+                        "dash.guia.snippets_passo3",
+                    ],
+                    abrir: None,
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.devtools_titulo").into_owned(),
+                    resumo: t!("dash.guia.devtools_resumo").into_owned(),
+                    teclas: vec![">".into()],
+                    passos: passos![
+                        "dash.guia.devtools_passo1",
+                        "dash.guia.devtools_passo2",
+                        "dash.guia.devtools_passo3",
+                    ],
+                    abrir: None,
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.navegador_titulo").into_owned(),
+                    resumo: t!("dash.guia.navegador_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos![
+                        "dash.guia.navegador_passo1",
+                        "dash.guia.navegador_passo2",
+                        "dash.guia.navegador_passo3",
+                    ],
+                    abrir: Some(Destino::Lancador),
+                },
             ],
         },
-        Feature {
-            titulo: "Contas, conversões e atalhos com número",
-            resumo: "Resolve na hora, sem abrir nada",
-            teclas: &[],
-            passos: &[
-                "Contas: \"340 + 15%\", \"(1200 - 350) / 3\".",
-                "Conversões: \"10 km em milhas\", \"2h30 em minutos\", \"100 °F em °C\".",
-                "Com número: \"volume 40\", \"brilho 70\", \"timer 25\" (avisa em 25 minutos).",
+        Grupo {
+            titulo: t!("dash.guia.grupo_historico").into_owned(),
+            itens: vec![
+                Funcionalidade {
+                    titulo: t!("dash.guia.historico_titulo").into_owned(),
+                    resumo: t!("dash.guia.historico_resumo").into_owned(),
+                    teclas: vec!["{historico}".into()],
+                    passos: passos![
+                        "dash.guia.historico_passo1",
+                        "dash.guia.historico_passo2",
+                        "dash.guia.historico_passo3",
+                    ],
+                    abrir: None,
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.transformar_titulo").into_owned(),
+                    resumo: t!("dash.guia.transformar_resumo").into_owned(),
+                    teclas: vec!["{transformar}".into()],
+                    passos: passos![
+                        "dash.guia.transformar_passo1",
+                        "dash.guia.transformar_passo2",
+                    ],
+                    abrir: None,
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.historico_rico_titulo").into_owned(),
+                    resumo: t!("dash.guia.historico_rico_resumo").into_owned(),
+                    teclas: vec!["{menu_acoes}".into()],
+                    passos: passos![
+                        "dash.guia.historico_rico_passo1",
+                        "dash.guia.historico_rico_passo2",
+                        "dash.guia.historico_rico_passo3",
+                    ],
+                    abrir: None,
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.cofre_titulo").into_owned(),
+                    resumo: t!("dash.guia.cofre_resumo").into_owned(),
+                    teclas: vec!["{cofre}".into()],
+                    passos: passos![
+                        "dash.guia.cofre_passo1",
+                        "dash.guia.cofre_passo2",
+                        "dash.guia.cofre_passo3",
+                    ],
+                    abrir: Some(Destino::PrivacidadeCofre),
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.fila_titulo").into_owned(),
+                    resumo: t!("dash.guia.fila_resumo").into_owned(),
+                    teclas: vec![
+                        "{fila_modo}".into(),
+                        "{fila_proximo}".into(),
+                        "{fila_adicionar}".into(),
+                    ],
+                    passos: passos![
+                        "dash.guia.fila_passo1",
+                        "dash.guia.fila_passo2",
+                        "dash.guia.fila_passo3",
+                    ],
+                    abrir: None,
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.busca_sig_titulo").into_owned(),
+                    resumo: t!("dash.guia.busca_sig_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos!["dash.guia.busca_sig_passo1", "dash.guia.busca_sig_passo2",],
+                    abrir: Some(Destino::IaDocumentos),
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.prints_titulo").into_owned(),
+                    resumo: t!("dash.guia.prints_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos![
+                        "dash.guia.prints_passo1",
+                        "dash.guia.prints_passo2",
+                        "dash.guia.prints_passo3",
+                    ],
+                    abrir: Some(Destino::Geral),
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.ocr_regiao_titulo").into_owned(),
+                    resumo: t!("dash.guia.ocr_regiao_resumo").into_owned(),
+                    teclas: vec!["{ocr_regiao}".into()],
+                    passos: passos![
+                        "dash.guia.ocr_regiao_passo1",
+                        "dash.guia.ocr_regiao_passo2",
+                        "dash.guia.ocr_regiao_passo3",
+                        "dash.guia.ocr_regiao_passo4",
+                    ],
+                    abrir: Some(Destino::Geral),
+                },
             ],
         },
-        Feature {
-            titulo: "Controles e janelas",
-            resumo: "Volume, brilho, Wi-Fi, Bluetooth, tema e a janela de trás",
-            teclas: &[],
-            passos: &[
-                "Digite \"wi-fi\", \"bluetooth\", \"modo escuro\", \"não perturbe\" ou \"mudo\".",
-                "Para a janela que estava aberta: \"esquerda\", \"direita\", \"maximizar\", \"centralizar\", \"outro monitor\".",
-                "Sistema: \"bloquear\", \"suspender\", \"esvaziar lixeira\"; reiniciar e desligar pedem confirmação.",
+        Grupo {
+            titulo: t!("dash.guia.grupo_ia").into_owned(),
+            itens: vec![
+                Funcionalidade {
+                    titulo: t!("dash.guia.chat_ia_titulo").into_owned(),
+                    resumo: t!("dash.guia.chat_ia_resumo").into_owned(),
+                    teclas: vec!["{ia}".into()],
+                    passos: passos![
+                        "dash.guia.chat_ia_passo1",
+                        "dash.guia.chat_ia_passo2",
+                        "dash.guia.chat_ia_passo3",
+                        "dash.guia.chat_ia_passo4",
+                    ],
+                    abrir: Some(Destino::Ia),
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.capacidades_titulo").into_owned(),
+                    resumo: t!("dash.guia.capacidades_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos![
+                        "dash.guia.capacidades_passo1",
+                        "dash.guia.capacidades_passo2",
+                        "dash.guia.capacidades_passo3",
+                        "dash.guia.capacidades_passo4",
+                        "dash.guia.capacidades_passo5",
+                        "dash.guia.capacidades_passo6",
+                    ],
+                    abrir: None,
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.comandos_titulo").into_owned(),
+                    resumo: t!("dash.guia.comandos_resumo").into_owned(),
+                    teclas: vec!["Enter".into()],
+                    passos: passos![
+                        "dash.guia.comandos_passo1",
+                        "dash.guia.comandos_passo2",
+                        "dash.guia.comandos_passo3",
+                    ],
+                    abrir: None,
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.acoes_texto_titulo").into_owned(),
+                    resumo: t!("dash.guia.acoes_texto_resumo").into_owned(),
+                    teclas: vec!["{acoes}".into()],
+                    passos: passos![
+                        "dash.guia.acoes_texto_passo1",
+                        "dash.guia.acoes_texto_passo2",
+                    ],
+                    abrir: None,
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.ditado_titulo").into_owned(),
+                    resumo: t!("dash.guia.ditado_resumo").into_owned(),
+                    teclas: vec!["{ditado}".into()],
+                    passos: passos!["dash.guia.ditado_passo1"],
+                    abrir: Some(Destino::Escrita),
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.ditado_global_titulo").into_owned(),
+                    resumo: t!("dash.guia.ditado_global_resumo").into_owned(),
+                    teclas: vec!["{ditado_global}".into(), "{ditar_ia}".into()],
+                    passos: passos![
+                        "dash.guia.ditado_global_passo1",
+                        "dash.guia.ditado_global_passo2",
+                        "dash.guia.ditado_global_passo3",
+                    ],
+                    abrir: Some(Destino::Atalhos),
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.perguntar_docs_titulo").into_owned(),
+                    resumo: t!("dash.guia.perguntar_docs_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos![
+                        "dash.guia.perguntar_docs_passo1",
+                        "dash.guia.perguntar_docs_passo2",
+                        "dash.guia.perguntar_docs_passo3",
+                    ],
+                    abrir: Some(Destino::IaDocumentos),
+                },
             ],
         },
-        Feature {
-            titulo: "Emoji e símbolos",
-            resumo: "Grade de emoji com busca em português",
-            teclas: &["{emoji}", ":"],
-            passos: &[
-                "{emoji} abre a grade direto. Ou, no lançador, digite : e o nome (\":coração\", \":fogo\").",
-                "Enter cola o emoji na janela de trás; {copiar} só copia. Os que você mais usa aparecem primeiro.",
-                "{categoria} troca de categoria (com Shift volta); {fixar} fixa o emoji no topo.",
+        Grupo {
+            titulo: t!("dash.guia.grupo_escrita").into_owned(),
+            itens: vec![
+                Funcionalidade {
+                    titulo: t!("dash.guia.corretor_titulo").into_owned(),
+                    resumo: t!("dash.guia.corretor_resumo").into_owned(),
+                    teclas: vec!["{sugestoes}".into(), "{aplicar}".into()],
+                    passos: passos![
+                        "dash.guia.corretor_passo1",
+                        "dash.guia.corretor_passo2",
+                        "dash.guia.corretor_passo3",
+                    ],
+                    abrir: Some(Destino::Escrita),
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.aprende_titulo").into_owned(),
+                    resumo: t!("dash.guia.aprende_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos![
+                        "dash.guia.aprende_passo1",
+                        "dash.guia.aprende_passo2",
+                        "dash.guia.aprende_passo3",
+                    ],
+                    abrir: Some(Destino::IaAssistente),
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.assistente_titulo").into_owned(),
+                    resumo: t!("dash.guia.assistente_resumo").into_owned(),
+                    teclas: vec!["{assistente}".into()],
+                    passos: passos![
+                        "dash.guia.assistente_passo1",
+                        "dash.guia.assistente_passo2",
+                        "dash.guia.assistente_passo3",
+                    ],
+                    abrir: Some(Destino::IaAssistente),
+                },
             ],
         },
-        Feature {
-            titulo: "Snippets (textos prontos)",
-            resumo: "Um gatilho curto vira um texto inteiro, em qualquer campo",
-            teclas: &["{snippets}", ";"],
-            passos: &[
-                "Em qualquer campo de texto, digite o gatilho (ex.: ;email) e ele vira o texto salvo.",
-                "{snippets} abre a lista direto; no lançador, digitar ; faz o mesmo.",
-                "Para criar: peça à IA (\"cria um snippet ;pix com a minha chave\"). Aceita {data}, {hora} e {area} (o que está copiado).",
+        Grupo {
+            titulo: t!("dash.guia.grupo_sistema").into_owned(),
+            itens: vec![
+                Funcionalidade {
+                    titulo: t!("dash.guia.modo_jogo_titulo").into_owned(),
+                    resumo: t!("dash.guia.modo_jogo_resumo").into_owned(),
+                    teclas: vec!["{modo_jogo}".into()],
+                    passos: passos!["dash.guia.modo_jogo_passo1", "dash.guia.modo_jogo_passo2",],
+                    abrir: Some(Destino::EscritaDesempenho),
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.doutor_titulo").into_owned(),
+                    resumo: t!("dash.guia.doutor_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos![
+                        "dash.guia.doutor_passo1",
+                        "dash.guia.doutor_passo2",
+                        "dash.guia.doutor_passo3",
+                        "dash.guia.doutor_passo4",
+                    ],
+                    abrir: None,
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.privacidade_titulo").into_owned(),
+                    resumo: t!("dash.guia.privacidade_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos![
+                        "dash.guia.privacidade_passo1",
+                        "dash.guia.privacidade_passo2",
+                        "dash.guia.privacidade_passo3",
+                        "dash.guia.privacidade_passo4",
+                        "dash.guia.privacidade_passo5",
+                    ],
+                    abrir: Some(Destino::Privacidade),
+                },
             ],
         },
-        Feature {
-            titulo: "Ferramentas de desenvolvedor",
-            resumo: "JSON, Base64, URL, hash, JWT… tudo local no lançador",
-            teclas: &[">"],
-            passos: &[
-                "No lançador, digite > ou abra o comando Ferramentas de desenvolvedor.",
-                "A ferramenta usa o texto depois do > ou a última cópia.",
-                "Enter copia o resultado; {copiar} cola na janela de trás. JWT só mostra cabeçalho e corpo (não valida assinatura).",
-            ],
-        },
-        Feature {
-            titulo: "Navegador na busca",
-            resumo: "Favoritos do Firefox e do Chromium na busca inicial (opt-in)",
-            teclas: &[],
-            passos: &[
-                "Desligado por padrão: ligue abaixo se quiser ver favoritos (e opcionalmente histórico) ao buscar no lançador.",
-                "Só leitura local, sem rede; URLs com senha ou parâmetros sensíveis são ignoradas.",
-                "Não entra no histórico do Clippit nem na busca por significado.",
-            ],
-        },
-    ]),
-    ("Histórico do que você copia", &[
-        Feature {
-            titulo: "Histórico",
-            resumo: "Tudo o que você copiou (textos, links, código e imagens)",
-            teclas: &["{historico}"],
-            passos: &[
-                "{historico} abre o histórico em qualquer lugar. Digite para filtrar.",
-                "Enter cola na janela de trás; {copiar} só copia.",
-                "{fixar} fixa no topo (não some com o tempo); {apagar} apaga; {ampliar} amplia a prévia.",
-            ],
-        },
-        Feature {
-            titulo: "Transformar antes de colar",
-            resumo: "MAIÚSCULAS, uma linha só, só os números e mais",
-            teclas: &["{transformar}"],
-            passos: &[
-                "No histórico, escolha o item e aperte {transformar}.",
-                "Escolha a transformação; o resultado é colado na janela de trás.",
-            ],
-        },
-        Feature {
-            titulo: "Histórico com cara de produto",
-            resumo: "Origem, arquivos, cores, links, código com prévia e coleções",
-            teclas: &["{menu_acoes}"],
-            passos: &[
-                "Cada item mostra de onde veio, tipo de conteúdo e prévia rica (links, código, cores, arquivos).",
-                "Coleções: Hoje, Imagens, Links, Cores, Arquivos, Código, E-mails e apps que você mais usa.",
-                "{menu_acoes} abre o painel de ações do item selecionado.",
-            ],
-        },
-        Feature {
-            titulo: "Cofre",
-            resumo: "Textos secretos cifrados, fora do histórico copiável",
-            teclas: &["{cofre}"],
-            passos: &[
-                "Guarde chaves de API, senhas e tokens; mover do histórico apaga o original de verdade.",
-                "Não é criptografia do histórico inteiro; não guarda imagens; não impede malware com o cofre aberto.",
-                "Trava sozinha após inatividade, ao bloquear a tela ou ao suspender.",
-            ],
-        },
-        Feature {
-            titulo: "Fila de colagem",
-            resumo: "Coleta vários itens do histórico e cola na ordem",
-            teclas: &["{fila_modo}", "{fila_proximo}", "{fila_adicionar}"],
-            passos: &[
-                "{fila_modo} liga o modo de coleta: cada cópia entra na fila em vez de colar na hora.",
-                "{fila_adicionar} manda o item do histórico para a fila.",
-                "{fila_proximo} cola o próximo da fila na janela de trás.",
-            ],
-        },
-        Feature {
-            titulo: "Busca por significado no histórico",
-            resumo: "Acha cópias antigas pelo sentido, não só pela palavra exata",
-            teclas: &[],
-            passos: &[
-                "No lançador, digite o que procura: entradas parecidas sobem mesmo sem o texto igual.",
-                "Liga em Documentos → Histórico (precisa da IA e do modelo de busca). O índice guarda só números, nunca o texto copiado.",
-            ],
-        },
-        Feature {
-            titulo: "Prints pesquisáveis",
-            resumo: "O texto dos prints e imagens copiadas é lido sozinho",
-            teclas: &[],
-            passos: &[
-                "Copie ou tire um print: o Clippit lê o texto dele (OCR) no fundo.",
-                "Depois é só procurar no histórico por uma palavra que estava na imagem.",
-                "Liga, desliga e escolhe os idiomas em Geral → Imagens.",
-            ],
-        },
-        Feature {
-            titulo: "OCR por região",
-            resumo: "Arraste na tela e copie o texto de um pedaço qualquer",
-            teclas: &["{ocr_regiao}"],
-            passos: &[
-                "Desligado por padrão: ligue em Geral → Imagens (lê a tela só quando você pedir).",
-                "{ocr_regiao} abre a sobreposição; arraste o retângulo. Esc cancela.",
-                "O texto vai para a área de transferência; a imagem some na hora.",
-                "Idiomas: os mesmos de Geral → Imagens (config.toml). Precisa do Tesseract instalado.",
-            ],
-        },
-    ]),
-    ("IA local", &[
-        Feature {
-            titulo: "Chat com a IA",
-            resumo: "Por padrão roda no seu computador; a nuvem só com seu consentimento",
-            teclas: &["{ia}"],
-            passos: &[
-                "{ia} abre o chat (ou digite ? no lançador).",
-                "@ anexa um app, um arquivo ou um print; {ditado} fala a pergunta.",
-                "{nova_conversa} começa outra conversa; {conversas} mostra as anteriores.",
-                "{fechar} fecha o lançador e a IA segue respondendo em segundo plano (o GNOME avisa quando termina); {parar} interrompe a resposta.",
-            ],
-        },
-        Feature {
-            titulo: "O que a IA consegue fazer",
-            resumo: "Ela usa ferramentas de verdade, não só conversa",
-            teclas: &[],
-            passos: &[
-                "Internet: pesquisar, notícias, cotação, clima e ler páginas.",
-                "Computador: abrir apps e sites, mexer nas janelas, volume, brilho, Wi-Fi, música, tema e modo de energia.",
-                "Arquivos: achar, ler, organizar, juntar/separar PDF, converter e diminuir imagens, ver o que enche o disco.",
-                "Trabalho: ver projetos no git, abrir projeto no Cursor, rodar build/teste no fundo e avisar quando acabar.",
-                "Dia a dia: contas exatas, unidades, tradução, notas, lembretes, procurar no que você copiou e colar texto no campo.",
-                "Na tela: \"o que diz esse erro?\" — ela tira um print e lê.",
-            ],
-        },
-        Feature {
-            titulo: "Comandos com confirmação",
-            resumo: "Nada que muda o seu computador roda sem você ver",
-            teclas: &["Enter"],
-            passos: &[
-                "Quando a IA precisa rodar algo que muda o sistema, ela mostra o comando e espera.",
-                "Enter (ou Rodar) executa; escrever outra coisa cancela.",
-                "Só leitura (ver memória, espaço, processos) roda direto.",
-            ],
-        },
-        Feature {
-            titulo: "Ações no texto selecionado",
-            resumo: "Resumir, traduzir, explicar ou reescrever o que você selecionou",
-            teclas: &["{acoes}"],
-            passos: &[
-                "Selecione um texto em qualquer app e aperte {acoes} (sem seleção, usa o que está copiado).",
-                "Escolha: resumir, traduzir, explicar, mais formal, mais casual, mais curto ou responder.",
-            ],
-        },
-        Feature {
-            titulo: "Ditado",
-            resumo: "Fale em vez de digitar",
-            teclas: &["{ditado}"],
-            passos: &["No chat da IA, aperte {ditado}, fale e aperte de novo. A voz vira texto no seu computador."],
-        },
-        Feature {
-            titulo: "Ditado global",
-            resumo: "Atalho de sistema: fala vira texto onde você estiver",
-            teclas: &["{ditado_global}", "{ditar_ia}"],
-            passos: &[
-                "Ligue em Atalhos → Ditado global (desligado por padrão).",
-                "{ditado_global}: grava até 90 s; aperte de novo para transcrever ou Esc para cancelar (o áudio é apagado).",
-                "Por padrão cola no campo em foco; no modo IA (ou {ditar_ia}) vira pergunta no chat.",
-            ],
-        },
-        Feature {
-            titulo: "Perguntar aos documentos",
-            resumo: "Respostas com trechos das suas pastas, tudo local",
-            teclas: &[],
-            passos: &[
-                "No lançador, use “Perguntar aos documentos” ou o comando equivalente.",
-                "Escolha as pastas e ligue o índice em Documentos no painel do Clippit.",
-                "A busca é por significado; a resposta cita os arquivos de onde veio cada trecho.",
-            ],
-        },
-    ]),
-    ("Escrita", &[
-        Feature {
-            titulo: "Corretor em qualquer campo",
-            resumo: "Um selo aparece ao lado do campo quando há algo a corrigir",
-            teclas: &["{sugestoes}", "{aplicar}"],
-            passos: &[
-                "Escreva normalmente; o selo mostra quantas sugestões há.",
-                "{sugestoes} abre as sugestões; {aplicar} aplica todas (Ctrl+S também, fora de editores).",
-                "Ligar, desligar e onde rodar ficam na tela Corretor.",
-            ],
-        },
-        Feature {
-            titulo: "Aprende com você",
-            resumo: "Trocas que você aceita viram automáticas",
-            teclas: &[],
-            passos: &[
-                "Uma troca aceita duas vezes passa a sair sozinha.",
-                "Palavras que você ignora (nomes, gírias) entram no seu dicionário.",
-                "Dá para ver e apagar tudo na tela Assistente → Aprendizado.",
-            ],
-        },
-        Feature {
-            titulo: "Assistente de resposta",
-            resumo: "Lê a conversa da janela (WhatsApp, Slack…) e sugere a resposta",
-            teclas: &["{assistente}"],
-            passos: &[
-                "Com a conversa aberta, aperte {assistente}: aparecem 3 opções (curta, normal, completa).",
-                "1, 2 ou 3 escolhe; Enter insere no campo; {ajuste} pede um ajuste (\"mais curta\").",
-                "Contextos (tom, produtos, frete) ficam na tela Assistente.",
-            ],
-        },
-    ]),
-    ("Sistema", &[
-        Feature {
-            titulo: "Modo jogo",
-            resumo: "Tira a IA da placa de vídeo para os jogos",
-            teclas: &["{modo_jogo}"],
-            passos: &[
-                "Jogos abertos pela Steam, Proton ou Wine são detectados e a IA sai da placa sozinha.",
-                "{modo_jogo} liga e desliga na mão. Os jogos já abrem na placa NVIDIA.",
-            ],
-        },
-        Feature {
-            titulo: "Doutor do Clippit",
-            resumo: "Acha e corrige sozinho o que parar de funcionar",
-            teclas: &[],
-            passos: &[
-                "A cada 2 minutos ele confere a extensão, o histórico, a IA, os dados e os atalhos.",
-                "O que é seguro ele corrige e avisa com uma notificação.",
-                "O resto vira uma sugestão no chat da IA, esperando o seu Rodar.",
-                "Pergunte à IA \"o Clippit tá com algum problema?\" para um diagnóstico na hora.",
-            ],
-        },
-        Feature {
-            titulo: "Privacidade",
-            resumo: "Local por padrão; nuvem só se você quiser",
-            teclas: &[],
-            passos: &[
-                "Histórico, corretor, voz e leitura de imagens rodam no seu computador.",
-                "A IA de chat e tarefas usa modelos locais por padrão; provedores na nuvem ficam em Provedores de IA (desligados até você ligar).",
-                "A internet só é usada quando você pede (pesquisa, notícias, cotação, clima) ou quando escolhe um provedor na nuvem.",
-                "Arquivos com senhas e chaves não são lidos pela IA.",
-                "Dá para desligar a IA toda, ou só algumas funções, em Geral → Inteligência artificial.",
-            ],
-        },
-    ]),
-];
+    ]
+}
 
 /// Troca {ia}, {lancador}… pelo atalho que o usuário configurou (Atalhos).
-fn resolve(t: &str) -> String {
-    let mut out = t.to_string();
+fn resolve(texto: &str) -> String {
+    let mut out = texto.to_string();
     if out.contains("{historico}") {
         out = out.replace("{historico}", &history_key());
     }
@@ -336,105 +412,221 @@ fn history_key() -> String {
     format!("{m}+{}", cfg.hotkeys.show_history_key.to_uppercase())
 }
 
-type Live = Rc<RefCell<Vec<(gtk::Label, &'static str)>>>;
+type Live = Rc<RefCell<Vec<(gtk::Label, String)>>>;
 
-fn keycaps(keys: &[&'static str], live: &Live) -> gtk::Box {
+fn keycaps(keys: &[String], live: &Live) -> gtk::Box {
     let b = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     b.set_valign(gtk::Align::Center);
     for k in keys {
+        let modelo = k.clone();
         let l = gtk::Label::new(Some(&resolve(k)));
         l.add_css_class("clip-key");
-        live.borrow_mut().push((l.clone(), k));
+        live.borrow_mut().push((l.clone(), modelo));
         b.append(&l);
     }
     b
 }
 
+fn haystack(f: &Funcionalidade) -> String {
+    let teclas = f.teclas.join(" ");
+    let passos = f.passos.join(" ");
+    format!("{} {} {} {}", f.titulo, f.resumo, teclas, passos).to_lowercase()
+}
+
 pub fn create_page() -> gtk::Widget {
-    let page = adw::PreferencesPage::new();
-    // Textos com atalho: refeitos toda vez que a tela aparece (pega trocas feitas em Atalhos).
     let live: Live = Rc::new(RefCell::new(Vec::new()));
 
-    // Busca
-    let search_group = adw::PreferencesGroup::new();
-    let search = gtk::SearchEntry::new();
-    search.set_placeholder_text(Some("Procurar uma funcionalidade ou tecla…"));
-    search.add_css_class("clip-search");
-    search_group.add(&search);
-    page.add(&search_group);
+    let busca_grupo = grupo("", None);
+    let busca = gtk::SearchEntry::new();
+    busca.set_placeholder_text(Some(&t!("dash.guia.busca_placeholder")));
+    busca.add_css_class("clip-search");
+    busca_grupo.add(&busca);
 
+    let vazio = estado_vazio(
+        "edit-find-symbolic",
+        &t!("dash.guia.vazio_titulo"),
+        Some(&t!("dash.guia.vazio_desc")),
+    );
+    vazio.set_visible(false);
+
+    let mut pagina = Pagina::nova().com(&busca_grupo);
     let mut rows: Vec<(adw::ExpanderRow, String, usize)> = Vec::new();
     let mut groups: Vec<adw::PreferencesGroup> = Vec::new();
-    for (gi, (grupo, features)) in GRUPOS.iter().enumerate() {
-        let g = adw::PreferencesGroup::new();
-        g.set_title(grupo);
-        for f in *features {
+
+    for (gi, grupo_dados) in grupos().into_iter().enumerate() {
+        let g = grupo(&grupo_dados.titulo, None);
+        for f in grupo_dados.itens {
             let row = adw::ExpanderRow::new();
-            row.set_title(f.titulo);
-            row.set_subtitle(f.resumo);
-            let right = keycaps(f.teclas, &live);
+            row.set_title(&f.titulo);
+            row.set_subtitle(&f.resumo);
+            let right = keycaps(&f.teclas, &live);
             right.append(&style::seta_expansor(&row));
             row.add_suffix(&right);
+
             let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
             body.set_margin_start(14);
             body.set_margin_end(14);
             body.set_margin_top(8);
             body.set_margin_bottom(12);
+
             for (i, p) in f.passos.iter().enumerate() {
                 let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
                 let n = gtk::Label::new(Some(&format!("{}", i + 1)));
                 n.add_css_class("clip-step");
                 n.set_valign(gtk::Align::Start);
-                let t = gtk::Label::new(Some(&resolve(p)));
-                live.borrow_mut().push((t.clone(), p));
-                t.set_wrap(true);
-                t.set_xalign(0.0);
-                t.set_hexpand(true);
-                t.add_css_class("clip-step-text");
+                let modelo = p.clone();
+                let texto = gtk::Label::new(Some(&resolve(p)));
+                live.borrow_mut().push((texto.clone(), modelo));
+                texto.set_wrap(true);
+                texto.set_xalign(0.0);
+                texto.set_hexpand(true);
+                texto.add_css_class("clip-step-text");
                 line.append(&n);
-                line.append(&t);
+                line.append(&texto);
                 body.append(&line);
             }
+
+            if let Some(destino) = f.abrir {
+                let rotulo = rotulo_abrir(destino);
+                let btn = botao(&rotulo, Estilo::Normal);
+                btn.set_halign(gtk::Align::Start);
+                btn.set_margin_top(6);
+                btn.connect_clicked(move |_| nav::ir_para(destino));
+                body.append(&btn);
+            }
+
             let holder = gtk::ListBoxRow::new();
             holder.set_activatable(false);
             holder.set_selectable(false);
             holder.set_child(Some(&body));
             row.add_row(&holder);
-            let hay = format!(
-                "{} {} {} {}",
-                f.titulo,
-                f.resumo,
-                f.teclas.join(" "),
-                f.passos.join(" ")
-            )
-            .to_lowercase();
+
             g.add(&row);
-            rows.push((row, hay, gi));
+            rows.push((row, haystack(&f), gi));
         }
-        page.add(&g);
+        pagina = pagina.com(&g);
         groups.push(g);
     }
+    pagina = pagina.com(&vazio);
 
-    search.connect_search_changed(move |s| {
+    let widget = pagina.construir();
+    let vazio_vis = vazio.clone();
+    let groups_clone = groups.clone();
+
+    busca.connect_search_changed(move |s| {
         let q = s.text().to_lowercase();
         let words: Vec<&str> = q.split_whitespace().collect();
-        let mut any = vec![false; groups.len()];
+        let mut any = vec![false; groups_clone.len()];
+        let mut algum = false;
         for (row, hay, gi) in &rows {
-            let show = words.iter().all(|w| hay.contains(w));
+            let show = words.is_empty() || words.iter().all(|w| hay.contains(w));
             row.set_visible(show);
             row.set_expanded(show && !words.is_empty());
             any[*gi] |= show;
+            algum |= show;
         }
-        for (g, show) in groups.iter().zip(any) {
+        for (g, show) in groups_clone.iter().zip(any) {
             g.set_visible(show);
         }
+        let sem_resultado = !words.is_empty() && !algum;
+        vazio_vis.set_visible(sem_resultado);
     });
 
-    page.connect_map(move |_| {
+    widget.connect_map(move |_| {
         for (label, template) in live.borrow().iter() {
             label.set_text(&resolve(template));
         }
     });
 
-    page.upcast()
+    widget
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::testes_i18n::com_idioma;
+    use std::collections::HashSet;
+
+    fn marcadores_em(texto: &str) -> Vec<String> {
+        let mut saida = Vec::new();
+        let bytes = texto.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'{' {
+                if let Some(fim) = texto[i + 1..].find('}') {
+                    let id = &texto[i + 1..i + 1 + fim];
+                    if !id.is_empty() {
+                        saida.push(id.to_string());
+                    }
+                    i += fim + 2;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        saida
+    }
+
+    fn ids_marcador_validos() -> HashSet<String> {
+        let mut ids: HashSet<String> = crate::ui::atalhos::ids().map(str::to_string).collect();
+        ids.insert("historico".into());
+        ids
+    }
+
+    fn textos_da_funcionalidade(f: &Funcionalidade) -> Vec<&str> {
+        let mut v = vec![f.titulo.as_str(), f.resumo.as_str()];
+        for p in &f.passos {
+            v.push(p.as_str());
+        }
+        for k in &f.teclas {
+            v.push(k.as_str());
+        }
+        v
+    }
+
+    #[test]
+    fn marcadores_do_guia_sao_atalhos_conhecidos() {
+        let validos = ids_marcador_validos();
+        for idioma in ["pt", "en"] {
+            com_idioma(idioma, || {
+                for grupo_dados in grupos() {
+                    for f in &grupo_dados.itens {
+                        for texto in textos_da_funcionalidade(f) {
+                            for m in marcadores_em(texto) {
+                                assert!(
+                                    validos.contains(&m),
+                                    "marcador {{{m}}} inválido em \"{texto}\" ({idioma})"
+                                );
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn grupos_e_passos_do_guia_estao_completos() {
+        for idioma in ["pt", "en"] {
+            com_idioma(idioma, || {
+                for grupo_dados in grupos() {
+                    assert!(
+                        !grupo_dados.titulo.trim().is_empty(),
+                        "grupo sem título ({idioma})"
+                    );
+                    for f in &grupo_dados.itens {
+                        assert!(!f.passos.is_empty(), "funcionalidade sem passo ({idioma})");
+                        for (i, p) in f.passos.iter().enumerate() {
+                            assert!(
+                                !p.trim().is_empty(),
+                                "passo {} vazio em \"{}\" ({idioma})",
+                                i + 1,
+                                f.titulo
+                            );
+                        }
+                    }
+                }
+            });
+        }
+    }
 }

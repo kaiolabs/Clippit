@@ -1,0 +1,162 @@
+dash:
+  guia:
+    busca_placeholder: Search for a feature or shortcut…
+    vazio_titulo: Nothing found
+    vazio_desc: Try another word or fewer search terms.
+    grupo_lancador: Launcher
+    grupo_historico: Clipboard history
+    grupo_ia: Local AI
+    grupo_escrita: Writing
+    grupo_sistema: System
+    abrir_geral: Open General
+    abrir_lancador: Open Launcher
+    abrir_atalhos: Open Shortcuts
+    abrir_privacidade: Open Privacy
+    abrir_cofre: Open Vault
+    abrir_escrita: Open Writing
+    abrir_ia: Open Artificial intelligence
+    abrir_assistente: Open Reply assistant
+    abrir_documentos: Open Documents & search
+    abrir_desempenho: Open Speed & performance
+    lancador_titulo: Launcher
+    lancador_resumo: Apps, files, sites, and commands in one place
+    lancador_passo1: Press {lancador} and type an app name, file, or site.
+    lancador_passo2: Enter opens. {fechar} closes. Clicking outside returns to the window behind without losing what you typed.
+    lancador_passo3: '{voltar} (with an empty field) goes back to the start.'
+    contas_titulo: Math, conversions, and number shortcuts
+    contas_resumo: Solves instantly without opening anything
+    contas_passo1: 'Math: "340 + 15%", "(1200 - 350) / 3".'
+    contas_passo2: 'Conversions: "10 km in miles", "2h30 in minutes", "100 °F in °C".'
+    contas_passo3: 'With numbers: "volume 40", "brightness 70", "timer 25" (notifies after 25 minutes).'
+    controles_titulo: Controls and windows
+    controles_resumo: Volume, brightness, Wi-Fi, Bluetooth, theme, and the window behind
+    controles_passo1: Type "wi-fi", "bluetooth", "dark mode", "do not disturb", or "mute".
+    controles_passo2: 'For the window that was open: "left", "right", "maximize", "center", "other monitor".'
+    controles_passo3: 'System: "lock", "suspend", "empty trash"; restart and power off ask for confirmation.'
+    emoji_titulo: Emoji and symbols
+    emoji_resumo: Emoji grid with search
+    emoji_passo1: '{emoji} opens the grid directly. Or, in the launcher, type : and a name (":heart", ":fire").'
+    emoji_passo2: Enter pastes into the window behind; {copiar} copies only. Your most-used ones show first.
+    emoji_passo3: '{categoria} switches category (Shift goes back); {fixar} pins the emoji to the top.'
+    snippets_titulo: Snippets
+    snippets_resumo: A short trigger becomes full text in any field
+    snippets_passo1: In any text field, type the trigger (e.g. ;email) and it becomes the saved text.
+    snippets_passo2: '{snippets} opens the list directly; in the launcher, typing ; does the same.'
+    snippets_passo3: 'To create one: ask the AI ("create a ;pix snippet with my key"). Snippets can include date, time, and what''s copied.'
+    devtools_titulo: Developer tools
+    devtools_resumo: JSON, Base64, URL, hash, JWT… all local in the launcher
+    devtools_passo1: In the launcher, type > or open the Developer tools command.
+    devtools_passo2: The tool uses the text after > or your last copy.
+    devtools_passo3: Enter copies the result; {copiar} pastes into the window behind. JWT shows header and payload only (does not verify signatures).
+    navegador_titulo: Browser in search
+    navegador_resumo: Firefox and Chromium bookmarks in the initial search (opt-in)
+    navegador_passo1: 'Off by default: turn it on under Launcher if you want bookmarks (and optionally history) while searching.'
+    navegador_passo2: Local read-only, no network; URLs with passwords or sensitive parameters are skipped.
+    navegador_passo3: Not saved to Clippit history or semantic search.
+    historico_titulo: History
+    historico_resumo: Everything you copied (text, links, code, and images)
+    historico_passo1: '{historico} opens history anywhere. Type to filter.'
+    historico_passo2: Enter pastes into the window behind; {copiar} copies only.
+    historico_passo3: '{fixar} pins to the top (won''t expire); {apagar} deletes; {ampliar} enlarges the preview.'
+    transformar_titulo: Transform before pasting
+    transformar_resumo: UPPERCASE, single line, numbers only, and more
+    transformar_passo1: In history, pick an item and press {transformar}.
+    transformar_passo2: Choose a transform; the result is pasted into the window behind.
+    historico_rico_titulo: History that feels like a product
+    historico_rico_resumo: Source, files, colors, links, code previews, and collections
+    historico_rico_passo1: Each item shows where it came from, content type, and a rich preview (links, code, colors, files).
+    historico_rico_passo2: 'Collections: Today, Images, Links, Colors, Files, Code, Email, and apps you use most.'
+    historico_rico_passo3: '{menu_acoes} opens the action panel for the selected item.'
+    cofre_titulo: Vault
+    cofre_resumo: Encrypted secrets, outside copyable history
+    cofre_passo1: Store API keys, passwords, and tokens; moving from history truly deletes the original.
+    cofre_passo2: Not full-history encryption; doesn't store images; doesn't stop malware with the vault open.
+    cofre_passo3: Locks on its own after idle time, when the screen locks, or on suspend.
+    fila_titulo: Paste queue
+    fila_resumo: Collect several history items and paste in order
+    fila_passo1: '{fila_modo} turns on collect mode: each copy joins the queue instead of pasting immediately.'
+    fila_passo2: '{fila_adicionar} sends the history item to the queue.'
+    fila_passo3: '{fila_proximo} pastes the next item in the window behind.'
+    busca_sig_titulo: Semantic history search
+    busca_sig_resumo: Find old copies by meaning, not just exact words
+    busca_sig_passo1: 'In the launcher, type what you''re looking for: similar entries rise even without identical text.'
+    busca_sig_passo2: Turn it on under Artificial intelligence → Documents & search (needs AI and the search model). The index stores numbers only, never copied text.
+    prints_titulo: Searchable screenshots
+    prints_resumo: Text in screenshots and copied images is read automatically
+    prints_passo1: 'Copy or take a screenshot: Clippit reads its text (OCR) in the background.'
+    prints_passo2: Then search history for a word that was in the image.
+    prints_passo3: Turn on, off, and pick languages under General.
+    ocr_regiao_titulo: Region OCR
+    ocr_regiao_resumo: Drag on screen and copy text from any area
+    ocr_regiao_passo1: 'Off by default: enable under General (reads the screen only when you ask).'
+    ocr_regiao_passo2: '{ocr_regiao} opens the overlay; drag the rectangle. Esc cancels.'
+    ocr_regiao_passo3: Text goes to the clipboard; the image is discarded immediately.
+    ocr_regiao_passo4: Languages match General; the shortcut lives under Shortcuts. Tesseract must be installed.
+    chat_ia_titulo: Chat with AI
+    chat_ia_resumo: Runs on your computer by default; cloud only with your consent
+    chat_ia_passo1: '{ia} opens chat (or type ? in the launcher).'
+    chat_ia_passo2: '@ attaches an app, file, or screenshot; {ditado} speaks your question.'
+    chat_ia_passo3: '{nova_conversa} starts another chat; {conversas} shows previous ones.'
+    chat_ia_passo4: '{fechar} closes the launcher and AI keeps answering in the background (GNOME notifies when done); {parar} stops the reply.'
+    capacidades_titulo: What AI can do
+    capacidades_resumo: It uses real tools, not just chat
+    capacidades_passo1: 'Internet: search, news, rates, weather, and read pages.'
+    capacidades_passo2: 'Computer: open apps and sites, manage windows, volume, brightness, Wi-Fi, music, theme, and power mode.'
+    capacidades_passo3: 'Files: find, read, organize, merge/split PDF, convert and shrink images, see what fills the disk.'
+    capacidades_passo4: 'Work: view git projects, open a project in Cursor, run build/test in the background and notify when done.'
+    capacidades_passo5: 'Everyday: exact math, units, translation, notes, reminders, search what you copied, and paste into a field.'
+    capacidades_passo6: 'On screen: "what does this error say?" — it takes a screenshot and reads it.'
+    comandos_titulo: Commands with confirmation
+    comandos_resumo: Nothing that changes your computer runs without you seeing it
+    comandos_passo1: When AI needs to run something that changes the system, it shows the command and waits.
+    comandos_passo2: Enter (or Run) executes; typing something else cancels.
+    comandos_passo3: Read-only checks (memory, disk space, processes) run immediately.
+    acoes_texto_titulo: Actions on selected text
+    acoes_texto_resumo: Summarize, translate, explain, or rewrite your selection
+    acoes_texto_passo1: Select text in any app and press {acoes} (with nothing selected, it uses what's copied).
+    acoes_texto_passo2: 'Choose: summarize, translate, explain, more formal, more casual, shorter, or reply.'
+    ditado_titulo: Dictation
+    ditado_resumo: Speak instead of typing
+    ditado_passo1: In AI chat, press {ditado}, speak, and press again. Speech becomes text on your computer.
+    ditado_global_titulo: Global dictation
+    ditado_global_resumo: 'System shortcut: speech becomes text wherever you are'
+    ditado_global_passo1: Enable under Writing (off by default). The key is under Shortcuts.
+    ditado_global_passo2: '{ditado_global}: records up to 90 s; press again to transcribe or Esc to cancel (audio is deleted).'
+    ditado_global_passo3: By default pastes into the focused field; in AI mode (or {ditar_ia}) it becomes a chat question.
+    perguntar_docs_titulo: Ask your documents
+    perguntar_docs_resumo: Answers with snippets from your folders, all local
+    perguntar_docs_passo1: In the launcher, use "Ask your documents" or the equivalent command.
+    perguntar_docs_passo2: Pick folders and enable the index under Artificial intelligence → Documents & search.
+    perguntar_docs_passo3: Search is semantic; answers cite which files each snippet came from.
+    corretor_titulo: Checker in any field
+    corretor_resumo: A badge appears beside the field when there's something to fix
+    corretor_passo1: Type normally; the badge shows how many suggestions there are.
+    corretor_passo2: '{sugestoes} opens suggestions; {aplicar} applies all (Ctrl+S too, outside editors).'
+    corretor_passo3: Turn on, off, and choose where it runs under Writing.
+    aprende_titulo: Learns from you
+    aprende_resumo: Swaps you accept become automatic
+    aprende_passo1: A swap accepted twice starts applying on its own.
+    aprende_passo2: Words you ignore (names, slang) join your dictionary.
+    aprende_passo3: View and delete everything under Artificial intelligence → Reply assistant.
+    assistente_titulo: Reply assistant
+    assistente_resumo: Reads the focused chat (WhatsApp, Slack…) and suggests a reply
+    assistente_passo1: 'With the chat open, press {assistente}: three options appear (short, normal, full).'
+    assistente_passo2: 1, 2, or 3 picks one; Enter inserts into the field; {ajuste} asks for a tweak ("shorter").
+    assistente_passo3: Contexts (tone, products, shipping) live under Artificial intelligence → Reply assistant.
+    modo_jogo_titulo: Game mode
+    modo_jogo_resumo: Frees the GPU from AI for games
+    modo_jogo_passo1: Games opened via Steam, Proton, or Wine are detected and AI leaves the GPU on its own.
+    modo_jogo_passo2: '{modo_jogo} toggles manually. Games already launch on the NVIDIA GPU.'
+    doutor_titulo: Clippit doctor
+    doutor_resumo: Finds and fixes what stops working
+    doutor_passo1: Every 2 minutes it checks the extension, history, AI, data, and shortcuts.
+    doutor_passo2: Safe fixes are applied and you get a notification.
+    doutor_passo3: The rest becomes a suggestion in AI chat, waiting for your Run.
+    doutor_passo4: Ask the AI "is Clippit having any issues?" for an instant diagnosis.
+    privacidade_titulo: Privacy
+    privacidade_resumo: Local by default; cloud only if you want
+    privacidade_passo1: History, checker, voice, and image reading run on your computer.
+    privacidade_passo2: Chat and task AI use local models by default; cloud providers live under Artificial intelligence → Cloud & subscriptions (off until you turn them on).
+    privacidade_passo3: The internet is used only when you ask (search, news, rates, weather) or when you pick a cloud provider.
+    privacidade_passo4: Files with passwords and keys aren't read by AI.
+    privacidade_passo5: Turn off all AI, or only some features, under Artificial intelligence.
