@@ -776,7 +776,6 @@ pub fn create_page() -> gtk::Widget {
     let search = adw::EntryRow::new();
     search.set_title(&t!("dash.modelos.busca_hf_titulo"));
     let go = botao(&t!("dash.modelos.busca_procurar"), Estilo::Normal);
-    go.add_css_class("clip-btn");
     go.set_valign(gtk::Align::Center);
     search.add_suffix(&go);
     dl.add(&search);
@@ -909,7 +908,6 @@ fn download_row(
         t!("dash.modelos.btn_baixar").into()
     };
     let btn = botao(&rotulo_inicial, Estilo::Normal);
-    btn.add_css_class("clip-btn");
     btn.set_valign(gtk::Align::Center);
     btn.set_sensitive(!done);
     btn.connect_clicked(move |b| {

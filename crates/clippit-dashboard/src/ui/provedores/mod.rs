@@ -29,6 +29,8 @@ mod nuvem;
 mod oauth;
 mod pagina;
 mod projetos;
+#[cfg(test)]
+pub(crate) mod qa_visual;
 pub mod seletor;
 mod tarefa;
 mod teste;

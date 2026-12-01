@@ -130,7 +130,7 @@ fn conferir_linhas_em_grupos(janela: &adw::Window, nome: &str) -> usize {
 }
 
 /// Grava a tela de cima até embaixo: um arquivo por "página" de rolagem (`nome.png`, `nome-2.png`…).
-fn salvar_tela(janela: &adw::Window, pasta: &str, prefixo: &str, nome: &str) {
+pub(crate) fn salvar_tela(janela: &adw::Window, pasta: &str, prefixo: &str, nome: &str) {
     let rolagem = rolagem_da_tela(janela);
     if let Some(r) = &rolagem {
         r.vadjustment().set_value(0.0);
@@ -211,16 +211,11 @@ fn qa_visual() {
     println!("qa_visual: linhas fora de grupo: {soltas}");
 
     // Janelas fora do painel precisam do mesmo processo (o GTK só aceita uma thread), então desenham aqui.
-    super::provedores::seletor::qa_visual::desenhar(
-        &pasta,
-        &prefixo,
+    let (largura, altura) = (
         medida("CLIPPIT_QA_LARGURA", 1120),
         medida("CLIPPIT_QA_ALTURA", 800),
     );
-    super::cofre::qa::desenhar(
-        &pasta,
-        &prefixo,
-        medida("CLIPPIT_QA_LARGURA", 1120),
-        medida("CLIPPIT_QA_ALTURA", 800),
-    );
+    super::provedores::seletor::qa_visual::desenhar(&pasta, &prefixo, largura, altura);
+    super::cofre::qa::desenhar(&pasta, &prefixo, largura, altura);
+    super::provedores::qa_visual::desenhar_nuvem(&janela, &pasta, &prefixo, largura, altura);
 }
