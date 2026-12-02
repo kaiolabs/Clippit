@@ -66,6 +66,7 @@ fn grupos() -> Vec<Grupo> {
                         "dash.guia.lancador_passo1",
                         "dash.guia.lancador_passo2",
                         "dash.guia.lancador_passo3",
+                        "dash.guia.lancador_passo4",
                     ],
                     abrir: None,
                 },

@@ -11,7 +11,7 @@ only when you ask for a web search or turn on a provider under **AI Providers**.
 
 | | Default shortcut |
 |---|---|
-| **Launcher** — apps, files, websites, math and unit conversions, system controls, window tiling, emoji, snippets | `Alt+Space` |
+| **Launcher** — apps (found by what they do, in Portuguese or English, even with a typo), Settings panels, app actions, folders and files, websites, math and unit conversions, system controls, window tiling, emoji, snippets | `Alt+Space` |
 | **Clipboard history** — text, links, code, colors, files and images, with the app each copy came from; screenshots are OCR'd so you can search the text inside them; search by meaning; pin, transform, paste (as plain text or with formatting) | `Alt+C` |
 | **Paste queue** — collect several copies, then paste them in order | `Alt+Q` collects, `Alt+N` pastes |
 | **Your documents** *(opt-in)* — ask about the folders you choose; the local model answers with the passages it used | — |

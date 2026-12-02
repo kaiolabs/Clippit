@@ -25,10 +25,11 @@ dash:
     abrir_agentes: Open External agents
     abrir_desempenho: Open Speed and performance
     lancador_titulo: Launcher
-    lancador_resumo: Apps, files, sites, and commands in one place
+    lancador_resumo: Apps, settings, folders, files, sites, and commands in one place
     lancador_passo1: Press {lancador} and type an app name, file, or site.
     lancador_passo2: Enter opens. {fechar} closes. Clicking outside returns to the window behind without losing what you typed.
     lancador_passo3: '{voltar} (with an empty field) goes back to the start.'
+    lancador_passo4: 'Search by what an app does, not just its name: "browser", "text editor", "wifi", "private window". It works in Portuguese or English, without accents, by initials ("gc" finds Google Chrome) and with a typo. Folders and projects show up with the files.'
     teclas_titulo: Launcher keys and triggers
     teclas_resumo: What to type and which keys work with the launcher open
     teclas_passo1: 'Type : and a name to find emoji, ; to see snippets, > for developer tools and ? to ask the AI. In the chat, @ attaches an app, a file or a screenshot.'

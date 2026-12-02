@@ -25,10 +25,11 @@ dash:
     abrir_agentes: Abrir Agentes externos
     abrir_desempenho: Abrir Velocidade e desempenho
     lancador_titulo: Lançador
-    lancador_resumo: Apps, arquivos, sites e comandos num lugar só
+    lancador_resumo: Apps, configurações, pastas, arquivos, sites e comandos num lugar só
     lancador_passo1: Aperte {lancador} e digite o nome de um app, de um arquivo ou um site.
     lancador_passo2: Enter abre. {fechar} fecha. Clicar fora volta para a janela de trás sem perder o que você digitou.
     lancador_passo3: '{voltar} (com o campo vazio) volta para o início.'
+    lancador_passo4: 'Procure pelo que o app faz, não só pelo nome: "navegador", "editor de texto", "wifi", "janela privada". Vale em português ou em inglês, sem acento, pelas iniciais ("gc" acha o Google Chrome) e com uma letra errada. Pastas e projetos aparecem junto com os arquivos.'
     teclas_titulo: Teclas e gatilhos do lançador
     teclas_resumo: O que digitar e quais teclas valem com o lançador aberto
     teclas_passo1: 'Digite : e um nome para achar emoji, ; para ver os snippets, > para as ferramentas de desenvolvedor e ? para perguntar à IA. No chat, @ anexa um app, um arquivo ou um print.'

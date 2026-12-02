@@ -197,6 +197,27 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   minify, Base64, URL encode and decode, SHA-256, SHA-1 and MD5, UUID v4, timestamp and date conversion, JWT decode
   (read-only, no signature check) and camelCase, snake_case, kebab-case and upper/lower case, plus character, word
   and line counts. Everything runs locally; turn it off with `devtools`. GNOME extension only.
+- **Launcher search that finds what you mean:** the root search now indexes everything GNOME knows (apps, the
+  Settings panels and each app's own actions) and ranks it in about a millisecond per key, so typing is never held
+  up. It matches the name in your language *and* the original one, the generic name ("Web Browser"), the keywords
+  and categories of the `.desktop` file, a built-in Portuguese ↔ English vocabulary ("navegador"/"browser",
+  "calculadora"/"calculator", "wifi"/"wireless"), initials ("gc" finds Google Chrome), the start of any word,
+  several words in any order and a typo or two. Accents and case never matter.
+  - **Settings panels and app actions:** "bluetooth", "wifi", "som" or "tela" open the right Settings panel
+    directly, and "janela privada" lists the private-window action of each browser. Actions only show when the
+    text asks for them, never in the way of the app itself.
+  - **Folders and files:** the file search now adds recently opened files and the folders you use (Files
+    bookmarks, Documents, Downloads…, plus the first level of your home and of the bookmarked folders, where
+    projects live) to the Tracker index, which skips git repositories. The Tracker query ignores accents too
+    ("relatorio" finds "Relatório") and runs while the other sources are read. A second, slower pass (`fd` when it
+    is installed, or a bounded walk) starts after a short pause in typing, at low priority, and adds its results
+    when it finishes.
+  - **It learns your choices:** what you pick for a given text comes first next time, and the start screen lists
+    your most used apps (falling back to GNOME's own usage data).
+  - `clippit-busca arquivos TEXT [--pastas] [--profundo]` gained the two flags; without them it answers as before
+    (files only), which is what the `@` mention in the chat reads. The pause before searching dropped from 220 to
+    110 ms, and an answer that arrives for a text you already changed is dropped. GNOME extension only; the
+    Quickshell launcher keeps its previous search.
 - **Browser bookmarks and history in the launcher search (opt-in):** `navegador_busca` shows matching bookmarks from
   Firefox, Chrome, Chromium, Brave, Edge and Vivaldi in the root search, and `navegador_historico` adds the browsing
   history. Read-only and local; nothing is added to the clipboard history or the semantic index, the browser's
