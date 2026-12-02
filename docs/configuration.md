@@ -469,8 +469,23 @@ clippit-captura --metodo grim           force gnome, grim or portal
 clippit-captura --selecao X,Y,W,H --saida out.png   save that area (logical pixels, first monitor) and exit
 ```
 
-For automated tests only: `CLIPPIT_CAPTURA_CORRECT` points the AI actions at another program, and
-`CLIPPIT_CAPTURA_DEBUG=1` prints how long the capture took.
+For automated tests only: `CLIPPIT_CAPTURA_CORRECT` points the AI actions at another program.
+
+**If `Alt+P` feels slow**, a timeline of one opening shows where the time goes. On GNOME, create the flag file (it
+lives in `$XDG_RUNTIME_DIR`, so it disappears at logout), press `Alt+P`, and read the journal:
+
+```text
+mkdir -p "$XDG_RUNTIME_DIR/clippit-captura" && touch "$XDG_RUNTIME_DIR/clippit-captura/depurar"
+journalctl --user -b -o cat | grep -E 'captura: \+|clippit-captura: \+'
+rm "$XDG_RUNTIME_DIR/clippit-captura/depurar"      # when you are done
+```
+
+`captura: +N ms …` lines come from the extension and `clippit-captura: +N ms …` lines from the program. Both count
+from the instant the key was really pressed (the timestamp the Shell gives the shortcut), so they read as one story:
+the key reaching the extension, the pictures taken and handed over, the program launched and ready, its windows
+built, presented and drawn, the launcher put away, and a line `o Shell ficou N ms sem responder` for any stretch where
+the Shell itself stood still. Without the flag nothing is printed. The same timeline for the program alone, counted
+from its own start: `CLIPPIT_CAPTURA_DEBUG=1 clippit-captura` in a terminal.
 
 ### AI activity log
 

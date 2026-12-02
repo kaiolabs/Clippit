@@ -14,6 +14,7 @@ use crate::captura::Quadro;
 use crate::geometria::{self, Inicio, Ponto, Retangulo, RetanguloPx, Selecao};
 use crate::ia::ClippitCorrect;
 use crate::saida::{self, Copia};
+use crate::tempo;
 use anyhow::{anyhow, Context, Result};
 use chrono::Local;
 use clippit_core::config::CapturaConfig;
@@ -216,8 +217,10 @@ impl Sessao {
     }
 
     pub fn mostrar(self: &Rc<Self>) {
-        for janela in self.janelas.borrow().iter() {
+        for (idx, janela) in self.janelas.borrow().iter().enumerate() {
             janela.janela.present();
+            tempo::marcar(&format!("janela {idx}: apresentada ao compositor"));
+            marcar_primeiro_quadro(&janela.janela, idx);
         }
         self.atualizar();
     }
@@ -1129,6 +1132,22 @@ fn construir_janela(
         textura_original: textura,
         quadro,
     }
+}
+
+/// Com a depuração ligada, marca na linha do tempo quando a janela `idx` termina de desenhar o primeiro quadro.
+fn marcar_primeiro_quadro(janela: &gtk::ApplicationWindow, idx: usize) {
+    if !tempo::depurando() {
+        return;
+    }
+    let Some(relogio) = janela.frame_clock() else {
+        return;
+    };
+    let marcado = Cell::new(false);
+    relogio.connect_after_paint(move |_| {
+        if !marcado.replace(true) {
+            tempo::marcar(&format!("janela {idx}: primeiro quadro desenhado"));
+        }
+    });
 }
 
 /// O Shift está apertado neste gesto?

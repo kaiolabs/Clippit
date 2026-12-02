@@ -246,6 +246,10 @@ function modIs(ev, id) {
 }
 // @shortcuts:end
 
+// Carimbo (ms, 32 bits, relógio monotônico) do último atalho global que o Shell entregou: o momento em que a tecla foi
+// apertada de verdade. A captura o usa na linha do tempo da depuração, para contar o tempo desde a tecla.
+let ultimoAtalhoMs = 0;
+
 // Reserva (want) ou solta uma tecla global para `owner`. Vários atalhos podem usar a mesma tecla:
 // cada um entra com o seu `id` e a tecla só é solta quando o último sai (sem `id`, solta de vez).
 // Devolve false se o GNOME não deixou reservar (quem chamou tenta de novo depois).
@@ -278,7 +282,8 @@ function setGrab(owner, field, accel, want, fn, id, tag, quiet = false) {
         }
     }
     if (!owner._accelId && grabs.size) {
-        owner._accelId = global.display.connect('accelerator-activated', (_d, action) => {
+        owner._accelId = global.display.connect('accelerator-activated', (_d, action, _device, carimbo) => {
+            ultimoAtalhoMs = carimbo;
             for (const g of owner[field].values()) {
                 if (g.action === action) {
                     for (const f of [...g.fns.values()])
@@ -323,6 +328,42 @@ function unbindShortcuts(owner) {
     for (const id of owner._keyWatchIds ?? [])
         GLib.source_remove(id);
     owner._keyWatchIds = [];
+}
+
+// Rede de segurança do desligamento. Quando o `disable()` de um componente falha no meio, as teclas globais dele
+// continuam reservadas, os temporizadores que as conferem a cada 2 s as reservam de novo e o nome no D-Bus continua
+// dele: o código velho fica preso nelas e responde no lugar da versão nova (um Alt+P atendido por uma cópia antiga,
+// com os defeitos dela) até a pessoa sair da sessão. Solta tudo isso à força, sem depender de nada que o `disable()`
+// do componente faria antes de falhar.
+function soltarRecursosGlobais(dono) {
+    for (const campo of ['_keyWatchIds', '_watchIds']) {
+        for (const id of dono[campo] ?? []) {
+            try {
+                GLib.source_remove(id);
+            } catch (_e) {}
+        }
+        dono[campo] = [];
+    }
+    for (const accel of [...(dono._grabs?.keys() ?? [])]) {
+        try {
+            dono._setKey(accel, false);
+        } catch (_e) {}
+    }
+    if (dono._accelId) {
+        try {
+            global.display.disconnect(dono._accelId);
+        } catch (_e) {}
+        dono._accelId = 0;
+    }
+    try {
+        dono._dbus?.unexport();
+    } catch (_e) {}
+    if (dono._nameId) {
+        try {
+            Gio.bus_unown_name(dono._nameId);
+        } catch (_e) {}
+        dono._nameId = 0;
+    }
 }
 
 // IA: "ia = false" desliga tudo; "ia_<tarefa> = false" só aquela função.
@@ -6268,8 +6309,11 @@ class Lancador {
         if (!capturaPastaValida(pasta, GLib.get_user_runtime_dir())
             || !GLib.file_test(pasta, GLib.FileTest.IS_DIR) || GLib.file_test(pasta, GLib.FileTest.IS_SYMLINK))
             throw new Error('pasta de trabalho inválida');
-        const fotos = this._c?._captura?.fotos;
-        return fotos ? fotos.entregar(pasta) : capturaFotografarAgora(pasta);
+        const captura = this._c?._captura;
+        captura?._marca('o programa pediu a foto');
+        const json = await (captura?.fotos ? captura.fotos.entregar(pasta) : capturaFotografarAgora(pasta));
+        captura?._marca('fotos gravadas e entregues ao programa');
+        return json;
     }
 
     _winOp(w, op) {
@@ -10951,6 +10995,19 @@ function capturaFotoValida(tiradaEm, agora, validadeMs = CAPTURA_FOTO_VALIDADE_M
     return Number.isFinite(tiradaEm) && Number.isFinite(agora) && tiradaEm > 0 && agora >= tiradaEm
         && (agora - tiradaEm) / 1000 <= validadeMs;
 }
+
+// O instante em que a tecla foi apertada, no relógio monotônico (µs): o carimbo (ms, 32 bits) que o Shell dá ao atalho,
+// completado a partir de `agoraUs`. Um carimbo ausente, do futuro ou de mais de 5 s atrás não é desta tecla (ou é de
+// outro relógio) e não serve: vale `agoraUs`. É só para a linha do tempo da depuração.
+const CAPTURA_TECLA_MAX_ATRASO_MS = 5000;
+
+function capturaInstanteDaTecla(carimboMs, agoraUs) {
+    if (!Number.isFinite(carimboMs) || carimboMs <= 0 || !Number.isFinite(agoraUs))
+        return agoraUs;
+    const volta = 4294967296; // o carimbo tem 32 bits: dá a volta a cada 49,7 dias
+    const atrasoMs = (((Math.floor(agoraUs / 1000) - carimboMs) % volta) + volta) % volta;
+    return atrasoMs <= CAPTURA_TECLA_MAX_ATRASO_MS ? agoraUs - atrasoMs * 1000 : agoraUs;
+}
 // @captura:end
 
 // Foto de um retângulo da tela num PNG de uso só do dono (0600). Resolve quando o arquivo está pronto.
@@ -10983,6 +11040,14 @@ function capturaMonitores() {
     return Main.layoutManager.monitors.map(m => ({
         x: m.x, y: m.y, width: m.width, height: m.height, escala: m.geometryScale,
     }));
+}
+
+// Alt+P demora a abrir? `touch $XDG_RUNTIME_DIR/clippit-captura/depurar` liga a linha do tempo da captura no journal
+// (`journalctl --user -b | grep 'captura: +'`): os ms desde a tecla de cada etapa, na extensão e no programa. O arquivo
+// fica no runtime do usuário (some ao sair da sessão), então a depuração não fica ligada por esquecimento.
+function capturaDepurando() {
+    return GLib.file_test(GLib.build_filenamev([GLib.get_user_runtime_dir(), CAPTURA_PASTA, 'depurar']),
+        GLib.FileTest.EXISTS);
 }
 
 // Foto de um retângulo da tela como PNG na memória (GLib.Bytes): nada vai para o disco enquanto ninguém pedir.
@@ -11091,6 +11156,27 @@ class Captura {
         this._observadas = [];  // janelas novas à espera de dizer quem são (o wm_class chega logo depois de criadas)
         this._observador = {};  // dono das ligações acima (separado de `this`, que é dono das ligações das janelas da captura)
         this._minhas = [];      // as janelas da captura (uma por monitor)
+        this._t0 = 0;           // instante da tecla (µs, relógio monotônico) enquanto a linha do tempo está ligada
+    }
+
+    // Linha do tempo da abertura (só com a depuração ligada, ver capturaDepurando): ms desde a tecla.
+    _marca(etapa) {
+        if (this._t0)
+            console.log(`${TAG} captura: +${Math.round((GLib.get_monotonic_time() - this._t0) / 1000)} ms ${etapa}`);
+    }
+
+    // Enquanto a linha do tempo está ligada, vigia o laço principal do Shell: um intervalo bem maior que o pedido (20 ms)
+    // é o Shell travado (trabalho síncrono, coleta de lixo, disco lento), e isso atrasa qualquer etapa. A marca sai
+    // quando a travada termina e diz quanto ela durou.
+    _vigiarTravadas() {
+        let ultimo = GLib.get_monotonic_time();
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 20, () => {
+            const agora = GLib.get_monotonic_time();
+            if (agora - ultimo > 100_000)
+                this._marca(`o Shell ficou ${Math.round((agora - ultimo) / 1000)} ms sem responder`);
+            ultimo = agora;
+            return this._t0 ? GLib.SOURCE_CONTINUE : GLib.SOURCE_REMOVE;
+        });
     }
 
     enable() {
@@ -11098,6 +11184,7 @@ class Captura {
     }
 
     disable() {
+        this._t0 = 0; // encerra a linha do tempo (e o vigia dela)
         unbindShortcuts(this);
         this._soltarEspera();
         this._soltarLiberar();
@@ -11118,6 +11205,10 @@ class Captura {
     }
 
     _abrir() {
+        const agora = GLib.get_monotonic_time();
+        const depurando = capturaDepurando();
+        // Na linha do tempo o zero é a tecla apertada de verdade, não o instante em que o Shell chamou a extensão.
+        const t0 = depurando ? capturaInstanteDaTecla(ultimoAtalhoMs, agora) : agora;
         const cmd = clippitTool('clippit-captura');
         if (!GLib.file_test(cmd, GLib.FileTest.IS_EXECUTABLE)) {
             Main.notify('Clippit — Captura',
@@ -11130,13 +11221,26 @@ class Captura {
         if (!this._minhas.length)
             this.fotos.tirar();
         this._esperarJanela();
+        if (depurando) {
+            this._t0 = t0;
+            this._marca('o Shell chamou a extensão');
+            this._vigiarTravadas();
+        }
+        this._marca('fotos disparadas');
         try {
             // Com o contexto de lançamento do Shell e a flag de startup notification o programa nasce com o "ticket"
             // de ativação: o GNOME deixa a janela dele pegar o foco (sem isso o Esc podia não chegar nela). Sem a
             // flag o ticket não é criado; a fumaça confere que ele chega.
             const app = Gio.AppInfo.create_from_commandline(GLib.shell_quote(cmd), 'Clippit — Captura',
                 Gio.AppInfoCreateFlags.SUPPORTS_STARTUP_NOTIFICATION);
-            app.launch([], global.create_app_launch_context(global.get_current_time(), -1));
+            const contexto = global.create_app_launch_context(global.get_current_time(), -1);
+            if (depurando) {
+                // O programa conta os ms dele a partir da mesma tecla (mesmo relógio) e escreve no stderr.
+                contexto.setenv('CLIPPIT_CAPTURA_DEBUG', '1');
+                contexto.setenv('CLIPPIT_CAPTURA_T0', String(t0));
+            }
+            app.launch([], contexto);
+            this._marca('programa lançado');
         } catch (e) {
             this.fotos.descartar();
             this._soltarEspera();
@@ -11160,6 +11264,7 @@ class Captura {
         });
         this._prazoId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 10, () => {
             this._prazoId = 0;
+            this._t0 = 0; // a janela não veio: a linha do tempo desta abertura acabou
             this._soltarEspera();
             return GLib.SOURCE_REMOVE;
         });
@@ -11173,6 +11278,7 @@ class Captura {
             return false;
         this._minhas.push(win);
         const ator = win.get_compositor_private();
+        this._marca(`janela ${this._minhas.length} da captura criada (ator ${ator ? 'pronto' : 'ainda não existe'})`);
         if (ator) {
             Main.wm.skipNextEffect?.(ator);
             try {
@@ -11219,6 +11325,7 @@ class Captura {
         try {
             ator.connectObject('first-frame', () => {
                 ator.disconnectObject(this._pintouDono);
+                this._marca(`janela da captura na tela (${this._pintadas + 1} de ${Main.layoutManager.monitors.length})`);
                 if (++this._pintadas >= Main.layoutManager.monitors.length)
                     this._liberarTela();
             }, this._pintouDono);
@@ -11227,6 +11334,8 @@ class Captura {
 
     _liberarTela() {
         this._soltarLiberar();
+        this._marca('tela liberada do que estava aberto');
+        this._t0 = 0; // fim da linha do tempo desta abertura
         try {
             const c = this._corretor;
             if (c?._lancador?._panel)
@@ -11888,33 +11997,44 @@ export class Corretor {
         }
     }
 
+    // Cada passo roda por conta própria: um que lance erro (a recarga a quente já deixou uma versão presa no Alt+P por
+    // causa de um) não pode impedir os seguintes, e um componente que falha tem os recursos globais soltos à força.
     disable() {
-        indicadorRemover(this._indicadorBtn, this._fonteCopia);
+        const passo = (nome, fn, componente = null) => {
+            try {
+                fn();
+            } catch (e) {
+                console.log(`${TAG} erro ao desligar ${nome}: ${e.message}`);
+                if (componente)
+                    soltarRecursosGlobais(componente);
+            }
+        };
+        passo('indicador', () => indicadorRemover(this._indicadorBtn, this._fonteCopia));
         this._indicadorBtn = null;
         this._fonteCopia = null;
-        this._ditadoGlobal?.disable();
-        this._ditadoGlobal = null;
-        this._lancador?.disable();
-        this._lancador = null;
-        this._assistente?.disable();
-        this._assistente = null;
-        this._ocrRegiao?.disable();
-        this._ocrRegiao = null;
-        this._captura?.disable();
-        this._captura = null;
-        this._cofreAutoTrava?.disable();
-        this._cofreAutoTrava = null;
-        this._closePanel();
-        this._ungrabKeys();
-        this._clearTimers();
-        this._clearSelftestTimers();
-        this._im?.disconnectObject(this);
-        global.display.disconnectObject(this);
-        if (this._badge) {
-            Main.layoutManager.removeChrome(this._badge);
-            this._badge.destroy();
-            this._badge = null;
+        for (const campo of ['_ditadoGlobal', '_lancador', '_assistente', '_ocrRegiao', '_captura', '_cofreAutoTrava']) {
+            const componente = this[campo];
+            if (componente)
+                passo(campo, () => componente.disable(), componente);
+            this[campo] = null;
         }
+        passo('painel', () => this._closePanel());
+        passo('teclas do corretor', () => this._ungrabKeys());
+        passo('temporizadores', () => {
+            this._clearTimers();
+            this._clearSelftestTimers();
+        });
+        passo('ouvintes', () => {
+            this._im?.disconnectObject(this);
+            global.display.disconnectObject(this);
+        });
+        passo('selo', () => {
+            if (this._badge) {
+                Main.layoutManager.removeChrome(this._badge);
+                this._badge.destroy();
+                this._badge = null;
+            }
+        });
         this._vk = null;
         this._im = null;
     }

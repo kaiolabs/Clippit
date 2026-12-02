@@ -15,10 +15,10 @@ const source = readFileSync(join(root, 'gnome-extension/clippit-corretor@clippit
 const block = source.split('// @captura:begin')[1].split('\n').slice(1).join('\n').split('// @captura:end')[0];
 const api = new Function(`${block}
 return {capturaPastaValida, capturaManifesto, capturaEhJanelaDela, capturaJanelaSobPonteiro, capturaFotoValida,
-    CAPTURA_APP_ID, CAPTURA_PASTA, CAPTURA_FOTO_VALIDADE_MS};`)();
+    capturaInstanteDaTecla, CAPTURA_APP_ID, CAPTURA_PASTA, CAPTURA_FOTO_VALIDADE_MS, CAPTURA_TECLA_MAX_ATRASO_MS};`)();
 const {
     capturaPastaValida, capturaManifesto, capturaEhJanelaDela, capturaJanelaSobPonteiro, capturaFotoValida,
-    CAPTURA_APP_ID, CAPTURA_PASTA, CAPTURA_FOTO_VALIDADE_MS,
+    capturaInstanteDaTecla, CAPTURA_APP_ID, CAPTURA_PASTA, CAPTURA_FOTO_VALIDADE_MS, CAPTURA_TECLA_MAX_ATRASO_MS,
 } = api;
 
 const RUNTIME = '/run/user/1000';
@@ -119,6 +119,26 @@ assert.ok(!capturaFotoValida(NaN, ANTES));
 assert.ok(capturaFotoValida(ANTES, ANTES + 3 * SEG, 5000), 'a validade pode ser outra');
 assert.ok(!capturaFotoValida(ANTES, ANTES + 6 * SEG, 5000));
 
+// ---- linha do tempo da depuração: o zero é a tecla apertada de verdade ----------------------------------------------
+// O carimbo do atalho é em ms (32 bits); o relógio da extensão, em µs.
+assert.equal(CAPTURA_TECLA_MAX_ATRASO_MS, 5000);
+const AGORA = 71_800 * SEG; // 19 h 56 min depois de ligar
+const MS_AGORA = 71_800_000;
+assert.equal(capturaInstanteDaTecla(MS_AGORA, AGORA), AGORA, 'no mesmo instante: sem atraso');
+assert.equal(capturaInstanteDaTecla(MS_AGORA - 1800, AGORA), AGORA - 1_800_000, 'a tecla foi 1,8 s antes');
+assert.equal(capturaInstanteDaTecla(MS_AGORA - 5000, AGORA), AGORA - 5_000_000, 'no limite ainda vale');
+assert.equal(capturaInstanteDaTecla(MS_AGORA - 5001, AGORA), AGORA, 'mais velho que o limite não é desta tecla');
+assert.equal(capturaInstanteDaTecla(MS_AGORA + 50, AGORA), AGORA, 'do futuro não vale');
+assert.equal(capturaInstanteDaTecla(0, AGORA), AGORA, 'carimbo 0 (CURRENT_TIME) não diz nada');
+assert.equal(capturaInstanteDaTecla(undefined, AGORA), AGORA);
+assert.equal(capturaInstanteDaTecla(NaN, AGORA), AGORA);
+assert.equal(capturaInstanteDaTecla(-3, AGORA), AGORA);
+assert.equal(capturaInstanteDaTecla(MS_AGORA, NaN), NaN, 'sem relógio devolve o que veio');
+// Depois de 49,7 dias ligado o carimbo de 32 bits dá a volta (o relógio de 64 bits segue): a tecla de 4_294_967_600 ms
+// chega como 304, e 200 ms depois o relógio marca 4_294_967_800.
+assert.equal(capturaInstanteDaTecla(304, 4_294_967_800 * 1000), 4_294_967_800 * 1000 - 200_000,
+    'a volta do carimbo: 200 ms de atraso');
+
 // ---- ligações na extensão ---------------------------------------------------------------------------------------
 assert.match(source, /captura: '<Alt>p'/, 'Alt+P é o atalho padrão da captura');
 assert.match(source, /<method name="Capturar">/, 'D-Bus Capturar declarado');
@@ -126,7 +146,17 @@ assert.match(source, /CapturarAsync: \(\[pasta\], inv\)/, 'D-Bus Capturar tratad
 assert.match(source, /bindShortcuts\(this, \[\['captura',[^\n]*confOn\('captura', true\)/, 'a tecla vem reservada de fábrica (só `captura = false` a solta)');
 assert.doesNotMatch(source, /confOn\('captura', false\)/, 'nada trata a captura como desligada por padrão');
 assert.match(source, /this\._captura = new Captura\(this\);\s*this\._captura\.enable\(\);/, 'a captura liga com a extensão e conhece o lançador e o assistente');
-assert.match(source, /this\._captura\?\.disable\(\);/, 'e desliga com ela');
+// O desligamento do Corretor roda cada componente num passo próprio: o erro de um não pode deixar os outros ligados, e a
+// captura que falha ao desligar perde à força a tecla (senão uma cópia velha ficava presa no Alt+P até sair da sessão).
+const desligar = source.split('    disable() {\n        const passo = ')[1]?.split('\n    }\n')[0] ?? '';
+assert.match(desligar, /for \(const campo of \[[^\]]*'_captura'[^\]]*\]\)[\s\S]*?componente\.disable\(\)/, 'e desliga com ela');
+assert.match(desligar, /catch \(e\) \{[\s\S]*?soltarRecursosGlobais\(componente\)/, 'o componente que falha ao desligar perde as teclas globais');
+assert.ok(desligar.indexOf("'_captura'") < desligar.indexOf("passo('painel'"), 'os componentes saem antes do resto do desligamento');
+const soltar = source.split('function soltarRecursosGlobais(dono) {')[1]?.split('\n}\n')[0] ?? '';
+assert.match(soltar, /dono\._setKey\(accel, false\)/, 'solta as teclas reservadas');
+assert.match(soltar, /_keyWatchIds[\s\S]*_watchIds/, 'para os temporizadores que as reservariam de novo');
+assert.match(soltar, /global\.display\.disconnect\(dono\._accelId\)/, 'desliga o ouvinte dos atalhos');
+assert.match(soltar, /bus_unown_name\(dono\._nameId\)/, 'solta o nome no D-Bus');
 assert.match(source, /clippitTool\('clippit-captura'\)/, 'abre o programa instalado pelo Clippit');
 assert.match(source, /capturaPastaValida\(pasta, GLib\.get_user_runtime_dir\(\)\)/, 'confere a pasta antes de escrever');
 

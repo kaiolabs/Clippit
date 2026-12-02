@@ -171,6 +171,12 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   - **Settings → General → Screenshot** (turn it off, folder, file format, close after copying, AI actions), **Capture
     the screen** in **Shortcuts → Capture and read the screen** and a card in the **Feature guide**. The pictures that
     pass between programs live in a private folder under `$XDG_RUNTIME_DIR` and are deleted right away.
+  - **If `Alt+P` feels slow, it can say where the time goes.** With the flag file
+    `$XDG_RUNTIME_DIR/clippit-captura/depurar` the extension and the program each print a timeline, in milliseconds
+    since the key was really pressed (the Shell's own timestamp of the shortcut): the extension (the key reaching it,
+    the pictures, the program launched, the windows created and drawn, the launcher put away, and any time the Shell
+    stood still) and the program (GTK ready, the picture received and read, the windows built, presented and drawn).
+    Nothing is printed without the flag.
   - Installed by `install.sh`, removed by `uninstall.sh` and packaged by `nix/package.nix`. See
     [docs/configuration.md](docs/configuration.md#screenshot-tool).
   - Tests: every step of the editor and of the AI panel is driven and saved as a PNG in a Broadway display
@@ -339,6 +345,12 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 - Codex: the "Reconnecting…" notices (it keeps trying on its own) were treated as a failure, and its error
   message was lost ("{}"). Claude Code: the subscription meter event (`rate_limit_event`, also sent when
   everything is fine) made every answer fail; only a rejected request now counts as a usage limit.
+- **GNOME extension: a reload that failed halfway left an old copy holding the global keys.** The extension reloads
+  itself when `core.js` changes (an update, no logout). If one component threw while shutting down, the steps after it
+  never ran: its keys stayed reserved, the timers that check them every 2 s kept running and its name on the session
+  bus stayed taken. The new version then logged "não consegui reservar <Alt>p" and the **old code kept answering
+  `Alt+P`** (and the other keys) until you logged out. Every step of the shutdown now runs on its own, and a component
+  that fails has its keys, key timers, shortcut listener and D-Bus name released by force.
 
 ### Security
 - **Daemon socket:** the clipboard daemon listens on an abstract Unix socket, which has no file permissions, so any

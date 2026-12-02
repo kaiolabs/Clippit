@@ -7,6 +7,7 @@
 use super::imagem::carregar_png;
 use super::{InfoMonitor, PastaTemp};
 use crate::geometria::Retangulo;
+use crate::tempo;
 use anyhow::{anyhow, Context, Result};
 use gtk::gio;
 use gtk::prelude::*;
@@ -102,6 +103,7 @@ pub fn capturar(monitores: &[InfoMonitor]) -> Result<Vec<cairo::ImageSurface>> {
     let conexao = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
         .context("conectar ao barramento da sessão")?;
     let pasta = PastaTemp::nova()?;
+    tempo::marcar("pedindo a foto à extensão");
     let resposta = conexao
         .call_sync(
             Some(NOME),
@@ -115,15 +117,18 @@ pub fn capturar(monitores: &[InfoMonitor]) -> Result<Vec<cairo::ImageSurface>> {
             gio::Cancellable::NONE,
         )
         .context("chamar Capturar na extensão do Clippit")?;
+    tempo::marcar("a extensão entregou a foto");
     let (json,) = resposta
         .get::<(String,)>()
         .ok_or_else(|| anyhow!("resposta inesperada da extensão"))?;
     let itens = ler_manifesto(&json)?;
     let ordem = casar(monitores, &itens)?;
-    ordem
+    let imagens = ordem
         .into_iter()
         .map(|i| carregar_png(&itens[i].arquivo))
-        .collect()
+        .collect();
+    tempo::marcar("PNGs lidos");
+    imagens
 }
 
 #[cfg(test)]

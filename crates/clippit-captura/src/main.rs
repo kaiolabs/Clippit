@@ -12,6 +12,7 @@ mod ia;
 mod icones;
 mod opcoes;
 mod saida;
+mod tempo;
 #[cfg(test)]
 mod testes_i18n;
 mod ui;
@@ -25,7 +26,7 @@ use gtk::{gdk, gio, glib};
 use rust_i18n::t;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const APP_ID: &str = "com.clippit.Captura";
 
@@ -36,11 +37,9 @@ thread_local! {
     static ERRO_ANTES_DA_SESSAO: Cell<bool> = const { Cell::new(false) };
 }
 
-fn depurando() -> bool {
-    std::env::var_os("CLIPPIT_CAPTURA_DEBUG").is_some_and(|v| !v.is_empty())
-}
-
 fn main() -> glib::ExitCode {
+    tempo::iniciar();
+    tempo::marcar("processo iniciado");
     let opcoes = match opcoes::analisar(std::env::args().skip(1)) {
         Ok(opcoes::Comando::Executar(opcoes)) => opcoes,
         Ok(opcoes::Comando::Ajuda) => {
@@ -80,6 +79,7 @@ fn main() -> glib::ExitCode {
 }
 
 fn ativar(app: &gtk::Application, opcoes: &opcoes::Opcoes) {
+    tempo::marcar("GTK pronto, programa ativado");
     // Alt+P de novo com a captura aberta: fecha.
     if let Some(atual) = SESSAO.with(|s| s.borrow().clone()) {
         if atual.ativa() {
@@ -93,6 +93,7 @@ fn ativar(app: &gtk::Application, opcoes: &opcoes::Opcoes) {
     estilo::instalar();
     // Sobras de uma captura que morreu no meio de uma ação de IA.
     captura::PastaTemp::limpar_antigas(Duration::from_secs(3600));
+    tempo::marcar("configuração e estilo prontos");
 
     match iniciar(app, &config, opcoes) {
         Ok(sessao) => {
@@ -125,17 +126,10 @@ fn iniciar(
     config: &Config,
     opcoes: &opcoes::Opcoes,
 ) -> Result<Rc<ui::Sessao>> {
-    let inicio = Instant::now();
     let (entradas, modo) = preparar(opcoes)?;
-    let capturou = inicio.elapsed();
+    tempo::marcar("imagens da tela prontas");
     let sessao = ui::Sessao::nova(app, config.captura.clone(), entradas, modo)?;
-    if depurando() {
-        eprintln!(
-            "clippit-captura: capturou em {} ms, janelas prontas em {} ms",
-            capturou.as_millis(),
-            inicio.elapsed().as_millis()
-        );
-    }
+    tempo::marcar("janelas construídas");
     Ok(sessao)
 }
 
@@ -183,10 +177,9 @@ fn preparar(opcoes: &opcoes::Opcoes) -> Result<(Vec<ui::Entrada>, ui::Modo)> {
             captura::gnome::extensao_presente(),
         )),
     };
+    tempo::marcar("ambiente detectado");
     let (metodo, quadros) = captura::capturar(&infos, &ordem)?;
-    if depurando() {
-        eprintln!("clippit-captura: método {}", metodo.nome());
-    }
+    tempo::marcar(&format!("método {}", metodo.nome()));
     let entradas = quadros
         .into_iter()
         .zip(monitores)

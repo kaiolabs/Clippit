@@ -15,7 +15,7 @@
 #   GNOME_HEADLESS_SMOKE_CONTINUAR=1 — a fumaça não para na primeira seção que falha: roda as seguintes e lista todas
 #     as que falharam no fim (continua saindo com erro). Para os canários, que querem saber o que funciona em cada
 #     versão do GNOME.
-#   GNOME_HEADLESS_SECOES — quais seções a fumaça roda, na ordem (padrão "_turno_fundo _ditado_ocr _captura _cofre"); para
+#   GNOME_HEADLESS_SECOES — quais seções a fumaça roda, na ordem (padrão "_turno_fundo _ditado_ocr _captura _recarga _cofre"); para
 #     repetir só a que se está mexendo, por exemplo GNOME_HEADLESS_SECOES=_captura
 #   GNOME_HEADLESS_MONITOR — monitores virtuais, um tamanho por palavra (padrão 1280x800): "2560x1600" dá para testar escala 2 e
 #     "1280x800 1024x768" sobe dois monitores lado a lado (a captura de tela, que tem uma janela por monitor)
@@ -1357,7 +1357,7 @@ _smoke() {
   # canários do CI, onde o que interessa é saber o que funciona em cada versão do GNOME) as seguintes ainda rodam e o
   # fim lista todas as que falharam; o resultado continua sendo falha.
   local secao falhas=""
-  for secao in ${GNOME_HEADLESS_SECOES:-_turno_fundo _ditado_ocr _captura _cofre}; do
+  for secao in ${GNOME_HEADLESS_SECOES:-_turno_fundo _ditado_ocr _captura _recarga _cofre}; do
     if ! "$secao" "$BASE"; then
       falhas="$falhas ${secao#_}"
       [ "${GNOME_HEADLESS_SMOKE_CONTINUAR:-0}" = 1 ] || break
@@ -1369,6 +1369,33 @@ _smoke() {
     exit 1
   fi
   echo "smoke: OK (GNOME $(cat "$BASE/shell-major.txt" 2>/dev/null || echo '?'), base=$BASE)"
+}
+
+# Recarga a quente com defeito no desligamento. A captura passa a lançar erro no `disable()` (como a versão que ficou
+# presa no Alt+P por horas, atendendo a tecla no lugar da nova) e o core.js é trocado. O erro tem que ser só registrado e
+# a versão nova tem que ficar com a tecla: sem a rede de segurança ela dizia "não consegui reservar" a cada conferida e
+# a cópia velha seguia atendendo o Alt+P até a pessoa sair da sessão.
+_recarga() {
+  local BASE="$1" log="$BASE/shell.log" mark copia
+  copia="$BASE/data/gnome-shell/extensions/clippit-corretor@clippit/core.js"
+  _conf "$BASE" 'captura = true'
+  _esperar_atalhos "$BASE" 'captura=1' || return 1
+  _exigir_ok "$BASE" recarga-quebrar.js || return 1
+  mark="$(_marca "$log")"
+  touch "$copia" # a extensão confere a data do core.js a cada segundo e recarrega
+  _esperar_log "$log" "$mark" 'erro ao desligar _captura: erro de teste do desligamento' || return 1
+  _esperar_log "$log" "$mark" 'core carregado' || return 1
+  _esperar_atalhos "$BASE" 'captura=1' || return 1
+  sleep 3 # a conferida das teclas roda a cada 2 s: se a velha ainda estivesse presa, a nova já teria reclamado
+  if tail -n +"$mark" "$log" | grep -q 'captura: não consegui reservar'; then
+    echo "smoke: recarga com defeito no desligamento: a versão nova não ficou com o Alt+P (a velha ficou presa nele)" >&2
+    tail -n +"$mark" "$log" | tail -12 >&2
+    return 1
+  fi
+  _conf "$BASE" 'captura = false'
+  _esperar_atalhos "$BASE" 'captura=0' || return 1
+  tail -n +"$mark" "$log" >"$BASE/recarga-tail.log"
+  _log_failures "$BASE/recarga-tail.log" "recarga a quente com defeito no desligamento" || return 1
 }
 
 # Depois de uma seção que falhou no meio (só no modo "continuar"): solta o que ela possa ter deixado preso para a
