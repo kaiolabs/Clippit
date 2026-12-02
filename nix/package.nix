@@ -90,7 +90,7 @@ let
     quickshell # clippit-shell (the interface outside GNOME)
     wtype
     grim
-    fd # file search where there is no tracker3 index
+    fd # the launcher's second, deeper file search (clippit-busca arquivos --profundo)
   ];
 
   scripts = [

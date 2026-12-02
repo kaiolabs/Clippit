@@ -4,7 +4,7 @@
     clippit-busca historico [TEXTO] [--colecao ID] [--app APP_ID] [--limite N] [--ids 1,2,3]
     clippit-busca texto ID
     clippit-busca colecoes
-    clippit-busca arquivos TEXTO
+    clippit-busca arquivos TEXTO [--pastas] [--profundo]
     clippit-busca copiar ID [--formato texto|html|arquivos]
     clippit-busca apagar ID
     clippit-busca fixar ID
@@ -15,6 +15,10 @@
         sem --dias apaga o registro inteiro; --limite/--dias sem número inteiro >= 1 saem com código 2
     clippit-busca navegador <consulta> [--limite N]
     clippit-busca emoji
+
+arquivos acha por nome, sem ligar para acento ou maiúscula: arquivos do índice do Tracker e abertos há pouco; com
+--pastas também pastas (favoritos, pastas do usuário, projetos, recentes); --profundo faz só a busca lenta por nome
+(fd) nas pastas favoritas e na pasta pessoal. Cada item: {uri, nome, pasta, tipo: arquivo|pasta, recente}.
 
 --ids devolve exatamente esses itens, na ordem dada (fixados pNNN ok); ignora inexistentes.
 Não combina com busca, coleção ou --app. texto ID imprime o conteúdo completo (imagem → vazio).
@@ -866,86 +870,6 @@ def emoji():
     return data
 
 
-def arquivos(query, limit=8):
-    q = query.lower().replace("\\", "").replace("'", "\\'")
-    sparql = (
-        "SELECT DISTINCT ?url WHERE { ?f nie:url ?url ; nfo:fileName ?n . "
-        f"FILTER(CONTAINS(LCASE(?n), '{q}')) }} ORDER BY DESC(nfo:fileLastModified(?f)) LIMIT {limit}"
-    )
-    try:
-        done = subprocess.run(
-            [
-                "tracker3",
-                "sparql",
-                "--dbus-service",
-                "org.freedesktop.Tracker3.Miner.Files",
-                "-q",
-                sparql,
-            ],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        done = None
-    if done is None or done.returncode != 0:
-        return arquivos_sem_indice(query, limit)
-    out = []
-    for line in done.stdout.splitlines():
-        line = line.strip()
-        if not line.startswith("file://"):
-            continue
-        path = urllib.parse.unquote(line[len("file://") :])
-        if not os.path.exists(path):
-            continue
-        out.append(
-            {
-                "uri": line,
-                "nome": os.path.basename(path),
-                "pasta": os.path.dirname(path).replace(os.path.expanduser("~"), "~", 1),
-            }
-        )
-    return out
-
-
-def arquivos_sem_indice(query, limit):
-    home = os.path.expanduser("~")
-    if shutil.which("fd"):
-        argv = [
-            "fd",
-            "--ignore-case",
-            "--fixed-strings",
-            "--max-results",
-            str(limit),
-            "--max-depth",
-            "6",
-            "--",
-            query,
-            home,
-        ]
-    else:
-        pattern = re.sub(r"([*?\[\\])", r"\\\1", query)
-        argv = ["find", home, "-maxdepth", "6", "-not", "-path", "*/.*", "-iname", f"*{pattern}*"]
-    try:
-        res = subprocess.run(argv, capture_output=True, text=True, timeout=4).stdout
-    except subprocess.TimeoutExpired as e:
-        res = (e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-    except OSError:
-        return []
-    out = []
-    for path in res.splitlines()[:limit]:
-        path = path.rstrip("/")
-        if path:
-            out.append(
-                {
-                    "uri": "file://" + urllib.parse.quote(path),
-                    "nome": os.path.basename(path),
-                    "pasta": os.path.dirname(path).replace(home, "~", 1),
-                }
-            )
-    return out
-
-
 def parse_copiar_argv(argv):
     id_ = ""
     formato = None
@@ -1064,8 +988,16 @@ def main():
     elif cmd == "colecoes":
         print(json.dumps(colecoes(), ensure_ascii=False))
     elif cmd == "arquivos":
-        arg = " ".join(sys.argv[2:]).strip()
-        print(json.dumps(arquivos(arg) if len(arg) >= 2 else [], ensure_ascii=False))
+        opcoes = {"--pastas", "--profundo"}
+        arg = " ".join(a for a in sys.argv[2:] if a not in opcoes).strip()
+        achados = []
+        if len(arg) >= 2:
+            from clippit_ia import arquivos_busca
+
+            if "--profundo" in sys.argv[2:]:
+                os.nice(10)  # a busca lenta não pode atrapalhar o que o computador está fazendo
+            achados = arquivos_busca.buscar(arg, pastas="--pastas" in sys.argv[2:], profundo="--profundo" in sys.argv[2:])
+        print(json.dumps(achados, ensure_ascii=False))
     elif cmd == "apagar":
         print(json.dumps({"ok": apagar(sys.argv[2] if len(sys.argv) > 2 else "")}))
     elif cmd == "emoji":
