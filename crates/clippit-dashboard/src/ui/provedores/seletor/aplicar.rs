@@ -4,6 +4,7 @@ use super::agente::{Agente, CHAVE_ACESSO, CHAVE_AGENTE_COMPLETO, CHAVE_MODO};
 use super::tarefas::Tarefa;
 use crate::ui::esforco::chave as chave_esforco;
 use crate::ui::ia_ref::{referencia_nuvem, TAREFAS};
+use rust_i18n::t;
 
 /// Leitura do conf para testes e para a janela (em produção usa `crate::ui::conf::get`).
 pub type LeConf = dyn Fn(&str) -> Option<String>;
@@ -24,7 +25,7 @@ fn esforco_normalizado(v: Option<String>) -> Option<String> {
 
 fn modelo_mudaria(tarefa: Tarefa, provedor: &str, modelo: &str, le: &LeConf) -> bool {
     let alvo = referencia_nuvem(provedor, modelo);
-    le(tarefa.2).unwrap_or_default().trim() != alvo
+    le(tarefa.1).unwrap_or_default().trim() != alvo
 }
 
 fn esforco_mudaria(
@@ -80,7 +81,7 @@ pub fn pares_gravacao(
             continue;
         }
         if muda_modelo {
-            out.push((tarefa.2.to_string(), alvo.clone()));
+            out.push((tarefa.1.to_string(), alvo.clone()));
         }
         if tem_menu_esforco {
             let chave = chave_esforco(tarefa.0);
@@ -127,9 +128,10 @@ pub fn decisao(
     acesso_novo: Option<&str>,
     modo_novo: Option<&str>,
 ) -> Decisao {
+    let rotulo_padrao = t!("dash.seletor.usar_este_modelo").into_owned();
     if let Some(motivo) = impedimento {
         return Decisao {
-            rotulo: "Usar este modelo".to_string(),
+            rotulo: rotulo_padrao,
             sensivel: false,
             dica: motivo.to_string(),
             explicacao: String::new(),
@@ -137,17 +139,17 @@ pub fn decisao(
     }
     if marcadas.is_empty() {
         return Decisao {
-            rotulo: "Usar este modelo".to_string(),
+            rotulo: rotulo_padrao,
             sensivel: false,
-            dica: "Escolha pelo menos uma tarefa em \"Usar em\".".to_string(),
+            dica: t!("dash.seletor.dica_escolha_tarefa").into_owned(),
             explicacao: String::new(),
         };
     }
     let Some(modelo) = modelo else {
         return Decisao {
-            rotulo: "Usar este modelo".to_string(),
+            rotulo: rotulo_padrao,
             sensivel: false,
-            dica: "Selecione um modelo na lista.".to_string(),
+            dica: t!("dash.seletor.dica_selecione_modelo").into_owned(),
             explicacao: String::new(),
         };
     };
@@ -166,43 +168,42 @@ pub fn decisao(
     }
 
     let rotulo = if marcadas.len() == 1 {
-        "Usar este modelo".to_string()
+        rotulo_padrao
     } else {
-        format!("Usar em {} tarefas", marcadas.len())
+        t!("dash.seletor.usar_em_n", n = marcadas.len()).into_owned()
     };
 
     let sensivel = mudam > 0 || agente_muda;
     let dica = if sensivel {
         if agente_muda && mudam == 0 {
-            "Vai gravar o acesso e o modo do agente.".to_string()
+            t!("dash.seletor.dica_gravar_agente").into_owned()
         } else if agente_muda {
-            format!("Vai atualizar {} tarefa(s) e o acesso do agente.", mudam)
+            t!("dash.seletor.dica_atualiza_agente", n = mudam).into_owned()
         } else if mudam == marcadas.len() {
             if marcadas.len() == 1 {
-                "Vai gravar este modelo (e o esforço escolhido) para a tarefa marcada.".to_string()
+                t!("dash.seletor.dica_gravar_um").into_owned()
             } else {
-                format!("Vai gravar este modelo para as {mudam} tarefas marcadas.")
+                t!("dash.seletor.dica_gravar_varios", n = mudam).into_owned()
             }
         } else {
-            format!(
-                "Só {} de {} tarefas marcadas mudariam; as outras já usam isso.",
-                mudam,
-                marcadas.len()
+            t!(
+                "dash.seletor.dica_parcial",
+                mudam = mudam,
+                total = marcadas.len()
             )
+            .into_owned()
         }
     } else if marcadas.len() == 1 {
-        "Nada a mudar: esta tarefa já usa este modelo e este esforço.".to_string()
+        t!("dash.seletor.nada_mudar_um").into_owned()
     } else {
-        "Nada a mudar: as tarefas marcadas já usam este modelo.".to_string()
+        t!("dash.seletor.nada_mudar_varios").into_owned()
     };
     let explicacao = if sensivel {
         String::new()
     } else if marcadas.len() == 1 {
-        "Para gravar, marque outra tarefa em \"Usar em\", escolha outro modelo ou mude o nível de esforço."
-            .to_string()
+        t!("dash.seletor.explicacao_marcar_outra").into_owned()
     } else {
-        "Para gravar, escolha outro modelo ou mude o nível de esforço. Cada tarefa marcada recebe o nível do menu."
-            .to_string()
+        t!("dash.seletor.explicacao_mudar_esforco").into_owned()
     };
 
     Decisao {
@@ -214,23 +215,34 @@ pub fn decisao(
 }
 
 /// Nomes curtos das tarefas, na ordem do painel, que usam `provedor:modelo`.
-pub fn tarefas_no_modelo(provedor: &str, modelo: &str, le: &LeConf) -> Vec<&'static str> {
+pub fn tarefas_no_modelo(provedor: &str, modelo: &str, le: &LeConf) -> Vec<String> {
     let alvo = referencia_nuvem(provedor, modelo);
     TAREFAS
         .iter()
-        .filter(|(_, _, chave)| le(chave).as_deref().map(str::trim) == Some(alvo.as_str()))
-        .map(|(_, nome, _)| *nome)
+        .filter(|(_, chave)| le(chave).as_deref().map(str::trim) == Some(alvo.as_str()))
+        .map(|(id, _)| crate::ui::ia_ref::nome_tarefa(id))
         .collect()
 }
 
-pub fn selo_lista(nomes: &[&str]) -> String {
+pub fn selo_lista(nomes: &[impl AsRef<str>]) -> String {
     if nomes.is_empty() {
         return String::new();
     }
+    let lista = nomes
+        .iter()
+        .map(|n| n.as_ref())
+        .collect::<Vec<_>>()
+        .join(", ");
     if nomes.len() <= 2 {
-        format!("Em uso: {}", nomes.join(", "))
+        t!("dash.seletor.em_uso_selo", tarefas = lista).into_owned()
     } else {
-        format!("Em uso: {}, +{}", nomes[..2].join(", "), nomes.len() - 2)
+        let primeiros: Vec<&str> = nomes.iter().take(2).map(|n| n.as_ref()).collect();
+        t!(
+            "dash.seletor.em_uso_selo_mais",
+            tarefas = primeiros.join(", "),
+            n = nomes.len() - 2
+        )
+        .into_owned()
     }
 }
 
@@ -238,7 +250,7 @@ pub fn linha_detalhes_usado_em(nomes: &[&str]) -> Option<String> {
     if nomes.is_empty() {
         return None;
     }
-    Some(format!("Usado em: {}", nomes.join(", ")))
+    Some(t!("dash.seletor.usado_em", tarefas = nomes.join(", ")).into_owned())
 }
 
 #[cfg(test)]
@@ -256,6 +268,10 @@ mod tests {
 
     #[test]
     fn botao_desligado_sem_tarefa_marcada() {
+        crate::ui::testes_i18n::com_idioma("pt", botao_desligado_sem_tarefa_marcada_corpo);
+    }
+
+    fn botao_desligado_sem_tarefa_marcada_corpo() {
         let le = mapa(&[]);
         let d = decisao(
             &[],
@@ -276,6 +292,10 @@ mod tests {
 
     #[test]
     fn mesmo_modelo_em_duas_tarefas_é_permitido() {
+        crate::ui::testes_i18n::com_idioma("pt", mesmo_modelo_em_duas_tarefas_é_permitido_corpo);
+    }
+
+    fn mesmo_modelo_em_duas_tarefas_é_permitido_corpo() {
         let le = mapa(&[
             ("modelo_chat", "groq:llama"),
             ("modelo_acoes", "openai:gpt"),
@@ -299,7 +319,7 @@ mod tests {
             None,
         );
         assert!(d.sensivel);
-        assert_eq!(d.rotulo, "Usar em 2 tarefas");
+        assert_eq!(d.rotulo, "Usar em 2 funções");
     }
 
     fn decidir_groq_llama(marcadas: &[Tarefa], le: &LeConf) -> Decisao {
@@ -320,6 +340,13 @@ mod tests {
 
     #[test]
     fn quando_nada_muda_a_dica_e_curta_e_o_resto_vai_no_balao() {
+        crate::ui::testes_i18n::com_idioma(
+            "pt",
+            quando_nada_muda_a_dica_e_curta_e_o_resto_vai_no_balao_corpo,
+        );
+    }
+
+    fn quando_nada_muda_a_dica_e_curta_e_o_resto_vai_no_balao_corpo() {
         let le = mapa(&[
             ("modelo_chat", "groq:llama"),
             ("modelo_acoes", "groq:llama"),
@@ -334,7 +361,7 @@ mod tests {
         assert!(varias.dica.chars().count() <= 64, "{}", varias.dica);
         assert!(varias
             .explicacao
-            .contains("Cada tarefa marcada recebe o nível"));
+            .contains("Cada função marcada recebe o nível"));
     }
 
     #[test]
@@ -451,13 +478,15 @@ mod tests {
 
     #[test]
     fn selo_lista_resume_onde_esta_em_uso() {
-        assert_eq!(
-            selo_lista(&["Chat com a IA", "Ações no texto"]),
-            "Em uso: Chat com a IA, Ações no texto"
-        );
-        assert_eq!(
-            selo_lista(&["Corretor", "Chat com a IA", "Doutor"]),
-            "Em uso: Corretor, Chat com a IA, +1"
-        );
+        crate::ui::testes_i18n::com_idioma("pt", || {
+            assert_eq!(
+                selo_lista(&["Chat com a IA", "Ações no texto"]),
+                "Em uso: Chat com a IA, Ações no texto"
+            );
+            assert_eq!(
+                selo_lista(&["Corretor", "Chat com a IA", "Doutor"]),
+                "Em uso: Corretor, Chat com a IA, +1"
+            );
+        });
     }
 }

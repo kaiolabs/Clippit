@@ -483,7 +483,8 @@ class AdaptadorCli(Adaptador):
             # O nome vai para a linha de comando do programa: nada que pareça outra opção.
             raise erros.ErroConfiguracao(
                 f"O nome do modelo para o {_rotulo_app(self.provedor)} não é válido: {modelo[:60]!r}. "
-                "Escolha de novo em Provedores de IA.", provedor=self.provedor.id)
+                "Escolha de novo em Configurações → Inteligência artificial → Nuvem e assinaturas.",
+                provedor=self.provedor.id)
 
         limitador = _LimitadorOnText(req.on_text)
         interpretador = fab(limitador)

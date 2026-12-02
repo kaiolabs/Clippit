@@ -11,7 +11,7 @@ only when you ask for a web search or turn on a provider under **AI Providers**.
 
 | | Default shortcut |
 |---|---|
-| **Launcher** — apps, files, websites, math and unit conversions, system controls, window tiling, emoji, snippets | `Alt+Space` |
+| **Launcher** — apps (found by what they do, in Portuguese or English, even with a typo), Settings panels, app actions, folders and files, websites, math and unit conversions, system controls, window tiling, emoji, snippets | `Alt+Space` |
 | **Clipboard history** — text, links, code, colors, files and images, with the app each copy came from; screenshots are OCR'd so you can search the text inside them; search by meaning; pin, transform, paste (as plain text or with formatting) | `Alt+C` |
 | **Paste queue** — collect several copies, then paste them in order | `Alt+Q` collects, `Alt+N` pastes |
 | **Your documents** *(opt-in)* — ask about the folders you choose; the local model answers with the passages it used | — |
@@ -20,6 +20,7 @@ only when you ask for a web search or turn on a provider under **AI Providers**.
 | **External agents** *(opt-in)* — an MCP server so Claude Code, Codex or Cursor can search your history and documents (read-only) | — |
 | **Global dictation** *(opt-in)* — speak in any app: the text is pasted into the focused field, or **Ditar para a IA** sends it to the chat | `Ctrl+Alt+V` records / stops |
 | **Read text from the screen** *(opt-in)* — drag a rectangle and the text in it is read locally (OCR) and copied | `Ctrl+Alt+R` |
+| **Screenshot tool** — the screen freezes, you drag an area and mark it up (pen, arrow, box, highlighter, text, numbered steps, mosaic), then copy or save it; the AI can read its text, hide emails, phone and ID numbers and keys, answer questions about it or translate it. It never uploads or shares anything by itself | `Alt+P` |
 | **Developer toolbox** — JSON, Base64, URL, hashes, UUID, timestamps, JWT decode and case conversions, right in the launcher | `>` in the launcher |
 | **Browser bookmarks and history** *(opt-in)* — matching bookmarks (and history) from Firefox and Chromium-based browsers in the launcher search | — |
 | **History vault** — API keys and passwords in an encrypted file, out of the history; moving a clip there erases every text copy (screenshots that show it are left alone); it locks itself when idle, on screen lock and on suspend | command **Cofre** (`atalho_cofre` optional) |
@@ -30,10 +31,11 @@ only when you ask for a web search or turn on a provider under **AI Providers**.
 | **Game mode** — moves the AI off the GPU; games are detected automatically | `Ctrl+Shift+E` |
 | **Doctor** — checks every part of Clippit every 2 minutes and fixes what breaks | — |
 
-Every shortcut can be changed in **Settings → Atalhos**, and the AI models in **Settings → Corretor**.
-The settings app also has a **Funcionalidades** page that explains each feature.
+Every shortcut can be changed in **Settings → Shortcuts**, and the AI models in **Settings → Artificial
+intelligence**. **Settings → Launcher → Feature guide** explains each feature.
 
-> The interface is in Brazilian Portuguese for now. Translations are welcome.
+> The settings app is available in English and Brazilian Portuguese (**Settings → General → Language**); the
+> rest of the interface is in Brazilian Portuguese for now. Translations are welcome.
 
 ## Requirements
 
@@ -73,8 +75,12 @@ itself when GNOME isn't running; with Nix, set `programs.clippit.quickshell = tr
 
 - `clippit-shell` starts it (the `clippit-shell` user service does it at login). It registers Alt+Space, Alt+C,
   Alt+I, Alt+A, Alt+K and Ctrl+Shift+E with Hyprland or Sway by itself, again after every config reload.
-  On niri, bind the keys in its config to `clippit-shell lancador`, `historico`, `ia`, `acoes`, `assistente`
-  and `modo_jogo`.
+  On niri, bind the keys in its config to `clippit-shell lancador`, `historico`, `ia`, `acoes`, `assistente`,
+  `modo_jogo` and `captura`.
+- The screenshot tool (`Alt+P`, on by default; `captura = false` frees the key) is a program of its own, `clippit-captura`, so it works
+  the same everywhere: Clippit takes the key by itself on GNOME, Hyprland and Sway. On niri, KDE and X11 bind any key
+  to `clippit-captura` (or `clippit-shell captura`) in your own config; there it takes the picture with `grim` on
+  wlroots compositors and with the desktop portal everywhere else.
 - `clippit-wl` reads and edits the focused text field (input-method-v2) and draws the badge next to the
   cursor. Only one input method can run at a time: it doesn't work together with fcitx5 or ibus.
 - Needs `quickshell`, `wtype`, `grim`, `wl-clipboard` (the Nix package brings them).
@@ -183,10 +189,10 @@ Notes for Nix:
 
 ## AI providers
 
-In **Settings → AI Providers** you can enable cloud models (OpenRouter, OpenAI, Anthropic, Gemini,
-Groq…), point at an OpenAI-compatible URL or use official CLIs (Claude Code, Codex). API keys live in
-the system keyring (or a protected file if no keyring is available). Cloud use stays **off** until you
-opt in.
+In **Settings → Artificial intelligence → Cloud and subscriptions** you can enable cloud models
+(OpenRouter, OpenAI, Anthropic, Gemini, Groq…), point at an OpenAI-compatible URL or use official CLIs
+(Claude Code, Codex). API keys live in the system keyring (or a protected file if no keyring is
+available). Cloud use stays **off** until you opt in.
 
 ## Privacy
 
@@ -197,7 +203,7 @@ opt in.
   document index are built from it and deleted along with it.
 - While cloud AI is off, none of your content is sent to cloud providers (including terminal chat mode);
   provider usage limits are only refreshed live with cloud on. See [Configuration](docs/configuration.md).
-- Cloud providers are only used if you enable them under AI Providers and assign them to a task.
+- Cloud providers are only used if you enable them under **Cloud and subscriptions** and assign them to a task.
 - The internet is also used when you ask (web search, news, exchange rates, weather) and to download
   models.
 - The AI never reads files that look like keys or passwords. On the launcher, anything that changes your
@@ -212,6 +218,14 @@ opt in.
   privacy rules. The one exception to "runs on your computer": if you also turn on cleanup of dictated text and
   the chat uses a cloud model, that text is sent to the provider. These features, the developer toolbox and the
   browser search exist only in the GNOME extension for now.
+- The **screenshot tool** is on by default but does nothing until you press its key (`Alt+P`); with `captura = false`
+  (**Settings → General → Screenshot**) it is off and the key is free for other programs. The picture of the screen
+  lives in memory and, for a moment, in a folder only you can read (deleted right after); there is no upload and no
+  share link. Mosaic and black bars really replace the pixels under them in the image that comes out (`Ctrl+Z`
+  undoes them only until you copy or save). Reading the text and hiding sensitive data run on your computer
+  (Tesseract); **Ask the AI** and **Translate** show first whether the question goes to a local model or to a cloud
+  provider, and a cloud provider only receives the selected image after you click to send it. What you copy is a
+  normal image on the clipboard, so the history can keep it under the usual rules (`privacy.enable_image_capture`).
 - **Browser search** is off until you turn it on; it only reads your bookmarks (and, if you choose, history),
   drops URLs that carry credentials or tokens, and never copies anything into the clipboard history.
 - The **history vault** keeps API keys and passwords in an encrypted file instead of the clipboard history
@@ -220,7 +234,7 @@ opt in.
   and while it is unlocked another program running as you can still ask the daemon for its contents (it locks
   itself when idle, when the screen locks and on suspend). **Mover para o cofre** erases the original everywhere in
   Clippit (pinned items and history rows) with SQLite secure delete, which is best effort on SSDs and
-  copy-on-write filesystems. It exists in the GNOME extension and in **Settings → Cofre**.
+  copy-on-write filesystems. It exists in the GNOME extension and in **Settings → Privacy → Vault**.
 
 ## Documentation
 

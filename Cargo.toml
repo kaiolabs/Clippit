@@ -6,6 +6,7 @@ members = [
     "crates/clippit-dashboard",
     "crates/clippit-popup",
     "crates/clippit-wl",
+    "crates/clippit-captura",
 ]
 resolver = "2"
 

@@ -9,6 +9,11 @@ Uso:
     clippit-correct --status
     clippit-correct --ocr imagem.png            → texto lido da imagem (Tesseract)
     clippit-correct --ocr-texto imagem.png      → só o texto plano da região (OCR por região)
+    clippit-correct --ocr-caixas imagem.png     → as palavras com a posição de cada uma, em pixels da imagem (JSON;
+                                                  a captura de tela usa para tapar dados sensíveis)
+    echo "pergunta" | clippit-correct --ver-imagem imagem.png → resposta da IA sobre a imagem (JSON); com visão
+                                                  ela vê a imagem, sem visão responde pelo texto lido (OCR)
+    clippit-correct --ver-imagem-destino        → para onde a pergunta vai (IA local ou nuvem) e se pode sair (JSON)
     clippit-correct --learned                   → resumo do que foi aprendido
     clippit-correct --prova                     → nota do corretor num conjunto de frases
     clippit-correct --exportar-treino           → junta o aprendido para ajuste fino (LoRA)
@@ -91,10 +96,12 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -1824,7 +1831,7 @@ def correct_chunk(text):
                 _escrever_corretor_aviso(
                     "provedor_erro",
                     f"Não consegui usar o modelo escolhido para o corretor. {erro.mensagem} "
-                    "Escolha outro modelo em Provedores de IA.",
+                    "Escolha outro modelo em Configurações → Inteligência artificial → Modelos locais.",
                 )
             return " ".join(_finaliza_corretor(words, " ".join(words), tipos))
         # Proteção: se o modelo "respondeu" em vez de corrigir, mantém o original.
@@ -1899,16 +1906,12 @@ def ocr_languages_from_config():
     return default
 
 
-def ocr_texto_plano(path):
-    """Lê texto de um print com o Tesseract (sem formatar conversa)."""
-    langs = ocr_languages_from_config()
+def _tesseract(src, langs, psm, formato=None):
+    """Roda o Tesseract (idiomas `langs`, modo de página `psm`) e devolve o que ele escreveu. `RuntimeError` com o
+    que a pessoa precisa fazer quando ele não está instalado ou falta o pacote de um idioma."""
+    argv = ["tesseract", src, "stdout", "-l", langs, "--psm", str(psm)] + ([formato] if formato else [])
     try:
-        proc = subprocess.run(
-            ["tesseract", path, "stdout", "-l", langs, "--psm", "6"],
-            capture_output=True,
-            text=True,
-            timeout=90,
-        )
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=90)
     except FileNotFoundError:
         raise RuntimeError(
             "O Tesseract não está instalado. Instale com: "
@@ -1923,7 +1926,105 @@ def ocr_texto_plano(path):
                 "Instale tesseract-ocr-por (e tesseract-ocr-eng se precisar de inglês)."
             )
         raise RuntimeError(err or "O Tesseract não conseguiu ler a imagem.")
-    return proc.stdout.strip()
+    return proc.stdout
+
+
+def ocr_texto_plano(path):
+    """Lê texto de um print com o Tesseract (sem formatar conversa)."""
+    return _tesseract(path, ocr_languages_from_config(), 6).strip()
+
+
+# Palavras que o Tesseract leu com menos confiança que isto (0 a 100) são ruído; as outras entram, até as de
+# letras pequenas: quem usa as caixas (tapar um e-mail) prefere uma palavra a mais a uma a menos.
+OCR_CONFIANCA_MINIMA = 20
+
+
+def _imagem_preparada(path):
+    """O Tesseract lê melhor texto escuro em fundo claro e maior: tira as cores, inverte o tema escuro e dobra o
+    tamanho (ImageMagick). Devolve (arquivo preparado ou None, largura e altura originais ou None)."""
+    try:
+        os.makedirs(RUN_DIR, mode=0o700, exist_ok=True)
+        info = subprocess.run(
+            ["convert", path, "-colorspace", "gray", "-format", "%[fx:mean] %w %h", "info:"],
+            capture_output=True, text=True, timeout=20).stdout.split()
+        media, largura, altura = float(info[0]), int(info[1]), int(info[2])
+        fd, preparado = tempfile.mkstemp(prefix="ocr-caixas-", suffix=".png", dir=RUN_DIR)
+        os.close(fd)
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None, None
+    ops = ["-colorspace", "gray"] + (["-negate"] if media < 0.5 else []) + ["-resize", "200%"]
+    try:
+        subprocess.run(["convert", path, *ops, preparado], check=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        os.unlink(preparado)
+        return None, (largura, altura)
+    return preparado, (largura, altura)
+
+
+def ocr_caixas(path):
+    """As palavras de um print com a posição de cada uma, em pixels da imagem original (a captura de tela usa para
+    tapar o que for sensível). Devolve:
+
+        {"largura": L, "altura": A, "linhas": [{"texto", "x", "y", "largura", "altura",
+                                                "palavras": [{"texto", "x", "y", "largura", "altura", "confianca"}]}]}
+
+    O Tesseract lê a imagem preparada (maior, sem cor), então as posições voltam à escala da original pela razão
+    entre as duas. O modo de página é o 11 (texto espalhado): print tem tabela, botão e menu, e o modo de página
+    inteira (4, o da conversa) joga fora o que não está em coluna."""
+    preparado, original = _imagem_preparada(path)
+    try:
+        tsv = _tesseract(preparado or path, ocr_languages_from_config(), 11, "tsv")
+    finally:
+        if preparado:
+            os.unlink(preparado)
+    palavras, pagina = [], None
+    for linha in tsv.splitlines()[1:]:
+        c = linha.split("\t", 11)
+        if len(c) < 12:
+            continue
+        try:
+            nivel, esq, topo, larg, alt = int(c[0]), int(c[6]), int(c[7]), int(c[8]), int(c[9])
+            confianca = float(c[10])
+        except ValueError:
+            continue
+        if nivel == 1:
+            pagina = (larg, alt)
+        texto = c[11].strip()
+        if nivel != 5 or not texto or confianca < OCR_CONFIANCA_MINIMA or larg <= 0 or alt <= 0:
+            continue
+        palavras.append(((int(c[2]), int(c[3]), int(c[4])), texto, esq, topo, larg, alt, confianca))
+    # A razão entre a imagem lida e a original: a medida das duas (se o ImageMagick não preparou nada, é 1).
+    largura, altura = original or pagina or (0, 0)
+    fx = pagina[0] / largura if pagina and largura else (2.0 if preparado else 1.0)
+    fy = pagina[1] / altura if pagina and altura else (2.0 if preparado else 1.0)
+    if not original and pagina:
+        largura, altura = round(pagina[0] / fx), round(pagina[1] / fy)
+
+    def caixa(esq, topo, larg, alt):
+        x, y = max(0, round(esq / fx)), max(0, round(topo / fy))
+        w, h = max(1, round(larg / fx)), max(1, round(alt / fy))
+        if largura:
+            x = min(x, largura - 1)
+            w = min(w, largura - x)
+        if altura:
+            y = min(y, altura - 1)
+            h = min(h, altura - y)
+        return x, y, w, h
+
+    linhas = {}
+    for chave, texto, esq, topo, larg, alt, confianca in palavras:
+        x, y, w, h = caixa(esq, topo, larg, alt)
+        linhas.setdefault(chave, []).append(
+            {"texto": texto, "x": x, "y": y, "largura": w, "altura": h, "confianca": round(confianca, 1)})
+    saida = []
+    for itens in linhas.values():
+        itens.sort(key=lambda w: w["x"])
+        x0, y0 = min(w["x"] for w in itens), min(w["y"] for w in itens)
+        x1, y1 = max(w["x"] + w["largura"] for w in itens), max(w["y"] + w["altura"] for w in itens)
+        saida.append({"texto": " ".join(w["texto"] for w in itens), "x": x0, "y": y0, "largura": x1 - x0,
+                      "altura": y1 - y0, "palavras": itens})
+    saida.sort(key=lambda ln: (ln["y"], ln["x"]))
+    return {"largura": largura, "altura": altura, "linhas": saida}
 
 
 def ocr_image(path, my_names=()):
@@ -5591,6 +5692,167 @@ def assist(payload):
     return json.dumps({"opcoes": clean or [reply]}, ensure_ascii=False)
 
 
+class PedidoRecusado(Exception):
+    """O servidor não pôde atender o pedido por um motivo que a pessoa entende (pergunta vazia, imagem que não
+    existe, nada para responder com): vira um 400 com o texto, que é o que a tela mostra."""
+
+
+VER_IMAGEM_MAX_BYTES = 40 * 1024 * 1024  # um print 4K em PNG tem uns 10 MB
+VER_IMAGEM_SYSTEM = (
+    "Você é o assistente de capturas de tela do Clippit. A pessoa recortou um pedaço da tela e faz uma pergunta "
+    "sobre ele. Responda no idioma da pergunta, curto e prático, só com o que aparece na imagem. Se a imagem não "
+    "mostra o que foi perguntado, diga isso em vez de adivinhar. Nunca invente números, nomes ou dados. "
+    "O texto lido por OCR, quando vem junto, pode ter erros: confie na imagem."
+)
+
+
+def imagem_valida(caminho):
+    """O caminho completo de uma imagem de verdade (PNG, JPEG ou WebP) que cabe no limite, ou `PedidoRecusado`. O
+    servidor não lê qualquer arquivo que um pedido apontar: só o que começa como imagem."""
+    caminho = os.path.realpath(os.path.expanduser(str(caminho or "")))
+    try:
+        tamanho = os.path.getsize(caminho) if os.path.isfile(caminho) else 0
+        with open(caminho, "rb") as f:
+            cabeca = f.read(12)
+    except OSError:
+        tamanho, cabeca = 0, b""
+    if not tamanho:
+        raise PedidoRecusado("Não achei a imagem para perguntar sobre ela.")
+    eh_imagem = (cabeca.startswith(b"\x89PNG\r\n\x1a\n") or cabeca.startswith(b"\xff\xd8\xff")
+                 or (cabeca[:4] == b"RIFF" and cabeca[8:12] == b"WEBP"))
+    if not eh_imagem:
+        raise PedidoRecusado("Este arquivo não é uma imagem (PNG, JPEG ou WebP).")
+    if tamanho > VER_IMAGEM_MAX_BYTES:
+        raise PedidoRecusado("A imagem é grande demais para perguntar sobre ela (o limite é 40 MB).")
+    return caminho
+
+
+def _imagem_em_base64(caminho, lado):
+    """A imagem em PNG, reduzida a no máximo `lado` px no maior lado (ImageMagick), em base64 para ir na pergunta.
+    Sem o ImageMagick vai a original, se for pequena."""
+    import base64
+
+    pequeno = os.path.join(RUN_DIR, f"ver-imagem-{os.getpid()}-{threading.get_ident()}.png")
+    try:
+        os.makedirs(RUN_DIR, mode=0o700, exist_ok=True)
+        subprocess.run(["convert", caminho, "-resize", f"{lado}x{lado}>", pequeno], check=True, timeout=30)
+        with open(pequeno, "rb") as f:
+            return base64.b64encode(f.read()).decode()
+    except (OSError, subprocess.SubprocessError):
+        if os.path.getsize(caminho) > 3 * 1024 * 1024:
+            raise PedidoRecusado(
+                "Não consegui reduzir a imagem para a IA ver. Instale o ImageMagick: sudo apt install imagemagick"
+            ) from None
+        with open(caminho, "rb") as f:
+            return base64.b64encode(f.read()).decode()
+    finally:
+        if os.path.exists(pequeno):
+            os.unlink(pequeno)
+
+
+def visao_local_possivel(cfg):
+    """O modelo local poderia ver imagens neste computador (placa NVIDIA, arquivo de visão no lugar e `visao`
+    ligada)? Não olha se a placa está livre agora: se estiver ocupada, a pergunta cai no texto lido da imagem. Quem
+    decide de verdade é `Runtime.can_vision`, no servidor."""
+    if not config_on(cfg, "visao", True) or not nvidia_state():
+        return False
+    return os.path.exists(mmproj_for(model_for("chat") or cfg["model"] or cfg["model_gpu"]))
+
+
+def destino_ver_imagem():
+    """Para onde a pergunta sobre uma imagem vai e se pode ir: o que a pessoa lê antes de enviar. Só olha a
+    configuração, sem subir modelo nem falar com a nuvem.
+
+    `local`/`nuvem` dizem onde ela é respondida (`provedor` e `modelo` são os nomes que a tela mostra), `visao` se
+    o modelo escolhido deve enxergar a imagem (senão responde pelo texto lido dela, `ocr`) e `pode_enviar` falso
+    com o motivo em `aviso` quando algo impede (IA desligada, nuvem desligada, modelo mal configurado)."""
+    base = {"pode_enviar": False, "aviso": "", "local": False, "nuvem": False, "provedor": "", "modelo": "",
+            "visao": False, "ocr": shutil.which("tesseract") is not None}
+    if not ai_on("chat"):
+        return {**base, "aviso": AI_OFF_MSG}
+    rotulo = IA.rotulo("chat")
+    if not rotulo["valido"]:
+        return {**base, "aviso": f"O modelo escolhido para o chat não existe nos provedores ({rotulo['curto']}). "
+                                 "Veja Configurações → Inteligência artificial."}
+    base.update(local=rotulo["local"], nuvem=rotulo["nuvem"], provedor=rotulo["provedor"], modelo=rotulo["modelo"])
+    if rotulo["local"]:
+        return {**base, "pode_enviar": True, "visao": visao_local_possivel(load_config())}
+    provedor = IA.alvo("chat").provedor
+    try:
+        IA.guarda.exigir_nuvem(provedor)
+    except ia_erros.ErroNuvemDesligada as erro:
+        return {**base, "aviso": erro.mensagem, "visao": provedor.capacidade("visao")}
+    return {**base, "pode_enviar": True, "visao": provedor.capacidade("visao")}
+
+
+def ver_imagem(payload):
+    """Uma pergunta sobre uma imagem (a captura de tela): uma rodada só, sem ferramentas e sem histórico, na
+    tarefa `chat`. Com visão (o modelo local com o arquivo de visão, ou um da nuvem que enxerga) o modelo vê a
+    imagem; sem, responde pelo texto lido dela (OCR). A nuvem só vale com o interruptor ligado: quem confere é a
+    `Guarda`, que também conta o pedido. Devolve JSON: `resposta`, `modo` ("visao" ou "texto") e `destino`."""
+    pergunta = str(payload.get("pergunta") or "").strip()[:4000]
+    if not pergunta:
+        raise PedidoRecusado("Escreva uma pergunta sobre a imagem.")
+    imagem = imagem_valida(payload.get("imagem"))
+    if not ai_on("chat"):
+        raise PedidoRecusado(AI_OFF_MSG)
+    IA.preparar("chat")
+    vendo = bool(IA.tem_visao("chat"))
+    # Com o modelo local (pequeno) o texto lido ajuda mesmo vendo a imagem; um modelo da nuvem que enxerga lê
+    # sozinho, então nem gasta tempo com o OCR.
+    ocr, falha_ocr = "", ""
+    if not vendo or IA.eh_local("chat"):
+        try:
+            ocr = ocr_texto_plano(imagem)[:6000]
+        except RuntimeError as erro:
+            falha_ocr = str(erro)
+    texto = pergunta + (f"\n\n[Texto lido da imagem (OCR, pode ter erros)]\n{ocr}" if ocr else "")
+    if vendo:
+        lado = 1280 if IA.eh_local("chat") else 1600
+        conteudo = [{"type": "text", "text": texto},
+                    {"type": "image_url",
+                     "image_url": {"url": "data:image/png;base64," + _imagem_em_base64(imagem, lado)}}]
+    elif ocr:
+        conteudo = texto + "\n\n(Você não vê a imagem agora: responda só pelo texto lido dela.)"
+    else:
+        raise PedidoRecusado(
+            falha_ocr or "O modelo escolhido não enxerga imagens e o Tesseract não achou texto nesta captura. "
+                         "Escolha um modelo com visão em Configurações → Inteligência artificial.")
+    resposta = IA.completar("chat", {
+        "messages": [{"role": "system", "content": VER_IMAGEM_SYSTEM}, {"role": "user", "content": conteudo}],
+        "temperature": 0.2, "max_tokens": 900,
+        "chat_template_kwargs": {"enable_thinking": False}, "id_slot": 1,  # só o modelo local usa estes dois
+    }, stream=False, timeout=240)["content"].strip()
+    if not resposta:
+        raise PedidoRecusado("A IA não devolveu resposta. Tente de novo.")
+    return json.dumps({"resposta": resposta, "modo": "visao" if vendo else "texto",
+                       "destino": destino_ver_imagem()}, ensure_ascii=False)
+
+
+def ver_imagem_cliente(caminho, entrada, cfg):
+    """O `--ver-imagem` de linha de comando: confere o que dá para conferir sem o servidor e entrega a pergunta a
+    ele (que é quem tem o modelo). A pergunta vem como texto ou como `{"pergunta": "..."}`."""
+    texto = (entrada or "").strip()
+    pergunta = texto
+    if texto.startswith("{"):
+        try:
+            pergunta = str(json.loads(texto).get("pergunta") or "").strip()
+        except (ValueError, AttributeError):
+            pass
+    if not pergunta:
+        raise RuntimeError("Escreva uma pergunta sobre a imagem.")
+    imagem = imagem_valida(caminho) if caminho else None
+    if not imagem:
+        raise RuntimeError("Faltou dizer qual imagem: clippit-correct --ver-imagem imagem.png")
+    destino = destino_ver_imagem()
+    if not destino["pode_enviar"]:
+        raise RuntimeError(destino["aviso"] or "A pergunta não pode ser enviada agora.")
+    try:
+        return correct(json.dumps({"pergunta": pergunta, "imagem": imagem}, ensure_ascii=False), cfg, "/ver-imagem")
+    except urllib.error.HTTPError as erro:
+        raise RuntimeError(erro.read().decode("utf-8", "replace").strip()[:300] or str(erro)) from None
+
+
 class Runtime:
     """Os processos do modelo, dentro do servidor. Visão e busca sobem só quando precisa."""
 
@@ -5889,6 +6151,8 @@ def serve(cfg):
                         result = diagnose(json.loads(text))
                     elif self.path == "/transform":
                         result = transform_text(json.loads(text))
+                    elif self.path == "/ver-imagem":
+                        result = ver_imagem(json.loads(text))
                     elif self.path == "/facts":
                         result = "ok"
                         threading.Thread(target=lambda d=json.loads(text): (time.sleep(1), extract_facts(d)),
@@ -5901,6 +6165,8 @@ def serve(cfg):
                 # A IA (local ou da nuvem) não atendeu. 502 + o motivo para a pessoa ler; o "[IA]" separa isso de
                 # um defeito do servidor (500), que o doutor trata de outro jeito.
                 body, code = f"[IA] {e}".encode(), 502
+            except PedidoRecusado as e:
+                body, code = str(e).encode(), 400
             except Exception as e:
                 traceback.print_exc()
                 body, code = _mensagem_erro_interno(e).encode(), 500
@@ -6065,10 +6331,10 @@ def perguntar_cliente(entrada, cfg):
 
 def correct(text, cfg, path="/correct"):
     # Perguntas à IA usam várias ferramentas e podem levar minutos.
-    timeout = 480 if path == "/ask" else (240 if path == "/transform" else 90)
+    timeout = 480 if path == "/ask" else (240 if path in ("/transform", "/ver-imagem") else 90)
     # Pergunta e ação no texto gastam o pedido da nuvem (e a pergunta mexe no computador): se o servidor caiu depois
     # de receber, o pedido pode já ter sido feito, e repetir seria pagar duas vezes.
-    repetir_se_caiu = path not in ("/ask", "/transform")
+    repetir_se_caiu = path not in ("/ask", "/transform", "/ver-imagem")
     for attempt in range(2):
         ensure_server(cfg)
         req = urllib.request.Request(f"{PIPE_URL}{path}", text.encode(),
@@ -6352,6 +6618,20 @@ def main():
         except RuntimeError as e:
             sys.stderr.write(str(e))
             sys.exit(2)
+    elif arg == "--ocr-caixas":
+        try:
+            sys.stdout.write(json.dumps(ocr_caixas(os.path.abspath(sys.argv[2])), ensure_ascii=False))
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            sys.stderr.write(str(e))
+            sys.exit(2)
+    elif arg == "--ver-imagem":
+        try:
+            sys.stdout.write(ver_imagem_cliente(sys.argv[2] if len(sys.argv) > 2 else "", sys.stdin.read(), cfg))
+        except (RuntimeError, PedidoRecusado, OSError, subprocess.TimeoutExpired) as e:
+            sys.stderr.write(str(e))
+            sys.exit(2)
+    elif arg == "--ver-imagem-destino":
+        print(json.dumps(destino_ver_imagem(), ensure_ascii=False))
     elif arg == "--transcrever":
         try:
             sys.stdout.write(transcribe(sys.argv[2]))

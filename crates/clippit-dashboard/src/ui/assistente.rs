@@ -1,14 +1,24 @@
-//! Página "Assistente": o Alt+K que lê a conversa da tela e sugere a resposta.
-//! Seus nomes vão para o corretor.conf; os contextos são arquivos .md em
-//! ~/.config/clippit/contextos (1ª linha opcional "apps: whatsapp, slack").
+//! Assistente de resposta: sugere a próxima mensagem a partir da conversa em foco.
 
-use super::conf;
-use super::corretor::{key_row, switch_row};
+use crate::ui::conf;
+use crate::ui::kit::ajustes;
+use crate::ui::kit::arquivos;
+use crate::ui::kit::dialogos;
+use crate::ui::kit::linhas::{
+    botao, grupo, grupo_com_acao, linha_acao, linha_info, linha_liga_conf, linha_link, linha_texto,
+    nota, Estilo,
+};
+use crate::ui::kit::nav::Destino;
+use crate::ui::kit::Pagina;
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
+use rust_i18n::t;
 use std::cell::RefCell;
 use std::rc::Rc;
+
+/// Função sem argumentos que várias partes da página guardam (atualizar um resumo, refazer uma lista).
+type Refazer = Rc<dyn Fn()>;
 
 struct Ctx {
     name: String,
@@ -54,52 +64,34 @@ fn load_contexts() -> Vec<Ctx> {
     out
 }
 
-fn fill(group: &adw::PreferencesGroup, rows: &Rc<RefCell<Vec<adw::ActionRow>>>) {
-    for r in rows.borrow_mut().drain(..) {
-        group.remove(&r);
-    }
-    let contexts = load_contexts();
-    if contexts.is_empty() {
-        let row = adw::ActionRow::new();
-        row.set_title("Nenhum contexto ainda");
-        row.set_subtitle("Crie um abaixo, ou pelo próprio painel do Alt+K");
-        group.add(&row);
-        rows.borrow_mut().push(row);
-        return;
-    }
-    for ctx in contexts {
-        let row = adw::ActionRow::new();
-        row.set_title(&ctx.name);
-        let auto = if ctx.apps.is_empty() {
-            "Escolha manual".to_string()
-        } else {
-            format!("Automático em: {}", ctx.apps.join(", "))
-        };
-        row.set_subtitle(&if ctx.preview.is_empty() {
-            auto
-        } else {
-            format!("{auto}  ·  {}", ctx.preview)
-        });
-        let edit = gtk::Button::from_icon_name("document-edit-symbolic");
-        edit.add_css_class("clip-icon");
-        edit.set_valign(gtk::Align::Center);
-        edit.set_tooltip_text(Some("Editar"));
-        let path = ctx.path.clone();
-        edit.connect_clicked(move |_| conf::open(&path));
-        row.add_suffix(&edit);
-        row.set_activatable_widget(Some(&edit));
-        group.add(&row);
-        rows.borrow_mut().push(row);
+fn subtitulo_contexto(ctx: &Ctx) -> String {
+    let auto = if ctx.apps.is_empty() {
+        t!("dash.assistente.contextos_auto_manual").to_string()
+    } else {
+        t!(
+            "dash.assistente.contextos_auto_em",
+            apps = ctx.apps.join(", ")
+        )
+        .to_string()
+    };
+    if ctx.preview.is_empty() {
+        auto
+    } else {
+        format!("{auto} · {}", ctx.preview)
     }
 }
 
-fn learned() -> (u64, u64, u64, u64, u64, std::path::PathBuf) {
+fn learned_json() -> (u64, u64, u64, u64, u64, std::path::PathBuf) {
     let cmd = clippit_core::tools::tool("clippit-correct");
-    let out = std::process::Command::new(cmd).arg("--learned").output();
+    let out = std::process::Command::new(&cmd).arg("--learned").output();
     let text = out
+        .as_ref()
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
         .unwrap_or_default();
-    // JSON pequeno e fixo: {"respostas": 3, "editadas": 1, "palavras": 2, "trocas": 4, "pasta": "..."}
+    let servico_ok = out.as_ref().map(|o| o.status.success()).unwrap_or(false);
+    if !servico_ok && text.is_empty() {
+        eprintln!("assistente: serviço indisponível ao ler aprendizado");
+    }
     let num = |key: &str| -> u64 {
         text.split(&format!("\"{key}\": "))
             .nth(1)
@@ -121,210 +113,353 @@ fn learned() -> (u64, u64, u64, u64, u64, std::path::PathBuf) {
     )
 }
 
-fn learning_group(window_hint: &gtk::Widget) -> adw::PreferencesGroup {
-    let group = adw::PreferencesGroup::new();
-    group.set_title("Aprendizado");
-    group.set_description(Some(
-        "O Clippit aprende com você, tudo no seu computador: as respostas que você insere viram exemplo \
-         para as próximas, as palavras que você ignora no corretor entram no seu dicionário e as trocas \
-         que você aceita várias vezes passam a sair sozinhas.",
-    ));
-    group.add(&switch_row(
-        "Aprender com o que eu uso",
-        "Desligado: não guarda nada novo (o que já foi aprendido continua valendo)",
-        "starred-symbolic",
-        "aprender",
-        true,
-    ));
+fn resumo_aprendido() -> String {
+    let (resp, edit, words, fixes, ppl, _) = learned_json();
+    t!(
+        "dash.assistente.aprendido_resumo",
+        resp = resp,
+        edit = edit,
+        ppl = ppl,
+        words = words,
+        fixes = fixes
+    )
+    .to_string()
+}
 
-    let summary = adw::ActionRow::new();
-    summary.set_title("O que já foi aprendido");
-    let open = gtk::Button::with_label("Ver arquivos");
-    open.add_css_class("clip-btn");
-    open.set_valign(gtk::Align::Center);
-    let clear = gtk::Button::with_label("Apagar tudo");
-    clear.add_css_class("clip-btn");
-    clear.set_valign(gtk::Align::Center);
-    summary.add_suffix(&open);
-    summary.add_suffix(&clear);
-    group.add(&summary);
+fn sanitize_name(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .map(|c| if "/\\:*?\"<>|".contains(c) { '-' } else { c })
+        .collect()
+}
 
-    // Treino (LoRA): junta o aprendido num arquivo; avisa quando já é suficiente.
-    let train = adw::ActionRow::new();
-    train.set_title("Dados para treinar o modelo");
-    train.set_subtitle("Com umas 300 respostas e correções guardadas dá para fazer um ajuste fino (LoRA) do modelo com o seu jeito");
-    let export = gtk::Button::with_label("Exportar");
-    export.add_css_class("clip-btn");
-    export.set_valign(gtk::Align::Center);
-    {
-        let train = train.clone();
-        export.connect_clicked(move |_| {
-            let cmd = clippit_core::tools::tool("clippit-correct");
-            if let Ok(o) = std::process::Command::new(cmd)
-                .arg("--exportar-treino")
-                .output()
-            {
-                let text = String::from_utf8_lossy(&o.stdout).trim().to_string();
-                train.set_subtitle(&text.replace('\n', " "));
+fn criar_contexto(nome: &str) -> Option<std::path::PathBuf> {
+    let name = sanitize_name(nome);
+    if name.is_empty() {
+        return None;
+    }
+    let dir = conf::contexts_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join(format!("{name}.md"));
+    if !path.exists() {
+        let _ = std::fs::write(
+            &path,
+            "apps: \nDescreva o tom e quem você é nesta conversa.\n\nInformações que a IA pode usar:\n- \n\nRegras:\n- \n",
+        );
+    }
+    Some(path)
+}
+
+fn janela_novo_contexto(origem: &impl IsA<gtk::Widget>, ao_criar: Refazer) {
+    let win = adw::Window::new();
+    win.set_title(Some(&t!("dash.assistente.contextos_novo_titulo")));
+    win.set_modal(true);
+    win.set_default_size(420, 200);
+    win.add_css_class("clippit-dashboard");
+    if let Some(pai) = crate::ui::janela_de_cima(origem) {
+        win.set_transient_for(Some(&pai));
+    }
+
+    let campo = adw::EntryRow::new();
+    campo.set_title(&t!("dash.assistente.contextos_novo_campo"));
+    campo.set_show_apply_button(true);
+    campo.set_margin_start(16);
+    campo.set_margin_end(16);
+    campo.set_margin_top(8);
+    campo.set_margin_bottom(8);
+
+    let tentar_criar = {
+        let (win, campo, ao_criar) = (win.clone(), campo.clone(), ao_criar.clone());
+        Rc::new(move || {
+            if let Some(path) = criar_contexto(&campo.text()) {
+                conf::open(&path);
+                ao_criar();
+                win.close();
+            }
+        })
+    };
+    campo.connect_apply({
+        let tentar = tentar_criar.clone();
+        move |_| tentar()
+    });
+    campo.connect_activate({
+        let tentar = tentar_criar.clone();
+        move |_| tentar()
+    });
+
+    let barra = adw::HeaderBar::new();
+    let fechar = gtk::Button::with_label(&t!("kit.cancelar"));
+    fechar.connect_clicked({
+        let win = win.clone();
+        move |_| win.close()
+    });
+    barra.pack_end(&fechar);
+    let ok = gtk::Button::with_label(&t!("dash.assistente.contextos_novo_criar"));
+    ok.add_css_class("suggested-action");
+    ok.connect_clicked({
+        let tentar = tentar_criar.clone();
+        move |_| tentar()
+    });
+    barra.pack_end(&ok);
+
+    let raiz = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    raiz.append(&barra);
+    raiz.append(&campo);
+    win.set_content(Some(&raiz));
+    win.present();
+    campo.grab_focus();
+}
+
+fn preencher_contextos(grupo: &adw::PreferencesGroup, linhas: &Rc<RefCell<Vec<adw::ActionRow>>>) {
+    for r in linhas.borrow_mut().drain(..) {
+        grupo.remove(&r);
+    }
+    let contexts = load_contexts();
+    if contexts.is_empty() {
+        let row = linha_info(
+            &t!("dash.assistente.contextos_vazio_titulo"),
+            &t!("dash.assistente.contextos_vazio_desc"),
+        );
+        grupo.add(&row);
+        linhas.borrow_mut().push(row);
+        return;
+    }
+    for ctx in contexts {
+        let row = adw::ActionRow::new();
+        row.set_title(&ctx.name);
+        row.set_subtitle(&subtitulo_contexto(&ctx));
+        let edit = gtk::Button::from_icon_name("document-edit-symbolic");
+        edit.add_css_class("flat");
+        edit.set_valign(gtk::Align::Center);
+        edit.set_tooltip_text(Some(&t!("dash.assistente.contextos_editar")));
+        edit.update_property(&[gtk::accessible::Property::Label(&t!(
+            "dash.assistente.contextos_editar"
+        ))]);
+        let path_edit = ctx.path.clone();
+        edit.connect_clicked(move |_| conf::open(&path_edit));
+        let rm = gtk::Button::from_icon_name("user-trash-symbolic");
+        rm.add_css_class("flat");
+        rm.set_valign(gtk::Align::Center);
+        rm.set_tooltip_text(Some(&t!("dash.assistente.contextos_apagar")));
+        rm.update_property(&[gtk::accessible::Property::Label(&t!(
+            "dash.assistente.contextos_apagar"
+        ))]);
+        let (grupo_rm, linhas_rm, nome, path) = (
+            grupo.clone(),
+            linhas.clone(),
+            ctx.name.clone(),
+            ctx.path.clone(),
+        );
+        rm.connect_clicked({
+            let path = path.clone();
+            let grupo_rm = grupo_rm.clone();
+            let linhas_rm = linhas_rm.clone();
+            move |b| {
+                let path = path.clone();
+                let grupo_rm = grupo_rm.clone();
+                let linhas_rm = linhas_rm.clone();
+                dialogos::confirmar(
+                    b,
+                    &t!("dash.assistente.contextos_apagar_titulo", nome = nome),
+                    &t!("dash.assistente.contextos_apagar_corpo"),
+                    &t!("dash.assistente.contextos_apagar_confirmar"),
+                    true,
+                    move || {
+                        let _ = std::fs::remove_file(&path);
+                        preencher_contextos(&grupo_rm, &linhas_rm);
+                    },
+                );
             }
         });
+        row.add_suffix(&edit);
+        row.add_suffix(&rm);
+        row.set_activatable_widget(Some(&edit));
+        grupo.add(&row);
+        linhas.borrow_mut().push(row);
     }
-    train.add_suffix(&export);
-    group.add(&train);
-
-    let refresh = {
-        let summary = summary.clone();
-        let clear = clear.clone();
-        move || {
-            let (resp, edit, words, fixes, ppl, _) = learned();
-            summary.set_subtitle(&format!(
-                "{resp} respostas guardadas ({edit} editadas por você) · {ppl} pessoas com anotações · \
-                 {words} palavras no seu dicionário · {fixes} trocas aprendidas"
-            ));
-            clear.set_sensitive(resp + words + fixes + ppl > 0);
-        }
-    };
-    refresh();
-    open.connect_clicked(|_| {
-        let (.., dir) = learned();
-        let _ = std::fs::create_dir_all(&dir);
-        conf::open(&dir);
-    });
-    {
-        let refresh = refresh.clone();
-        let hint = window_hint.clone();
-        clear.connect_clicked(move |_| {
-            let dialog = adw::MessageDialog::new(
-                hint.root().and_downcast_ref::<gtk::Window>(),
-                Some("Apagar tudo o que foi aprendido?"),
-                Some("As respostas guardadas, as anotações sobre pessoas, o seu dicionário, as trocas aprendidas e as frases da prova serão apagados. Não dá para desfazer."),
-            );
-            dialog.add_response("cancel", "Cancelar");
-            dialog.add_response("clear", "Apagar");
-            dialog.set_response_appearance("clear", adw::ResponseAppearance::Destructive);
-            let refresh = refresh.clone();
-            dialog.connect_response(None, move |_, resp| {
-                if resp == "clear" {
-                    let (.., dir) = learned();
-                    let _ = std::fs::remove_dir_all(&dir);
-                    refresh();
-                }
-            });
-            dialog.present();
-        });
-    }
-    // Atualiza ao voltar para a página.
-    summary.connect_map(move |_| refresh());
-    group
 }
 
 pub fn create_page() -> gtk::Widget {
-    // PreferencesPage já rola sozinha; outra ScrolledWindow em volta fazia o
-    // conteúdo encolher até a largura mínima.
-    let page = adw::PreferencesPage::new();
-    page.set_hexpand(true);
-    page.set_vexpand(true);
+    let tecla = super::atalhos::pretty(&super::atalhos::current("assistente"));
+    let desc = t!("dash.assistente.pagina_desc", atalho = tecla);
 
-    // ---- Você
-    let you = adw::PreferencesGroup::new();
-    you.set_title("Assistente de resposta");
-    you.set_description(Some(
-        "Alt+K lê a conversa da janela em foco e sugere a sua próxima mensagem. O print é apagado logo depois de lido.",
+    let voce = grupo(&t!("dash.assistente.como_funciona_grupo"), None);
+    voce.add(&linha_link(
+        &t!("dash.assistente.atalho_titulo"),
+        &t!("dash.assistente.atalho_resumo", tecla = tecla),
+        Destino::Atalhos,
     ));
-    let names = adw::EntryRow::new();
-    names.set_title("Como você aparece nas conversas (separe por vírgula)");
-    names.set_text(&conf::get("nomes").unwrap_or_default());
-    names.set_show_apply_button(true);
-    names.connect_apply(|row| {
-        conf::set("nomes", row.text().trim());
-    });
-    you.add(&names);
-    page.add(&you);
-
-    // ---- Contextos
-    let ctx_group = adw::PreferencesGroup::new();
-    ctx_group.set_title("Contextos");
-    ctx_group.set_description(Some(
-        "Instruções e informações que a IA usa para responder (tom, produtos, frete, regras).",
+    let nomes = grupo(
+        &t!("dash.assistente.nomes_titulo"),
+        Some(&t!("dash.assistente.nomes_desc")),
+    );
+    nomes.add(&linha_texto(
+        &t!("dash.assistente.nomes_campo"),
+        &conf::get("nomes").unwrap_or_default(),
+        |texto| ajustes::salvar_conf("nomes", texto.trim()),
     ));
-    let open_dir = gtk::Button::with_label("Abrir pasta");
-    open_dir.add_css_class("clip-btn");
-    open_dir.set_valign(gtk::Align::Center);
-    open_dir.connect_clicked(|_| {
-        let dir = conf::contexts_dir();
-        let _ = std::fs::create_dir_all(&dir);
-        conf::open(&dir);
-    });
-    ctx_group.set_header_suffix(Some(&open_dir));
-    let rows: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::default();
-    fill(&ctx_group, &rows);
-    page.add(&ctx_group);
 
-    let new_group = adw::PreferencesGroup::new();
-    let new_row = adw::EntryRow::new();
-    new_row.set_title("Nome do novo contexto");
-    new_row.set_show_apply_button(true);
-    {
-        let ctx_group = ctx_group.clone();
-        let rows = rows.clone();
-        new_row.connect_apply(move |row| {
-            let name: String = row
-                .text()
-                .trim()
-                .chars()
-                .map(|c| if "/\\:*?\"<>|".contains(c) { '-' } else { c })
-                .collect();
-            if name.is_empty() {
-                return;
-            }
+    let btn_novo = botao(&t!("dash.assistente.contextos_novo"), Estilo::Normal);
+    let ctx_grupo = grupo_com_acao(
+        &t!("dash.assistente.contextos_grupo"),
+        Some(&t!("dash.assistente.contextos_desc")),
+        &btn_novo,
+    );
+    let linhas_ctx: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::default();
+    let refazer_ctx: Refazer = {
+        let (g, l) = (ctx_grupo.clone(), linhas_ctx.clone());
+        Rc::new(move || preencher_contextos(&g, &l))
+    };
+    btn_novo.connect_clicked({
+        let refazer = refazer_ctx.clone();
+        move |b| janela_novo_contexto(b, refazer.clone())
+    });
+    refazer_ctx();
+    ctx_grupo.add(&linha_acao(
+        &t!("dash.assistente.contextos_abrir_pasta"),
+        &t!("dash.assistente.contextos_abrir_pasta_resumo"),
+        &t!("dash.assistente.contextos_abrir_pasta_botao"),
+        Estilo::Normal,
+        |_| {
             let dir = conf::contexts_dir();
             let _ = std::fs::create_dir_all(&dir);
-            let path = dir.join(format!("{name}.md"));
-            if !path.exists() {
-                let _ = std::fs::write(
-                    &path,
-                    "apps: \nDescreva o tom e quem você é nesta conversa.\n\nInformações que a IA pode usar:\n- \n\nRegras:\n- \n",
+            conf::open(&dir);
+        },
+    ));
+
+    let aprendizado = grupo(
+        &t!("dash.assistente.aprendizado_grupo"),
+        Some(&t!("dash.assistente.aprendizado_desc")),
+    );
+    aprendizado.add(&linha_liga_conf(
+        &t!("dash.assistente.aprender_titulo"),
+        &t!("dash.assistente.aprender_desc"),
+        "aprender",
+        true,
+    ));
+    let linha_resumo = Rc::new(RefCell::new(linha_info(
+        &t!("dash.assistente.aprendido_titulo"),
+        &resumo_aprendido(),
+    )));
+    aprendizado.add(&*linha_resumo.borrow());
+    let linha_aprendido = linha_acao(
+        &t!("dash.assistente.aprendido_pasta_titulo"),
+        &t!("dash.assistente.aprendido_pasta_desc"),
+        &t!("dash.assistente.aprendido_ver"),
+        Estilo::Normal,
+        |_| {
+            let (.., dir) = learned_json();
+            let _ = std::fs::create_dir_all(&dir);
+            conf::open(&dir);
+        },
+    );
+    let apagar_ao_clicar: Rc<RefCell<Option<Refazer>>> = Rc::default();
+    let linha_apagar = linha_acao(
+        &t!("dash.assistente.aprendido_apagar"),
+        &t!("dash.assistente.aprendido_apagar_resumo"),
+        &t!("dash.assistente.aprendido_apagar_confirmar"),
+        Estilo::Perigo,
+        {
+            let apagar_ao_clicar = apagar_ao_clicar.clone();
+            move |b| {
+                let refresh = apagar_ao_clicar
+                    .borrow()
+                    .clone()
+                    .unwrap_or_else(|| Rc::new(|| {}));
+                dialogos::confirmar(
+                    b,
+                    &t!("dash.assistente.aprendido_apagar_titulo"),
+                    &t!("dash.assistente.aprendido_apagar_corpo"),
+                    &t!("dash.assistente.aprendido_apagar_confirmar"),
+                    true,
+                    move || {
+                        let (.., dir) = learned_json();
+                        let _ = std::fs::remove_dir_all(&dir);
+                        refresh();
+                    },
                 );
             }
-            row.set_text("");
-            fill(&ctx_group, &rows);
-            conf::open(&path);
-        });
-    }
-    new_group.add(&new_row);
-    page.add(&new_group);
-
-    page.add(&learning_group(page.upcast_ref()));
-
-    // ---- Atalhos
-    let keys = adw::PreferencesGroup::new();
-    keys.set_title("Atalhos");
-    let open = super::atalhos::pretty(&super::atalhos::current("assistente"));
-    let adjust = super::atalhos::pretty(&super::atalhos::current("ajuste"));
-    keys.add(&key_row(
-        &[open.as_str()],
-        "Abrir o assistente",
-        "Com ele aberto, gera outra resposta",
-    ));
-    keys.add(&key_row(
-        &["Enter"],
-        "Inserir a resposta no campo",
-        "Só cola; você confere e envia",
-    ));
-    keys.add(&key_row(
-        &[adjust.as_str()],
-        "Escrever um ajuste",
-        "Ex.: \"mais curta\" ou \"regra: nunca prometer prazo\"",
-    ));
-    keys.add(&key_row(&["Esc"], "Fechar", ""));
-    page.add(&keys);
-
-    // Recarrega a lista quando a página volta a aparecer (contexto criado no Alt+K).
+        },
+    );
     {
-        let ctx_group = ctx_group.clone();
-        let rows = rows.clone();
-        page.connect_map(move |_| fill(&ctx_group, &rows));
+        let linha_resumo = linha_resumo.clone();
+        let sensibilidade_aprendido = linha_aprendido.clone();
+        let sensibilidade_apagar = linha_apagar.clone();
+        let mapa_aprendido = linha_aprendido.clone();
+        let refresh: Refazer = Rc::new(move || {
+            linha_resumo.borrow().set_subtitle(&resumo_aprendido());
+            let (resp, _, words, fixes, ppl, _) = learned_json();
+            let tem_algo = resp + words + fixes + ppl > 0;
+            sensibilidade_aprendido.set_sensitive(tem_algo);
+            sensibilidade_apagar.set_sensitive(tem_algo);
+        });
+        *apagar_ao_clicar.borrow_mut() = Some(refresh.clone());
+        refresh();
+        let refresh_map = refresh.clone();
+        mapa_aprendido.connect_map(move |_| refresh_map());
     }
+    aprendizado.add(&linha_aprendido);
+    aprendizado.add(&linha_apagar);
 
-    page.upcast()
+    let treino_holder: Rc<RefCell<Option<adw::ActionRow>>> = Rc::default();
+    let linha_treino = linha_acao(
+        &t!("dash.assistente.treino_titulo"),
+        &t!("dash.assistente.treino_desc"),
+        &t!("dash.assistente.treino_exportar"),
+        Estilo::Normal,
+        {
+            let treino_holder = treino_holder.clone();
+            move |btn| {
+                let cmd = clippit_core::tools::tool("clippit-correct");
+                let treino_holder = treino_holder.clone();
+                arquivos::salvar_como(
+                    btn,
+                    &t!("dash.assistente.treino_exportar"),
+                    "clippit-treino.jsonl",
+                    move |dest| {
+                        let cmd = cmd.clone();
+                        let treino_holder = treino_holder.clone();
+                        let subtitulo = if let Ok(o) = std::process::Command::new(&cmd)
+                            .arg("--exportar-treino")
+                            .arg(dest.to_string_lossy().as_ref())
+                            .output()
+                        {
+                            let text = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                            if text.is_empty() {
+                                None
+                            } else {
+                                Some(
+                                    t!(
+                                        "dash.assistente.treino_ok",
+                                        detalhe = text.replace('\n', " ")
+                                    )
+                                    .to_string(),
+                                )
+                            }
+                        } else {
+                            eprintln!("assistente: exportar treino falhou");
+                            Some(t!("dash.assistente.servico_indisponivel").to_string())
+                        };
+                        if let Some(sub) = subtitulo {
+                            if let Some(row) = treino_holder.borrow().as_ref() {
+                                row.set_subtitle(&sub);
+                            }
+                        }
+                    },
+                );
+            }
+        },
+    );
+    *treino_holder.borrow_mut() = Some(linha_treino.clone());
+    aprendizado.add(&linha_treino);
+
+    let pagina = Pagina::nova()
+        .com(&nota(&desc))
+        .com(&voce)
+        .com(&nomes)
+        .com(&ctx_grupo)
+        .com(&aprendizado)
+        .construir();
+    pagina.connect_map(move |_| refazer_ctx());
+    pagina
 }

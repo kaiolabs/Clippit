@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Clippit Screenshot
+Name[pt_BR]=Captura de tela do Clippit
+Comment=Capture part of the screen, mark it up, copy or save it
+Comment[pt_BR]=Capture uma parte da tela, marque, copie ou salve
+Icon=clippit
+Exec=clippit-captura
+Terminal=false
+NoDisplay=true
+Categories=Utility;GTK;
+StartupNotify=true
+StartupWMClass=com.clippit.Captura

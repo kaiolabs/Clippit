@@ -29,7 +29,7 @@ static GOOGLE_API: LazyLock<Regex> =
 static CARD_DIGITS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[0-9][0-9 \-]{11,22}[0-9]$").expect("regex card"));
 
-fn luhn_ok(digits: &str) -> bool {
+pub(super) fn luhn_ok(digits: &str) -> bool {
     let nums: Vec<u32> = digits
         .chars()
         .filter(|c| c.is_ascii_digit())

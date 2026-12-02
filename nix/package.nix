@@ -90,7 +90,7 @@ let
     quickshell # clippit-shell (the interface outside GNOME)
     wtype
     grim
-    fd # file search where there is no tracker3 index
+    fd # the launcher's second, deeper file search (clippit-busca arquivos --profundo)
   ];
 
   scripts = [
@@ -130,6 +130,7 @@ rustPlatform.buildRustPackage {
     "-p clippit-popup"
     "-p clippit-dashboard"
     "-p clippit-wl"
+    "-p clippit-captura"
   ];
 
   # The tests need a running session (clipboard, GTK).
@@ -187,6 +188,8 @@ rustPlatform.buildRustPackage {
 
     install -Dm644 assets/logo_clippit.png $out/share/icons/hicolor/256x256/apps/clippit.png
     install -Dm644 assets/clippit.desktop $out/share/applications/clippit.desktop
+    # Hidden from the menu: it only tells the desktop which app the screenshot overlay windows belong to.
+    install -Dm644 assets/com.clippit.Captura.desktop $out/share/applications/com.clippit.Captura.desktop
     install -Dm644 assets/clippit-popup-autostart.desktop $out/share/clippit/clippit-popup-autostart.desktop
     substituteInPlace $out/share/clippit/clippit-popup-autostart.desktop \
       --replace-fail "Exec=clippit-popup" "Exec=$out/bin/clippit-popup"

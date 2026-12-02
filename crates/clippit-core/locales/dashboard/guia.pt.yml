@@ -1,0 +1,248 @@
+dash:
+  guia:
+    busca_placeholder: Procurar uma funcionalidade ou tecla…
+    vazio_titulo: Nada encontrado
+    vazio_desc: Tente outra palavra ou menos termos na busca.
+    grupo_lancador: Lançador
+    grupo_historico: Histórico do que você copia
+    grupo_tela: Captura e leitura da tela
+    grupo_ia: Inteligência artificial
+    grupo_escrita: Escrita
+    grupo_sistema: Sistema
+    abrir_geral: Abrir Geral
+    abrir_lancador: Abrir Lançador
+    abrir_atalhos: Abrir Atalhos
+    abrir_teclas_fixas: Abrir Teclas fixas
+    abrir_privacidade: Abrir Privacidade
+    abrir_regras: Abrir Regras de cópia
+    abrir_cofre: Abrir Cofre
+    abrir_escrita: Abrir Escrita
+    abrir_ia: Abrir Inteligência artificial
+    abrir_assistente: Abrir Assistente de resposta
+    abrir_documentos: Abrir Documentos e busca
+    abrir_modelos: Abrir Modelos locais
+    abrir_nuvem: Abrir Nuvem e assinaturas
+    abrir_agentes: Abrir Agentes externos
+    abrir_desempenho: Abrir Velocidade e desempenho
+    lancador_titulo: Lançador
+    lancador_resumo: Apps, configurações, pastas, arquivos, sites e comandos num lugar só
+    lancador_passo1: Aperte {lancador} e digite o nome de um app, de um arquivo ou um site.
+    lancador_passo2: Enter abre. {fechar} fecha. Clicar fora volta para a janela de trás sem perder o que você digitou.
+    lancador_passo3: '{voltar} (com o campo vazio) volta para o início.'
+    lancador_passo4: 'Procure pelo que o app faz, não só pelo nome: "navegador", "editor de texto", "wifi", "janela privada". Vale em português ou em inglês, sem acento, pelas iniciais ("gc" acha o Google Chrome) e com uma letra errada. Pastas e projetos aparecem junto com os arquivos.'
+    teclas_titulo: Teclas e gatilhos do lançador
+    teclas_resumo: O que digitar e quais teclas valem com o lançador aberto
+    teclas_passo1: 'Digite : e um nome para achar emoji, ; para ver os snippets, > para as ferramentas de desenvolvedor e ? para perguntar à IA. No chat, @ anexa um app, um arquivo ou um print.'
+    teclas_passo2: '↑ e ↓ movem a seleção; PgUp e PgDn pulam 5 itens; Enter escolhe e cola na janela de trás; {copiar} só copia.'
+    teclas_passo3: '{lado} abre ao lado a lista do que você copiou; {menu_acoes} abre o painel de ações do item; {voltar} (com o campo vazio) volta para o início; {fechar} fecha.'
+    teclas_passo4: 'A lista completa, com as teclas do chat, do assistente, dos emojis e da captura de tela, fica em Atalhos → Teclas fixas.'
+    contas_titulo: Contas, conversões e atalhos com número
+    contas_resumo: Resolve na hora, sem abrir nada
+    contas_passo1: 'Contas: "340 + 15%", "(1200 - 350) / 3".'
+    contas_passo2: 'Conversões: "10 km em milhas", "2h30 em minutos", "100 °F em °C".'
+    contas_passo3: 'Com número: "volume 40", "brilho 70", "timer 25" (avisa em 25 minutos).'
+    controles_titulo: Controles e janelas
+    controles_resumo: Volume, brilho, Wi-Fi, Bluetooth, tema e a janela de trás
+    controles_passo1: Digite "wi-fi", "bluetooth", "modo escuro", "não perturbe" ou "mudo".
+    controles_passo2: 'Para a janela que estava aberta: "esquerda", "direita", "maximizar", "centralizar", "outro monitor".'
+    controles_passo3: 'Sistema: "bloquear", "suspender", "esvaziar lixeira"; reiniciar e desligar pedem confirmação.'
+    emoji_titulo: Emoji e símbolos
+    emoji_resumo: Grade de emoji com busca em português
+    emoji_passo1: '{emoji} abre a grade direto. Ou, no lançador, digite : e o nome (":coração", ":fogo").'
+    emoji_passo2: Enter cola o emoji na janela de trás; {copiar} só copia. Os que você mais usa aparecem primeiro.
+    emoji_passo3: '{categoria} troca de categoria (com Shift volta); {fixar} fixa o emoji no topo.'
+    snippets_titulo: Snippets (textos prontos)
+    snippets_resumo: Um gatilho curto vira um texto inteiro, em qualquer campo
+    snippets_passo1: 'Em qualquer campo de texto, digite o gatilho (ex.: ;email) e ele vira o texto salvo.'
+    snippets_passo2: '{snippets} abre a lista direto; no lançador, digitar ; faz o mesmo.'
+    snippets_passo3: 'Para criar: peça à IA ("cria um snippet ;pix com a minha chave"). Dá para inserir data, hora e o que está copiado.'
+    devtools_titulo: Ferramentas de desenvolvedor
+    devtools_resumo: JSON, Base64, URL, hash, JWT… tudo local no lançador
+    devtools_passo1: No lançador, digite > ou abra o comando Ferramentas de desenvolvedor.
+    devtools_passo2: A ferramenta usa o texto depois do > ou a última cópia.
+    devtools_passo3: Enter copia o resultado; {copiar} cola na janela de trás. JWT só mostra cabeçalho e corpo (não valida assinatura).
+    navegador_titulo: Navegador na busca
+    navegador_resumo: Favoritos do Firefox e do Chromium na busca inicial (opt-in)
+    navegador_passo1: 'Desligado por padrão: ligue em Lançador se quiser ver favoritos (e opcionalmente histórico) ao buscar.'
+    navegador_passo2: Só leitura local, sem rede; URLs com senha ou parâmetros sensíveis são ignoradas.
+    navegador_passo3: Não entra no histórico do Clippit nem na busca por significado.
+    historico_titulo: Histórico
+    historico_resumo: Tudo o que você copiou (textos, links, código e imagens)
+    historico_passo1: '{historico} abre o histórico em qualquer lugar. Digite para filtrar.'
+    historico_passo2: Enter cola na janela de trás; {copiar} só copia.
+    historico_passo3: '{fixar} fixa no topo (não some com o tempo); {apagar} apaga; {ampliar} amplia a prévia.'
+    transformar_titulo: Transformar antes de colar
+    transformar_resumo: MAIÚSCULAS, uma linha só, só os números e mais
+    transformar_passo1: No histórico, escolha o item e aperte {transformar}.
+    transformar_passo2: Escolha a transformação; o resultado é colado na janela de trás.
+    historico_rico_titulo: Histórico com cara de produto
+    historico_rico_resumo: Origem, arquivos, cores, links, código com prévia e coleções
+    historico_rico_passo1: Cada item mostra de onde veio, tipo de conteúdo e prévia rica (links, código, cores, arquivos).
+    historico_rico_passo2: 'Coleções: Hoje, Imagens, Links, Cores, Arquivos, Código, E-mails e apps que você mais usa.'
+    historico_rico_passo3: '{menu_acoes} abre o painel de ações do item selecionado.'
+    regras_titulo: Regras de cópia
+    regras_resumo: Ignore, limpe, apare, troque ou fixe o que você copia, por regra
+    regras_passo1: 'Em Privacidade → Regras de cópia você cria regras que olham o app de origem, o tipo (texto, link, e-mail, cor, código, caminho), um trecho do texto ou uma expressão regular.'
+    regras_passo2: 'Cada regra faz uma ou mais coisas, em ordem: ignorar a cópia, tirar rastreadores de links (utm_*, fbclid…), aparar os espaços das pontas, trocar um trecho por outro ou fixar o item.'
+    regras_passo3: A regra roda depois das checagens de privacidade e só muda o que fica guardado no histórico, não o que está na área de transferência. Imagens não passam por regras.
+    regras_passo4: Dá para reordenar, ligar, desligar e testar com um texto de exemplo (botão Testar…). As regras sugeridas entram sempre desligadas.
+    protecao_titulo: Proteção do histórico
+    protecao_resumo: Senhas e chaves ficam de fora; dá para pausar, limitar e apagar
+    protecao_passo1: Cópias marcadas como sensíveis por gerenciadores de senha (KeePassXC, Bitwarden, 1Password…) e textos que parecem chaves, tokens ou cartões de verdade não são guardados.
+    protecao_passo2: Em Privacidade → Apps que não são copiados você escolhe de quais apps o Clippit nunca guarda nada (os gerenciadores de senha comuns já vêm na lista).
+    protecao_passo3: Pausar captura por 15 minutos, por 1 hora ou até religar, em Privacidade ou no ícone da barra superior do GNOME. O que já está no histórico permanece.
+    protecao_passo4: 'Retenção: apagar itens com mais de N dias, limpar ao sair, apagar só a última hora ou tudo de uma vez. Os itens fixados ficam.'
+    protecao_passo5: Você decide se o título da janela de origem e a formatação HTML ficam guardados junto com cada item.
+    cofre_titulo: Cofre
+    cofre_resumo: Textos secretos cifrados, fora do histórico copiável
+    cofre_passo1: Abra pelo comando “Cofre” no lançador ou escolha uma tecla em Atalhos (ele não vem com tecla).
+    cofre_passo2: Guarde chaves de API, senhas e tokens; mover do histórico apaga o original de verdade.
+    cofre_passo3: Não é criptografia do histórico inteiro; não guarda imagens; não impede malware com o cofre aberto.
+    cofre_passo4: Trava sozinho após inatividade, ao bloquear a tela ou ao suspender.
+    fila_titulo: Fila de colagem
+    fila_resumo: Coleta vários itens do histórico e cola na ordem
+    fila_passo1: '{fila_modo} liga o modo de coleta: cada cópia entra na fila em vez de colar na hora.'
+    fila_passo2: '{fila_adicionar} manda o item do histórico para a fila.'
+    fila_passo3: '{fila_proximo} cola o próximo da fila na janela de trás.'
+    busca_sig_titulo: Busca por significado no histórico
+    busca_sig_resumo: Acha cópias antigas pelo sentido, não só pela palavra exata
+    busca_sig_passo1: 'No lançador, digite o que procura: entradas parecidas sobem mesmo sem o texto igual.'
+    busca_sig_passo2: Ligue em Inteligência artificial → Documentos e busca (precisa da IA e do modelo de busca). O índice guarda só números, nunca o texto copiado.
+    prints_titulo: Prints pesquisáveis
+    prints_resumo: O texto dos prints e imagens copiadas é lido sozinho
+    prints_passo1: 'Copie ou tire um print: o Clippit lê o texto dele (OCR) no fundo.'
+    prints_passo2: Depois é só procurar no histórico por uma palavra que estava na imagem.
+    prints_passo3: Liga, desliga e escolhe os idiomas em Geral.
+    captura_titulo: Captura de tela
+    captura_resumo: 'Tire um print: marque uma área, desenhe por cima e copie, salve ou pergunte à IA'
+    captura_passo1: '{captura} congela a tela: arraste para marcar a área e use as alças para ajustar. Para deixar essa tecla livre para outro programa, desligue em Geral.'
+    captura_passo2: 'Desenhe por cima: lápis, linha, seta, retângulo, elipse, marca-texto, texto, passos numerados e mosaico. Uma letra escolhe a ferramenta (V seleciona, P lápis, L linha, A seta, R retângulo, E elipse, H marca-texto, T texto, M mosaico, N passos); + e − mudam a espessura.'
+    captura_passo3: 'Ctrl+Z desfaz e Ctrl+Shift+Z refaz. O mosaico e as tarjas escondem de verdade: na imagem que sai não dá para desfazer.'
+    captura_passo4: 'Ctrl+A marca a tela inteira; as setas movem a área (Ctrl anda de 10 em 10 pixels, Shift muda o tamanho); o botão direito do mouse desfaz a seleção.'
+    captura_passo5: 'Enter ou Ctrl+C copia a imagem; Ctrl+S salva na pasta escolhida em Geral; Ctrl+Shift+S deixa escolher onde. Esc desfaz uma coisa de cada vez (texto aberto, traço, painel da IA) e por fim fecha.'
+    captura_passo6: 'Na barra de ações a IA lê o texto, esconde e-mails, telefones, CPF e chaves, responde perguntas sobre a imagem e traduz. Roda no seu computador ou no provedor que você configurou, e nada vai para a nuvem sem um clique seu.'
+    captura_passo7: 'No niri, KDE e X11, ligue uma tecla ao comando clippit-captura nas configurações do seu sistema.'
+    ocr_regiao_titulo: OCR por região
+    ocr_regiao_resumo: Arraste na tela e copie o texto de um pedaço qualquer
+    ocr_regiao_passo1: 'Desligado por padrão: ligue em Geral (lê a tela só quando você pedir).'
+    ocr_regiao_passo2: '{ocr_regiao} abre a sobreposição; arraste o retângulo. Esc cancela.'
+    ocr_regiao_passo3: O texto vai para a área de transferência; a imagem some na hora.
+    ocr_regiao_passo4: Os idiomas são os mesmos de Geral; a tecla de atalho fica em Atalhos. Precisa do Tesseract instalado.
+    chat_ia_titulo: Chat com a IA
+    chat_ia_resumo: Por padrão roda no seu computador; a nuvem só com seu consentimento
+    chat_ia_passo1: '{ia} abre o chat (ou digite ? no lançador).'
+    chat_ia_passo2: '@ anexa um app, um arquivo ou um print; {ditado} fala a pergunta.'
+    chat_ia_passo3: '{nova_conversa} começa outra conversa; {conversas} mostra as anteriores.'
+    chat_ia_passo4: '{fechar} fecha o lançador e a IA segue respondendo em segundo plano (o GNOME avisa quando termina); {parar} interrompe a resposta.'
+    chat_ia_passo5: 'Com o Codex ou o Claude Code no chat, o que o agente gera aparece na conversa: cada etapa diz o que está acontecendo, as imagens viram miniaturas (um clique abre no visualizador) e os outros arquivos viram etiquetas (um clique abre a pasta). {copiar} numa resposta com imagem copia a imagem.'
+    capacidades_titulo: O que a IA consegue fazer
+    capacidades_resumo: Ela usa ferramentas de verdade, não só conversa
+    capacidades_passo1: 'Internet: pesquisar, notícias, cotação, clima e ler páginas.'
+    capacidades_passo2: 'Computador: abrir apps e sites, mexer nas janelas, volume, brilho, Wi-Fi, música, tema e modo de energia.'
+    capacidades_passo3: 'Arquivos: achar, ler, organizar, juntar/separar PDF, converter e diminuir imagens, ver o que enche o disco.'
+    capacidades_passo4: 'Trabalho: ver projetos no git, abrir projeto no Cursor, rodar build/teste no fundo e avisar quando acabar.'
+    capacidades_passo5: 'Dia a dia: contas exatas, unidades, tradução, notas, lembretes, procurar no que você copiou e colar texto no campo.'
+    capacidades_passo6: 'Na tela: "o que diz esse erro?" — ela tira um print e lê.'
+    comandos_titulo: Comandos com confirmação
+    comandos_resumo: Nada que muda o seu computador roda sem você ver
+    comandos_passo1: Quando a IA precisa rodar algo que muda o sistema, ela mostra o comando e espera.
+    comandos_passo2: Enter (ou Rodar) executa; escrever outra coisa cancela.
+    comandos_passo3: Só leitura (ver memória, espaço, processos) roda direto.
+    comandos_passo4: 'Com o Codex ou o Claude Code no chat, o agente pede Permitir ou Negar antes de mexer em algo. Enter permite (só depois de 0,6 s, para você não aprovar sem querer) e {fechar} nega.'
+    segundo_plano_titulo: IA em segundo plano
+    segundo_plano_resumo: Feche o lançador e a IA continua trabalhando
+    segundo_plano_passo1: '{fechar} só fecha a janela: a resposta continua e uma notificação avisa quando termina, falha ou precisa da sua aprovação. {parar} interrompe a resposta de verdade.'
+    segundo_plano_passo2: 'O ícone da barra superior (GNOME) conta quantos agentes estão trabalhando e quantos esperam por você; “Abrir conversas” leva à lista, que mostra o estado de cada um.'
+    segundo_plano_passo3: Uma sessão do Codex ou do Claude Code continua de onde parou depois que o Clippit reinicia.
+    atividade_titulo: O que a IA fez
+    atividade_resumo: O registro do que a IA mexeu no seu computador, com desfazer
+    atividade_passo1: 'No lançador, digite “O que a IA fez” (ou “atividade”, “desfazer”) para ver a lista: arquivos movidos, notas, lembretes, snippets, volume, brilho, modo de energia, janelas, comandos que você aprovou e leituras de agentes externos.'
+    atividade_passo2: 'Aperte Enter num item que dá para desfazer e confirme com Enter de novo: arquivos movidos voltam se ninguém mexeu neles depois, e volume e brilho voltam ao que eram.'
+    atividade_passo3: 'O registro fica 30 dias e nunca guarda o conteúdo de arquivos ou da área de transferência, nem nada que pareça segredo. “Limpar registro”, no fim da lista, apaga tudo (pede confirmação).'
+    acoes_texto_titulo: Ações no texto selecionado
+    acoes_texto_resumo: Resumir, traduzir, explicar ou reescrever o que você selecionou
+    acoes_texto_passo1: Selecione um texto em qualquer app e aperte {acoes} (sem seleção, usa o que está copiado).
+    acoes_texto_passo2: 'Escolha: resumir, traduzir, explicar, mais formal, mais casual, mais curto ou responder.'
+    ditado_titulo: Ditado
+    ditado_resumo: Fale em vez de digitar
+    ditado_passo1: No chat da IA, aperte {ditado}, fale e aperte de novo. A voz vira texto no seu computador.
+    ditado_global_titulo: Ditado global
+    ditado_global_resumo: 'Atalho de sistema: fala vira texto onde você estiver'
+    ditado_global_passo1: Ligue em Escrita (vem desligado por padrão). A tecla fica em Atalhos.
+    ditado_global_passo2: '{ditado_global}: grava até 90 s; aperte de novo para transcrever ou Esc para cancelar (o áudio é apagado).'
+    ditado_global_passo3: Por padrão cola no campo em foco; no modo IA a fala vira pergunta no chat. Em Atalhos há também o “Ditar para a IA”, um atalho extra só para isso.
+    perguntar_docs_titulo: Perguntar aos documentos
+    perguntar_docs_resumo: Respostas com trechos das suas pastas, tudo local
+    perguntar_docs_passo1: No lançador, use “Perguntar aos documentos” ou o comando equivalente.
+    perguntar_docs_passo2: Escolha as pastas e ligue o índice em Inteligência artificial → Documentos e busca.
+    perguntar_docs_passo3: A busca é por significado; a resposta cita os arquivos de onde veio cada trecho.
+    modelo_funcao_titulo: Modelo de cada função
+    modelo_funcao_resumo: Escolha onde cada recurso de IA roda, no computador ou na nuvem
+    modelo_funcao_passo1: Em Inteligência artificial → Funções, cada recurso (Chat com a IA, Ações no texto, Assistente de resposta, Corretor com IA e Doutor com IA) liga e desliga ali mesmo e tem um botão com o modelo que ele usa.
+    modelo_funcao_passo2: O menu do botão mostra o padrão, os modelos já baixados no computador, o da nuvem em uso e “O mesmo de outra função”; também dá para escolher um modelo da nuvem, um arquivo .gguf ou baixar mais.
+    modelo_funcao_passo3: Com o Claude Code ou o Codex, o mesmo menu traz o nível de esforço que o modelo aceita.
+    modelo_funcao_passo4: A linha avisa quando a função não vai funcionar como você espera, como a nuvem desligada (com um atalho para ligar) ou um modelo lento demais para o Corretor.
+    modelos_locais_titulo: Modelos no seu computador
+    modelos_locais_resumo: Motor, placa de vídeo e modelos baixados
+    modelos_locais_passo1: Em Inteligência artificial → Modelos locais você instala o motor da IA (llama.cpp), escolhe placa ou processador (o automático só usa a placa NVIDIA quando ela está livre) e vê o modelo padrão de cada um.
+    modelos_locais_passo2: Baixe os modelos recomendados ou use qualquer arquivo .gguf, inclusive de um repositório do Hugging Face.
+    modelos_locais_passo3: Visão (ler prints e imagens) e busca por significado têm o próprio modelo; no automático, a visão usa o que combina com o modelo da placa.
+    modelos_locais_passo4: Para escolher o modelo de uma função só, use Inteligência artificial → Funções.
+    nuvem_titulo: IA na nuvem e assinaturas
+    nuvem_resumo: Opcional e desligada por padrão; use o Claude Code, o Codex ou uma chave de API
+    nuvem_passo1: Em Inteligência artificial → Nuvem e assinaturas, ligue “Permitir provedores na nuvem”. Enquanto estiver desligado, nada sai do seu computador.
+    nuvem_passo2: 'Assinaturas: use o Claude ou o ChatGPT que você já paga, pelo Claude Code ou pelo Codex, sem chave de API. “Contas e uso” mostra os limites e quanto cada janela já gastou.'
+    nuvem_passo3: 'Chaves de API: OpenRouter, OpenAI, Anthropic, Gemini, Groq e outros, ou um endereço seu (Ollama, LM Studio, qualquer servidor compatível com a OpenAI). A chave fica no chaveiro do sistema e aparece só abreviada.'
+    nuvem_passo4: 'Projetos: anexe uma pasta no chat e o agente trabalha dentro dela com o acesso, o esforço e o modelo que você definiu para ela.'
+    nuvem_passo5: O limite diário de pedidos e “Usar o modelo local se a nuvem falhar” ficam na mesma tela.
+    mcp_titulo: Agentes externos (MCP)
+    mcp_resumo: Deixe o Claude Code, o Codex ou o Cursor consultarem o seu histórico e os seus documentos
+    mcp_passo1: 'Vem desligado. Em Inteligência artificial → Agentes externos, ligue e escolha o que liberar: o histórico, os documentos ou os dois.'
+    mcp_passo2: A mesma tela mostra o trecho para colar no programa do agente e tem um botão para testar a conexão.
+    mcp_passo3: 'O agente só lê: nunca escreve nem roda nada. Linhas que parecem segredos são descartadas, e itens fixados que parecem segredos nunca aparecem.'
+    mcp_passo4: Cada leitura fica registrada em “O que a IA fez”. Quem recebe o que o agente pedir é o provedor dele; o Clippit não envia nada.
+    corretor_titulo: Corretor em qualquer campo
+    corretor_resumo: Um selo aparece ao lado do campo quando há algo a corrigir
+    corretor_passo1: Escreva normalmente; o selo mostra quantas sugestões há.
+    corretor_passo2: '{sugestoes} abre as sugestões; {aplicar} aplica todas (Ctrl+S também, fora de editores).'
+    corretor_passo3: Ligar, desligar e onde rodar ficam em Escrita.
+    corretor_passo4: Em Escrita você escolhe o que corrigir (ortografia, acentos, pontuação, maiúsculas, gírias e abreviações) e os idiomas aceitos.
+    corretor_passo5: Em Apps sem o corretor ficam os apps onde o selo nunca aparece; em Selo de sugestões você muda o tamanho, a posição (no GNOME) e quando o «Sem erros» some.
+    corretor_passo6: Em Velocidade e desempenho você ajusta a pausa antes de verificar e o tamanho do trecho; em Qualidade, uma prova com frases de exemplo mostra se as correções estão melhorando.
+    aprende_titulo: Aprende com você
+    aprende_resumo: Trocas que você aceita viram automáticas
+    aprende_passo1: Uma troca aceita duas vezes passa a sair sozinha.
+    aprende_passo2: Palavras que você ignora (nomes, gírias) entram no seu dicionário.
+    aprende_passo3: Dá para ver e apagar tudo em Inteligência artificial → Assistente de resposta.
+    assistente_titulo: Assistente de resposta
+    assistente_resumo: Lê a conversa da janela (WhatsApp, Slack…) e sugere a resposta
+    assistente_passo1: 'Com a conversa aberta, aperte {assistente}: aparecem 3 opções (curta, normal, completa).'
+    assistente_passo2: 1, 2 ou 3 escolhe; Enter insere no campo; {ajuste} pede um ajuste ("mais curta").
+    assistente_passo3: Contextos (tom, produtos, frete) ficam em Inteligência artificial → Assistente de resposta.
+    modo_jogo_titulo: Modo jogo
+    modo_jogo_resumo: Tira a IA da placa de vídeo para os jogos
+    modo_jogo_passo1: Jogos abertos pela Steam, Proton ou Wine são detectados e a IA sai da placa sozinha.
+    modo_jogo_passo2: '{modo_jogo} liga e desliga na mão. Os jogos já abrem na placa NVIDIA.'
+    doutor_titulo: Doutor do Clippit
+    doutor_resumo: Acha e corrige sozinho o que parar de funcionar
+    doutor_passo1: A cada 2 minutos ele confere a extensão, o histórico, a IA, os dados e os atalhos.
+    doutor_passo2: O que é seguro ele corrige e avisa com uma notificação.
+    doutor_passo3: O resto vira uma sugestão no chat da IA, esperando o seu Rodar.
+    doutor_passo4: Pergunte à IA "o Clippit tá com algum problema?" para um diagnóstico na hora.
+    privacidade_titulo: Privacidade
+    privacidade_resumo: Local por padrão; nuvem só se você quiser
+    privacidade_passo1: Histórico, corretor, voz e leitura de imagens rodam no seu computador.
+    privacidade_passo2: A IA do chat e das funções usa modelos locais por padrão; provedores na nuvem ficam em Inteligência artificial → Nuvem e assinaturas (desligados até você ligar).
+    privacidade_passo3: A internet só é usada quando você pede (pesquisa, notícias, cotação, clima) ou quando escolhe um provedor na nuvem.
+    privacidade_passo4: Arquivos com senhas e chaves não são lidos pela IA.
+    privacidade_passo5: Dá para desligar a IA toda, ou só algumas funções, em Inteligência artificial.
+    indicador_titulo: Ícone na barra superior
+    indicador_resumo: A situação do Clippit e os atalhos mais usados a um clique (GNOME)
+    indicador_passo1: O ícone do Clippit na barra do GNOME mostra a situação da captura e da IA, e conta os agentes trabalhando e os que esperam por você.
+    indicador_passo2: No menu ficam “Pausar captura” (15 minutos, 1 hora ou até religar), “Abrir histórico”, “Abrir IA”, “Abrir conversas”, “Configurações” e a chave do “Modo jogo”.
+    indicador_passo3: '“Ocultar este ícone” tira o ícone da barra. Para trazer de volta, ponha mostrar_indicador = true em ~/.config/clippit/corretor.conf.'
+    fora_gnome_titulo: Hyprland, Sway e niri
+    fora_gnome_resumo: Fora do GNOME o lançador, o corretor e o assistente rodam no Quickshell
+    fora_gnome_passo1: 'O instalador escolhe sozinho: com o GNOME fora de cena, o lançador (histórico, chat com a IA, emoji, snippets e ações no texto), o corretor e o assistente de resposta usam uma interface Quickshell, com as mesmas teclas e ajustes.'
+    fora_gnome_passo2: 'No Hyprland e no Sway o Clippit registra as teclas sozinho. No niri, ligue cada tecla, na configuração do niri, ao comando clippit-shell correspondente (lancador, historico, ia, acoes, assistente, modo_jogo ou captura).'
+    fora_gnome_passo3: 'Ainda só no GNOME: cofre, fila de colagem, perguntar aos documentos, ferramentas de desenvolvedor, navegador na busca, ditado global, OCR por região, “O que a IA fez” e o ícone da barra superior.'

@@ -343,7 +343,7 @@ class Cliente:
         if rapida and not provedor.capacidade("rapido", True):
             raise erros.ProvedorLento(
                 f"O {provedor.nome} é lento demais para o corretor; usei o dicionário. "
-                "Escolha outro modelo em Provedores de IA.",
+                "Escolha outro modelo em Configurações → Inteligência artificial → Modelos locais.",
                 provedor=provedor.id)
         adaptador = self.criar_adaptador(provedor)
         adaptador.exigir_chave()  # sem chave o pedido nem sai: não gasta o limite do dia

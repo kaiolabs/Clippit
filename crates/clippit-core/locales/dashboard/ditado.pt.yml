@@ -1,0 +1,14 @@
+dash:
+  ditado:
+    titulo: "Ditado por voz"
+    desc: "O microfone só liga enquanto o atalho está ativo. O áudio fica no seu computador e é apagado logo depois."
+    ligar_titulo: "Ligar o ditado"
+    ligar_desc: "Desligado por padrão. Grava com o atalho e cola no campo em foco ou manda para o chat."
+    modo_titulo: "Modo do atalho principal"
+    modo_desc: "Colar o texto no app, ou abrir o chat e enviar como pergunta"
+    modo_texto: "Colar no campo em foco"
+    modo_ia: "Perguntar à IA"
+    limpar_titulo: "Limpar a transcrição com IA"
+    limpar_desc: "Ajusta pontuação e hesitações; se falhar, usa o texto cru."
+    nuvem_titulo: "Texto na nuvem"
+    nuvem_desc: "Perguntar à IA e limpar a transcrição usam o provedor de Nuvem e assinaturas, se estiver ligado"

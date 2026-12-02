@@ -4,7 +4,7 @@
 
 ## Security model
 
-- **Off by default** (`mcp_externo = false` in `corretor.conf`). The server answers the protocol handshake but exposes **no tools** until you enable it in **Settings → Agentes externos**.
+- **Off by default** (`mcp_externo = false` in `corretor.conf`). The server answers the protocol handshake but exposes **no tools** until you enable it in **Settings → Artificial intelligence → External agents**.
 - **Read-only** tools only; nothing writes, moves, or runs shell commands through this server.
 - **Local**: subprocesses are `clippit-busca` and `clippit-correct` on your machine (same as the launcher).
 - **Secrets never leak**: lines that look like API keys, passwords, cards, or private keys are **dropped** from responses (not masked). Pinned items that look entirely like secrets are omitted from search.
@@ -15,9 +15,9 @@
 
 ## Enable
 
-1. Open **Clippit → Agentes externos**.
-2. Turn on **Permitir agentes externos** and the categories you want.
-3. Click **Testar** or run `clippit-mcp --testar` (exit 0 when ready).
+1. Open **Clippit → Artificial intelligence → External agents**.
+2. Turn on **Allow external agents** and the categories you want (**Clipboard history**, **My documents**).
+3. Click **Test** or run `clippit-mcp --testar` (exit 0 when ready).
 
 ## Register the server
 
@@ -95,10 +95,10 @@ No arguments. Reports enabled categories, history item count, document index sta
 
 | Symptom | What to check |
 |---|---|
-| No tools listed | `mcp_externo` and category switches in **Agentes externos** |
+| No tools listed | `mcp_externo` and category switches in **External agents** |
 | `tools/call` refused in Portuguese | Master switch off or category disabled |
-| Empty document search | `docs_ativo`, folders indexed (**Documentos** page) |
-| Semantic history missing | **Geral → IA** on, embedding model, `historico_semantico` |
+| Empty document search | `docs_ativo`, folders indexed (**Documents and search** page) |
+| Semantic history missing | **Artificial intelligence → Use AI** on, embedding model, `historico_semantico` |
 | `clippit-mcp --testar` exit 1 | Script paths / permissions; set `CLIPPIT_BUSCA_CMD` / `CLIPPIT_CORRECT_CMD` in tests only |
 
 Logs and diagnostics go to **stderr** only; stdout is reserved for JSON-RPC.

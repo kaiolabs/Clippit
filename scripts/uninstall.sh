@@ -20,10 +20,11 @@ rm -f "$HOME/.local/share/gnome-shell/extensions/$EXT_UUID"
 
 echo "==> Removing programs"
 for f in clippit-daemon clippit-popup clippit-dashboard clippit-correct clippit-busca clippit-historico \
-         clippit-doutor clippit-jogos-nvidia clippit-shell clippit-mcp clippit-cofre clippit-wl; do
+         clippit-doutor clippit-jogos-nvidia clippit-shell clippit-mcp clippit-cofre clippit-wl clippit-captura; do
     rm -f "${BIN:?}/$f"
 done
-rm -f "$HOME/.local/share/applications/clippit.desktop" "$HOME/.local/share/icons/hicolor/256x256/apps/clippit.png"
+rm -f "$HOME/.local/share/applications/clippit.desktop" "$HOME/.local/share/applications/com.clippit.Captura.desktop" \
+   "$HOME/.local/share/icons/hicolor/256x256/apps/clippit.png"
 
 echo "==> Removing the Alt+C shortcut"
 KB=org.gnome.settings-daemon.plugins.media-keys
@@ -39,7 +40,8 @@ read -r -p "Delete your clipboard history, learned data and AI models (~/.local/
 if [[ "$r" =~ ^[Yy] ]]; then rm -rf "${HOME:?}/.local/share/clippit"; echo "    deleted"; fi
 read -r -p "Delete your settings and saved AI provider keys (~/.config/clippit and Clippit's entries in the system keyring)? [y/N] " r
 if [[ "$r" =~ ^[Yy] ]]; then
-    # Keys saved from Settings → Provedores de IA would outlive the app in the keyring otherwise.
+    # Keys saved from Settings → Artificial intelligence → Cloud and subscriptions would outlive the app in the
+    # keyring otherwise.
     command -v secret-tool >/dev/null && secret-tool clear application clippit 2>/dev/null
     rm -rf "${HOME:?}/.config/clippit" "${XDG_STATE_HOME:-$HOME/.local/state}/clippit"
     echo "    deleted"

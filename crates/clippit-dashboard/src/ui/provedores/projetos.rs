@@ -4,12 +4,15 @@ use super::grupo::GrupoDinamico;
 use crate::ui::conf;
 use crate::ui::esforco::{self, Opcao};
 use crate::ui::ia_ref::{parse_json_resposta, parse_referencia_nuvem};
+use crate::ui::kit::arquivos::escolher_pasta;
+use crate::ui::kit::dialogos::confirmar;
+use crate::ui::kit::linhas::{botao as botao_kit, grupo_com_acao, linha_info, Estilo};
 use crate::ui::provedores::seletor::agente::{parse_agente_provedor, Acesso};
-use crate::ui::provedores::widgets::botao;
 use crate::ui::style;
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
+use rust_i18n::t;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -120,13 +123,17 @@ pub fn opcoes_esforco_projeto(niveis: &[String], gravado: &str) -> Vec<Opcao> {
     if niveis.is_empty() {
         let mut out = vec![Opcao {
             nivel: None,
-            rotulo: "Padrão".to_string(),
+            rotulo: t!("dash.nuvem.projetos_padrao").into(),
             descricao: String::new(),
         }];
         if !gravado.is_empty() {
             out.push(Opcao {
                 nivel: Some(gravado.to_string()),
-                rotulo: format!("{} (atual)", esforco::rotulo(gravado)),
+                rotulo: format!(
+                    "{}{}",
+                    esforco::rotulo(gravado),
+                    t!("dash.nuvem.projetos_atual")
+                ),
                 descricao: String::new(),
             });
         }
@@ -136,7 +143,11 @@ pub fn opcoes_esforco_projeto(niveis: &[String], gravado: &str) -> Vec<Opcao> {
     if !gravado.is_empty() && !niveis.iter().any(|n| n == gravado) {
         op.push(Opcao {
             nivel: Some(gravado.to_string()),
-            rotulo: format!("{} (atual)", esforco::rotulo(gravado)),
+            rotulo: format!(
+                "{}{}",
+                esforco::rotulo(gravado),
+                t!("dash.nuvem.projetos_atual")
+            ),
             descricao: String::new(),
         });
     }
@@ -200,11 +211,12 @@ pub struct CartaoProjetos {
 }
 
 pub fn construir(dados: Rc<RefCell<Value>>) -> CartaoProjetos {
-    let grupo = adw::PreferencesGroup::new();
-    grupo.set_title("Projetos");
-    grupo.set_description(Some(
-        "Quando você anexa uma pasta do projeto no chat, o agente trabalha dentro dela com o acesso, o esforço e o modelo daqui.",
-    ));
+    let btn_add = botao_kit(&t!("dash.nuvem.projetos_adicionar"), Estilo::Normal);
+    let grupo = grupo_com_acao(
+        &t!("dash.nuvem.projetos_titulo"),
+        Some(&t!("dash.nuvem.projetos_desc")),
+        &btn_add,
+    );
 
     let projetos = Rc::new(RefCell::new(ler()));
     let aviso = Rc::new(RefCell::new(String::new()));
@@ -216,13 +228,14 @@ pub fn construir(dados: Rc<RefCell<Value>>) -> CartaoProjetos {
 
     let ultima_chave: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let repintar: Rc<dyn Fn()> = {
-        let (linhas, projetos, dados, aviso, repintar_slot, ultima_chave) = (
+        let (linhas, projetos, dados, aviso, repintar_slot, ultima_chave, btn_add) = (
             linhas.clone(),
             projetos.clone(),
             dados.clone(),
             aviso.clone(),
             repintar_slot.clone(),
             ultima_chave.clone(),
+            btn_add.clone(),
         );
         Rc::new(move || {
             linhas.limpar();
@@ -246,11 +259,11 @@ pub fn construir(dados: Rc<RefCell<Value>>) -> CartaoProjetos {
                 let exp = adw::ExpanderRow::new();
                 exp.set_title(&titulo_projeto(&pj));
                 exp.set_subtitle(&pj.caminho);
-                exp.add_action(&style::seta_expansor(&exp));
+                exp.add_suffix(&style::seta_expansor(&exp));
 
                 let acesso = adw::ComboRow::new();
-                acesso.set_title("Acesso");
-                let mut acc_ops = vec!["Padrão".to_string()];
+                acesso.set_title(&t!("dash.nuvem.projetos_acesso"));
+                let mut acc_ops = vec![t!("dash.nuvem.projetos_padrao").into()];
                 acc_ops.extend(acessos.iter().map(|a| a.nome.clone()));
                 acesso.set_model(Some(&gtk::StringList::new(
                     &acc_ops.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -267,7 +280,7 @@ pub fn construir(dados: Rc<RefCell<Value>>) -> CartaoProjetos {
                 exp.add_row(&acesso);
 
                 let esf = adw::ComboRow::new();
-                esf.set_title("Esforço");
+                esf.set_title(&t!("dash.nuvem.projetos_esforco"));
                 let labs: Vec<&str> = op_esforco.iter().map(|o| o.rotulo.as_str()).collect();
                 esf.set_model(Some(&gtk::StringList::new(&labs)));
                 esf.set_selected(
@@ -285,16 +298,16 @@ pub fn construir(dados: Rc<RefCell<Value>>) -> CartaoProjetos {
                 // Texto livre no formato do chat ("provedor:modelo"); um valor que o Clippit não reconhece é
                 // ignorado e o projeto usa o modelo do chat.
                 let modelo = adw::EntryRow::new();
-                modelo.set_title("Modelo (opcional, ex.: cli-codex:gpt-5.6-terra)");
+                modelo.set_title(&t!("dash.nuvem.projetos_modelo"));
                 modelo.set_text(&pj.modelo);
                 exp.add_row(&modelo);
 
                 let inst = adw::EntryRow::new();
-                inst.set_title("Instruções");
+                inst.set_title(&t!("dash.nuvem.projetos_instrucoes"));
                 inst.set_text(&pj.instrucoes);
                 exp.add_row(&inst);
 
-                let rm = botao("Remover projeto");
+                let rm = botao_kit(&t!("dash.nuvem.projetos_remover"), Estilo::Perigo);
                 let row_rm = adw::ActionRow::new();
                 row_rm.add_suffix(&rm);
                 exp.add_row(&row_rm);
@@ -375,69 +388,78 @@ pub fn construir(dados: Rc<RefCell<Value>>) -> CartaoProjetos {
                     let salvar = salvar.clone();
                     move |_| salvar()
                 });
-                rm.connect_clicked(move |_| {
-                    projetos_s.borrow_mut().retain(|x| x.caminho != caminho);
-                    let copia = projetos_s.borrow().clone();
-                    let _ = gravar(&copia);
-                    if let Some(r) = rep.clone() {
-                        r();
+                rm.connect_clicked({
+                    let caminho = caminho.clone();
+                    move |btn| {
+                        confirmar(
+                            btn,
+                            &t!("dash.nuvem.projetos_remover_titulo"),
+                            &t!("dash.nuvem.projetos_remover_corpo"),
+                            &t!("dash.nuvem.projetos_remover_confirmar"),
+                            true,
+                            {
+                                let (projetos_s, caminho, rep) =
+                                    (projetos_s.clone(), caminho.clone(), rep.clone());
+                                move || {
+                                    projetos_s.borrow_mut().retain(|x| x.caminho != caminho);
+                                    let copia = projetos_s.borrow().clone();
+                                    let _ = gravar(&copia);
+                                    if let Some(r) = rep.clone() {
+                                        r();
+                                    }
+                                }
+                            },
+                        );
                     }
                 });
                 linhas.adicionar(&exp);
             }
 
-            let add = botao("Adicionar projeto…");
-            let row_add = adw::ActionRow::new();
-            row_add.add_suffix(&add);
-            linhas.adicionar(&row_add);
-            add.connect_clicked({
+            if projetos.borrow().is_empty() {
+                linhas.adicionar(&linha_info(
+                    &t!("dash.nuvem.projetos_vazio_titulo"),
+                    &t!("dash.nuvem.projetos_vazio_desc"),
+                ));
+            }
+            btn_add.connect_clicked({
                 let projetos = projetos.clone();
                 let aviso = aviso.clone();
                 let repintar_slot = repintar_slot.clone();
-                move |_| {
-                    let chooser = gtk::FileChooserNative::new(
-                        Some("Escolher pasta do projeto"),
-                        None::<&gtk::Window>,
-                        gtk::FileChooserAction::SelectFolder,
-                        Some("Escolher"),
-                        Some("Cancelar"),
-                    );
-                    chooser.connect_response({
-                        let projetos = projetos.clone();
-                        let aviso = aviso.clone();
-                        let repintar_slot = repintar_slot.clone();
-                        move |d, resp| {
-                            if resp == gtk::ResponseType::Accept {
-                                if let Some(path) = d.file().and_then(|f| f.path()) {
-                                    match caminho_absoluto_valido(&path.to_string_lossy()) {
-                                        None => {
-                                            *aviso.borrow_mut() = "Só pastas com caminho absoluto podem ser projetos.".into();
-                                        }
-                                        Some(canon) => {
-                                            let caminho = canon.to_string_lossy().into_owned();
-                                            let mut lista = projetos.borrow_mut();
-                                            if lista.iter().any(|p| p.caminho == caminho) {
-                                                *aviso.borrow_mut() =
-                                                    "Essa pasta já está na lista.".into();
-                                            } else {
-                                                *aviso.borrow_mut() = String::new();
-                                                lista.push(Projeto {
-                                                    caminho,
-                                                    ..Default::default()
-                                                });
-                                                let copia = lista.clone();
-                                                let _ = gravar(&copia);
-                                            }
-                                        }
+                move |btn| {
+                    let projetos = projetos.clone();
+                    let aviso = aviso.clone();
+                    let repintar_slot = repintar_slot.clone();
+                    escolher_pasta(
+                        btn,
+                        &t!("dash.nuvem.projetos_escolher_pasta"),
+                        move |path| {
+                            match caminho_absoluto_valido(&path.to_string_lossy()) {
+                                None => {
+                                    *aviso.borrow_mut() =
+                                        t!("dash.nuvem.projetos_erro_caminho").into();
+                                }
+                                Some(canon) => {
+                                    let caminho = canon.to_string_lossy().into_owned();
+                                    let mut lista = projetos.borrow_mut();
+                                    if lista.iter().any(|p| p.caminho == caminho) {
+                                        *aviso.borrow_mut() =
+                                            t!("dash.nuvem.projetos_erro_duplicado").into();
+                                    } else {
+                                        *aviso.borrow_mut() = String::new();
+                                        lista.push(Projeto {
+                                            caminho,
+                                            ..Default::default()
+                                        });
+                                        let copia = lista.clone();
+                                        let _ = gravar(&copia);
                                     }
                                 }
                             }
                             if let Some(r) = repintar_slot.borrow().clone() {
                                 r();
                             }
-                        }
-                    });
-                    chooser.show();
+                        },
+                    );
                 }
             });
         })
@@ -488,14 +510,20 @@ mod tests {
 
     #[test]
     fn opcoes_esforco_projeto_padrao_e_atual() {
-        let op = opcoes_esforco_projeto(&[], "high");
-        assert_eq!(op.len(), 2);
-        assert_eq!(op[0].rotulo, "Padrão");
-        assert!(op[1].rotulo.contains("(atual)"));
-        let com_nivel = opcoes_esforco_projeto(&["low".into(), "high".into()], "");
-        assert_eq!(com_nivel.len(), 3);
-        let fora = opcoes_esforco_projeto(&["low".into()], "max");
-        assert!(fora.iter().any(|o| o.rotulo.contains("(atual)")));
+        crate::ui::testes_i18n::com_idioma("pt", || {
+            let op = opcoes_esforco_projeto(&[], "high");
+            assert_eq!(op.len(), 2);
+            assert_eq!(op[0].rotulo, t!("dash.nuvem.projetos_padrao").as_ref());
+            assert!(op[1]
+                .rotulo
+                .contains(t!("dash.nuvem.projetos_atual").as_ref()));
+            let com_nivel = opcoes_esforco_projeto(&["low".into(), "high".into()], "");
+            assert_eq!(com_nivel.len(), 3);
+            let fora = opcoes_esforco_projeto(&["low".into()], "max");
+            assert!(fora
+                .iter()
+                .any(|o| { o.rotulo.contains(t!("dash.nuvem.projetos_atual").as_ref()) }));
+        });
     }
 
     #[test]

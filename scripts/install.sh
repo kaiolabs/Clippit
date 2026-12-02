@@ -46,6 +46,18 @@ desktop_exec() {
     fi
 }
 
+# Copies assets/<name>.desktop to $APPS with the program's full path in Exec= (and a TryExec= right after it).
+# GNOME starts with a PATH that lacks ~/.local/bin: with a bare "Exec=clippit-dashboard" it can't find the program
+# and hides the app from the menu and search.
+desktop_entry() {
+    local program=$1 from=$2 to=$3
+    EXEC=$(desktop_exec "$BIN/$program") TRY=${BIN//\\/\\\\}/$program PROGRAM=$program awk '
+        index($0, "Exec=" ENVIRON["PROGRAM"]) == 1 { print "Exec=" ENVIRON["EXEC"]; print "TryExec=" ENVIRON["TRY"]; next }
+        { print }
+    ' "$from" > "$to"
+    chmod 644 "$to"
+}
+
 # GNOME uses the Shell extension; Hyprland, Sway, niri… use the Quickshell interface.
 if [[ "${XDG_CURRENT_DESKTOP:-}" == *GNOME* ]] || pgrep -x gnome-shell >/dev/null; then GNOME=1; else GNOME=0; fi
 
@@ -105,7 +117,7 @@ ok "rust $(rustc --version | cut -d' ' -f2)"
 # ---------------------------------------------------------------- 2. build
 say "Building (release)"
 # clippit-wl (input method, badge) is only used by the Quickshell interface.
-PACKAGES=(-p clippit-daemon -p clippit-popup -p clippit-dashboard)
+PACKAGES=(-p clippit-daemon -p clippit-popup -p clippit-dashboard -p clippit-captura)
 ((GNOME)) || PACKAGES+=(-p clippit-wl)
 cargo build --release --manifest-path "$ROOT/Cargo.toml" "${PACKAGES[@]}"
 ok "built"
@@ -114,7 +126,7 @@ ok "built"
 say "Installing to $BIN"
 mkdir -p "$BIN"
 systemctl --user stop clippit.service 2>/dev/null || true
-BINARIES=(clippit-daemon clippit-popup clippit-dashboard)
+BINARIES=(clippit-daemon clippit-popup clippit-dashboard clippit-captura)
 ((GNOME)) || BINARIES+=(clippit-wl)
 for b in "${BINARIES[@]}"; do
     install -m755 "$ROOT/target/release/$b" "$BIN/$b"
@@ -184,15 +196,10 @@ else
 fi
 mkdir -p "$APPS" "$HOME/.local/share/icons/hicolor/256x256/apps"
 install -m644 "$ROOT/assets/logo_clippit.png" "$HOME/.local/share/icons/hicolor/256x256/apps/clippit.png"
-# GNOME starts with a PATH that lacks ~/.local/bin: with a bare "Exec=clippit-dashboard" it can't
-# find the program and hides the app from the menu and search. So use the full path.
-DASH_EXEC=$(desktop_exec "$BIN/clippit-dashboard")
-DASH_TRY=${BIN//\\/\\\\}/clippit-dashboard
-DASH_EXEC="$DASH_EXEC" DASH_TRY="$DASH_TRY" awk '
-    /^Exec=clippit-dashboard/ { print "Exec=" ENVIRON["DASH_EXEC"]; print "TryExec=" ENVIRON["DASH_TRY"]; next }
-    { print }
-' "$ROOT/assets/clippit.desktop" > "$APPS/clippit.desktop"
-chmod 644 "$APPS/clippit.desktop"
+desktop_entry clippit-dashboard "$ROOT/assets/clippit.desktop" "$APPS/clippit.desktop"
+# The screenshot tool (Alt+P) has an entry of its own, hidden from the menu (NoDisplay): it only tells GNOME which
+# app its overlay windows belong to.
+desktop_entry clippit-captura "$ROOT/assets/com.clippit.Captura.desktop" "$APPS/com.clippit.Captura.desktop"
 update-desktop-database "$APPS" 2>/dev/null || true
 ok "\"Clippit\" in the app menu opens the settings"
 
@@ -203,7 +210,7 @@ if [[ "$AI" == "ask" ]]; then
     [[ "$r" =~ ^[Nn] ]] && AI="no" || AI="yes"
 fi
 if [[ "$AI" == "yes" ]]; then
-    say "Downloading the local AI (you can change models later in Settings → Corretor)"
+    say "Downloading the local AI (you can change models later in Settings → Artificial intelligence → Local models)"
     "$BIN/clippit-correct" --modelos | grep -q '"llama": null' && "$BIN/clippit-correct" --instalar-llama | tail -1
     "$BIN/clippit-correct" --baixar qwen3.5-0.8b | tail -1
     if command -v nvidia-smi >/dev/null || [ -e /dev/dri/renderD129 ]; then
@@ -211,9 +218,9 @@ if [[ "$AI" == "yes" ]]; then
     fi
     ok "AI ready"
 else
-    warn "AI skipped. Later: Settings → Corretor → Modelos, or ./scripts/install.sh --ai"
+    warn "AI skipped. Later: Settings → Artificial intelligence → Local models, or ./scripts/install.sh --ai"
 fi
 
 say "Done"
 echo "    Alt+Space  launcher      Alt+C  history      Alt+I  AI chat"
-echo "    Settings: open \"Clippit\" from the app menu (Funcionalidades lists everything)."
+echo "    Settings: open \"Clippit\" from the app menu (Launcher → Feature guide lists everything)."

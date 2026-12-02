@@ -1,310 +1,288 @@
-//! Geral: histórico, imagens (com OCR), idioma e limpar os dados.
+//! Geral: histórico, imagens (com OCR), captura de tela, idioma e limpar os dados.
 //! Só aparece aqui o que o Clippit realmente usa.
 
+use crate::ui::atalhos;
+use crate::ui::kit::dialogos;
+use crate::ui::kit::linhas::{
+    botao, grupo, linha_acao, linha_com_selos, linha_escolha, linha_info, linha_liga_conf,
+    linha_liga_config, linha_link, linha_numero, Estilo,
+};
+use crate::ui::kit::selos;
+use crate::ui::kit::{ajustes, arquivos, nav, Destino, Pagina};
 use adw::prelude::*;
+use clippit_core::config::CapturaConfig;
 use clippit_core::{set_language, Config, HistoryManager};
 use gtk::prelude::*;
 use libadwaita as adw;
+use rust_i18n::t;
 
-/// Salva uma mudança no config.toml (relê antes para não apagar outras).
-fn save(change: impl FnOnce(&mut Config)) {
-    if let Ok(mut cfg) = Config::load() {
-        change(&mut cfg);
-        if let Err(e) = cfg.save() {
-            eprintln!("❌ Erro ao salvar: {}", e);
-        }
-    }
+fn opcoes_idiomas_ocr() -> Vec<(String, String)> {
+    vec![
+        (
+            "por+eng".into(),
+            t!("dash.geral.ocr_idioma_por_eng").into_owned(),
+        ),
+        ("por".into(), t!("dash.geral.ocr_idioma_por").into_owned()),
+        ("eng".into(), t!("dash.geral.ocr_idioma_eng").into_owned()),
+    ]
 }
 
-fn switch_row(
-    title: &str,
-    subtitle: &str,
-    on: bool,
-    apply: impl Fn(&mut Config, bool) + 'static,
-) -> adw::ActionRow {
-    let row = adw::ActionRow::new();
-    row.set_title(title);
-    row.set_subtitle(subtitle);
-    let sw = gtk::Switch::new();
-    sw.set_active(on);
-    sw.set_valign(gtk::Align::Center);
-    sw.connect_active_notify(move |s| {
-        let v = s.is_active();
-        save(|c| apply(c, v));
+fn linha_tamanho_imagem(valor_mb: u32) -> adw::ActionRow {
+    let linha = linha_info(
+        &t!("dash.geral.img_tamanho_titulo"),
+        &t!("dash.geral.img_tamanho_desc"),
+    );
+    let rotulo = gtk::Label::new(None);
+    rotulo.set_width_chars(6);
+    rotulo.set_xalign(1.0);
+    rotulo.add_css_class("dim-label");
+    rotulo.set_text(&t!("dash.geral.img_tamanho_valor", n = valor_mb));
+    let escala = gtk::Scale::with_range(gtk::Orientation::Horizontal, 1.0, 20.0, 1.0);
+    escala.set_value(valor_mb as f64);
+    escala.set_width_request(140);
+    escala.set_draw_value(false);
+    escala.set_valign(gtk::Align::Center);
+    let rotulo_escala = rotulo.clone();
+    escala.connect_value_changed(move |s| {
+        let v = s.value() as u32;
+        rotulo_escala.set_text(&t!("dash.geral.img_tamanho_valor", n = v));
+        ajustes::salvar_config(|c| c.privacy.max_image_size_mb = v);
     });
-    row.add_suffix(&sw);
-    row.set_activatable_widget(Some(&sw));
-    row
+    let caixa = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    caixa.set_valign(gtk::Align::Center);
+    caixa.append(&escala);
+    caixa.append(&rotulo);
+    linha.add_suffix(&caixa);
+    linha
 }
 
-/// Chave geral da IA e uma por função. Desligada, nenhum modelo roda.
-fn ai_group() -> adw::PreferencesGroup {
-    use super::conf;
-    let g = group("Inteligência artificial");
-    g.set_description(Some(
-        "Por padrão a IA roda no seu computador. A nuvem só é usada se você ligar em Provedores de IA. Escolha onde quer usar a IA; os modelos ficam em Modelos de IA.",
-    ));
-    let on = |k: &str| conf::get_bool(k, true);
-    let master = adw::ActionRow::new();
-    master.set_title("Usar IA");
-    master.set_subtitle("Desligada: nenhum modelo roda e o corretor usa só o dicionário");
-    let master_sw = gtk::Switch::new();
-    master_sw.set_active(on("ia"));
-    master_sw.set_valign(gtk::Align::Center);
-    master.add_suffix(&master_sw);
-    master.set_activatable_widget(Some(&master_sw));
-    g.add(&master);
-    let mut rows = Vec::new();
-    for (key, title, sub) in [
-        ("ia_chat", "Chat com a IA", "Alt+I e o \"?\" no lançador"),
-        (
-            "ia_acoes",
-            "Ações no texto",
-            "Resumir, traduzir, reescrever (Alt+A)",
-        ),
-        (
-            "ia_assistente",
-            "Assistente de resposta",
-            "Sugere respostas para conversas (Alt+K)",
-        ),
-        (
-            "ia_corretor",
-            "Corretor com IA",
-            "Desligado: o corretor usa só o dicionário",
-        ),
-        (
-            "ia_doutor",
-            "Doutor com IA",
-            "Analisa erros novos do Clippit; os conhecidos ele corrige de qualquer jeito",
-        ),
-    ] {
-        let row = adw::ActionRow::new();
-        row.set_title(title);
-        row.set_subtitle(sub);
-        let sw = gtk::Switch::new();
-        sw.set_active(on(key));
-        sw.set_valign(gtk::Align::Center);
-        sw.connect_active_notify(move |s| {
-            conf::set(key, if s.is_active() { "true" } else { "false" });
-        });
-        row.add_suffix(&sw);
-        row.set_activatable_widget(Some(&sw));
-        row.set_sensitive(master_sw.is_active());
-        g.add(&row);
-        rows.push(row);
+/// Grava a pasta onde a captura de tela salva (vazia = a padrão, `Imagens/Clippit`) e põe a pasta de verdade na
+/// linha que tem o botão `dentro`. `padrao` (o botão que volta à pasta padrão) só aparece com uma pasta escolhida.
+fn trocar_pasta_captura(dentro: &gtk::Button, padrao: &gtk::Button, pasta: &str) {
+    let nova = CapturaConfig {
+        pasta: pasta.trim().to_string(),
+        ..CapturaConfig::default()
+    };
+    if !ajustes::tentar_salvar_config(|c| c.captura.pasta = nova.pasta.clone()) {
+        return;
     }
-    master_sw.connect_active_notify(move |s| {
-        let v = s.is_active();
-        conf::set("ia", if v { "true" } else { "false" });
-        for r in &rows {
-            r.set_sensitive(v);
-        }
-        if !v {
-            super::modelos::restart_ai(); // desliga o modelo que estiver carregado
-        }
-    });
-    g
+    if let Some(linha) = dentro
+        .ancestor(adw::ActionRow::static_type())
+        .and_downcast::<adw::ActionRow>()
+    {
+        linha.set_subtitle(&nova.pasta_efetiva().to_string_lossy());
+    }
+    padrao.set_visible(!nova.pasta.is_empty());
 }
 
-fn group(title: &str) -> adw::PreferencesGroup {
-    let g = adw::PreferencesGroup::new();
-    g.set_title(title);
-    g
+/// A pasta onde "Salvar" grava a captura: o subtítulo mostra a pasta de verdade e o botão troca por outra.
+fn linha_pasta_captura(config: &Config) -> adw::ActionRow {
+    let padrao = botao(&t!("dash.geral.captura_pasta_padrao"), Estilo::Normal);
+    padrao.set_visible(!config.captura.pasta.trim().is_empty());
+    // O subtítulo só entra depois de desligar a marcação: o caminho vem do sistema de arquivos e um `&` ou um `<`
+    // nele não pode virar marcação (nem avisar do erro ao nascer).
+    let linha = linha_acao(
+        &t!("dash.geral.captura_pasta_titulo"),
+        "",
+        &t!("kit.escolher"),
+        Estilo::Normal,
+        {
+            let padrao = padrao.clone();
+            move |origem| {
+                let (dentro, padrao) = (origem.clone(), padrao.clone());
+                arquivos::escolher_pasta(
+                    origem,
+                    &t!("dash.geral.captura_pasta_seletor"),
+                    move |pasta| trocar_pasta_captura(&dentro, &padrao, &pasta.to_string_lossy()),
+                );
+            }
+        },
+    );
+    linha.set_use_markup(false);
+    linha.set_subtitle(&config.captura.pasta_efetiva().to_string_lossy());
+    padrao.connect_clicked(|b| trocar_pasta_captura(b, b, ""));
+    linha.add_suffix(&padrao);
+    linha
+}
+
+fn db_historico() -> std::path::PathBuf {
+    let mut db = dirs::data_local_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+    db.push("clippit");
+    db.push("history.db");
+    db
 }
 
 pub fn create_page() -> gtk::Widget {
     let config = Config::load().unwrap_or_default();
-    let page = adw::PreferencesPage::new();
 
-    // ---- Histórico
-    let hist = group("Histórico");
-    let items = adw::ActionRow::new();
-    items.set_title("Itens guardados");
-    items.set_subtitle("Quando passa disso, os mais antigos saem");
-    let spin = gtk::SpinButton::with_range(10.0, 10000.0, 50.0);
-    spin.set_value(config.general.max_history_items as f64);
-    spin.set_valign(gtk::Align::Center);
-    spin.connect_value_changed(|s| {
-        let v = s.value() as usize;
-        save(|c| c.general.max_history_items = v);
-    });
-    items.add_suffix(&spin);
-    hist.add(&items);
-    hist.add(&switch_row(
-        "Avisar ao copiar",
-        "Mostra uma notificação a cada item copiado",
+    let historico = grupo(
+        &t!("dash.geral.hist_titulo"),
+        Some(&t!("dash.geral.hist_desc")),
+    );
+    historico.add(&linha_numero(
+        &t!("dash.geral.itens_titulo"),
+        &t!("dash.geral.itens_desc"),
+        10.0,
+        10000.0,
+        50.0,
+        config.general.max_history_items as f64,
+        |v| ajustes::salvar_config(|c| c.general.max_history_items = v as usize),
+    ));
+    historico.add(&linha_liga_config(
+        &t!("dash.geral.notificar_titulo"),
+        &t!("dash.geral.notificar_desc"),
         config.ui.show_notifications,
         |c, v| c.ui.show_notifications = v,
     ));
-    page.add(&hist);
 
-    // ---- Inteligência artificial (fica no corretor.conf, lido pela extensão e pela IA)
-    page.add(&ai_group());
-
-    // ---- Imagens
-    let img = group("Imagens");
-    img.add(&switch_row(
-        "Guardar imagens",
-        "Prints e imagens copiadas entram no histórico",
+    let imagens = grupo(
+        &t!("dash.geral.img_titulo"),
+        Some(&t!("dash.geral.img_desc")),
+    );
+    imagens.add(&linha_liga_config(
+        &t!("dash.geral.img_guardar_titulo"),
+        &t!("dash.geral.img_guardar_desc"),
         config.privacy.enable_image_capture,
         |c, v| c.privacy.enable_image_capture = v,
     ));
-    let size = adw::ActionRow::new();
-    size.set_title("Tamanho máximo");
-    size.set_subtitle("Imagens maiores que isso não são guardadas");
-    let size_box = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    size_box.set_valign(gtk::Align::Center);
-    let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 1.0, 20.0, 1.0);
-    scale.set_value(config.privacy.max_image_size_mb as f64);
-    scale.set_width_request(140);
-    scale.set_draw_value(false);
-    let size_label = gtk::Label::new(Some(&format!("{} MB", config.privacy.max_image_size_mb)));
-    size_label.set_width_chars(6);
-    size_label.set_xalign(1.0);
-    size_label.add_css_class("dim-label");
-    let lbl = size_label.clone();
-    scale.connect_value_changed(move |s| {
-        let v = s.value() as u32;
-        lbl.set_text(&format!("{} MB", v));
-        save(|c| c.privacy.max_image_size_mb = v);
-    });
-    size_box.append(&scale);
-    size_box.append(&size_label);
-    size.add_suffix(&size_box);
-    img.add(&size);
-    img.add(&switch_row(
-        "Ler o texto das imagens",
-        "Assim dá para achar um print pelo que está escrito nele",
+    imagens.add(&linha_tamanho_imagem(config.privacy.max_image_size_mb));
+    imagens.add(&linha_liga_config(
+        &t!("dash.geral.ocr_ler_titulo"),
+        &t!("dash.geral.ocr_ler_desc"),
         config.features.enable_ocr,
         |c, v| c.features.enable_ocr = v,
     ));
-    let ocr = adw::ComboRow::new();
-    ocr.set_title("Idiomas da leitura");
-    let langs = [
-        ("por+eng", "Português e inglês"),
-        ("por", "Português"),
-        ("eng", "Inglês"),
-    ];
-    ocr.set_model(Some(&gtk::StringList::new(
-        &langs.iter().map(|l| l.1).collect::<Vec<_>>(),
-    )));
-    ocr.set_selected(
-        langs
-            .iter()
-            .position(|l| l.0 == config.ocr.languages)
-            .unwrap_or(0) as u32,
-    );
-    ocr.connect_selected_notify(move |r| {
-        let v = langs
-            .get(r.selected() as usize)
-            .map(|l| l.0)
-            .unwrap_or("por+eng");
-        save(|c| c.ocr.languages = v.to_string());
-    });
-    img.add(&ocr);
-    {
-        use super::conf;
-        let aviso = gtk::Label::new(Some(
-            "Lê uma região da tela e copia o texto. Só roda no computador; a imagem não é salva nem vai para logs. Desligado por padrão.",
-        ));
-        aviso.set_wrap(true);
-        aviso.set_xalign(0.0);
-        aviso.set_margin_start(18);
-        aviso.set_margin_end(18);
-        aviso.add_css_class("dim-label");
-        img.add(&aviso);
-        let row = adw::ActionRow::new();
-        row.set_title("OCR por região na tela");
-        row.set_subtitle("Atalho global; escolha a tecla em Atalhos");
-        let sw = gtk::Switch::new();
-        sw.set_active(conf::get_bool("ocr_regiao", false));
-        sw.set_valign(gtk::Align::Center);
-        sw.connect_active_notify(move |s| {
-            conf::set("ocr_regiao", if s.is_active() { "true" } else { "false" });
-        });
-        row.add_suffix(&sw);
-        row.set_activatable_widget(Some(&sw));
-        img.add(&row);
-    }
-    page.add(&img);
+    let opcoes_ocr_guarda = opcoes_idiomas_ocr();
+    let opcoes_ocr: Vec<(&str, &str)> = opcoes_ocr_guarda
+        .iter()
+        .map(|(id, rot)| (id.as_str(), rot.as_str()))
+        .collect();
+    imagens.add(&linha_escolha(
+        &t!("dash.geral.ocr_idiomas_titulo"),
+        &t!("dash.geral.ocr_idiomas_desc"),
+        &opcoes_ocr,
+        &config.ocr.languages,
+        |id| ajustes::salvar_config(|c| c.ocr.languages = id.to_string()),
+    ));
+    imagens.add(&linha_liga_conf(
+        &t!("dash.geral.ocr_regiao_titulo"),
+        &t!("dash.geral.ocr_regiao_desc"),
+        "ocr_regiao",
+        false,
+    ));
+    imagens.add(&linha_com_selos(
+        &t!("dash.geral.ocr_regiao_tecla_titulo"),
+        &t!("dash.geral.ocr_regiao_tecla_desc"),
+        &[selos::tecla(&atalhos::pretty(&atalhos::current(
+            "ocr_regiao",
+        )))],
+    ));
+    imagens.add(&linha_link(
+        &t!("dash.geral.ocr_regiao_link"),
+        &t!("dash.nav.atalhos"),
+        Destino::Atalhos,
+    ));
 
-    // ---- Idioma
-    let lang_group = group("Idioma");
-    let lang = adw::ComboRow::new();
-    lang.set_title("Idioma do Clippit");
-    lang.set_subtitle("O painel reabre para trocar");
-    let options = [("pt", "Português"), ("en", "English")];
-    lang.set_model(Some(&gtk::StringList::new(
-        &options.iter().map(|l| l.1).collect::<Vec<_>>(),
-    )));
-    lang.set_selected(
-        options
-            .iter()
-            .position(|l| l.0 == config.ui.language)
-            .unwrap_or(0) as u32,
+    let captura = grupo(
+        &t!("dash.geral.captura_titulo"),
+        Some(&t!("dash.geral.captura_desc")),
     );
-    lang.connect_selected_notify(move |r| {
-        let new = options
-            .get(r.selected() as usize)
-            .map(|l| l.0)
-            .unwrap_or("pt")
-            .to_string();
-        let mut changed = false;
-        save(|c| {
-            changed = c.ui.language != new;
-            c.ui.language = new.clone();
-        });
-        if changed {
-            set_language(&new);
-            gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(300), || {
-                std::process::Command::new("clippit-dashboard").spawn().ok();
-                gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(200), || {
-                    std::process::exit(0)
-                });
-            });
-        }
-    });
-    lang_group.add(&lang);
-    page.add(&lang_group);
+    captura.add(&linha_liga_conf(
+        &t!("dash.geral.captura_ligar_titulo"),
+        &t!("dash.geral.captura_ligar_desc"),
+        "captura",
+        true,
+    ));
+    captura.add(&linha_com_selos(
+        &t!("dash.geral.captura_tecla_titulo"),
+        &t!("dash.geral.captura_tecla_desc"),
+        &[selos::tecla(&atalhos::pretty(&atalhos::current("captura")))],
+    ));
+    captura.add(&linha_link(
+        &t!("dash.geral.captura_tecla_link"),
+        &t!("dash.nav.atalhos"),
+        Destino::Atalhos,
+    ));
+    captura.add(&linha_pasta_captura(&config));
+    let formato_png = t!("dash.geral.captura_formato_png").into_owned();
+    let formato_jpg = t!("dash.geral.captura_formato_jpg").into_owned();
+    captura.add(&linha_escolha(
+        &t!("dash.geral.captura_formato_titulo"),
+        &t!("dash.geral.captura_formato_desc"),
+        &[("png", formato_png.as_str()), ("jpg", formato_jpg.as_str())],
+        config.captura.formato_valido(),
+        |id| ajustes::salvar_config(|c| c.captura.formato = id.to_string()),
+    ));
+    captura.add(&linha_liga_config(
+        &t!("dash.geral.captura_fechar_titulo"),
+        &t!("dash.geral.captura_fechar_desc"),
+        config.captura.fechar_ao_copiar,
+        |c, v| c.captura.fechar_ao_copiar = v,
+    ));
+    captura.add(&linha_liga_config(
+        &t!("dash.geral.captura_ia_titulo"),
+        &t!("dash.geral.captura_ia_desc"),
+        config.captura.ia_acoes,
+        |c, v| c.captura.ia_acoes = v,
+    ));
 
-    // ---- Dados
-    let data = group("Dados");
-    let clear = adw::ActionRow::new();
-    clear.set_title("Apagar o histórico");
-    clear.set_subtitle("Remove para sempre tudo o que foi copiado");
-    let btn = gtk::Button::with_label("Apagar…");
-    btn.add_css_class("clip-danger");
-    btn.set_valign(gtk::Align::Center);
-    btn.connect_clicked(|b| {
-        let dialog = adw::MessageDialog::new(
-            b.root().and_downcast_ref::<gtk::Window>(),
-            Some("Apagar todo o histórico?"),
-            Some("Tudo o que foi copiado some e não dá para desfazer."),
-        );
-        dialog.add_response("cancelar", "Cancelar");
-        dialog.add_response("apagar", "Apagar");
-        dialog.set_response_appearance("apagar", adw::ResponseAppearance::Destructive);
-        dialog.set_default_response(Some("cancelar"));
-        dialog.connect_response(None, |_, resp| {
-            if resp != "apagar" {
+    let idioma = grupo(
+        &t!("dash.geral.idioma_titulo"),
+        Some(&t!("dash.geral.idioma_desc")),
+    );
+    let rotulo_pt = t!("dash.geral.idioma_pt").into_owned();
+    let rotulo_en = t!("dash.geral.idioma_en").into_owned();
+    idioma.add(&linha_escolha(
+        &t!("dash.geral.idioma_escolha_titulo"),
+        &t!("dash.geral.idioma_escolha_desc"),
+        &[("pt", rotulo_pt.as_str()), ("en", rotulo_en.as_str())],
+        &config.ui.language,
+        |novo| {
+            let atual = Config::load()
+                .map(|c| c.ui.language)
+                .unwrap_or_else(|_| "pt".into());
+            if atual == novo {
                 return;
             }
-            let mut db = dirs::data_local_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
-            db.push("clippit");
-            db.push("history.db");
-            match HistoryManager::new(db, 100).and_then(|h| h.clear()) {
-                Ok(_) => {
-                    eprintln!("✅ Histórico apagado");
-                    clippit_core::privacy::apagar_vetores_historico();
-                }
-                Err(e) => eprintln!("❌ Erro ao apagar histórico: {}", e),
+            if ajustes::tentar_salvar_config(|c| c.ui.language = novo.to_string()) {
+                set_language(novo);
+                nav::recarregar();
             }
-        });
-        dialog.present();
-    });
-    clear.add_suffix(&btn);
-    data.add(&clear);
-    page.add(&data);
+        },
+    ));
 
-    page.upcast()
+    let dados = grupo(
+        &t!("dash.geral.dados_titulo"),
+        Some(&t!("dash.geral.dados_desc")),
+    );
+    dados.add(&linha_acao(
+        &t!("dash.geral.apagar_historico_titulo"),
+        &t!("dash.geral.apagar_historico_desc"),
+        &t!("dash.geral.apagar_historico_botao"),
+        Estilo::Perigo,
+        |botao| {
+            dialogos::confirmar(
+                botao,
+                &t!("dash.geral.apagar_historico_confirm_titulo"),
+                &t!("dash.geral.apagar_historico_confirm_corpo"),
+                &t!("dash.geral.apagar_historico_confirm_botao"),
+                true,
+                || match HistoryManager::new(db_historico(), 100).and_then(|h| h.clear()) {
+                    Ok(_) => {
+                        eprintln!("Histórico apagado");
+                        clippit_core::privacy::apagar_vetores_historico();
+                    }
+                    Err(e) => eprintln!("Erro ao apagar histórico: {e}"),
+                },
+            );
+        },
+    ));
+
+    Pagina::nova()
+        .com(&historico)
+        .com(&imagens)
+        .com(&captura)
+        .com(&idioma)
+        .com(&dados)
+        .construir()
 }

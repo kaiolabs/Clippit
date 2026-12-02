@@ -1,6 +1,7 @@
 //! Privacidade do histórico: fonte da cópia (C1), pausa (C2), apps ignorados e detecção de segredos.
 
 mod captura_pausada;
+mod dados_pessoais;
 mod derivados;
 mod fixados;
 mod fonte_copia;
@@ -12,6 +13,7 @@ pub use captura_pausada::{
     captura_pausada_ativa, captura_pausada_path, escrever_pausa_ate, escrever_pausa_indefinida,
     remover_pausa,
 };
+pub use dados_pessoais::{achar_dados_sensiveis, Achado, TipoDeDado};
 pub use derivados::{
     apagar_indice_documentos, apagar_indice_documentos_em, apagar_vetores_historico,
     apagar_vetores_historico_em, podar_vetores_historico, podar_vetores_historico_em,

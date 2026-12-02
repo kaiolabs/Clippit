@@ -49,12 +49,14 @@ class RotuloEsforcoTest(unittest.TestCase):
 
     def test_mesmos_nomes_do_painel(self):
         # O painel (Rust) mostra os níveis com estes nomes; o lançador (por aqui) tem de falar igual.
+        # Os nomes do painel ficam no dicionário em português: `dash.modelos.esforco_<nível>`.
         raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        fonte = os.path.join(raiz, "crates", "clippit-dashboard", "src", "ui", "esforco.rs")
+        fonte = os.path.join(raiz, "crates", "clippit-core", "locales", "dashboard", "modelos.pt.yml")
         if not os.path.exists(fonte):
             self.skipTest("o código do painel não está junto")
         with open(fonte, encoding="utf-8") as f:
-            do_painel = dict(re.findall(r'"(\w+)" => "([^"]+)"\.to_string\(\)', f.read()))
+            do_painel = dict(re.findall(
+                r'^\s+esforco_(none|minimal|low|medium|high|xhigh|max):\s*"([^"]+)"\s*$', f.read(), re.M))
         self.assertEqual(do_painel, base._ROTULOS_ESFORCO)
 
 

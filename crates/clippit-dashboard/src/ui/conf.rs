@@ -156,13 +156,6 @@ pub fn set_many(updates: &[(&str, &str)]) -> ConfResult {
     Ok(())
 }
 
-/// Troca (ou acrescenta) uma chave mantendo o resto do arquivo como está.
-pub fn set(key: &str, value: &str) {
-    if let Err(e) = set_many(&[(key, value)]) {
-        eprintln!("❌ {e}");
-    }
-}
-
 /// Abre um arquivo ou pasta no app padrão do sistema.
 pub fn open(path: &std::path::Path) {
     use gtk::gio::prelude::*;
@@ -208,7 +201,7 @@ mod tests {
             .map(|t| {
                 std::thread::spawn(move || {
                     for i in 0..25 {
-                        set(&format!("atalho_t{t}_{i}"), "<Alt>x");
+                        set_many(&[(&format!("atalho_t{t}_{i}"), "<Alt>x")]).unwrap();
                     }
                 })
             })

@@ -1,0 +1,14 @@
+dash:
+  lancador:
+    procura_titulo: "What the launcher searches"
+    procura_desc: "Choose what shows up when you search in the launcher. Data stays on your machine; Clippit does not store these URLs in clipboard history or the semantic index."
+    devtools_titulo: "Developer toolbox"
+    devtools_desc: "JSON, Base64, URL, hashes, UUID, and JWT (read-only) in the launcher with >"
+    navegador_busca_titulo: "Browser in search"
+    navegador_busca_desc: "Shows Firefox and Chromium bookmarks while searching (read-only, no network)"
+    navegador_historico_titulo: "Browser history"
+    navegador_historico_desc: "Search browsing history as well as bookmarks (off by default). Links with credentials in the URL or token-like parameters are skipped."
+    ajuda_grupo: "Help"
+    guia_desc: "Everything Clippit does, how it works and the keys for each feature"
+    atalhos_titulo: "Launcher shortcuts"
+    atalhos_desc: "Change the key that opens the launcher and the ones inside it"

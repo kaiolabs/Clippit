@@ -3,33 +3,39 @@
 //! Funções puras: dá para testar sem abrir janela.
 
 use super::modelo::Modelo;
-use crate::ui::ia_ref::{parse_referencia_nuvem, rotulo_curto_nuvem, TAREFAS};
+use crate::ui::ia_ref::{nome_tarefa, parse_referencia_nuvem, rotulo_curto_nuvem, TAREFAS};
+use rust_i18n::t;
 
-/// `(id, nome, chave do corretor.conf)`, como em `ia_ref::TAREFAS`.
-pub type Tarefa = (&'static str, &'static str, &'static str);
+/// `(id, chave do corretor.conf)`; o nome vem de `nome_tarefa`.
+pub type Tarefa = (&'static str, &'static str);
 
-pub const MOTIVO_CORRETOR_LENTO: &str =
-    "Assinaturas são lentas demais para corrigir enquanto você digita.";
+pub fn nome(tarefa: Tarefa) -> String {
+    nome_tarefa(tarefa.0)
+}
+
+pub fn motivo_corretor_lento() -> String {
+    t!("dash.seletor.motivo_corretor_lento").into_owned()
+}
 
 /// Cada tarefa oferecida no menu "Usar em": ligada ou cinza, com motivo.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinhaTarefa {
     pub tarefa: Tarefa,
     pub habilitada: bool,
-    pub motivo: Option<&'static str>,
+    pub motivo: Option<String>,
 }
 
 /// Lista completa: o Corretor aparece sempre; em provedor lento fica insensível com o motivo.
 pub fn linhas(oferecer_corretor: bool, provedor_rapido: bool) -> Vec<LinhaTarefa> {
     TAREFAS
         .iter()
-        .filter(|(id, _, _)| *id != "corretor" || oferecer_corretor)
+        .filter(|(id, _)| *id != "corretor" || oferecer_corretor)
         .map(|t| {
             if t.0 == "corretor" && !provedor_rapido {
                 LinhaTarefa {
                     tarefa: *t,
                     habilitada: false,
-                    motivo: Some(MOTIVO_CORRETOR_LENTO),
+                    motivo: Some(motivo_corretor_lento()),
                 }
             } else {
                 LinhaTarefa {
@@ -73,7 +79,7 @@ pub fn selecao_inicial(linhas: &[LinhaTarefa], de_origem: Option<&str>) -> Vec<&
 
 #[cfg(test)]
 pub fn inicial(tarefas: &[Tarefa], de_origem: Option<&str>) -> usize {
-    let posicao = |alvo: &str| tarefas.iter().position(|(id, _, _)| *id == alvo);
+    let posicao = |alvo: &str| tarefas.iter().position(|(id, _)| *id == alvo);
     de_origem
         .and_then(posicao)
         .or_else(|| posicao("chat"))
@@ -95,7 +101,7 @@ pub fn descrever_atual(valor: &str, esforco: Option<&str>) -> String {
 
 /// A linha sob o nome da tarefa no menu "Usar em": o que ela usa hoje. O nome já está no checkbox.
 pub fn linha_usar_em(valor: &str, esforco: Option<&str>) -> String {
-    format!("Hoje: {}", descrever_atual(valor, esforco))
+    t!("dash.seletor.hoje", texto = descrever_atual(valor, esforco)).into_owned()
 }
 
 /// De qual provedor é o modelo que a tarefa usa hoje, e qual é, se for um modelo da nuvem.
@@ -107,26 +113,17 @@ pub fn em_uso(valor: &str) -> Option<(String, String)> {
 pub fn avisos(tarefa: &str, nuvem: bool, m: &Modelo, provedor_com_agente: bool) -> Vec<String> {
     let mut avisos = Vec::new();
     if tarefa == "corretor" && nuvem {
-        avisos.push(
-            "O Corretor envia ao provedor o que você digita em qualquer campo. Use só se aceitar isso."
-                .to_string(),
-        );
+        avisos.push(t!("dash.seletor.aviso_corretor_nuvem").into_owned());
     }
     if tarefa == "chat" {
         if provedor_com_agente {
-            avisos.push("Usa as ferramentas do próprio programa neste computador.".to_string());
+            avisos.push(t!("dash.seletor.aviso_chat_ferramentas_programa").into_owned());
         } else if m.tools == Some(false) {
-            avisos.push(
-                "O provedor diz que este modelo não aceita ferramentas. O chat usa ferramentas (janelas, arquivos, área de transferência) e pode dar erro com ele."
-                    .to_string(),
-            );
+            avisos.push(t!("dash.seletor.aviso_chat_sem_tools").into_owned());
         }
     }
     if m.gratis && nuvem {
-        avisos.push(
-            "Modelos grátis costumam ter limite de pedidos, e alguns provedores guardam o que você envia."
-                .to_string(),
-        );
+        avisos.push(t!("dash.seletor.aviso_gratis").into_owned());
     }
     avisos
 }
@@ -146,13 +143,15 @@ mod tests {
 
     #[test]
     fn corretor_visivel_mas_desligado_em_provedor_lento() {
-        let todas = ["corretor", "chat", "assistente", "acoes", "doutor"];
-        assert_eq!(ids(&disponiveis(true, true)), todas);
-        let linhas_lento = linhas(true, false);
-        assert_eq!(linhas_lento.len(), todas.len());
-        assert!(!linhas_lento[0].habilitada);
-        assert_eq!(linhas_lento[0].motivo, Some(MOTIVO_CORRETOR_LENTO));
-        assert_eq!(ids(&disponiveis(true, false)), &todas[1..]);
+        crate::ui::testes_i18n::com_idioma("pt", || {
+            let todas = ["corretor", "chat", "assistente", "acoes", "doutor"];
+            assert_eq!(ids(&disponiveis(true, true)), todas);
+            let linhas_lento = linhas(true, false);
+            assert_eq!(linhas_lento.len(), todas.len());
+            assert!(!linhas_lento[0].habilitada);
+            assert_eq!(linhas_lento[0].motivo, Some(motivo_corretor_lento()));
+            assert_eq!(ids(&disponiveis(true, false)), &todas[1..]);
+        });
     }
 
     #[test]
@@ -173,6 +172,10 @@ mod tests {
 
     #[test]
     fn o_que_a_tarefa_usa_hoje() {
+        crate::ui::testes_i18n::com_idioma("pt", o_que_a_tarefa_usa_hoje_corpo);
+    }
+
+    fn o_que_a_tarefa_usa_hoje_corpo() {
         assert_eq!(descrever_atual("", None), "Padrão (IA no computador)");
         assert_eq!(
             descrever_atual("cli-codex:gpt-6-luna", Some("low")),
@@ -191,6 +194,10 @@ mod tests {
 
     #[test]
     fn avisos_de_cada_tarefa() {
+        crate::ui::testes_i18n::com_idioma("pt", avisos_de_cada_tarefa_corpo);
+    }
+
+    fn avisos_de_cada_tarefa_corpo() {
         let comum = modelo(json!({"id": "a", "tools": true}));
         assert!(avisos("chat", true, &comum, false).is_empty());
         let agente = avisos("chat", true, &comum, true);

@@ -6,6 +6,7 @@
 use super::modelo::{contexto_curto, precos_curtos, Colunas, Modelo};
 use gtk::prelude::*;
 use gtk::{gio, glib};
+use rust_i18n::t;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -38,7 +39,7 @@ impl Celula {
         nome.add_css_class("clip-nome");
         nome.set_xalign(0.0);
         nome.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        let em_uso = gtk::Label::new(Some("Em uso"));
+        let em_uso = gtk::Label::new(Some(&t!("dash.seletor.em_uso")));
         em_uso.add_css_class("clip-pill");
         em_uso.add_css_class("accent");
         em_uso.set_valign(gtk::Align::Center);
@@ -190,7 +191,7 @@ impl Lista {
     pub fn definir_em_uso(&self, id: Option<String>) {
         let mut mapa = HashMap::new();
         if let Some(i) = id {
-            mapa.insert(i, "Em uso".to_string());
+            mapa.insert(i, t!("dash.seletor.em_uso").into_owned());
         }
         self.definir_em_uso_mapa(mapa);
     }
@@ -342,7 +343,7 @@ fn cabecalho() -> (gtk::Box, Titulos) {
         t.set_tooltip_text((!dica.is_empty()).then_some(dica));
         t
     };
-    let modelo = titulo("MODELO", "");
+    let modelo = titulo(&t!("dash.seletor.coluna_modelo"), "");
     modelo.set_xalign(0.0);
     modelo.set_hexpand(true);
     barra.append(&modelo);
@@ -355,14 +356,17 @@ fn cabecalho() -> (gtk::Box, Titulos) {
         t
     };
     let titulos = Titulos {
-        contexto: numero("CONTEXTO", "Quantos tokens cabem de uma vez no modelo"),
+        contexto: numero(
+            &t!("dash.seletor.coluna_contexto"),
+            &t!("dash.seletor.coluna_contexto_dica"),
+        ),
         entrada: numero(
-            "ENTRADA",
-            "Preço em US$ por milhão de tokens enviados ao modelo",
+            &t!("dash.seletor.coluna_entrada"),
+            &t!("dash.seletor.coluna_entrada_dica"),
         ),
         saida: numero(
-            "SAÍDA",
-            "Preço em US$ por milhão de tokens que o modelo escreve",
+            &t!("dash.seletor.coluna_saida"),
+            &t!("dash.seletor.coluna_saida_dica"),
         ),
     };
     (barra, titulos)

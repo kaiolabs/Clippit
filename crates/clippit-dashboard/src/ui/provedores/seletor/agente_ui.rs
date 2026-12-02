@@ -1,13 +1,16 @@
 //! Cartão "Acesso do agente" e modo Conversa|Terminal no seletor.
 
-use super::agente::{Agente, CHAVE_AGENTE_COMPLETO, MODO_CONVERSA, MODO_TERMINAL};
+use super::agente::{
+    descricao_acesso_id, rotulo_acesso_id, Agente, CHAVE_AGENTE_COMPLETO, MODO_CONVERSA,
+    MODO_TERMINAL,
+};
 use crate::ui::conf;
+use crate::ui::kit::dialogos;
+use rust_i18n::t;
 
 /// Valor inicial de `acesso_escolhido` (não confundir com `modo_chat`).
 pub(crate) const ACESSO_INICIAL: &str = "perguntar";
-use adw::prelude::*;
 use gtk::prelude::*;
-use libadwaita as adw;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -44,7 +47,7 @@ impl ControleAgente {
         corpo.set_margin_bottom(14);
         raiz.append(&corpo);
 
-        let titulo = gtk::Label::new(Some("Acesso do agente"));
+        let titulo = gtk::Label::new(Some(&t!("dash.seletor.acesso_titulo")));
         titulo.add_css_class("clip-nome");
         titulo.set_xalign(0.0);
         corpo.append(&titulo);
@@ -64,9 +67,9 @@ impl ControleAgente {
         // pergunta as aprovações) ou no terminal do próprio programa.
         let modo_linha = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         modo_linha.set_margin_top(4);
-        let conversa = gtk::ToggleButton::with_label("Conversa no Clippit");
+        let conversa = gtk::ToggleButton::with_label(&t!("dash.seletor.modo_conversa"));
         conversa.add_css_class("clip-chip");
-        let terminal = gtk::ToggleButton::with_label("Terminal");
+        let terminal = gtk::ToggleButton::with_label(&t!("dash.seletor.modo_terminal"));
         terminal.add_css_class("clip-chip");
         conversa.set_group(Some(&terminal));
         modo_linha.append(&conversa);
@@ -86,9 +89,7 @@ impl ControleAgente {
         titulo_completo.set_xalign(0.0);
         titulo_completo.set_wrap(true);
         completo_linha.append(&titulo_completo);
-        let sub_compl = gtk::Label::new(Some(
-            "Mais ferramentas, porém mais lento. Desligado, o agente usa só o necessário e as ferramentas do Clippit.",
-        ));
+        let sub_compl = gtk::Label::new(Some(&t!("dash.seletor.completo_desc")));
         sub_compl.add_css_class("clip-muted");
         sub_compl.set_wrap(true);
         sub_compl.set_xalign(0.0);
@@ -133,17 +134,19 @@ impl ControleAgente {
             return;
         };
 
-        self.titulo_completo.set_text(&format!(
-            "Usar também os plugins e MCPs do meu {nome_programa}"
+        self.titulo_completo.set_text(&t!(
+            "dash.seletor.completo_titulo",
+            programa = nome_programa
         ));
         self.completo_linha.set_visible(true);
         let ligado = conf::get_bool(CHAVE_AGENTE_COMPLETO, false);
         self.montando.set(true);
         self.completo.set_active(ligado);
         *self.completo_ligado.borrow_mut() = ligado;
-        let nomes: Vec<&str> = ag.acessos.iter().map(|a| a.nome.as_str()).collect();
+        let nomes: Vec<String> = ag.acessos.iter().map(|a| rotulo_acesso_id(&a.id)).collect();
+        let nomes_ref: Vec<&str> = nomes.iter().map(String::as_str).collect();
         self.menu_acesso
-            .set_model(Some(&gtk::StringList::new(&nomes)));
+            .set_model(Some(&gtk::StringList::new(&nomes_ref)));
         let pos = ag
             .acessos
             .iter()
@@ -173,7 +176,7 @@ impl ControleAgente {
 
     fn mostrar_descricao_acesso(&self, ag: &Agente, pos: usize) {
         if let Some(a) = ag.acessos.get(pos) {
-            self.texto_acesso.set_text(&a.descricao);
+            self.texto_acesso.set_text(&descricao_acesso_id(&a.id));
             for classe in ["destructive", "error"] {
                 self.texto_acesso.remove_css_class(classe);
             }
@@ -185,11 +188,11 @@ impl ControleAgente {
 
     fn atualizar_ajuda_modo(&self, modo: &str) {
         let texto = if modo == MODO_TERMINAL {
-            "Abre o programa no terminal com a sua pergunta."
+            t!("dash.seletor.modo_terminal_ajuda")
         } else {
-            "Você vê o que o programa faz e responde às aprovações no chat do Clippit."
+            t!("dash.seletor.modo_conversa_ajuda")
         };
-        self.ajuda_modo.set_text(texto);
+        self.ajuda_modo.set_text(&texto);
     }
 
     pub fn acesso(&self) -> String {
@@ -234,33 +237,29 @@ impl ControleAgente {
                     let menu = menu.clone();
                     let ctrl2 = ctrl.clone();
                     let ao_mudar2 = ao_mudar.clone();
-                    let parent = crate::ui::janela_de_cima(&widget);
-                    let dialog = adw::MessageDialog::new(
-                        parent.as_ref(),
-                        Some("Acesso total?"),
-                        Some(
-                            "O agente poderá fazer qualquer coisa neste computador sem perguntar. Só use se confiar no que está pedindo.",
-                        ),
+                    let titulo = t!("dash.seletor.confirmar_total_titulo").into_owned();
+                    let corpo = t!("dash.seletor.confirmar_total_corpo").into_owned();
+                    let confirmar = t!("dash.seletor.permitir_total").into_owned();
+                    dialogos::perguntar(
+                        &widget,
+                        &titulo,
+                        &corpo,
+                        &confirmar,
+                        true,
+                        move |aceitou| {
+                            if aceitou {
+                                *ctrl2.acesso_escolhido.borrow_mut() = id_novo.clone();
+                                *ctrl2.acesso_antes_risco.borrow_mut() = id_novo.clone();
+                                ctrl2.mostrar_descricao_acesso(&ag, pos);
+                                ao_mudar2();
+                            } else {
+                                ctrl2.montando.set(true);
+                                menu.set_selected(pos_anterior as u32);
+                                ctrl2.mostrar_descricao_acesso(&ag, pos_anterior);
+                                ctrl2.montando.set(false);
+                            }
+                        },
                     );
-                    dialog.add_response("cancelar", "Cancelar");
-                    dialog.add_response("ok", "Permitir acesso total");
-                    dialog.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
-                    dialog.set_default_response(Some("cancelar"));
-                    dialog.connect_response(None, move |d, resp| {
-                        if resp == "ok" {
-                            *ctrl2.acesso_escolhido.borrow_mut() = id_novo.clone();
-                            *ctrl2.acesso_antes_risco.borrow_mut() = id_novo.clone();
-                            ctrl2.mostrar_descricao_acesso(&ag, pos);
-                            ao_mudar2();
-                        } else {
-                            ctrl2.montando.set(true);
-                            menu.set_selected(pos_anterior as u32);
-                            ctrl2.mostrar_descricao_acesso(&ag, pos_anterior);
-                            ctrl2.montando.set(false);
-                        }
-                        d.close();
-                    });
-                    dialog.present();
                     return;
                 }
                 *ctrl.acesso_escolhido.borrow_mut() = acesso.id.clone();

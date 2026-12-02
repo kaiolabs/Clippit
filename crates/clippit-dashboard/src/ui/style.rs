@@ -36,6 +36,11 @@ const CSS: &str = r#"
 @define-color accent_fg_color #ffffff;
 @define-color destructive_bg_color @clip_danger;
 @define-color destructive_color @clip_danger;
+@define-color sidebar_bg_color #17171b;
+@define-color sidebar_fg_color @clip_text;
+@define-color sidebar_backdrop_color #17171b;
+@define-color sidebar_shade_color transparent;
+@define-color sidebar_border_color alpha(white, 0.06);
 
 window.clippit-dashboard {
     background-color: @clip_bg; background-image: none;
@@ -80,13 +85,6 @@ list.clip-sidebar > row:selected {
 }
 list.clip-sidebar > row:selected image { color: @clip_text; }
 
-/* Sem divisória entre o menu e o conteúdo. */
-window.clippit-dashboard paned > separator {
-    background: none;
-    min-width: 1px;
-    border: none;
-    box-shadow: none;
-}
 
 /* Páginas: título da seção pequeno e apagado, cartão translúcido. */
 window.clippit-dashboard preferencespage > scrolledwindow > viewport > clamp > box {
@@ -97,15 +95,18 @@ window.clippit-dashboard preferencesgroup > box > box.header {
 }
 window.clippit-dashboard preferencesgroup > box > box.header .title,
 window.clippit-dashboard preferencesgroup .heading {
-    color: @clip_faint;
-    font-size: 8pt;
-    font-weight: 600;
+    color: @clip_text;
+    font-size: 10pt;
+    font-weight: 700;
 }
 window.clippit-dashboard preferencesgroup > box > box.header .description,
 window.clippit-dashboard .dim-label {
     color: @clip_muted;
     font-size: 9pt;
+    opacity: 1;
 }
+/* A descrição comprida de um grupo não encosta no botão do cabeçalho ("Nova regra…"). */
+window.clippit-dashboard preferencesgroup > box > box.header .description { margin-right: 20px; }
 window.clippit-dashboard list.boxed-list {
     background-color: alpha(white, 0.04); background-image: none;
     border: none;
@@ -123,7 +124,7 @@ window.clippit-dashboard list.boxed-list > row:not(:last-child) {
 window.clippit-dashboard list.boxed-list > row.activatable:hover { background-color: alpha(white, 0.04); background-image: none; }
 window.clippit-dashboard list > separator { background: none; min-height: 0; }
 window.clippit-dashboard row .title { color: @clip_text; font-size: 10pt; font-weight: 500; }
-window.clippit-dashboard row .subtitle { color: @clip_muted; font-size: 9pt; }
+window.clippit-dashboard row .subtitle { color: @clip_muted; font-size: 9pt; opacity: 1; }
 window.clippit-dashboard row .prefixes image,
 window.clippit-dashboard row > box > image { color: @clip_muted; }
 
@@ -161,6 +162,10 @@ window.clippit-dashboard spinbutton > button {
     min-width: 26px;
 }
 window.clippit-dashboard spinbutton > button:hover { color: @clip_text; background-color: alpha(white, 0.06); background-image: none; }
+/* AdwSpinRow: o campo ocupa o fim da linha inteiro; sem fundo próprio, o número e os botões ficam sobre o fundo da linha. */
+window.clippit-dashboard row.spin spinbutton {
+    background: none; background-image: none; border: none; border-radius: 0; box-shadow: none; outline: none;
+}
 
 window.clippit-dashboard scale trough { background-color: alpha(white, 0.10); background-image: none; min-height: 4px; border-radius: 4px; }
 window.clippit-dashboard scale highlight { background-color: @clip_accent; background-image: none; border-radius: 4px; }
@@ -199,6 +204,9 @@ window.clippit-dashboard button.destructive-action {
 }
 window.clippit-dashboard button.clip-danger:hover,
 window.clippit-dashboard button.destructive-action:hover { background-color: alpha(@clip_danger, 0.20); background-image: none; }
+/* Opções do menu "⋯" de uma linha (kit::linhas::menu_da_linha). */
+popover button.clip-menu-item { padding: 6px 14px; border-radius: 6px; font-size: 9pt; min-height: 0; }
+popover button.clip-menu-item.perigo { color: @clip_danger; }
 window.clippit-dashboard button.clip-icon {
     min-width: 28px;
     min-height: 28px;
@@ -273,7 +281,7 @@ window.clippit-dashboard row.expander list.nested > row {
 }
 window.clippit-dashboard row.expander box.header { min-height: 48px; }
 window.clippit-dashboard row.expander image.expander-row-arrow {
-    opacity: 0; min-width: 0; min-height: 0; margin: 0; padding: 0; -gtk-icon-size: 0;
+    opacity: 0; min-width: 0; min-height: 0; margin: 0; padding: 0; -gtk-icon-size: 1px;
 }
 window.clippit-dashboard image.clip-arrow { color: @clip_faint; margin-left: 6px; }
 window.clippit-dashboard row.expander:checked image.clip-arrow { color: @clip_text; }
@@ -296,6 +304,9 @@ label.clip-comando {
     font-size: 9pt; color: @clip_text; background-color: alpha(white, 0.06); background-image: none;
     border-radius: 6px; padding: 8px 10px; margin-top: 6px;
 }
+
+/* Linha que mostra um comando ou um trecho de configuração para copiar: o texto vai em fonte monoespaçada. */
+window.clippit-dashboard row.clip-linha-comando .subtitle { font-family: monospace; font-size: 9pt; }
 
 /* Seletor de modelos: cartões, lista em colunas, filtros em pílula e o rodapé da janela. */
 window.clippit-dashboard .clip-card {
@@ -360,6 +371,29 @@ window.clippit-dashboard listview.clip-modelos > row:selected {
 popover listview > row { border-radius: 6px; margin: 1px 4px; padding: 4px 8px; min-height: 0; }
 popover listview > row:hover { background-color: alpha(white, 0.06); background-image: none; }
 popover listview > row:selected { background-color: alpha(@clip_accent, 0.16); background-image: none; color: @clip_text; }
+
+/* Texto de apoio solto embaixo de um grupo (kit::linhas::nota). */
+window.clippit-dashboard label.clip-nota { color: @clip_muted; font-size: 9pt; margin: 0 12px; }
+/* Valor à direita de uma linha que abre outra tela (kit::linhas::linha_link_resumo). */
+window.clippit-dashboard label.clip-resumo { color: @clip_muted; font-size: 9pt; margin-right: 4px; }
+/* Modelo de uma função (Inteligência artificial): o botão com o nome do modelo e o menu que ele abre. */
+window.clippit-dashboard menubutton.clip-modelo > button {
+    min-height: 0; padding: 5px 10px; border-radius: 8px; border: none; box-shadow: none;
+    background-color: alpha(white, 0.06); background-image: none; color: @clip_text;
+}
+window.clippit-dashboard menubutton.clip-modelo > button:hover { background-color: alpha(white, 0.11); background-image: none; }
+window.clippit-dashboard menubutton.clip-modelo > button:checked { background-color: alpha(@clip_accent, 0.16); background-image: none; }
+window.clippit-dashboard label.clip-modelo-nome { color: @clip_text; font-size: 9pt; font-weight: 600; }
+window.clippit-dashboard label.clip-modelo-origem { color: @clip_muted; font-size: 8pt; }
+window.clippit-dashboard label.clip-modelo-secao { color: @clip_faint; font-size: 8pt; font-weight: 600; margin: 10px 10px 2px 10px; }
+window.clippit-dashboard button.clip-modelo-item {
+    min-height: 0; padding: 5px 10px; border-radius: 6px; border: none; box-shadow: none;
+    background-color: transparent; background-image: none;
+}
+window.clippit-dashboard button.clip-modelo-item:hover { background-color: alpha(white, 0.06); background-image: none; }
+window.clippit-dashboard label.clip-modelo-item-titulo { color: @clip_text; font-size: 9pt; }
+window.clippit-dashboard label.clip-modelo-item-detalhe { color: @clip_muted; font-size: 8pt; }
+window.clippit-dashboard image.clip-modelo-marca { color: @clip_accent; }
 "#;
 
 pub fn install() {
@@ -378,7 +412,7 @@ pub fn install() {
 }
 
 /// Seta de uma linha que abre (`ExpanderRow`). O CSS acima esconde a da libadwaita, que usa um ícone
-/// que nem todo tema tem; por isso cada linha leva esta no fim (`add_action`) e ela vira "para cima"
+/// que nem todo tema tem; por isso cada linha leva esta no fim (`add_suffix`) e ela vira "para cima"
 /// quando a linha abre.
 pub fn seta_expansor(linha: &adw::ExpanderRow) -> gtk::Image {
     let seta = gtk::Image::from_icon_name("pan-down-symbolic");

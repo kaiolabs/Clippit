@@ -8,6 +8,7 @@ use super::modelo::{Colunas, Ordem};
 use super::provedor::ItemProvedor;
 use gtk::prelude::*;
 use gtk::{gio, glib};
+use rust_i18n::t;
 
 /// Provedor, busca e ordem na primeira linha; os filtros e o contador na segunda.
 pub struct Barra {
@@ -31,7 +32,7 @@ pub fn barra() -> Barra {
     raiz.set_margin_bottom(10);
 
     let primeira = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    primeira.append(&rotulo("Provedor"));
+    primeira.append(&rotulo(&t!("dash.seletor.provedor")));
     let provedores = gio::ListStore::new::<glib::BoxedAnyObject>();
     let provedor = gtk::DropDown::new(Some(provedores.clone()), gtk::Expression::NONE);
     provedor.set_factory(Some(&fabrica_provedor(false)));
@@ -41,11 +42,11 @@ pub fn barra() -> Barra {
 
     let busca = gtk::SearchEntry::new();
     busca.add_css_class("clip-search");
-    busca.set_placeholder_text(Some("Buscar por nome ou id do modelo"));
+    busca.set_placeholder_text(Some(&t!("dash.seletor.busca_placeholder")));
     busca.set_hexpand(true);
     primeira.append(&busca);
 
-    primeira.append(&rotulo("Ordenar"));
+    primeira.append(&rotulo(&t!("dash.seletor.ordenar")));
     let ordem = gtk::DropDown::from_strings(&[]);
     ordem.set_width_request(170);
     definir_ordens(
@@ -57,13 +58,11 @@ pub fn barra() -> Barra {
     raiz.append(&primeira);
 
     let segunda = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let gratis = chip("Grátis");
-    let tools = chip("Com ferramentas");
-    tools.set_tooltip_text(Some(
-        "Modelos que sabem usar ferramentas (o chat usa para abrir janelas, ler arquivos e a área de transferência)",
-    ));
-    let visao = chip("Com visão");
-    visao.set_tooltip_text(Some("Modelos que entendem imagens"));
+    let gratis = chip(&t!("dash.seletor.filtro_gratis"));
+    let tools = chip(&t!("dash.seletor.filtro_ferramentas"));
+    tools.set_tooltip_text(Some(&t!("dash.seletor.filtro_ferramentas_dica")));
+    let visao = chip(&t!("dash.seletor.filtro_visao"));
+    visao.set_tooltip_text(Some(&t!("dash.seletor.filtro_visao_dica")));
     for c in [&gratis, &tools, &visao] {
         segunda.append(c);
     }
@@ -73,10 +72,8 @@ pub fn barra() -> Barra {
     contador.set_xalign(1.0);
     contador.set_ellipsize(gtk::pango::EllipsizeMode::End);
     segunda.append(&contador);
-    let atualizar = botao("Atualizar lista");
-    atualizar.set_tooltip_text(Some(
-        "Busca a lista de novo no provedor. A anterior fica guardada no computador por uma hora.",
-    ));
+    let atualizar = botao(&t!("dash.seletor.atualizar_lista"));
+    atualizar.set_tooltip_text(Some(&t!("dash.seletor.atualizar_lista_dica")));
     segunda.append(&atualizar);
     raiz.append(&segunda);
 
@@ -96,8 +93,9 @@ pub fn barra() -> Barra {
 
 /// Troca as ordens que o menu oferece, deixando `escolhida` selecionada (ou a primeira, se ela saiu).
 pub fn definir_ordens(menu: &gtk::DropDown, ordens: &[Ordem], escolhida: Ordem) {
-    let rotulos: Vec<&str> = ordens.iter().map(|o| o.rotulo()).collect();
-    menu.set_model(Some(&gtk::StringList::new(&rotulos)));
+    let rotulos: Vec<String> = ordens.iter().map(|o| o.rotulo()).collect();
+    let refs: Vec<&str> = rotulos.iter().map(String::as_str).collect();
+    menu.set_model(Some(&gtk::StringList::new(&refs)));
     let posicao = ordens.iter().position(|o| *o == escolhida).unwrap_or(0);
     menu.set_selected(posicao as u32);
 }
@@ -172,6 +170,7 @@ pub struct Estados {
     pub texto: gtk::Label,
     pub tentar: gtk::Button,
     pub limpar: gtk::Button,
+    pub nuvem: gtk::Button,
 }
 
 pub fn estados() -> Estados {
@@ -203,13 +202,16 @@ pub fn estados() -> Estados {
     let botoes = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     botoes.set_halign(gtk::Align::Center);
     botoes.set_margin_top(8);
-    let tentar = botao("Tentar de novo");
-    let limpar = botao("Limpar filtros");
+    let tentar = botao(&t!("dash.seletor.tentar_de_novo"));
+    let limpar = botao(&t!("dash.seletor.limpar_filtros"));
     botoes.append(&tentar);
     botoes.append(&limpar);
+    let nuvem = botao(&t!("dash.seletor.abrir_nuvem"));
+    nuvem.set_visible(false);
     mensagem.append(&titulo);
     mensagem.append(&texto);
     mensagem.append(&botoes);
+    mensagem.append(&nuvem);
 
     Estados {
         carregando,
@@ -219,5 +221,6 @@ pub fn estados() -> Estados {
         texto,
         tentar,
         limpar,
+        nuvem,
     }
 }

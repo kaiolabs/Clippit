@@ -7,10 +7,13 @@ use crate::ui::conf;
 use crate::ui::corretor_conf::{
     adicionar_app, formatar_apps_ignorados, normalizar_app_id, parse_apps_ignorados, remover_app,
 };
+use crate::ui::kit::ajustes;
+use crate::ui::kit::lista::Item;
 use adw::prelude::*;
 use gtk::gio;
 use gtk::prelude::*;
 use libadwaita as adw;
+use rust_i18n::t;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -71,7 +74,7 @@ fn achar<'a>(apps: &'a [AppInstalado], id: &str) -> Option<&'a AppInstalado> {
         .or_else(|| apps.iter().find(|a| a.classe.as_deref() == Some(id)))
 }
 
-fn imagem_do_app(app: Option<&AppInstalado>) -> gtk::Image {
+pub(crate) fn imagem_do_app(app: Option<&AppInstalado>) -> gtk::Image {
     let img = match app.and_then(|a| a.icone.as_ref()) {
         Some(icone) => gtk::Image::from_gicon(icone),
         None => gtk::Image::from_icon_name("application-x-executable-symbolic"),
@@ -85,53 +88,29 @@ fn ler() -> Vec<String> {
 }
 
 fn gravar(apps: &[String]) {
-    conf::set("apps_ignorados", &formatar_apps_ignorados(apps));
+    ajustes::salvar_conf("apps_ignorados", &formatar_apps_ignorados(apps));
 }
 
-type Linhas = Rc<RefCell<Vec<adw::ActionRow>>>;
-
-/// Refaz a lista de apps ignorados da página.
-pub fn preencher(grupo: &adw::PreferencesGroup, linhas: &Linhas) {
-    for r in linhas.borrow_mut().drain(..) {
-        grupo.remove(&r);
-    }
-    let ids = ler();
-    if ids.is_empty() {
-        let row = adw::ActionRow::new();
-        row.set_title("Nenhum app na lista");
-        row.set_subtitle("O corretor aparece em todos os apps");
-        grupo.add(&row);
-        linhas.borrow_mut().push(row);
-        return;
-    }
+/// Os apps da lista como itens da `kit::lista`: com o nome e o ícone de quem está instalado e só o id de quem não está.
+pub fn itens() -> Vec<Item> {
     let instalados = listar_apps();
-    for id in ids {
-        let app = achar(&instalados, &id);
-        let row = adw::ActionRow::new();
-        match app {
-            Some(a) => {
-                row.set_title(&gtk::glib::markup_escape_text(&a.nome));
-                row.set_subtitle(&gtk::glib::markup_escape_text(&id));
+    ler()
+        .into_iter()
+        .map(|id| {
+            let app = achar(&instalados, &id);
+            Item {
+                titulo: app.map_or_else(|| id.clone(), |a| a.nome.clone()),
+                subtitulo: app.map_or_else(String::new, |_| id.clone()),
+                icone: Some(imagem_do_app(app)),
+                valor: id,
             }
-            None => row.set_title(&gtk::glib::markup_escape_text(&id)),
-        }
-        row.add_prefix(&imagem_do_app(app));
-        let rm = gtk::Button::from_icon_name("user-trash-symbolic");
-        rm.add_css_class("flat");
-        rm.set_valign(gtk::Align::Center);
-        rm.set_tooltip_text(Some("Remover"));
-        rm.update_property(&[gtk::accessible::Property::Label("Remover")]);
-        rm.connect_clicked({
-            let (grupo, linhas, id) = (grupo.clone(), linhas.clone(), id.clone());
-            move |_| {
-                gravar(&remover_app(&ler(), &id));
-                preencher(&grupo, &linhas);
-            }
-        });
-        row.add_suffix(&rm);
-        grupo.add(&row);
-        linhas.borrow_mut().push(row);
-    }
+        })
+        .collect()
+}
+
+/// Tira um app da lista.
+pub fn remover_id(id: &str) {
+    gravar(&remover_app(&ler(), id));
 }
 
 /// Acrescenta um id digitado à mão.
@@ -143,7 +122,7 @@ pub fn adicionar_digitado(texto: &str) {
 /// troca, para a página refazer a lista.
 pub fn escolher_app(origem: &impl IsA<gtk::Widget>, ao_mudar: Rc<dyn Fn()>) {
     let win = adw::Window::new();
-    win.set_title(Some("Escolher app"));
+    win.set_title(Some(&t!("dash.escrita.apps.seletor_titulo")));
     win.set_modal(true);
     win.set_default_size(460, 620);
     win.add_css_class("clippit-dashboard");
@@ -152,7 +131,7 @@ pub fn escolher_app(origem: &impl IsA<gtk::Widget>, ao_mudar: Rc<dyn Fn()>) {
     }
 
     let busca = gtk::SearchEntry::new();
-    busca.set_placeholder_text(Some("Buscar app"));
+    busca.set_placeholder_text(Some(&t!("dash.escrita.apps.seletor_busca")));
     busca.set_margin_start(16);
     busca.set_margin_end(16);
     busca.set_margin_top(8);

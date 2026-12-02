@@ -143,10 +143,81 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   Tesseract and copied (Esc cancels). The screenshot is written to a folder only you can read, used once and deleted
   right away, also on error; the languages come from `[ocr] languages` in `config.toml` (default `por+eng`). The
   copied text can enter the history under the normal privacy rules. GNOME extension only.
+- **Screenshot tool (`Alt+P`, on by default):** a new program, `clippit-captura`, in the spirit of Lightshot and in
+  Clippit's own look. The key freezes the screen (one window per monitor; `captura = false` turns the tool off and
+  frees the key); drag an area and adjust it by
+  its handles, mark it up with the pencil, line, arrow, rectangle, ellipse, highlighter, text, numbered steps and
+  mosaic (colour, thickness, fill, undo and redo), then copy it (`Enter`, `Ctrl+C`) or save it (`Ctrl+S` into the
+  folder you chose, `Ctrl+Shift+S` to pick one). Everything runs on your computer: there is no upload and no share
+  link. Pressing the key again while it is open closes it.
+  - **Every desktop, not only GNOME:** it is a program of its own, and only how the picture is taken changes: the
+    extension inside the GNOME shell (no permission prompt), `grim` on Hyprland, Sway, niri and other wlroots
+    compositors, and the desktop portal on KDE, X11 and as a fallback. Clippit takes `Alt+P` by itself on GNOME,
+    Hyprland and Sway, only while `captura` is not `false`; on niri, KDE and X11 bind any key to `clippit-captura`
+    (or `clippit-shell captura`). On HiDPI monitors the image keeps the real resolution.
+  - **Clippit's own windows can be captured:** on GNOME the picture is taken the instant you press the key, so the
+    launcher, the history or the assistant panel that was open is in it; they step aside once the tool is on the screen
+    (they used to blink out before the picture and then hold the keyboard, so the tool never reacted).
+  - **AI in the toolbar (`captura.ia_acoes`):** **read the text** (Tesseract, copied), **hide sensitive data** (black
+    bars over emails, phone and CPF/CNPJ numbers, cards and keys found in the text; one `Ctrl+Z` undoes them all),
+    **ask the AI** about the image and **translate** the text in it. The panel says first whether the question goes to
+    a local model or to a cloud provider; a cloud provider only receives the selected image after you click to send
+    it, and never with `nuvem = false`. A model that cannot see images answers from the OCR text and says so. Mosaic
+    and black bars really replace the pixels under them in the image that comes out.
+  - `clippit-correct` gains `--ocr-caixas` (the words with their boxes, in the pixels of the original image),
+    `--ver-imagem` (vision with an OCR fallback) and `--ver-imagem-destino` (where the answer would come from, local or
+    cloud, without loading a model or calling the cloud), and the privacy module gains
+    `achar_dados_sensiveis`, which says where the email, phone, CPF, CNPJ, card, key and password are in a text.
+  - **Settings → General → Screenshot** (turn it off, folder, file format, close after copying, AI actions), **Capture
+    the screen** in **Shortcuts → Capture and read the screen** and a card in the **Feature guide**. The pictures that
+    pass between programs live in a private folder under `$XDG_RUNTIME_DIR` and are deleted right away.
+  - **If `Alt+P` feels slow, it can say where the time goes.** With the flag file
+    `$XDG_RUNTIME_DIR/clippit-captura/depurar` the extension and the program each print a timeline, in milliseconds
+    since the key was really pressed (the Shell's own timestamp of the shortcut): the extension (the key reaching it,
+    the pictures, the program launched, the windows created and drawn, the launcher put away, and any time the Shell
+    stood still) and the program (GTK ready, the picture received and read, the windows built, presented and drawn).
+    Nothing is printed without the flag.
+  - Installed by `install.sh`, removed by `uninstall.sh` and packaged by `nix/package.nix`. See
+    [docs/configuration.md](docs/configuration.md#screenshot-tool).
+  - Tests: every step of the editor and of the AI panel is driven and saved as a PNG in a Broadway display
+    (`scripts/tests/qa-captura.sh`, Portuguese and English at scale 1 and 2), the real program runs under a headless
+    Sway (`scripts/tests/captura-sway.sh`) and, as an opt-in section of the GNOME headless smoke test, under a real
+    GNOME Shell with one and two monitors. CI runs the first two without blocking the PR for now.
+- **Pick each feature's model right where you turn it on (Settings → Artificial intelligence → Features):** every row
+  (AI chat, Text actions, Reply assistant, Spell checker with AI, Doctor with AI) now has a button with the model it
+  uses and where it runs ("On this computer", "Claude Code · effort Medium", "OpenRouter"). It opens a menu with the
+  default, the models already on the computer (with their size), the current cloud model, **Same as another
+  feature**, and the ways to get another one (**Choose a cloud model…**, **Choose a file (.gguf)…**, **Download
+  models…**). When the cloud model has effort levels, they sit at the bottom of the same menu. A row says so when it
+  cannot work: **The cloud is off** (with a **Turn on…** shortcut) or **Too slow for the proofreader** (with **Change
+  model**). Nothing changes on disk: it is the same `modelo_<id>` and `esforco_<id>` as before.
+- **Cloud and subscriptions → Features that use a provider:** a read-only list of which feature uses which cloud
+  model (and, with the cloud off, that it is stopped), each row opening Artificial intelligence to change it.
 - **Developer toolbox:** type `>` in the launcher (or pick **Ferramentas de desenvolvedor**) for JSON format and
   minify, Base64, URL encode and decode, SHA-256, SHA-1 and MD5, UUID v4, timestamp and date conversion, JWT decode
   (read-only, no signature check) and camelCase, snake_case, kebab-case and upper/lower case, plus character, word
   and line counts. Everything runs locally; turn it off with `devtools`. GNOME extension only.
+- **Launcher search that finds what you mean:** the root search now indexes everything GNOME knows (apps, the
+  Settings panels and each app's own actions) and ranks it in about a millisecond per key, so typing is never held
+  up. It matches the name in your language *and* the original one, the generic name ("Web Browser"), the keywords
+  and categories of the `.desktop` file, a built-in Portuguese ↔ English vocabulary ("navegador"/"browser",
+  "calculadora"/"calculator", "wifi"/"wireless"), initials ("gc" finds Google Chrome), the start of any word,
+  several words in any order and a typo or two. Accents and case never matter.
+  - **Settings panels and app actions:** "bluetooth", "wifi", "som" or "tela" open the right Settings panel
+    directly, and "janela privada" lists the private-window action of each browser. Actions only show when the
+    text asks for them, never in the way of the app itself.
+  - **Folders and files:** the file search now adds recently opened files and the folders you use (Files
+    bookmarks, Documents, Downloads…, plus the first level of your home and of the bookmarked folders, where
+    projects live) to the Tracker index, which skips git repositories. The Tracker query ignores accents too
+    ("relatorio" finds "Relatório") and runs while the other sources are read. A second, slower pass (`fd` when it
+    is installed, or a bounded walk) starts after a short pause in typing, at low priority, and adds its results
+    when it finishes.
+  - **It learns your choices:** what you pick for a given text comes first next time, and the start screen lists
+    your most used apps (falling back to GNOME's own usage data).
+  - `clippit-busca arquivos TEXT [--pastas] [--profundo]` gained the two flags; without them it answers as before
+    (files only), which is what the `@` mention in the chat reads. The pause before searching dropped from 220 to
+    110 ms, and an answer that arrives for a text you already changed is dropped. GNOME extension only; the
+    Quickshell launcher keeps its previous search.
 - **Browser bookmarks and history in the launcher search (opt-in):** `navegador_busca` shows matching bookmarks from
   Firefox, Chrome, Chromium, Brave, Edge and Vivaldi in the root search, and `navegador_historico` adds the browsing
   history. Read-only and local; nothing is added to the clipboard history or the semantic index, the browser's
@@ -168,8 +239,61 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   On purpose, it is **not** encryption of the whole history, it holds text only (500 items, 128 KiB each), and while
   it is unlocked another program running as you can still ask the daemon for its contents. GNOME extension and
   Settings only; Quickshell has no vault screen yet.
+- **Settings → Shortcuts → Fixed keys:** a read-only page, linked from **Shortcuts**, with the keys that come built in
+  and cannot be changed, grouped by where they work: what to type in the launcher (`:` emoji, `;` snippets, `>`
+  developer tools, `?` AI chat), launcher lists (arrows, `PgUp`/`PgDn` to jump 5, `Enter`, `Del`), the AI chat (send,
+  copy the last reply, approve or deny an AI request, answer a question with options, `@` to attach), the emoji grid,
+  the reply assistant, the spell checker, the screenshot tool (one letter per tool, copy, save, undo, redo, line
+  thickness, move and resize the area, clear the selection, close) and how to cancel region OCR and global dictation.
 
 ### Changed
+- **Feature guide and Shortcuts brought up to date with what Clippit does now:**
+  - The guide has a new **Capture and read the screen** group (the screenshot tool with its tools, keys and AI
+    actions, and region OCR) and new cards for the copy rules, the history protection, the model of each feature,
+    local models, cloud and subscriptions (providers, keys, projects and usage), AI in the background, **What the
+    AI did**, external agents (MCP), the top-bar icon and the fixed keys. The **Hyprland, Sway and niri** card says
+    plainly what only the GNOME extension has (vault, paste queue, asking your documents, developer tools, browser
+    search, global dictation, region OCR, the activity screen and the top-bar icon). The AI chat, screenshot and
+    spell-checker cards got the steps they were missing (approving or denying a request, `@` attachments, every tool
+    and key, what the checker corrects and its speed and quality settings), and the **Open** buttons now go to the
+    exact page (Fixed keys, Copy rules, Local models, Cloud and subscriptions, External agents…). Stale wording
+    fixed: the old "local AI" group name, "task" instead of "feature", and the screenshot card telling you to turn it
+    on although it is on by default.
+  - Shortcuts are grouped by what they do: **Open**, **Write and correct** (now with the reply assistant),
+    **Capture and read the screen** (the screenshot tool and region OCR together), **Paste queue and dictation** and
+    **System** (game mode). Region OCR and global dictation now say they are off by default, and the descriptions of
+    the keys that change meaning in the vault, in conversations and in the AI chat were completed.
+  - New tests keep both screens honest in Portuguese and English: no untranslated text, every **Open** button has the
+    label of the page it opens, no card repeats a title, every shortcut and group has a title and a description, and
+    each screenshot tool has a letter of its own.
+- **Local models and Cloud and subscriptions pages simplified:** the per-task model block moved out of **Local models**
+  (it now has the engine and graphics card, the default model for the GPU and for the CPU, vision and search, and the
+  downloads, with a link to the per-feature choice) and **Cloud and subscriptions** is ordered by what you come to do:
+  the cloud switch, the features using a provider, subscriptions, API keys, local servers and, last, the accounts' usage
+  and the projects. The word **task** became **feature** everywhere in these screens, to match Artificial intelligence.
+- **Settings → General:** the row of the OCR by region key is now labelled **Region OCR shortcut** (**Tecla do OCR por
+  região**; it was **Capture shortcut**), so it is not mistaken for the screenshot tool's `Alt+P`.
+- **Settings app rebuilt around six sections** (`clippit-dashboard`): the sidebar lists **General**, **Shortcuts**,
+  **Privacy**, **Writing**, **Artificial intelligence** and **Launcher**, and the details open one click deeper (back
+  button in the title bar) instead of one long page per feature. The old pages moved in: **Cofre**, **Regras** and the
+  ignored-apps list went to **Privacy** (**Vault**, **Copy rules**, **Apps that are not copied**); **Corretor** to
+  **Writing** (suggestion badge, speed and performance, quality, apps without the checker); **Modelos de IA**,
+  **Provedores de IA**, **Documentos** and **Agentes externos** to **Artificial intelligence** (**Local models**,
+  **Cloud and subscriptions**, **Documents and search**, **External agents**); **Funcionalidades** to **Launcher →
+  Feature guide**. The README and `docs/` use the new names.
+  - **One kit for every screen** (`ui/kit`: pages, groups, rows, buttons, dialogs, toasts), so spacing, colors and
+    behavior match everywhere. Tests keep it that way: no screen text written in the code, no dialog or file chooser
+    outside the kit, every page built with `kit::Pagina`, and settings written only through `kit::ajustes` (which
+    tells you when saving fails).
+  - **English and Portuguese**, switched in **General → Language** and applied without restarting. Tests fail when one
+    language lacks a key or a `%{parameter}`, or when the code asks for a text that does not exist.
+  - **Vault:** the page explains what the vault does and does not protect, and history suggestions say why a text looks
+    like a secret ("looks like an API key", "looks like a GitHub token") instead of showing an internal code.
+  - **Local models:** the recommended models open in a group with **Download**, progress and "Downloaded", next to a row
+    for any Hugging Face link; a default-model list with no local model shows "No model" beside **Choose file…**
+    instead of repeating the same words.
+  - A visual check (`ui/qa_visual.rs`, off by default) draws every screen to PNG in Portuguese and English, wide and
+    narrow, and fails if a row sits outside its group or the sidebar highlights the wrong section.
 - **GNOME headless test harness** (`scripts/tests/gnome-headless.sh`): runs inside a systemd user scope with memory
   (no swap), task and CPU limits and a time limit, never touches the real GPU (software Mesa; inside `bwrap` when the
   machine has a GPU), uses its own empty system bus, and its `PATH` and `clippit-busca` are fakes so no installed tool
@@ -214,6 +338,12 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   defaults.
 
 ### Fixed
+- **Messages that send you to a Settings screen still used the old page names** (missing API key, cloud turned off,
+  daily limit reached, model or access to choose again, external agents, document folders, `install.sh`,
+  `uninstall.sh` and the Nix assertion about API keys): **Provedores de IA**, **Corretor**, **Documentos**, **Geral →
+  Inteligência artificial**. They now give the path in the rebuilt app, such as **Configurações → Inteligência
+  artificial → Nuvem e assinaturas**. A test checks the paths written in the Python backend against the names in the
+  app's dictionary, so a rename can't leave them behind again.
 - Clipboard daemon: with a copy rule that changes the text (trim, clean a link), the original text went through the
   privacy checks and the rules again on every 80 ms poll for as long as it stayed on the clipboard.
 - **The launcher did not open when the AI (or the chat) was turned off:** the start screen built the "Perguntar à
@@ -241,6 +371,16 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 - Codex: the "Reconnecting…" notices (it keeps trying on its own) were treated as a failure, and its error
   message was lost ("{}"). Claude Code: the subscription meter event (`rate_limit_event`, also sent when
   everything is fine) made every answer fail; only a rejected request now counts as a usage limit.
+- **GNOME extension: a reload that failed halfway left an old copy holding the global keys.** The extension reloads
+  itself when `core.js` changes (an update, no logout). If one component threw while shutting down, the steps after it
+  never ran: its keys stayed reserved, the timers that check them every 2 s kept running and its name on the session
+  bus stayed taken. The new version then logged "não consegui reservar <Alt>p" and the **old code kept answering
+  `Alt+P`** (and the other keys) until you logged out. Every step of the shutdown now runs on its own, and a component
+  that fails has its keys, key timers, shortcut listener and D-Bus name released by force.
+- **Launcher, clipboard history:** the filter chips under the search (today, this week, pinned, images, links… and one
+  per app) no longer sit in a single row with a sideways scroll bar in the middle of the window, where the last chips
+  (the app ones) were cut off at the edge until you scrolled. The chips that do not fit now go to a second row, so all of
+  them are always visible.
 
 ### Security
 - **Daemon socket:** the clipboard daemon listens on an abstract Unix socket, which has no file permissions, so any

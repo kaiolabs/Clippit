@@ -7,7 +7,7 @@ re-read automatically: no restart needed, except where noted.
 With the Home Manager module, set these keys in Nix instead: `programs.clippit.settings` for
 `corretor.conf` and `programs.clippit.historySettings` for `config.toml` (see the README, "Nix and
 NixOS"). Cloud provider drop-ins (`~/.config/clippit/provedores.d/`) can be managed with
-`programs.clippit.providers` (see [AI providers](#ai-providers-provedores-de-ia) below).
+`programs.clippit.providers` (see [AI providers](#ai-providers) below).
 
 A `config.toml` may set only some keys; the rest takes the defaults below.
 
@@ -26,7 +26,7 @@ Plain `key = value` lines; `#` starts a comment. Every key is optional.
 | `ia_corretor` | `true` | `false` = spell checker with the dictionary only. |
 | `ia_doutor` | `true` | The doctor sends new errors to the AI (known problems are fixed either way). |
 
-Same switches in the settings app: **Geral → Inteligência artificial**.
+Same switches in the settings app: **Artificial intelligence** (the first page of that section).
 
 ### AI and models
 
@@ -51,7 +51,9 @@ Same switches in the settings app: **Geral → Inteligência artificial**.
 | `idle_seconds` | `60` | The model unloads after this many seconds without use (e.g. 30, 60, 120, 300, 900, 3600). `0` never unloads for idleness — the model stays in RAM/VRAM until you unload it or change this setting. |
 | `especulativo` | `false` | Speculative decoding with the small model (no gain measured on Qwen 3.5). |
 
-Change models from the settings app (**Corretor → Modelos**), or from the terminal:
+Pick each feature's model in the settings app (**Artificial intelligence → Features**: every row has a button with
+the model it uses), download models and choose the default ones for the GPU and the CPU in **Artificial
+intelligence → Local models**, or do it from the terminal:
 
 ```bash
 clippit-correct --modelos               # catalog, downloaded files, current choice (JSON)
@@ -67,12 +69,13 @@ then unloads. It also ends a `llama-server` that Clippit itself left behind on i
 18089), for example after a crash: a model left like that would otherwise keep the next one from starting.
 Clippit never touches a `llama-server` that is on another port, or that belongs to another user.
 
-Any GGUF model that `llama-server` can run works. In **Settings → Modelos de IA** every model list has
-"Escolher arquivo…" (any `.gguf` on your disk) and "Baixar modelos" accepts a Hugging Face link or
-repository name.
+Any GGUF model that `llama-server` can run works. In **Settings → Artificial intelligence → Features** every
+feature's model menu has **Choose a file (.gguf)…** (any `.gguf` on your disk), and **Local models → Download
+models** accepts a Hugging Face link or repository name.
 
-In **Settings → Provedores de IA** you can turn cloud use on, pick remote models per task, and manage
-API keys. The cloud switch and its limits are keys of `corretor.conf` (table below); API keys are
+In **Settings → Artificial intelligence → Cloud and subscriptions** you can turn cloud use on, connect
+subscriptions, manage API keys and see which features use a provider (the model of each feature is picked in
+**Features**). The cloud switch and its limits are keys of `corretor.conf` (table below); API keys are
 **not** — they never go in that file (see "API keys" below).
 
 ### Cloud consent and limits
@@ -84,7 +87,7 @@ API keys. The cloud switch and its limits are keys of `corretor.conf` (table bel
 | `nuvem_fallback_local` | `true` | If a cloud call fails and a local model could handle the task, try the local model. |
 | `openrouter_negar_coleta` | `false` | When `true`, OpenRouter requests include `provider.data_collection = deny`. |
 
-### AI providers (Provedores de IA)
+### AI providers
 
 The built-in catalog lives in the package (`openrouter`, `openai`, `anthropic`, `gemini`, `groq`,
 `together`, `mistral`, `deepseek`, `ollama`, `lmstudio`, `cli-claude`, `cli-codex`, …). You can add
@@ -94,7 +97,7 @@ uses. Same `id` as a built-in entry **merges** over the built-in; a new `id` add
 
 Each file follows the same fields as the catalog (`id`, `nome`, `protocolo` `openai` \| `anthropic` \|
 `cli`, `base_url` with `https` required except `localhost`/LAN, `auth`, `modelos`, `capacidades`,
-`compat`, …). Validation errors appear in **Settings → Provedores de IA**. `"nuvem": false` only
+`compat`, …). Validation errors appear in **Settings → Artificial intelligence → Cloud and subscriptions**. `"nuvem": false` only
 holds for this computer and the local network (`localhost`, `192.168.x.x`, `10.x.x.x`…): a provider
 whose address is on the internet always counts as cloud, whatever the file says, so it cannot get around
 the cloud switch and the daily limit.
@@ -146,25 +149,27 @@ reads it, so there is no **Remover…** for it.
 failure the result falls back to the dictionary only, or to the local model when it is already loaded
 and `nuvem_fallback_local` is on.
 
-**Choosing a model:** **Escolher modelo…** in **Settings → Modelos de IA**, and **Escolher…** /
-**Escolher modelos…** on a provider row, open the **Escolher modelo** window. Pick the provider at the top
+**Choosing a model:** **Choose a cloud model…** in a feature's model menu (**Settings → Artificial
+intelligence → Features**), and **Choose…** / **Choose models…** on a provider row (**Cloud and subscriptions**),
+open the **Choose model** window. Pick the provider at the top
 (each one shows whether it is ready, has no key, or is not installed), search by name or id, narrow the list
 to free models or to those with tools or vision, and sort by name, lowest price or largest context. Context
 and prices (US$ per million tokens) are shown only when the provider reports them. The one the task uses
-today is marked **Em uso** and selected when the list opens. Searching and filtering never call the provider:
-the whole list is fetched once (**Atualizar lista** fetches it again; it is otherwise kept for about an
+today is marked **In use** and selected when the list opens. Searching and filtering never call the provider:
+the whole list is fetched once (**Refresh list** fetches it again; it is otherwise kept for about an
 hour). Models that have no fixed price, such as OpenRouter's routers, show "—". Nothing is written until
-**Usar este modelo**, and if cloud AI is still off that is when Clippit asks for your OK.
+**Use this model**, and if cloud AI is still off that is when Clippit asks for your OK.
 
-**One model for many tasks, or a different one for each:** **Usar em** lists the five tasks (each with what it
+**One model for many tasks, or a different one for each:** **Use in** lists the five tasks (each with what it
 uses today) and you tick as many as you like. The same model can serve the chat and the text actions, and two
 tasks can use different models — or the same model with different effort levels — from the same provider; every
 task keeps its own `modelo_<tarefa>` and `esforco_<tarefa>`. With more than one task ticked the button reads
-**Usar em N tarefas** and writes them all at once (all or nothing); a task that already uses the model is left
+**Use in N tasks** and writes them all at once (all or nothing); a task that already uses the model is left
 alone. Because of that, with several tasks ticked the effort level only goes to the tasks that switch models:
 to give each task its own level, save one task at a time. The line beside the button says what will happen, or
-why the button is off. On the **Modelos de IA** page each task's menu also offers **Igual ao …** to copy a
-model (and its effort) that another task already uses. The corrector is listed too, but it stays off for
+why the button is off. In **Features**, each feature's model menu also offers **Same as another feature** to copy a
+model (and its effort) that another feature already uses, and a row says so when its model needs the cloud and the
+cloud is off or when the spell checker's model is too slow. The corrector is listed too, but it stays off for
 subscription programs (Codex, Claude Code): they are too slow to correct while you type.
 
 **Model version and effort (Claude Code, Codex):** the list is not written by hand: Clippit asks the
@@ -173,15 +178,15 @@ updating Clippit. For Claude Code that is the `initialize` request of its `strea
 reaches the model, so it uses none of your quota; the account data in that answer is dropped on the spot);
 for Codex it is `codex debug models` (the catalog it keeps for your account, falling back to the one
 built in). Each model comes with the effort levels it accepts (for example `low`, `medium`, `high`,
-`xhigh`, `max`; Opus 4.6 has no `xhigh`, Haiku 4.5 has none at all), and the picker shows **Nível de esforço**
+`xhigh`, `max`; Opus 4.6 has no `xhigh`, Haiku 4.5 has none at all), and the picker shows an **Effort** menu
 for the selected model. Apelidos such as `opus` follow the newest version of the family ("mais recente");
 a fixed version such as `claude-opus-4-7` stays put. The level is saved per task as `esforco_<tarefa>` next
 to `modelo_<tarefa>` and reaches the program as `--effort <nível>` (Claude Code) or
 `-c model_reasoning_effort="<nível>"` (Codex). The level belongs to the model beside it: when the task
-already uses the selected model, only the level changed and the button reads **Aplicar esforço**; switching
-the task to a local model (or back to **Padrão**) clears the level. **Settings → Modelos de IA** shows it
-next to the model ("Claude Code · opus · esforço Alto"; "modelo padrão" is the one the program picks for your
-account). If the program does not answer, the picker
+already uses the selected model, only the level changed and **Use this model** saves just the new level;
+switching the task to a local model (or back to **Default**) clears the level. **Settings → Artificial
+intelligence → Features** shows it under the model name ("Claude Code · effort High"; "Program default"
+is the model the program picks for your account). If the program does not answer, the picker
 shows the short list from the catalog and says so.
 
 **Chat with Claude Code and Codex:** in the launcher chat, these programs work like in the terminal with
@@ -239,19 +244,20 @@ requires the token file.
 
 **CLI bridges (experimental):** `cli-claude` and `cli-codex` run the official `claude` and `codex`
 programs you signed into with your subscription; Clippit does not read their tokens. Different tasks can use
-the same model or different models from the same provider (pick per task in **Modelos de IA**). No Clippit
+the same model or different models from the same provider (pick per feature in **Artificial intelligence → Features**). No Clippit
 tools and no images on this path. Check the provider terms before automated use. Claude Pro/Max and ChatGPT
 Plus subscriptions do **not** include API keys.
 
-In **Settings → Provedores de IA → Assinaturas** each program shows its next step as one button:
+In **Settings → Artificial intelligence → Cloud and subscriptions → Subscriptions** each program shows its
+next step as one button:
 
-- **Instalar** — shows the exact command first and runs it only after you agree. It runs the vendor's
+- **Install** — shows the exact command first and runs it only after you agree. It runs the vendor's
   own installer (`curl -fsSL https://claude.ai/install.sh | bash`, `curl -fsSL
   https://chatgpt.com/codex/install.sh | sh`); nothing else is ever executed: the addresses are fixed
   in the catalog, the script must start with `#!` and stay small, it needs no `sudo`, and it is
   stopped after 15 minutes. Progress and errors appear on the row.
-- **Entrar** — runs the program's own login (`claude auth login`, `codex login`) and opens the browser.
-- **Escolher modelos…** — once it is installed and signed in.
+- **Sign in** — runs the program's own login (`claude auth login`, `codex login`) and opens the browser.
+- **Choose models…** — once it is installed and signed in.
 
 The session that starts the settings app rarely has `~/.local/bin` in `PATH`, so Clippit also looks in
 the usual places: `PATH`, `~/.local/bin`, npm/bun/volta/cargo/pnpm folders, every `nvm`/`fnm` node
@@ -283,9 +289,9 @@ name is the `id`). Point `auth.arquivo` at a secret path — the key itself stay
 | `selo_posicao` | `abaixo` | Badge placement on GNOME: `abaixo` (default, below/to the right of the cursor) or `acima`. Ignored on Hyprland/Sway (see `selo_tamanho`). |
 | `selo_some_ok` | `0` | Seconds after showing “no errors” before hiding the badge (`0` = never hide; up to `60`). |
 | `aprender` | `true` | Learn from accepted fixes and sent replies (stored locally). |
-| `historico_semantico` | `true` | Semantic search in clipboard history (launcher / HTTP `/semantica/historico`). Requires AI on and the embedding model. Toggle in **Settings → Documentos → Histórico** (no effect while AI is off in **Geral**). The vector cache stores only hashes and embeddings (never clipboard text), file mode `0600`; turning this off, turning AI off, clearing the whole history, or `clear_on_exit` deletes it. Items removed by `auto_delete_days`, by the history size limit, or by deleting them in the launcher are pruned from it within the hour (immediately for a manual delete). |
-| `docs_ativo` | `false` | Opt-in local RAG over your files (`/documentos/*` routes and launcher “Perguntar aos documentos”). Toggle in **Settings → Documentos**. Accepts `true`, `1`, `yes`, `on`, `sim`, `ligado` (case-insensitive). |
-| `docs_pastas` | — | Colon-separated folders to index (e.g. `~/Documentos:~/notas`), managed in **Settings → Documentos → Pastas**; **Indexar agora** refreshes the local index (`clippit-correct --documentos-indexar`). Hidden dirs, `.git`, `node_modules`, credential-like filenames (`.env*`, `.pem`, `id_rsa`, names with `senha`/`password`/`token`/`secret`…), symlinks that leave the folder and paths matching `SECRET_PATH` are skipped, and any line that looks like a secret is dropped (never masked) before indexing. Turning `docs_ativo` off deletes the index. `/documentos/perguntar` also returns `modelo` (short label) and `nuvem` (whether document chunks were sent to a remote chat provider). |
+| `historico_semantico` | `true` | Semantic search in clipboard history (launcher / HTTP `/semantica/historico`). Requires AI on and the embedding model. Toggle in **Settings → Artificial intelligence → Documents and search → Find clipboard items by meaning** (no effect while AI is off in **Artificial intelligence**). The vector cache stores only hashes and embeddings (never clipboard text), file mode `0600`; turning this off, turning AI off, clearing the whole history, or `clear_on_exit` deletes it. Items removed by `auto_delete_days`, by the history size limit, or by deleting them in the launcher are pruned from it within the hour (immediately for a manual delete). |
+| `docs_ativo` | `false` | Opt-in local RAG over your files (`/documentos/*` routes and launcher “Perguntar aos documentos”). Toggle (**Ask my documents**) in **Settings → Artificial intelligence → Documents and search**. Accepts `true`, `1`, `yes`, `on`, `sim`, `ligado` (case-insensitive). |
+| `docs_pastas` | — | Colon-separated folders to index (e.g. `~/Documentos:~/notas`), managed in **Settings → Artificial intelligence → Documents and search → Folders**; **Index now** refreshes the local index (`clippit-correct --documentos-indexar`). Hidden dirs, `.git`, `node_modules`, credential-like filenames (`.env*`, `.pem`, `id_rsa`, names with `senha`/`password`/`token`/`secret`…), symlinks that leave the folder and paths matching `SECRET_PATH` are skipped, and any line that looks like a secret is dropped (never masked) before indexing. Turning `docs_ativo` off deletes the index. `/documentos/perguntar` also returns `modelo` (short label) and `nuvem` (whether document chunks were sent to a remote chat provider). |
 | `nomes` | — | How you appear in chats, comma-separated (`Maria Silva, Maria`), so the assistant knows which messages are yours. |
 | `pastas_projetos` | — | Extra folders (comma-separated) where the AI looks for your git projects; your home folder is always searched. |
 | `voz_modelo` | `small` | faster-whisper model for dictation (`tiny`, `base`, `small`, `medium`…). |
@@ -298,7 +304,7 @@ name is the `id`). Point `auth.arquivo` at a secret path — the key itself stay
 ### Shortcuts
 
 The extension checks these every 2 seconds and swaps the shortcut live. Values use the GTK accelerator
-format; `desligado` disables a shortcut. Easier: **Settings → Atalhos → Trocar**.
+format; `desligado` disables a shortcut. Easier: **Settings → Shortcuts → Change**.
 
 | Key | Default | Action |
 |---|---|---|
@@ -309,6 +315,8 @@ format; `desligado` disables a shortcut. Easier: **Settings → Atalhos → Troc
 | `atalho_modo_jogo` | `<Control><Shift>e` | Toggle game mode |
 | `atalho_ocr_regiao` | `<Control><Alt>r` | Select a screen region and copy its text (OCR). Off unless `ocr_regiao=true`. |
 | `ocr_regiao` | `false` | Read text from a screen region you drag. **Opt-in:** captures part of the screen locally; the PNG lives only in `$XDG_RUNTIME_DIR/clippit-corretor/` (mode `0600`) and is deleted right after use. Only the copied text can enter clipboard history (normal privacy rules). **Settings → General → Images.** |
+| `atalho_captura` | `<Alt>p` | Take a screenshot: drag an area, mark it up, copy or save it (`clippit-captura`). Reserved only while `captura` is not `false`. |
+| `captura` | `true` | The screenshot tool, **on by default**: nothing is captured until you press the shortcut, and `false` turns it off and frees the shortcut for other apps. The screen is captured and edited locally; nothing is uploaded. The AI actions of the tool (read text, hide sensitive data, ask, translate) follow the same local/cloud rules as the chat. Folder, format and AI actions: `[captura]` in `config.toml`. **Settings → General → Screenshot.** |
 | `atalho_sugestoes` | `<Alt>o` | Open the spell-check suggestions |
 | `atalho_aplicar` | `<Alt>s` | Apply all corrections |
 | `atalho_ajuste` | `<Alt>f` | Type an adjustment in the reply assistant |
@@ -322,7 +330,7 @@ format; `desligado` disables a shortcut. Easier: **Settings → Atalhos → Troc
 | `atalhos_globais` | `true` | Quickshell interface only: `false` leaves the always-on shortcuts (launcher, AI, actions, history, assistant, game mode) to the compositor config, which calls `clippit-shell <function>` |
 
 Shortcuts that only work **inside the launcher** (same format; `desligado` disables them; also in
-**Settings → Atalhos**). Keys that don't type anything (`Tab`, `Escape`, `Delete`, `F1`…) can be used alone.
+**Settings → Shortcuts**). Keys that don't type anything (`Tab`, `Escape`, `Delete`, `F1`…) can be used alone.
 The modifiers must match exactly (`<Control><Shift>n` is not `<Control>n`); a modifier the extension doesn't
 know (`<Hyper>`, `<Mod2>`) disables the shortcut. Two shortcuts can share a key: both actions run.
 
@@ -356,7 +364,7 @@ know (`<Hyper>`, `<Mod2>`) disables the shortcut. Two shortcuts can share a key:
 | `atalho_fila_colar_todos` | `<Control><Shift>Return` | Paste all queued items in order |
 | `atalho_menu_acoes` | `<Control>k` | Open the full action list for the selected history or queue item |
 
-Alt+C (history) is a GNOME custom shortcut; change it in **Settings → Atalhos** or in GNOME Settings →
+Alt+C (history) is a GNOME custom shortcut; change it in **Settings → Shortcuts** or in GNOME Settings →
 Keyboard.
 
 ### Example
@@ -376,7 +384,7 @@ Read-only stdio MCP server (`clippit-mcp`) for **your own** Claude Code, Cursor,
 
 | Key | Default | Meaning |
 |---|---|---|
-| `mcp_externo` | `false` | Master switch. While `false`, `tools/list` is empty and `tools/call` is refused. **Settings → Agentes externos.** |
+| `mcp_externo` | `false` | Master switch. While `false`, `tools/list` is empty and `tools/call` is refused. **Settings → Artificial intelligence → External agents.** |
 | `mcp_externo_historico` | `true` | Allow clipboard history tools (`historico_buscar`, `historico_item`) when `mcp_externo` is on. |
 | `mcp_externo_documentos` | `true` | Allow `documentos_buscar` when `mcp_externo` is on (also requires `docs_ativo=true`). |
 
@@ -388,7 +396,7 @@ Two small additions to the launcher search. Both run locally; nothing here sends
 
 | Key | Default | Meaning |
 |---|---|---|
-| `devtools` | `true` | Developer toolbox in the launcher (`>` or command **Ferramentas de desenvolvedor**): JSON, Base64, URL, hashes (SHA-256/SHA-1/MD5 via `GLib.Checksum`), UUID v4 (from the system random generator), timestamps, case transforms, JWT decode (read-only, no signature check), counts. Purely local JS; entries over ~1 MiB are rejected. Turn off in **Settings → Funcionalidades**. |
+| `devtools` | `true` | Developer toolbox in the launcher (`>` or command **Ferramentas de desenvolvedor**): JSON, Base64, URL, hashes (SHA-256/SHA-1/MD5 via `GLib.Checksum`), UUID v4 (from the system random generator), timestamps, case transforms, JWT decode (read-only, no signature check), counts. Purely local JS; entries over ~1 MiB are rejected. Turn off in **Settings → Launcher**. |
 | `cofre` | `true` | Vault UI in the GNOME launcher: encrypted file for secrets (text only); **not** full-history encryption. Open via command **Cofre** or `atalho_cofre` when set. |
 | `cofre_limpar_copia_s` | `30` | After copying a vault secret to the clipboard, clear the clipboard after this many seconds **only if** the text is still unchanged (`0` = never). |
 | `atalho_cofre` | `desligado` | Global shortcut to open the vault in the launcher (only when `cofre=true`). |
@@ -396,6 +404,88 @@ Two small additions to the launcher search. Both run locally; nothing here sends
 | `navegador_historico` | `false` | Also search browser **history** (Chromium `History`, Firefox `moz_places`) when `navegador_busca=true`. Off by default; enable only if you accept the extra privacy exposure. |
 
 For automated tests only: `CLIPPIT_NAVEGADOR_RAIZ` points the browser search at fake browser profiles.
+
+### Screenshot tool
+
+`clippit-captura` is a program of its own (not part of the launcher or the extension), so it works the same on every
+desktop. It is on by default and nothing is captured until you press the key; `captura = false` (**Settings → General →
+Screenshot**) turns it off and frees `Alt+P` (`atalho_captura`) for other apps. While it is on, Clippit takes that key on
+GNOME, Hyprland and Sway. On niri, KDE and X11 bind any key to `clippit-captura` (or `clippit-shell captura`) in your
+own config. Pressing the key again while the tool is open closes it.
+
+On GNOME the screen is photographed the instant you press the key, before the tool starts, so what disappears when a
+new window appears is still in the picture: Clippit's own launcher, history or assistant panel (which step aside when
+the tool shows up, so they never sit on top of the frozen picture or hold the keyboard), a menu, a tooltip.
+
+The screen is frozen by the first of these methods that works:
+
+- `gnome`: GNOME with the Clippit extension. The extension takes the picture inside the shell (one per monitor), with
+  no permission prompt.
+- `grim`: Hyprland, Sway, niri and other wlroots compositors (never on GNOME). Needs `grim`.
+- `portal`: everything else (KDE, X11…) and the last fallback, through `org.freedesktop.portal.Screenshot`; it may ask
+  for permission the first time.
+
+Drag to choose an area and adjust it by its handles; there is one window per monitor. Keys:
+
+- `Ctrl+A` selects the whole monitor. The arrows move the area 1 px (`Ctrl`: 10 px); with `Shift` they resize it.
+- `V` `P` `L` `A` `R` `E` `H` `T` `M` `N` pick the tool: select and move, pencil, line, arrow, rectangle, ellipse,
+  highlighter, text, mosaic, numbered steps. `+` and `-` change the thickness; colour and fill are in the toolbar.
+- `Ctrl+Z` undoes; `Ctrl+Shift+Z` or `Ctrl+Y` redoes.
+- `Enter` or `Ctrl+C` copies the image (with what you drew). Then the tool closes, unless `captura.fechar_ao_copiar`
+  is `false`.
+- `Ctrl+S` saves in `captura.pasta` and `Ctrl+Shift+S` lets you choose where. Files are named
+  `Clippit 2026-12-31 23-59-59.png` (`.jpg` with `captura.formato = "jpg"`).
+- `Esc` closes one thing at a time (open text, a drawing in progress, the AI panel) and then the tool.
+
+The AI actions in the toolbar (`captura.ia_acoes`) always work on the flattened selection, exactly what would be copied:
+
+- **Read the text** reads it with Tesseract, locally, and copies it.
+- **Hide sensitive data** finds emails, phone numbers, CPF/CNPJ, card numbers and keys in that text and puts black
+  bars over them. Check before copying; `Ctrl+Z` undoes all the bars at once.
+- **Ask the AI** opens a panel with a question box and quick buttons (describe, explain an error, extract data,
+  summarize, translate). It shows first where the question goes, `Local · model` or `Cloud · provider · model`; with a
+  cloud model it says the selected image will be sent to that provider, and nothing is sent before you click.
+  A model that can see images looks at the picture; otherwise it answers from the text read from it and says so.
+- **Translate** opens the same panel with the question already written (into English, or into Brazilian Portuguese
+  if the text is already English). With a local model it is sent at once; with a cloud model it waits for your click
+  (Send, or the Translate button, which lights up).
+
+They run through `clippit-correct` (`--ocr-caixas`, `--ver-imagem`, and `--ver-imagem-destino` for the line that says
+where the question would go) with the models, the cloud switch (`nuvem`) and the daily limit of the chat: with
+`nuvem = false` the panel says so and nothing is sent to a cloud provider. Mosaic and black bars replace the pixels
+under them in the image that comes out; they are only undoable until you copy or save.
+
+The picture of the screen lives in memory and, for a moment, in a `0700` folder under `$XDG_RUNTIME_DIR/clippit-captura/`
+that is deleted right after (leftovers from a program that died are swept on the next start). There is no upload and no
+share link. What you copy is a normal image on the clipboard, so the history can keep it under the usual privacy rules
+(`privacy.enable_image_capture`).
+
+Command line, for other launchers and for testing:
+
+```text
+clippit-captura                         freeze the screen and start
+clippit-captura --imagem a.png[,b.png]  open existing images in a normal window instead of the screen
+clippit-captura --metodo grim           force gnome, grim or portal
+clippit-captura --selecao X,Y,W,H --saida out.png   save that area (logical pixels, first monitor) and exit
+```
+
+For automated tests only: `CLIPPIT_CAPTURA_CORRECT` points the AI actions at another program.
+
+**If `Alt+P` feels slow**, a timeline of one opening shows where the time goes. On GNOME, create the flag file (it
+lives in `$XDG_RUNTIME_DIR`, so it disappears at logout), press `Alt+P`, and read the journal:
+
+```text
+mkdir -p "$XDG_RUNTIME_DIR/clippit-captura" && touch "$XDG_RUNTIME_DIR/clippit-captura/depurar"
+journalctl --user -b -o cat | grep -E 'captura: \+|clippit-captura: \+'
+rm "$XDG_RUNTIME_DIR/clippit-captura/depurar"      # when you are done
+```
+
+`captura: +N ms …` lines come from the extension and `clippit-captura: +N ms …` lines from the program. Both count
+from the instant the key was really pressed (the timestamp the Shell gives the shortcut), so they read as one story:
+the key reaching the extension, the pictures taken and handed over, the program launched and ready, its windows
+built, presented and drawn, the launcher put away, and a line `o Shell ficou N ms sem responder` for any stretch where
+the Shell itself stood still. Without the flag nothing is printed. The same timeline for the program alone, counted
+from its own start: `CLIPPIT_CAPTURA_DEBUG=1 clippit-captura` in a terminal.
 
 ### AI activity log
 
@@ -406,7 +496,7 @@ For automated tests only: `CLIPPIT_NAVEGADOR_RAIZ` points the browser search at 
 
 ## `config.toml` — history (daemon and popup)
 
-Created on first run. The settings app edits the useful parts (**Geral**). The daemon reads it on
+Created on first run. The settings app edits the useful parts (**General**). The daemon reads it on
 start: restart it after editing by hand (`systemctl --user restart clippit`).
 
 | Section / key | Default | Meaning |
@@ -425,6 +515,10 @@ start: restart it after editing by hand (`systemctl --user restart clippit`).
 | `history.store_html` | `true` | When the clipboard offers `text/html`, store it in `clipboard_meta` for paste-with-formatting. |
 | `features.enable_ocr` | `true` | Read the text in images so you can search for it. |
 | `ocr.languages` | `por+eng` | Tesseract languages. |
+| `captura.pasta` | empty | Folder where the screenshot tool saves files. Empty means `Clippit` inside your Pictures folder; `~` is accepted. |
+| `captura.formato` | `png` | File type of saved screenshots: `png` or `jpg`. |
+| `captura.fechar_ao_copiar` | `true` | Close the screenshot tool right after copying or saving. |
+| `captura.ia_acoes` | `true` | Show the AI actions (read text, hide sensitive data, ask, translate) in the screenshot toolbar. |
 | `vault.auto_lock_minutes` | `5` | Minutes without use until the vault locks itself (`0` = only when you lock it or the screen locks). |
 | `ui.language` | `en` | Language of the settings app and popup (`pt`, `en`). |
 | `ui.show_notifications` | `true` | Notify on each copy (popup only). |
@@ -445,4 +539,4 @@ start: restart it after editing by hand (`systemctl --user restart clippit`).
 
 ### Copy rules
 
-Rules live in **`$XDG_CONFIG_HOME/clippit/regras.toml`** (not in `config.toml`). Edit them in **Settings → Regras** (list with summaries, live regex validation, reorder, suggestions, and a test dialog) or by hand. The daemon applies them after privacy checks and before writing to history; it reloads the file when its modification time changes (at most one check every 2 seconds). Rules change what is saved in history only; the clipboard contents stay as copied. See [rules.md](rules.md) for the schema, actions, limits, and invalid-file handling. The optional **`reescrever`** field is not applied by the daemon yet.
+Rules live in **`$XDG_CONFIG_HOME/clippit/regras.toml`** (not in `config.toml`). Edit them in **Settings → Privacy → Copy rules** (list with summaries, live regex validation, reorder, suggestions, and a test dialog) or by hand. The daemon applies them after privacy checks and before writing to history; it reloads the file when its modification time changes (at most one check every 2 seconds). Rules change what is saved in history only; the clipboard contents stay as copied. See [rules.md](rules.md) for the schema, actions, limits, and invalid-file handling. The optional **`reescrever`** field is not applied by the daemon yet.

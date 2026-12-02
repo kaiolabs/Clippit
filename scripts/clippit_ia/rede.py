@@ -131,7 +131,9 @@ def erro_por_status(codigo, detalhe="", provedor=None, segredos=(), retry_after=
             f"{nome} mandou o pedido para outro endereço ({codigo}). Por segurança a chave não foi enviada: "
             "confira o endereço do provedor.", **kw)
     if codigo in (401, 403):
-        return erros.ErroAutenticacao(f"{nome} recusou a chave ({codigo}). Confira a chave em Provedores.", **kw)
+        return erros.ErroAutenticacao(
+            f"{nome} recusou a chave ({codigo}). "
+            "Confira a chave em Configurações → Inteligência artificial → Nuvem e assinaturas.", **kw)
     if codigo == 402:
         return erros.ErroCredito(f"Acabaram os créditos em {nome} (402). Recarregue ou use um modelo gratuito.", **kw)
     if codigo == 429:

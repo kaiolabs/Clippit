@@ -282,8 +282,9 @@ in
         message = ''
           programs.clippit.settings must not contain API keys (${lib.concatStringsSep ", " apiKeyInSettings}):
           they would be copied to the world-readable /nix/store. Store provider keys in the system
-          keyring (Settings → Provedores de IA), in a secret file referenced by `auth.arquivo`
-          in `programs.clippit.providers`, or in ~/.config/clippit/segredos/ after you allow it
+          keyring (Settings → Artificial intelligence → Cloud and subscriptions), in a secret file
+          referenced by `auth.arquivo` in `programs.clippit.providers`, or in
+          ~/.config/clippit/segredos/ after you allow it
           in the app. The Brave Search key is the same: set it in the app or in
           ~/.config/clippit/corretor.conf, not in Nix.
         '';

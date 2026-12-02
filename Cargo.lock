@@ -624,6 +624,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "clippit-captura"
+version = "1.12.1"
+dependencies = [
+ "anyhow",
+ "cairo-rs",
+ "chrono",
+ "clippit-core",
+ "dirs",
+ "gtk4",
+ "image",
+ "pango",
+ "pangocairo",
+ "rust-i18n",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+]
+
+[[package]]
 name = "clippit-core"
 version = "1.12.1"
 dependencies = [
@@ -681,6 +700,7 @@ dependencies = [
  "pango",
  "rust-i18n",
  "serde_json",
+ "serde_yaml",
 ]
 
 [[package]]

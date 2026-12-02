@@ -12,7 +12,7 @@ Singleton {
     // Default shortcuts (GTK accelerator format). "desligado" turns one off.
     readonly property var shortcuts: ({
         lancador: "<Alt>space", ia: "<Alt>i", acoes: "<Alt>a", assistente: "<Alt>k", modo_jogo: "<Control><Shift>e",
-        ocr_regiao: "<Control><Alt>r",
+        ocr_regiao: "<Control><Alt>r", captura: "<Alt>p",
         sugestoes: "<Alt>o", aplicar: "<Alt>s", ajuste: "<Alt>f", emoji: "<Alt>e", snippets: "<Alt>semicolon",
         // Fila de colagem: por enquanto só na extensão do GNOME (a tabela fica igual para o painel de atalhos).
         fila_modo: "<Alt>q", fila_proximo: "<Alt>n",
@@ -47,7 +47,7 @@ Singleton {
     }
 
     function aiOffNotice(what) {
-        Sys.notify("Clippit", what + " está desligado. Para ligar: Configurações do Clippit → Geral → Inteligência artificial.");
+        Sys.notify("Clippit", what + " está desligado. Para ligar: Configurações do Clippit → Inteligência artificial.");
     }
 
     function defaultOf(id) {

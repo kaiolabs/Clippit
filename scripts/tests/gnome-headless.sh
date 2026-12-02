@@ -15,6 +15,13 @@
 #   GNOME_HEADLESS_SMOKE_CONTINUAR=1 — a fumaça não para na primeira seção que falha: roda as seguintes e lista todas
 #     as que falharam no fim (continua saindo com erro). Para os canários, que querem saber o que funciona em cada
 #     versão do GNOME.
+#   GNOME_HEADLESS_SECOES — quais seções a fumaça roda, na ordem (padrão "_turno_fundo _ditado_ocr _captura _recarga _busca _cofre _historico_colecoes"); para
+#     repetir só a que se está mexendo, por exemplo GNOME_HEADLESS_SECOES=_captura
+#   GNOME_HEADLESS_MONITOR — monitores virtuais, um tamanho por palavra (padrão 1280x800): "2560x1600" dá para testar escala 2 e
+#     "1280x800 1024x768" sobe dois monitores lado a lado (a captura de tela, que tem uma janela por monitor)
+#   GNOME_HEADLESS_CAPTURA_BIN — caminho do clippit-captura compilado, para a seção opcional _captura_app (a captura de
+#     tela de verdade num Shell de verdade; fora do padrão porque o CI do GNOME não compila Rust). Veja o comentário
+#     dela mais abaixo.
 #   GNOME_HEADLESS_GDB=1 — sobe o Shell sob o gdb em lote (precisa do gdb), que imprime no shell.log como ele terminou e
 #     a pilha de quem caiu. Só para investigar um Shell que morre sem dizer por quê.
 #
@@ -29,8 +36,8 @@
 #     sistema real: antes cada shell ativava PackageKit e GeoClue na máquina);
 #   - só aceita base em /tmp ou /var/tmp (o `start` faz rm -rf da base);
 #   - o PATH do Shell de teste não tem nada que more na casa de verdade (nem ~/.local/bin com as ferramentas instaladas) e
-#     clippit-busca, clippit-cofre, clippit-correct, pw-record e tesseract são falsos (em scripts/tests/gnome/): nenhum
-#     banco, microfone ou cofre de ninguém é aberto.
+#     clippit-busca, clippit-captura, clippit-cofre, clippit-correct, pw-record e tesseract são falsos (em
+#     scripts/tests/gnome/): nenhum banco, microfone, cofre ou tela de ninguém é aberto.
 #   GNOME_HEADLESS_MAX_SEC (1500) — prazo de vida de cada base
 #   GNOME_HEADLESS_MEM_MAX (3G) — teto de memória da base (sem swap); GNOME_HEADLESS_CPU_QUOTA (300%)
 #   GNOME_HEADLESS_MAX_INSTANCES (2) — shells de teste vivos ao mesmo tempo
@@ -384,6 +391,8 @@ _start() {
   install -m 755 "$ROOT/scripts/tests/gnome/clippit-cofre-falso.py" "$BASE/home/.local/bin/clippit-cofre"
   # A busca também é de mentira (anota os argumentos e devolve lista vazia): nenhum banco de ninguém é aberto.
   install -m 755 "$ROOT/scripts/tests/gnome/clippit-busca-falso.sh" "$BASE/home/.local/bin/clippit-busca"
+  # A captura de tela também (só anota que o Alt+P a chamou): nenhuma janela de verdade abre durante a fumaça.
+  install -m 755 "$ROOT/scripts/tests/gnome/clippit-captura-falso.sh" "$BASE/home/.local/bin/clippit-captura"
   # Cópia da extensão (não link): mexer nos arquivos do repositório durante a fumaça não recarrega o Shell de teste.
   cp -a "$(realpath "$EXT")" "$BASE/data/gnome-shell/extensions/clippit-corretor@clippit"
   local major
@@ -408,6 +417,9 @@ KF
     # o Shell de teste só enxerga o sistema e as ferramentas falsas; no CI também não há ferramentas instaladas.
     export PATH="$BASE/home/.local/bin:$(_path_sem_casa "$casa_real")"
     export CLIPPIT_BUSCA="$BASE/home/.local/bin/clippit-busca"
+    # A pasta de aplicativos da pessoa precisa existir antes do Shell subir: é ela que o GIO vigia para avisar que
+    # chegou um app (a seção _busca põe .desktop de mentira aqui depois).
+    mkdir -p "$XDG_DATA_HOME/applications"
     # Nunca a GPU de verdade (a NVIDIA do desenvolvedor já falhou por falta de memória com shells de teste):
     # Mesa por software e só o EGL da Mesa, mesmo onde há outros fornecedores instalados.
     export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe __GLX_VENDOR_LIBRARY_NAME=mesa
@@ -446,9 +458,13 @@ KF
     if [ "${GNOME_HEADLESS_GDB:-}" = 1 ]; then
       depurador=(gdb -q -batch -ex 'set pagination off' -ex 'set confirm off' -ex run -ex 'bt 30' --args)
     fi
+    local monitores=() tamanho
+    for tamanho in ${GNOME_HEADLESS_MONITOR:-1280x800}; do
+      monitores+=(--virtual-monitor "$tamanho")
+    done
     setsid nohup ${_SEM_GPU[@]+"${_SEM_GPU[@]}"} bash -c 'echo $$ >"$1"; shift; exec "$@"' _ "$BASE/shell.pid" \
       stdbuf -oL -eL ${depurador[@]+"${depurador[@]}"} "$GNOME_SHELL_BIN" --wayland --headless --no-x11 --unsafe-mode \
-      --virtual-monitor 1280x800 \
+      "${monitores[@]}" \
       > "$BASE/shell.log" 2>&1 &
   )
   if [ -z "${GNOME_HEADLESS_DENTRO_DO_ESCOPO:-}" ]; then
@@ -788,6 +804,544 @@ _ditado_ocr() {
   _log_failures "$BASE/ditado-ocr-tail.log" "ditado global e OCR por região" || return 1
 }
 
+# Chama com.clippit.Lancador.Capturar(pasta) no Shell do teste e imprime a resposta (ou o erro do D-Bus).
+_dbus_capturar() {
+  local BASE="$1" pasta="$2"
+  # shellcheck disable=SC1090
+  . "$BASE/env.sh"
+  XDG_RUNTIME_DIR="$BASE/runtime" gdbus call --session --dest com.clippit.Lancador --object-path /com/clippit/Lancador \
+    --method com.clippit.Lancador.Capturar "$pasta"
+}
+
+# Captura de tela (Alt+P), com o clippit-captura falso: a tecla vem reservada de fábrica e `captura = false` a solta, o
+# Alt+P de verdade (teclado virtual) chama o programa, o D-Bus Capturar entrega uma foto por monitor e recusa qualquer
+# pasta que não seja a dele, e com o histórico do Clippit aberto a foto sai com ele.
+_captura() {
+  local BASE="$1" log="$BASE/shell.log" mark0 i ev n ruim
+  local chamadas="$BASE/runtime/clippit-captura-falso/chamadas.log"
+  local trabalho="$BASE/runtime/clippit-captura" pasta="$BASE/runtime/clippit-captura/fumaca" alvo="$BASE/captura-alvo"
+  mark0="$(_marca "$log")"
+  rm -rf "$BASE/runtime/clippit-captura-falso" "$trabalho" "$alvo"
+
+  # Ligada de fábrica: sem a chave no arquivo a tecla já fica reservada. `captura = false` a solta, para quem quer a tecla
+  # livre para outros programas.
+  _conf "$BASE" '# sem a chave captura: vale o padrão'
+  _esperar_atalhos "$BASE" 'captura=1' || return 1
+  _conf "$BASE" 'captura = false'
+  _esperar_atalhos "$BASE" 'captura=0' || return 1
+  _conf "$BASE" 'captura = true'
+  _esperar_atalhos "$BASE" 'captura=1' || return 1
+
+  # Alt+P de verdade: a tecla reservada chama o programa.
+  _exigir_ok "$BASE" captura-tecla.js 's/__TECLA__/KEY_p/; s/__MODS__/KEY_Alt_L/' || return 1
+  for i in $(seq 1 20); do
+    grep -qs '^chamado' "$chamadas" && break
+    sleep 0.5
+  done
+  grep -qs '^chamado args= ' "$chamadas" || { echo "smoke: o Alt+P não chamou o clippit-captura" >&2; return 1; }
+  # Com o "ticket" de ativação o GNOME deixa a janela nova pegar o foco (sem ele o Esc podia não chegar nela).
+  grep -qs '^chamado args= ticket=sim$' "$chamadas" \
+    || { echo "smoke: o clippit-captura nasceu sem o ticket de ativação do Shell ($(tail -1 "$chamadas"))" >&2; return 1; }
+
+  # Uma foto por monitor, em PNG de uso só do dono, e o manifesto que o programa lê.
+  mkdir -p -m 700 "$trabalho" "$pasta"
+  ev="$(_dbus_capturar "$BASE" "$pasta" 2>&1)" || { echo "smoke: Capturar falhou: $ev" >&2; return 1; }
+  python3 - "$ev" "$pasta" <<'PY' || { echo "smoke: o manifesto ou os PNG da captura estão errados: $ev" >&2; return 1; }
+import ast, json, os, stat, struct, sys
+
+bruto, pasta = sys.argv[1], sys.argv[2]
+itens = json.loads(ast.literal_eval(bruto.strip())[0])
+if not itens:
+    sys.exit("manifesto vazio")
+for i, item in enumerate(itens):
+    if item["arquivo"] != f"{pasta}/mon{i}.png":
+        sys.exit(f"arquivo inesperado: {item['arquivo']}")
+    if item["largura"] <= 0 or item["altura"] <= 0 or item["escala"] <= 0:
+        sys.exit(f"tamanho ou escala inválidos: {item}")
+    modo = stat.S_IMODE(os.stat(item["arquivo"]).st_mode)
+    if modo != 0o600:
+        sys.exit(f"{item['arquivo']} está com modo {modo:o}, não 600")
+    with open(item["arquivo"], "rb") as f:
+        cabecalho = f.read(24)
+    if cabecalho[:8] != b"\x89PNG\r\n\x1a\n":
+        sys.exit(f"{item['arquivo']} não é um PNG")
+    largura, altura = struct.unpack(">II", cabecalho[16:24])
+    if largura < item["largura"] or altura < item["altura"]:
+        sys.exit(f"o PNG ({largura}x{altura}) é menor que o monitor ({item['largura']}x{item['altura']})")
+PY
+
+  # Só a pasta de trabalho do programa: nada de outro lugar, de "..", de subpasta nem de link que aponte para fora.
+  mkdir -p "$alvo"
+  ln -s "$alvo" "$trabalho/enlace"
+  for ruim in "$alvo" "$trabalho/../captura-alvo" "$trabalho/enlace" "$pasta/sub" "$trabalho" "$trabalho/inexistente"; do
+    if ev="$(_dbus_capturar "$BASE" "$ruim" 2>&1)"; then
+      echo "smoke: Capturar aceitou a pasta $ruim: $ev" >&2
+      return 1
+    fi
+  done
+  [ -z "$(ls -A "$alvo")" ] || { echo "smoke: Capturar escreveu fora da pasta de trabalho dele" >&2; return 1; }
+
+  # Com o histórico do Clippit aberto, o Alt+P não o apaga: ele está na foto, mesmo fechando logo depois da tecla.
+  _captura_foto_do_lancador "$BASE" || return 1
+
+  # Desligar solta a tecla na hora: o Alt+P deixa de chamar o programa.
+  _conf "$BASE" 'captura = false'
+  _esperar_atalhos "$BASE" 'captura=0' || return 1
+  n="$(wc -l < "$chamadas")"
+  _exigir_ok "$BASE" captura-tecla.js 's/__TECLA__/KEY_p/; s/__MODS__/KEY_Alt_L/' || return 1
+  sleep 1.5
+  [ "$(wc -l < "$chamadas")" = "$n" ] || { echo "smoke: o Alt+P chamou o programa com a captura desligada" >&2; return 1; }
+
+  rm -rf "$trabalho" "$alvo"
+  sleep 0.5
+  tail -n +"$mark0" "$log" >"$BASE/captura-tail.log"
+  _log_failures "$BASE/captura-tail.log" "captura de tela" || return 1
+}
+
+# O estado do lançador do Clippit (captura-lancador.js), em JSON.
+_lancador_estado() {
+  _captura_estado "$1" captura-lancador.js
+}
+
+# Abre uma tela do lançador (historico, root, ia) pelo D-Bus, como o atalho do Clippit faz, e espera ele estar aberto, com
+# o teclado preso (é assim que ele fica de verdade) e a animação de abrir terminada. Imprime o estado.
+_lancador_abrir() {
+  local BASE="$1" tela="$2" i json
+  # shellcheck disable=SC1090
+  . "$BASE/env.sh"
+  XDG_RUNTIME_DIR="$BASE/runtime" gdbus call --session --dest com.clippit.Lancador --object-path /com/clippit/Lancador \
+    --method com.clippit.Lancador.Abrir "$tela" >/dev/null || { echo "smoke: o D-Bus Abrir falhou ($tela)" >&2; return 1; }
+  for i in $(seq 1 30); do
+    json="$(_lancador_estado "$BASE" || true)"
+    if [ -n "$json" ] && python3 -c 'import json, sys; e = json.loads(sys.argv[1]); sys.exit(0 if e.get("aberto") and e.get("segura") else 1)' "$json"; then
+      sleep 0.8
+      _lancador_estado "$BASE"
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo "smoke: o lançador não abriu ($tela): $json" >&2
+  return 1
+}
+
+# Fotografa um retângulo (x y largura altura, em unidades do Shell) para o PNG $6, como a pessoa vê a tela, e espera o
+# arquivo ficar completo.
+_captura_foto_area() {
+  local BASE="$1" x="$2" y="$3" w="$4" h="$5" arquivo="$6" i
+  rm -f "$arquivo"
+  _exigir_ok "$BASE" captura-foto-area.js "s|__X__|$x|; s|__Y__|$y|; s|__LARGURA__|$w|; s|__ALTURA__|$h|; s|__ARQUIVO__|$arquivo|" || return 1
+  for i in $(seq 1 40); do
+    if [ -s "$arquivo" ] && tail -c 8 "$arquivo" | grep -aq IEND; then
+      return 0
+    fi
+    sleep 0.25
+  done
+  echo "smoke: a foto de referência não ficou pronta: $arquivo" >&2
+  return 1
+}
+
+# Em que monitor está o ponto $2,$3 (unidades do Shell). Imprime: índice, x, y, largura, altura e escala dele.
+_captura_monitor_do_ponto() {
+  local BASE="$1" x="$2" y="$3" janelas
+  janelas="$(_captura_estado "$BASE")" || { echo "smoke: o Shell não respondeu sobre os monitores" >&2; return 1; }
+  python3 - "$janelas" "$x" "$y" <<'PY'
+import json, sys
+
+monitores = json.loads(sys.argv[1])["monitores"]
+x, y = int(sys.argv[2]), int(sys.argv[3])
+for i, m in enumerate(monitores):
+    if m["x"] <= x < m["x"] + m["w"] and m["y"] <= y < m["y"] + m["h"]:
+        print(i, m["x"], m["y"], m["w"], m["h"], int(m["escala"]))
+        break
+else:
+    sys.exit(f"o ponto {x},{y} não está em nenhum monitor")
+PY
+}
+
+# Confere que a foto PNG $2 mostra o que a referência $10 mostra (o histórico do Clippit aberto) e não o que a $11 mostra
+# (a tela sem ele), no retângulo $6,$7 $8x$9 (unidades do Shell). A foto começa em $3,$4 e cobre $5 unidades de largura (o
+# monitor inteiro, ou um recorte). A diferença média por canal (0 a 255) para a referência certa tem que ser pelo menos
+# quatro vezes menor que para a errada, e as duas referências têm que ser bem diferentes entre si (senão o teste não
+# distinguiria nada).
+_captura_comparar() {
+  local BASE="$1" foto="$2" fx="$3" fy="$4" flargura="$5" x="$6" y="$7" w="$8" h="$9" com="${10}" sem="${11}" js resultado
+  js="$(_ler_js captura-comparar.js | sed "s|__FOTO_X__|$fx|g; s|__FOTO_Y__|$fy|g; s|__FOTO_LARGURA__|$flargura|g; s|__FOTO__|$foto|g; s|__COM__|$com|g; s|__SEM__|$sem|g; s|__X__|$x|g; s|__Y__|$y|g; s|__LARGURA__|$w|g; s|__ALTURA__|$h|g")"
+  resultado="$(_eval_json "$js" "$BASE")" || { echo "smoke: o Shell não respondeu à comparação das fotos" >&2; return 1; }
+  python3 - "$resultado" <<'PY' || { echo "smoke: a foto da captura não mostra o histórico do Clippit aberto: $resultado" >&2; return 1; }
+import json, sys
+
+r = json.loads(sys.argv[1])
+if "erro" in r:
+    sys.exit(r["erro"])
+if r["referencias"] < 4:
+    sys.exit(f"as duas referências são parecidas demais ({r['referencias']}): o teste não distingue com e sem o histórico")
+if r["comLancador"] * 4 > r["semLancador"]:
+    sys.exit(f"a foto não se parece com a tela com o histórico aberto: {r}")
+PY
+}
+
+# Alt+P com o histórico do Clippit aberto: a foto que a captura recebe tem o histórico, mesmo que ele feche logo depois da
+# tecla. Era o que se perdia: o lançador ficava transparente na hora de fotografar e a captura nunca o pegava. A foto sai
+# no instante da tecla, então a prova é fechar o histórico DEPOIS do Alt+P e só então pedir a foto (o D-Bus Capturar).
+_captura_foto_do_lancador() {
+  local BASE="$1" chamadas="$BASE/runtime/clippit-captura-falso/chamadas.log"
+  local pasta="$BASE/runtime/clippit-captura/lancador"
+  local com="$BASE/captura-ref-com.png" sem="$BASE/captura-ref-sem.png"
+  local estado x y w h i mx my mw mh escala n k
+  estado="$(_lancador_abrir "$BASE" historico)" || return 1
+  read -r x y w h < <(python3 -c 'import json, sys; e = json.loads(sys.argv[1]); print(e["x"], e["y"], e["w"], e["h"])' "$estado")
+  read -r i mx my mw mh escala < <(_captura_monitor_do_ponto "$BASE" "$x" "$y") || return 1
+  _captura_foto_area "$BASE" "$x" "$y" "$w" "$h" "$com" || return 1
+  n="$(wc -l < "$chamadas")"
+  _exigir_ok "$BASE" captura-tecla.js 's/__TECLA__/KEY_p/; s/__MODS__/KEY_Alt_L/' || return 1
+  for k in $(seq 1 20); do
+    [ "$(wc -l < "$chamadas")" -gt "$n" ] && break
+    sleep 0.25
+  done
+  [ "$(wc -l < "$chamadas")" -gt "$n" ] || { echo "smoke: o Alt+P com o histórico aberto não chamou o clippit-captura" >&2; return 1; }
+  _exigir_ok "$BASE" lancador-fechar.js || return 1
+  sleep 0.6
+  _captura_foto_area "$BASE" "$x" "$y" "$w" "$h" "$sem" || return 1
+  mkdir -p -m 700 "$pasta"
+  _dbus_capturar "$BASE" "$pasta" >/dev/null 2>&1 || { echo "smoke: Capturar falhou depois do Alt+P com o histórico aberto" >&2; return 1; }
+  _captura_comparar "$BASE" "$pasta/mon$i.png" "$mx" "$my" "$mw" "$x" "$y" "$w" "$h" "$com" "$sem" || return 1
+  rm -rf "$pasta" "$com" "$sem"
+}
+
+# Solta o teclado do Shell (teclado-livre.js: a Visão Geral e os menus do painel que a fumaça deixou abertos) e espera
+# não haver mais grab modal. Com um grab ativo (a fumaça abre o menu do indicador e não o fecha) o Shell fica com todas
+# as teclas: o primeiro Esc só fecha o menu, e o programa com o foco recebe apenas as teclas seguintes. O Shell até diz
+# que a janela do programa tem o foco, mas o wl_keyboard.enter não vem.
+_soltar_teclado_do_shell() {
+  local BASE="$1" i ev=""
+  _exigir_ok "$BASE" teclado-livre.js || return 1
+  for i in $(seq 1 30); do
+    ev="$(_eval '(Main.overview.visible || Main.modalCount > 0) ? "PRESO" : "LIVRE"' "$BASE" 2>&1 || true)"
+    grep -q '"LIVRE"' <<<"$ev" && return 0
+    sleep 0.5
+  done
+  echo "smoke: o Shell continua com o teclado preso (Visão Geral ou outro grab modal): $ev" >&2
+  return 1
+}
+
+# Quantos pixels da tela cabem numa unidade de coordenada do Shell (a do ponteiro e das janelas). No modo de layout
+# lógico, o de um GNOME de verdade com escala, a unidade é a lógica e vale `escala` pixels; no modo físico, o dos
+# monitores virtuais do Shell de teste, a coordenada já é o pixel e a escala só vai para o programa. Quem diz o modo é o
+# Mutter (DisplayConfig). Sem resposta, vale a escala.
+_captura_pixels_por_unidade() {
+  local BASE="$1" escala="$2" estado
+  # shellcheck disable=SC1090
+  . "$BASE/env.sh"
+  estado="$(XDG_RUNTIME_DIR="$BASE/runtime" gdbus call --session --dest org.gnome.Mutter.DisplayConfig \
+    --object-path /org/gnome/Mutter/DisplayConfig --method org.gnome.Mutter.DisplayConfig.GetCurrentState 2>/dev/null)" \
+    || { echo "$escala"; return 0; }
+  if grep -q "'layout-mode': <uint32 2>" <<<"$estado"; then
+    echo 1
+  else
+    echo "$escala"
+  fi
+}
+
+# Avalia o JS no Shell e imprime em JSON o objeto que ele responde (o Eval devolve `(true, '<json>')`); sem saída se o
+# Shell não respondeu.
+_eval_json() {
+  local JS="$1" BASE="$2" ev
+  ev="$(_eval "$JS" "$BASE" 2>/dev/null)" || return 1
+  python3 - "$ev" <<'PY'
+import re, sys
+
+m = re.fullmatch(r"\(true, '(.*)'\)", sys.argv[1].strip(), re.S)
+if not m:
+    sys.exit(1)
+print(m.group(1))
+PY
+}
+
+# O estado das janelas do clippit-captura de verdade no Shell (captura-janelas.js), em JSON; sem saída se o Shell não
+# respondeu. Com $2 devolve o de outro script de scripts/tests/gnome que responda um objeto do mesmo jeito
+# (captura-lancador.js: o lançador do Clippit).
+_captura_estado() {
+  local BASE="$1" js="${2:-captura-janelas.js}"
+  _eval_json "$(_ler_js "$js")" "$BASE"
+}
+
+# Espera (até ~15 s) a captura ter exatamente $2 janelas. Imprime o último estado; só tem sucesso se chegou lá.
+_captura_esperar_janelas() {
+  local BASE="$1" quer="$2" i json="" n
+  for i in $(seq 1 30); do
+    json="$(_captura_estado "$BASE" || true)"
+    if [ -n "$json" ]; then
+      n="$(python3 -c 'import json, sys; print(len(json.loads(sys.argv[1])["janelas"]))' "$json")"
+      if [ "$n" = "$quer" ]; then
+        printf '%s' "$json"
+        return 0
+      fi
+    fi
+    sleep 0.5
+  done
+  printf '%s' "$json"
+  return 1
+}
+
+# Com a captura aberta: uma janela em tela cheia por monitor, cada uma cobrindo exatamente o seu monitor, e o foco do
+# teclado em uma delas (sem foco o Esc e o Enter não chegariam ao programa).
+_captura_conferir_janelas() {
+  python3 - "$1" <<'PY'
+import json, sys
+
+e = json.loads(sys.argv[1])
+janelas, monitores = e["janelas"], e["monitores"]
+if len(janelas) != len(monitores):
+    sys.exit(f"{len(janelas)} janela(s) para {len(monitores)} monitor(es)")
+usados = set()
+for j in janelas:
+    if not j["telaCheia"]:
+        sys.exit(f"janela que não está em tela cheia: {j}")
+    i = j["monitor"]
+    if not 0 <= i < len(monitores) or i in usados:
+        sys.exit(f"monitor repetido ou inexistente: {j}")
+    usados.add(i)
+    m, r = monitores[i], j["retangulo"]
+    if (r["x"], r["y"], r["w"], r["h"]) != (m["x"], m["y"], m["w"], m["h"]):
+        sys.exit(f"a janela do monitor {i} ocupa {r}, e o monitor é {m}")
+com_foco = [j for j in janelas if j["foco"]]
+if len(com_foco) != 1 or e["focoDe"] != "com.clippit.Captura":
+    sys.exit(f"o foco do teclado não está na captura (foco de {e['focoDe']}, {len(com_foco)} janela(s) dela com foco)")
+PY
+}
+
+# Alt+P (teclado virtual) e espera a captura ficar como deve (até ~15 s). As janelas aparecem primeiro e só depois ganham o
+# tamanho da tela e o foco (com dois monitores a primeira resposta chegou com as duas ainda em 0x0): vale o primeiro estado
+# que passa em _captura_conferir_janelas.
+_captura_abrir() {
+  local BASE="$1" json="" erro="" i
+  _exigir_ok "$BASE" captura-tecla.js 's/__TECLA__/KEY_p/; s/__MODS__/KEY_Alt_L/' || return 1
+  for i in $(seq 1 30); do
+    json="$(_captura_estado "$BASE" || true)"
+    if [ -n "$json" ] && erro="$(_captura_conferir_janelas "$json" 2>&1)"; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo "smoke: as janelas da captura não ficaram certas depois do Alt+P (${erro:-o Shell não respondeu}): $json" >&2
+  return 1
+}
+
+# Espera as janelas sumirem. Com $3 = sair, o programa também tem que ter saído (com a imagem copiada pelo GTK ele
+# pode ficar vivo, sem janela, segurando a área de transferência).
+_captura_esperar_fechar() {
+  local BASE="$1" quando="$2" sair="${3:-}" i json
+  json="$(_captura_esperar_janelas "$BASE" 0)" || {
+    echo "smoke: a captura não fechou ($quando): $json" >&2
+    return 1
+  }
+  [ "$sair" = sair ] || return 0
+  for i in $(seq 1 20); do
+    pgrep -f "$BASE/home/.local/bin/clippit-captura" >/dev/null || return 0
+    sleep 0.25
+  done
+  echo "smoke: a captura fechou as janelas ($quando), mas o programa não saiu" >&2
+  return 1
+}
+
+# Espera o mouse virtual terminar os passos de captura-mouse.js.
+_captura_esperar_mouse() {
+  local BASE="$1" i ev
+  for i in $(seq 1 60); do
+    ev="$(_eval 'globalThis._clippitCapturaMouse' "$BASE" 2>&1 || true)"
+    grep -q '"ok"' <<<"$ev" && return 0
+    grep -q '"falha' <<<"$ev" && break
+    sleep 0.25
+  done
+  echo "smoke: o mouse virtual não terminou o arrasto: $ev" >&2
+  return 1
+}
+
+# Lê a imagem da área de transferência do Shell e confere que é um PNG de $2 x $3 pixels.
+_captura_conferir_clipboard() {
+  local BASE="$1" largura="$2" altura="$3" i ev=""
+  # O programa copia por um processo à parte (wl-copy), que pode demorar um instante a assumir a área de transferência:
+  # lê de novo enquanto ela vier vazia.
+  for _ in $(seq 1 10); do
+    _exigir_ok "$BASE" captura-clipboard.js || return 1
+    for i in $(seq 1 30); do
+      ev="$(_eval "$(_ler_js captura-clipboard-resultado.js)" "$BASE" 2>&1 || true)"
+      grep -q 'ESPERA' <<<"$ev" || break
+      sleep 0.25
+    done
+    grep -q "(true, '\"[A-Za-z0-9+/=][A-Za-z0-9+/=]*\"')" <<<"$ev" && break
+    sleep 0.5
+  done
+  # A resposta (o PNG em base64) passa de 128 KB: não cabe num argumento, vai por arquivo.
+  printf '%s' "$ev" >"$BASE/captura-clipboard.txt"
+  python3 - "$BASE/captura-clipboard.txt" "$largura" "$altura" <<'PY'
+import base64, re, struct, sys
+
+resposta = open(sys.argv[1]).read()
+m = re.fullmatch(r"\(true, '\"([A-Za-z0-9+/=]*)\"'\)", resposta.strip())
+if not m:
+    sys.exit(f"resposta inesperada do Shell: {resposta[:200]}")
+if not m.group(1):
+    sys.exit("a área de transferência não tem imagem")
+dados = base64.b64decode(m.group(1))
+if dados[:8] != b"\x89PNG\r\n\x1a\n":
+    sys.exit("o que foi copiado não é um PNG")
+# Fica guardado ao lado (captura-clipboard.png) para quem quiser olhar o recorte ou comparar o conteúdo.
+open(sys.argv[1][: -len(".txt")] + ".png", "wb").write(dados)
+largura, altura = struct.unpack(">II", dados[16:24])
+quer = (int(sys.argv[2]), int(sys.argv[3]))
+if (largura, altura) != quer:
+    sys.exit(f"o recorte copiado tem {largura}x{altura} px, e eram esperados {quer[0]}x{quer[1]}")
+PY
+}
+
+# Alt+P com o histórico do Clippit aberto, com o programa de verdade. O histórico segura o teclado e o mouse do Shell (grab
+# modal) e, enquanto fizer isso, nenhuma janela de programa recebe nada (o Shell até diz que ela tem o foco): ele precisa sair
+# da frente quando a captura aparece, e o foco passar para ela (o _captura_abrir já exige as janelas certas e o foco nelas).
+# A foto, tirada no instante da tecla, mostra o histórico: arrastar sobre ele e copiar dá um recorte com o conteúdo dele.
+_captura_com_lancador() {
+  local BASE="$1" estado x y w h rx ry rw=400 rh=300 i k mon mx my mw mh escala pixels
+  local com="$BASE/captura-ref-com.png" sem="$BASE/captura-ref-sem.png"
+  estado="$(_lancador_abrir "$BASE" historico)" || return 1
+  read -r x y w h < <(python3 -c 'import json, sys; e = json.loads(sys.argv[1]); print(e["x"], e["y"], e["w"], e["h"])' "$estado")
+  # O recorte começa 300 à direita e 120 abaixo do canto do painel: o miolo dele, onde ficam a lista e a prévia.
+  rx=$((x + 300))
+  ry=$((y + 120))
+  read -r i mx my mw mh escala < <(_captura_monitor_do_ponto "$BASE" "$rx" "$ry") || return 1
+  _captura_foto_area "$BASE" "$rx" "$ry" "$rw" "$rh" "$com" || return 1
+  _captura_abrir "$BASE" || { echo "smoke: com o histórico aberto a captura não ganhou o foco do teclado" >&2; return 1; }
+  # O histórico saiu da frente e soltou o teclado e o mouse (nenhum grab modal).
+  for k in $(seq 1 20); do
+    estado="$(_lancador_estado "$BASE" || true)"
+    if [ -n "$estado" ] && python3 -c 'import json, sys; e = json.loads(sys.argv[1]); sys.exit(0 if not e["aberto"] and e["modais"] == 0 else 1)' "$estado"; then
+      break
+    fi
+    sleep 0.25
+  done
+  python3 -c 'import json, sys; e = json.loads(sys.argv[1]); sys.exit(0 if not e["aberto"] and e["modais"] == 0 else 1)' "$estado" \
+    || { echo "smoke: o histórico continuou por cima da captura ou segurando o teclado: $estado" >&2; return 1; }
+  # Arrasta sobre o histórico congelado e copia: o recorte tem o tamanho certo e o que o histórico mostrava.
+  sleep 0.5
+  _exigir_ok "$BASE" captura-mouse.js \
+    "s/__PASSOS__/[[\"m\",$rx,$ry],[\"d\"],[\"m\",$((rx + 200)),$((ry + 150))],[\"m\",$((rx + rw)),$((ry + rh))],[\"u\"]]/" \
+    || return 1
+  _captura_esperar_mouse "$BASE" || return 1
+  sleep 0.5
+  _exigir_ok "$BASE" captura-tecla.js 's/__TECLA__/KEY_Return/; s/__MODS__//' || return 1
+  _captura_esperar_fechar "$BASE" "Enter sobre o histórico" || return 1
+  pixels="$(_captura_pixels_por_unidade "$BASE" "$escala")"
+  _captura_conferir_clipboard "$BASE" $((rw * pixels)) $((rh * pixels)) \
+    || { echo "smoke: o recorte sobre o histórico está errado" >&2; return 1; }
+  _captura_foto_area "$BASE" "$rx" "$ry" "$rw" "$rh" "$sem" || return 1
+  _captura_comparar "$BASE" "$BASE/captura-clipboard.png" "$rx" "$ry" "$rw" "$rx" "$ry" "$rw" "$rh" "$com" "$sem" || return 1
+  rm -f "$com" "$sem"
+}
+
+# A captura de tela de verdade (o binário compilado em GNOME_HEADLESS_CAPTURA_BIN, no lugar do falso) num Shell de
+# verdade: o Alt+P abre uma janela em tela cheia por monitor, cada uma no seu, com o foco do teclado; o Esc fecha de
+# primeira e o programa sai; um segundo Alt+P fecha; e arrastar com o mouse e apertar Enter copia o recorte do tamanho
+# certo (em pixels reais, com a escala do monitor) e fecha. Não entra no padrão: precisa do programa compilado (CI do
+# GNOME não compila Rust). Para repetir só esta:
+#   GNOME_HEADLESS_CAPTURA_BIN=target/debug/clippit-captura GNOME_HEADLESS_SECOES=_captura_app \
+#     scripts/tests/gnome-headless.sh smoke
+# Com GNOME_HEADLESS_MONITOR="1280x800 1024x768" a captura tem duas janelas e o arrasto roda em cada monitor.
+# Escala: o monitor virtual do GNOME 46 nasce com escala 1. Para ver a escala 2 aplique-a no Shell já de pé, por exemplo
+#   gdbus call --session --dest org.gnome.Mutter.DisplayConfig --object-path /org/gnome/Mutter/DisplayConfig \
+#     --method org.gnome.Mutter.DisplayConfig.ApplyMonitorsConfig <serial> 1 \
+#     "[(0, 0, 2.0, uint32 0, true, [('Meta-0', '2560x1600@60.000', @a{sv} {})])]" "@a{sv} {}"
+# (o <serial> sai de GetCurrentState; rode isso numa sessão com o ambiente da base, nunca no shell de uso: `stop` derruba
+# todo processo com o XDG_RUNTIME_DIR da base). A seção pergunta ao Mutter o modo de layout para saber quantos pixels
+# vale cada unidade de coordenada (_captura_pixels_por_unidade).
+_captura_app() {
+  local BASE="$1" log="$BASE/shell.log" bin="${GNOME_HEADLESS_CAPTURA_BIN:-}"
+  local mark0 n i estado x y escala pixels largura altura
+  if [ ! -x "$bin" ]; then
+    echo "smoke: _captura_app precisa de GNOME_HEADLESS_CAPTURA_BIN=<clippit-captura compilado> (cargo build -p clippit-captura)" >&2
+    return 1
+  fi
+  mark0="$(_marca "$log")"
+  # Quantos monitores o Shell de teste tem (o `start` os escolheu; este comando pode rodar em outro processo).
+  estado="$(_captura_estado "$BASE")" || { echo "smoke: o Shell não respondeu sobre os monitores" >&2; return 1; }
+  n="$(python3 -c 'import json, sys; print(len(json.loads(sys.argv[1])["monitores"]))' "$estado")"
+
+  # O programa de verdade no lugar do falso (o Shell o acha pelo PATH a cada Alt+P) e a tecla reservada.
+  install -m 755 "$bin" "$BASE/home/.local/bin/clippit-captura"
+  _conf "$BASE" 'captura = true'
+  _esperar_atalhos "$BASE" 'captura=1' || return 1
+  _soltar_teclado_do_shell "$BASE" || return 1
+
+  # Esc fecha de primeira (prova que a janela tem o foco do teclado) e o programa sai.
+  _captura_abrir "$BASE" || return 1
+  _exigir_ok "$BASE" captura-tecla.js 's/__TECLA__/KEY_Escape/; s/__MODS__//' || return 1
+  _captura_esperar_fechar "$BASE" "Esc" sair || return 1
+
+  # Alt+P de novo com a captura aberta fecha (o segundo programa só avisa o primeiro).
+  _captura_abrir "$BASE" || return 1
+  _exigir_ok "$BASE" captura-tecla.js 's/__TECLA__/KEY_p/; s/__MODS__/KEY_Alt_L/' || return 1
+  _captura_esperar_fechar "$BASE" "segundo Alt+P" sair || return 1
+
+  # Com o histórico do Clippit aberto (o grab dele segurava o teclado e o mouse, e a captura não reagia a nada).
+  _captura_com_lancador "$BASE" || return 1
+
+  # Arrasta 400x300 em cada monitor, a partir do canto de cima dele, e Enter copia: o recorte tem 400x300 vezes a
+  # escala do monitor, e a captura fecha.
+  for ((i = 0; i < n; i++)); do
+    _captura_abrir "$BASE" || return 1
+    estado="$(_captura_estado "$BASE")" || { echo "smoke: o Shell não respondeu sobre as janelas" >&2; return 1; }
+    read -r x y escala < <(python3 - "$estado" "$i" <<'PY'
+import json, sys
+
+m = json.loads(sys.argv[1])["monitores"][int(sys.argv[2])]
+print(m["x"], m["y"], int(m["escala"]))
+PY
+    )
+    sleep 0.5
+    _exigir_ok "$BASE" captura-mouse.js \
+      "s/__PASSOS__/[[\"m\",$((x + 100)),$((y + 100))],[\"d\"],[\"m\",$((x + 300)),$((y + 200))],[\"m\",$((x + 500)),$((y + 400))],[\"u\"]]/" \
+      || return 1
+    _captura_esperar_mouse "$BASE" || return 1
+    sleep 0.5
+    _exigir_ok "$BASE" captura-tecla.js 's/__TECLA__/KEY_Return/; s/__MODS__//' || return 1
+    _captura_esperar_fechar "$BASE" "Enter no monitor $i" || return 1
+    pixels="$(_captura_pixels_por_unidade "$BASE" "$escala")"
+    largura=$((400 * pixels))
+    altura=$((300 * pixels))
+    _captura_conferir_clipboard "$BASE" "$largura" "$altura" \
+      || { echo "smoke: o recorte copiado no monitor $i está errado" >&2; return 1; }
+  done
+
+  # Deixa tudo como achou: o programa falso, a tecla solta e nenhum resto do programa de verdade.
+  pkill -f "$BASE/home/.local/bin/clippit-captura" 2>/dev/null || true
+  install -m 755 "$ROOT/scripts/tests/gnome/clippit-captura-falso.sh" "$BASE/home/.local/bin/clippit-captura"
+  _conf "$BASE" 'captura = false'
+  _esperar_atalhos "$BASE" 'captura=0' || return 1
+  sleep 0.5
+  tail -n +"$mark0" "$log" >"$BASE/captura-app-tail.log"
+  _log_failures "$BASE/captura-app-tail.log" "captura de tela (programa de verdade)" || return 1
+}
+
+# Histórico do lançador: as coleções (chips sob a busca) são mais do que cabe numa linha. Elas têm que quebrar em
+# linhas, sem ficar cortadas na borda e sem barra de rolagem de lado.
+_historico_colecoes() {
+  local BASE="$1" log="$BASE/shell.log" mark0 ev="" i
+  mark0="$(_marca "$log")"
+  _exigir_ok "$BASE" colecoes-abrir.js || return 1
+  # As coleções chegam do clippit-busca falso depois do JS que abriu a tela, e o Shell só as aloca no quadro seguinte.
+  for i in $(seq 1 20); do
+    sleep 0.5
+    ev="$(_eval "$(_ler_js colecoes-medir.js)" "$BASE" 2>&1 || true)"
+    grep -q '"OK"' <<<"$ev" && break
+  done
+  if ! grep -q '"OK"' <<<"$ev"; then
+    echo "smoke: colecoes-medir.js falhou: $ev" >&2
+    return 1
+  fi
+  _exigir_ok "$BASE" lancador-fechar.js || return 1
+  sleep 0.5
+  tail -n +"$mark0" "$log" >"$BASE/colecoes-tail.log"
+  _log_failures "$BASE/colecoes-tail.log" "coleções do histórico" || return 1
+}
+
 _smoke() {
   local BASE="$1" log="$BASE/shell.log"
   if [ ! -f "$BASE/env.sh" ]; then
@@ -828,7 +1382,7 @@ _smoke() {
   # canários do CI, onde o que interessa é saber o que funciona em cada versão do GNOME) as seguintes ainda rodam e o
   # fim lista todas as que falharam; o resultado continua sendo falha.
   local secao falhas=""
-  for secao in _turno_fundo _ditado_ocr _cofre; do
+  for secao in ${GNOME_HEADLESS_SECOES:-_turno_fundo _ditado_ocr _captura _recarga _busca _cofre _historico_colecoes}; do
     if ! "$secao" "$BASE"; then
       falhas="$falhas ${secao#_}"
       [ "${GNOME_HEADLESS_SMOKE_CONTINUAR:-0}" = 1 ] || break
@@ -842,6 +1396,146 @@ _smoke() {
   echo "smoke: OK (GNOME $(cat "$BASE/shell-major.txt" 2>/dev/null || echo '?'), base=$BASE)"
 }
 
+# Recarga a quente com defeito no desligamento. A captura passa a lançar erro no `disable()` (como a versão que ficou
+# presa no Alt+P por horas, atendendo a tecla no lugar da nova) e o core.js é trocado. O erro tem que ser só registrado e
+# a versão nova tem que ficar com a tecla: sem a rede de segurança ela dizia "não consegui reservar" a cada conferida e
+# a cópia velha seguia atendendo o Alt+P até a pessoa sair da sessão.
+_recarga() {
+  local BASE="$1" log="$BASE/shell.log" mark copia
+  copia="$BASE/data/gnome-shell/extensions/clippit-corretor@clippit/core.js"
+  _conf "$BASE" 'captura = true'
+  _esperar_atalhos "$BASE" 'captura=1' || return 1
+  _exigir_ok "$BASE" recarga-quebrar.js || return 1
+  mark="$(_marca "$log")"
+  touch "$copia" # a extensão confere a data do core.js a cada segundo e recarrega
+  _esperar_log "$log" "$mark" 'erro ao desligar _captura: erro de teste do desligamento' || return 1
+  _esperar_log "$log" "$mark" 'core carregado' || return 1
+  _esperar_atalhos "$BASE" 'captura=1' || return 1
+  sleep 3 # a conferida das teclas roda a cada 2 s: se a velha ainda estivesse presa, a nova já teria reclamado
+  if tail -n +"$mark" "$log" | grep -q 'captura: não consegui reservar'; then
+    echo "smoke: recarga com defeito no desligamento: a versão nova não ficou com o Alt+P (a velha ficou presa nele)" >&2
+    tail -n +"$mark" "$log" | tail -12 >&2
+    return 1
+  fi
+  _conf "$BASE" 'captura = false'
+  _esperar_atalhos "$BASE" 'captura=0' || return 1
+  tail -n +"$mark" "$log" >"$BASE/recarga-tail.log"
+  _log_failures "$BASE/recarga-tail.log" "recarga a quente com defeito no desligamento" || return 1
+}
+
+# Busca do lançador (apps, painéis de Configurações, ações dos apps) dentro do Shell de verdade. Apps de mentira
+# (zzbusca-*.desktop e dois painéis escondidos, que só criam um arquivo quando abertos) entram na lista de aplicativos; o
+# índice tem de enxergá-los pelo "installed-changed", achá-los pelo nome do idioma, pelo original, por palavra-chave,
+# sinônimo e categoria, abrir de verdade (app, painel e ação), aprender a escolha e esquecer o app que sumiu.
+_busca() {
+  local BASE="$1" log="$BASE/shell.log" apps="$BASE/data/applications" mark i f
+  mkdir -p "$apps"
+  rm -f "$BASE"/runtime/zzbusca-*
+  # Os "Exec" só criam um arquivo na pasta de execução, que a fumaça confere depois.
+  cat >"$apps/zzbusca-arquivos.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Zzfiles Manager
+Name[pt_BR]=Zzarquivos Gerenciador
+Comment=App de mentira da fumaça
+Keywords=zzpasta;
+Categories=Utility;
+Exec=touch $BASE/runtime/zzbusca-app
+Actions=nova-janela;
+
+[Desktop Action nova-janela]
+Name=New Window Zz
+Name[pt_BR]=Nova janela Zz
+Exec=touch $BASE/runtime/zzbusca-acao
+EOF
+  cat >"$apps/zzbusca-nav.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Zznav Browser
+GenericName=Web Browser
+Categories=Network;WebBrowser;
+Exec=true
+Actions=privada;
+
+[Desktop Action privada]
+Name=New Private Window
+Name[pt_BR]=Nova janela privada
+Exec=true
+EOF
+  for f in a:Alfa b:Beta; do
+    cat >"$apps/zzbusca-lanc-${f%%:*}.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Zzl ${f##*:}
+Exec=touch $BASE/runtime/zzbusca-lanc-${f%%:*}
+EOF
+  done
+  cat >"$apps/gnome-zzbusca-panel.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Zzpainel Rede
+Name[pt_BR]=Zzpainel de Rede
+Keywords=zzconexao;
+Categories=GNOME;GTK;Settings;X-GNOME-Settings-Panel;
+NoDisplay=true
+Exec=touch $BASE/runtime/zzbusca-painel
+EOF
+  cat >"$apps/gnome-zzwifi-panel.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Zzwifi
+Categories=GNOME;GTK;Settings;X-GNOME-Settings-Panel;
+NoDisplay=true
+Exec=gnome-control-center wifi
+EOF
+  mark="$(_marca "$log")"
+  _busca_esperar "$BASE" zzbusca-nav.desktop 0 || return 1
+  _exigir_ok "$BASE" busca-indice.js || return 1
+  grep 'busca-fumaca:' "$log" | tail -1 | sed 's/^.*busca-fumaca:/  busca:/'
+  # Abrir de verdade: o app, o painel escondido e a ação. Cada um cria o seu arquivo.
+  _exigir_ok "$BASE" busca-abrir.js || return 1
+  for f in app painel acao; do
+    for i in $(seq 1 30); do
+      [ -e "$BASE/runtime/zzbusca-$f" ] && break
+      sleep 0.3
+    done
+    if [ ! -e "$BASE/runtime/zzbusca-$f" ]; then
+      echo "smoke: busca: abrir ($f) pelo item da lista não executou o programa" >&2
+      return 1
+    fi
+  done
+  # Aprende o que a pessoa escolhe para um texto, e a escolha fica gravada.
+  _exigir_ok "$BASE" busca-aprender.js || return 1
+  for i in $(seq 1 30); do
+    [ -e "$BASE/runtime/zzbusca-lanc-b" ] && break
+    sleep 0.3
+  done
+  [ -e "$BASE/runtime/zzbusca-lanc-b" ] || { echo "smoke: busca: o Enter no item não abriu o app escolhido" >&2; return 1; }
+  [ ! -e "$BASE/runtime/zzbusca-lanc-a" ] || { echo "smoke: busca: abriu o app errado" >&2; return 1; }
+  _exigir_ok "$BASE" busca-aprender-depois.js || return 1
+  # O app some do GNOME: some da busca (o índice se refaz sozinho).
+  rm -f "$apps/zzbusca-nav.desktop"
+  _busca_esperar "$BASE" zzbusca-nav.desktop 1 || return 1
+  _exigir_ok "$BASE" busca-removido.js || return 1
+  rm -f "$apps"/zzbusca-*.desktop "$apps"/gnome-zz*-panel.desktop "$BASE"/runtime/zzbusca-*
+  tail -n +"$mark" "$log" >"$BASE/busca-tail.log"
+  _log_failures "$BASE/busca-tail.log" "busca do lançador" || return 1
+}
+
+# Espera o índice da busca enxergar (sumiu=0) ou deixar de enxergar (sumiu=1) o app de mentira $2.
+_busca_esperar() {
+  local BASE="$1" id="$2" sumiu="$3" i ev
+  for i in $(seq 1 30); do
+    ev="$(_eval "$(_ler_js busca-pronto.js | sed "s/__ID__/$id/; s/__SUMIU__/$sumiu/")" "$BASE" 2>&1 || true)"
+    grep -q '"OK"' <<<"$ev" && return 0
+    sleep 0.5
+  done
+  local acao="passou a enxergar"
+  [ "$sumiu" = 1 ] && acao="deixou de enxergar"
+  echo "smoke: busca: o índice não $acao $id: $ev" >&2
+  return 1
+}
+
 # Depois de uma seção que falhou no meio (só no modo "continuar"): solta o que ela possa ter deixado preso para a
 # próxima começar limpa (sobreposição do OCR, ditado, lançador, teclas reservadas). Melhor esforço.
 _limpar_secao() {
@@ -849,8 +1543,8 @@ _limpar_secao() {
   ev="$(_eval "$(_ler_js secao-limpar.js)" "$BASE" 2>&1 || true)"
   grep -q '"OK"' <<<"$ev" || echo "smoke: limpeza entre seções não confirmou: $ev" >&2
   # Apagar o arquivo não faz o Shell soltar as teclas (ele só relê quando o arquivo muda): reescreve desligado.
-  _conf "$BASE" 'ditado_global = false' 'ocr_regiao = false'
-  _esperar_atalhos "$BASE" 'ditado=0 ocr=0' || true
+  _conf "$BASE" 'ditado_global = false' 'ocr_regiao = false' 'captura = false'
+  _esperar_atalhos "$BASE" 'ditado=0 ocr=0 captura=0' || true
 }
 
 # Espera até o cofre-estado.js bater no padrão (ex.: modo=lista).

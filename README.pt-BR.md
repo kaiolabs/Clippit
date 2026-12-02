@@ -3,7 +3,7 @@
 **Gerenciador de área de transferência, lançador e assistente com IA para o GNOME, tudo rodando no seu
 computador.** Histórico do que você copia, um lançador no estilo Raycast, corretor de texto em qualquer
 campo, assistente de resposta e um chat com IA que mexe de verdade no sistema. Por padrão nada vai
-para a nuvem — só quando você pede uma pesquisa na web ou liga um provedor em Provedores de IA.
+para a nuvem — só quando você pede uma pesquisa na web ou liga um provedor em **Nuvem e assinaturas**.
 
 🇺🇸 [Read in English](README.md)
 
@@ -11,7 +11,7 @@ para a nuvem — só quando você pede uma pesquisa na web ou liga um provedor e
 
 | | Atalho padrão |
 |---|---|
-| **Lançador** — apps, arquivos, sites, contas e conversões, controles do sistema, janelas, emoji, snippets | `Alt+Espaço` |
+| **Lançador** — apps (achados pelo que fazem, em português ou inglês, até com letra errada), configurações, ações dos apps, pastas e arquivos, sites, contas e conversões, controles do sistema, janelas, emoji, snippets | `Alt+Espaço` |
 | **Histórico** — textos, links, código, cores, arquivos e imagens, com o app de onde cada cópia veio; o texto dos prints é lido (OCR) e dá para procurar por ele; busca pelo significado; fixar, transformar, colar (como texto puro ou com formatação) | `Alt+C` |
 | **Fila de colagem** — junte várias cópias e cole todas em ordem | `Alt+Q` coleta, `Alt+N` cola |
 | **Seus documentos** *(opcional)* — pergunte sobre as pastas que você escolher; o modelo local responde com os trechos que usou | — |
@@ -20,6 +20,7 @@ para a nuvem — só quando você pede uma pesquisa na web ou liga um provedor e
 | **Agentes externos** *(opcional)* — um servidor MCP para o Claude Code, o Codex ou o Cursor procurarem no seu histórico e nos documentos (só leitura) | — |
 | **Ditado em qualquer lugar** *(opcional)* — fale em qualquer app: o texto é colado no campo em foco, ou **Ditar para a IA** manda para o chat | `Ctrl+Alt+V` grava / termina |
 | **Ler texto da tela** *(opcional)* — arraste um retângulo e o texto dele é lido aqui mesmo (OCR) e copiado | `Ctrl+Alt+R` |
+| **Captura de tela** — a tela congela, você arrasta uma área e marca por cima (lápis, seta, retângulo, marca-texto, texto, passos numerados, mosaico), depois copia ou salva; a IA pode ler o texto, esconder e-mails, telefones, CPF/CNPJ e chaves, responder perguntas sobre a imagem ou traduzir. Ela nunca envia nem compartilha nada sozinha | `Alt+P` |
 | **Caixa de ferramentas do dev** — JSON, Base64, URL, hashes, UUID, timestamps, JWT e trocas de caixa, direto no lançador | `>` no lançador |
 | **Favoritos e histórico do navegador** *(opcional)* — favoritos (e histórico) do Firefox e dos navegadores baseados em Chromium na busca do lançador | — |
 | **Cofre do histórico** — chaves de API e senhas num arquivo cifrado, fora do histórico; mover uma cópia para lá apaga todas as cópias; trava sozinho parado, ao bloquear a tela e ao suspender | comando **Cofre** (`atalho_cofre` opcional) |
@@ -31,7 +32,8 @@ para a nuvem — só quando você pede uma pesquisa na web ou liga um provedor e
 | **Doutor** — confere todas as partes do Clippit a cada 2 minutos e corrige o que quebrar | — |
 
 Todos os atalhos podem ser trocados em **Configurações → Atalhos**, e os modelos da IA em
-**Configurações → Corretor**. A tela **Funcionalidades** explica cada recurso.
+**Configurações → Inteligência artificial**. **Configurações → Lançador → Guia de funcionalidades**
+explica cada recurso.
 
 ## Requisitos
 
@@ -70,7 +72,11 @@ quando o GNOME não está rodando; no Nix, use `programs.clippit.quickshell = tr
 - O `clippit-shell` sobe a interface (o serviço de usuário `clippit-shell` faz isso ao entrar). Ele registra
   Alt+Espaço, Alt+C, Alt+I, Alt+A, Alt+K e Ctrl+Shift+E no Hyprland ou no Sway sozinho, de novo a cada recarga da
   configuração. No niri, ligue as teclas na configuração dele a `clippit-shell lancador`, `historico`, `ia`,
-  `acoes`, `assistente` e `modo_jogo`.
+  `acoes`, `assistente`, `modo_jogo` e `captura`.
+- A captura de tela (`Alt+P`, ligada de fábrica: `captura = false` solta a tecla) é um programa à parte, o `clippit-captura`, e por isso
+  funciona igual em qualquer lugar: o Clippit pega a tecla sozinho no GNOME, no Hyprland e no Sway. No niri, no KDE e
+  no X11, ligue a tecla que quiser a `clippit-captura` (ou `clippit-shell captura`) na sua própria configuração; ali
+  ele tira a foto com o `grim` nos compositores wlroots e com o portal do desktop nos demais.
 - O `clippit-wl` lê e edita o campo de texto em foco (input-method-v2) e desenha o selo ao lado do cursor. Só um
   método de entrada roda por vez: não funciona junto com fcitx5 ou ibus.
 - Precisa de `quickshell`, `wtype`, `grim`, `wl-clipboard` (o pacote do Nix já traz).
@@ -179,10 +185,10 @@ Observações no Nix:
 
 ## Provedores de IA
 
-Em **Configurações → Provedores de IA** você pode ligar modelos na nuvem (OpenRouter, OpenAI,
-Anthropic, Gemini, Groq…), apontar para uma URL compatível com a OpenAI ou usar CLIs oficiais (Claude
-Code, Codex). As chaves ficam no chaveiro do sistema (ou em arquivo protegido, se o chaveiro não
-existir). A nuvem vem **desligada** até você consentir.
+Em **Configurações → Inteligência artificial → Nuvem e assinaturas** você pode ligar modelos na nuvem
+(OpenRouter, OpenAI, Anthropic, Gemini, Groq…), apontar para uma URL compatível com a OpenAI ou usar
+CLIs oficiais (Claude Code, Codex). As chaves ficam no chaveiro do sistema (ou em arquivo protegido, se
+o chaveiro não existir). A nuvem vem **desligada** até você consentir.
 
 ## Privacidade
 
@@ -193,7 +199,7 @@ existir). A nuvem vem **desligada** até você consentir.
   locais por padrão.
 - Com a nuvem desligada, nenhum conteúdo seu vai a provedores na nuvem (inclusive no modo terminal do chat);
   os limites de uso só são atualizados ao vivo com a nuvem ligada. Veja [Configuração](docs/configuration.md).
-- A nuvem só entra se você ligar em Provedores de IA e escolher um provedor para uma tarefa.
+- A nuvem só entra se você ligar em **Nuvem e assinaturas** e escolher um provedor para uma tarefa.
 - A internet também é usada quando você pede (pesquisa, notícias, cotação, clima) e para baixar modelos.
 - A IA nunca lê arquivos que pareçam chaves ou senhas. No lançador, o que muda o sistema pelas ferramentas do
   Clippit (mover arquivos, fechar programa, rodar comando) espera **Rodar**. No chat com Codex ou Claude Code,
@@ -207,6 +213,14 @@ existir). A nuvem vem **desligada** até você consentir.
   guardá-lo, com as mesmas regras de privacidade. A única exceção ao "roda no seu computador": se você ligar também
   a limpeza do texto ditado e o chat usar um modelo na nuvem, esse texto vai para o provedor. Esses recursos, a
   caixa de ferramentas do dev e a busca no navegador existem só na extensão do GNOME por enquanto.
+- A **captura de tela** vem ligada, mas não faz nada até você apertar a tecla dela (`Alt+P`); com `captura = false`
+  (**Configurações → Geral → Captura de tela**) ela fica desligada e a tecla, livre para outros programas. A imagem da
+  tela existe na memória e, por instantes, numa pasta que só você lê (apagada logo depois); não há envio nem link
+  para compartilhar. O mosaico e as tarjas pretas trocam de verdade os pixels que cobrem na imagem que sai (`Ctrl+Z`
+  só desfaz até você copiar ou salvar). Ler o texto e esconder dados sensíveis rodam no seu computador (Tesseract);
+  **Perguntar à IA** e **Traduzir** mostram antes se a pergunta vai para um modelo local ou para um provedor na nuvem,
+  e o provedor só recebe a imagem selecionada depois que você clica para enviar. O que você copia é uma imagem comum
+  na área de transferência, então o histórico pode guardá-la pelas regras de sempre (`privacy.enable_image_capture`).
 - A **busca no navegador** fica desligada até você ligar; ela só lê seus favoritos (e o histórico, se você
   escolher), descarta endereços com credenciais ou tokens e nunca copia nada para o histórico da área de
   transferência.
@@ -216,7 +230,7 @@ existir). A nuvem vem **desligada** até você consentir.
   com o cofre aberto, outro programa rodando como você ainda consegue pedir o conteúdo ao daemon (ele trava sozinho
   parado, ao bloquear a tela e ao suspender). **Mover para o cofre** apaga o original em todo o Clippit (fixados e
   linhas do histórico) com *secure delete* do SQLite, que é o melhor possível em SSD e em sistemas de arquivos
-  copy-on-write. Existe na extensão do GNOME e em **Configurações → Cofre**.
+  copy-on-write. Existe na extensão do GNOME e em **Configurações → Privacidade → Cofre**.
 
 ## Documentação
 
