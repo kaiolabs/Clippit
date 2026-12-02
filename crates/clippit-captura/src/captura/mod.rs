@@ -18,6 +18,7 @@ use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::time::{Duration, SystemTime};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Metodo {
@@ -164,13 +165,18 @@ pub fn capturar(monitores: &[InfoMonitor], ordem: &[Metodo]) -> Result<(Metodo, 
 /// Pasta privada (`0700`) para as imagens que passam de um programa a outro. Some quando a guarda sai de cena.
 pub struct PastaTemp(PathBuf);
 
+/// Onde ficam as pastas temporárias: a pasta de execução do usuário (que fica na memória e só ele lê).
+fn pasta_base() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("clippit-captura")
+}
+
 impl PastaTemp {
     pub fn nova() -> Result<Self> {
-        let base = std::env::var_os("XDG_RUNTIME_DIR")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("clippit-captura");
+        let base = pasta_base();
         let pasta = base.join(format!("{}-{}", std::process::id(), nanos()));
         fs::DirBuilder::new()
             .recursive(true)
@@ -186,6 +192,32 @@ impl PastaTemp {
 
     pub fn arquivo(&self, nome: &str) -> PathBuf {
         self.0.join(nome)
+    }
+
+    /// Apaga as pastas que um programa derrubado (ou morto no meio de uma ação de IA) deixou para trás: as que
+    /// não mudam há mais de `idade_maxima`. As imagens que passam por aqui são recortes da tela, então não
+    /// convém deixá-las por aí.
+    pub fn limpar_antigas(idade_maxima: Duration) {
+        limpar_antigas_em(&pasta_base(), idade_maxima, SystemTime::now());
+    }
+}
+
+fn limpar_antigas_em(base: &Path, idade_maxima: Duration, agora: SystemTime) {
+    let Ok(entradas) = fs::read_dir(base) else {
+        return;
+    };
+    for entrada in entradas.flatten() {
+        let velha = entrada
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|feita| {
+                agora
+                    .duration_since(feita)
+                    .is_ok_and(|idade| idade > idade_maxima)
+            });
+        if velha && entrada.path().is_dir() {
+            let _ = fs::remove_dir_all(entrada.path());
+        }
     }
 }
 
@@ -286,6 +318,38 @@ mod testes {
             !caminho.exists(),
             "a pasta tem que sumir junto com a guarda"
         );
+    }
+
+    /// Uma pasta com a data de modificação de `ha` atrás.
+    fn pasta_com_idade(base: &Path, nome: &str, ha: Duration) -> PathBuf {
+        let pasta = base.join(nome);
+        fs::create_dir_all(&pasta).unwrap();
+        fs::write(pasta.join("recorte.png"), b"x").unwrap();
+        let feita = SystemTime::now() - ha;
+        fs::File::open(&pasta).unwrap().set_modified(feita).unwrap();
+        pasta
+    }
+
+    #[test]
+    fn limpeza_apaga_so_as_pastas_velhas_e_deixa_o_resto() {
+        let base = std::env::temp_dir().join(format!("clippit-limpeza-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let velha = pasta_com_idade(&base, "1-velha", Duration::from_secs(3 * 3600));
+        let quase = pasta_com_idade(&base, "2-quase", Duration::from_secs(3500));
+        let nova = pasta_com_idade(&base, "3-nova", Duration::ZERO);
+        fs::write(base.join("arquivo-solto"), b"x").unwrap();
+
+        limpar_antigas_em(&base, Duration::from_secs(3600), SystemTime::now());
+
+        assert!(!velha.exists(), "mais velha que a idade máxima: some");
+        assert!(quase.exists() && nova.exists());
+        assert!(
+            base.join("arquivo-solto").exists(),
+            "só pastas são apagadas"
+        );
+        // Uma base que não existe não é erro.
+        limpar_antigas_em(&base.join("não-existe"), Duration::ZERO, SystemTime::now());
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

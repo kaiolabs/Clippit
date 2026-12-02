@@ -4,7 +4,11 @@ mod barras;
 mod cena;
 mod edicao;
 mod ferramentas;
+mod ia;
 mod icone;
+mod painel_ia;
+#[cfg(test)]
+mod qa_ia;
 #[cfg(test)]
 mod qa_visual;
 mod sessao;

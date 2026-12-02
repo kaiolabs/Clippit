@@ -26,3 +26,7 @@ image.workspace = true
 rust-i18n.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+# Para o teste que confere as traduções.
+serde_yaml = "0.9"

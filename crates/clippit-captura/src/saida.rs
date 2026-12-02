@@ -4,6 +4,7 @@ use crate::captura::imagem::{jpg_bytes, png_bytes};
 use anyhow::{anyhow, Context, Result};
 use cairo::ImageSurface;
 use chrono::NaiveDateTime;
+use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -113,22 +114,40 @@ pub fn copia_do_ambiente() -> Copia {
     escolher_copia(&desktop, wayland, programa_existe("wl-copy"))
 }
 
-/// Entrega o PNG ao `wl-copy`, que o mantém na área de transferência.
-pub fn copiar_com_wl_copy(png: &[u8]) -> Result<()> {
-    let mut filho = Command::new("wl-copy")
-        .args(["--type", "image/png"])
+/// O tipo MIME da imagem copiada.
+pub const TIPO_PNG: &str = "image/png";
+/// O tipo MIME do texto copiado (a leitura do texto da imagem e a resposta da IA).
+pub const TIPO_TEXTO: &str = "text/plain;charset=utf-8";
+
+/// Entrega `dados` ao `wl-copy`, que os mantém na área de transferência com o tipo MIME dado (`TIPO_PNG`
+/// ou `TIPO_TEXTO`).
+pub fn copiar_com_wl_copy(dados: &[u8], tipo: &str) -> Result<()> {
+    copiar_com_programa(Path::new("wl-copy"), &[], dados, tipo)
+}
+
+/// [`copiar_com_wl_copy`] com o programa (e os argumentos que vão antes dos dele) à escolha: os testes
+/// usam um `sh` com um roteiro no lugar do `wl-copy`.
+fn copiar_com_programa(
+    programa: &Path,
+    prefixo: &[&OsStr],
+    dados: &[u8],
+    tipo: &str,
+) -> Result<()> {
+    let mut filho = Command::new(programa)
+        .args(prefixo)
+        .args(["--type", tipo])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .context("executar o wl-copy")?;
+        .with_context(|| format!("executar o {}", programa.display()))?;
     let mut entrada = filho
         .stdin
         .take()
         .ok_or_else(|| anyhow!("o wl-copy não abriu a entrada"))?;
     entrada
-        .write_all(png)
-        .context("enviar a imagem ao wl-copy")?;
+        .write_all(dados)
+        .context("enviar os dados ao wl-copy")?;
     drop(entrada);
     let status = filho.wait().context("esperar o wl-copy")?;
     if status.success() {
@@ -234,6 +253,70 @@ mod testes {
         assert_eq!(escolher_copia("zorin:GNOME", true, true), Copia::Gtk);
         assert_eq!(escolher_copia("hyprland", true, false), Copia::Gtk);
         assert_eq!(escolher_copia("i3", false, true), Copia::Gtk);
+    }
+
+    /// Um roteiro no lugar do `wl-copy`: guarda o que recebeu ao lado dele e sai com o código pedido.
+    fn roteiro_que_grava(pasta: &Path, codigo: i32) -> PathBuf {
+        let arquivo = pasta.join("wl-copy.sh");
+        std::fs::write(
+            &arquivo,
+            format!(
+                "dir=$(dirname \"$0\")\nprintf '%s|%s' \"$1\" \"$2\" > \"$dir/args\"\ncat > \"$dir/dados\"\nexit {codigo}\n"
+            ),
+        )
+        .unwrap();
+        arquivo
+    }
+
+    #[test]
+    fn wl_copy_recebe_o_tipo_e_os_bytes_sem_mexer_em_nada() {
+        let pasta = pasta_de_teste("wlcopy");
+        std::fs::create_dir_all(&pasta).unwrap();
+        let roteiro = roteiro_que_grava(&pasta, 0);
+        // Com NUL e bytes que não são UTF-8, como num PNG.
+        let png = [0x89, b'P', b'N', b'G', 0, 0xff, 0xfe, b'\n', 0, 1];
+        copiar_com_programa(Path::new("/bin/sh"), &[roteiro.as_os_str()], &png, TIPO_PNG).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(pasta.join("args")).unwrap(),
+            "--type|image/png"
+        );
+        assert_eq!(std::fs::read(pasta.join("dados")).unwrap(), png);
+
+        copiar_com_programa(
+            Path::new("/bin/sh"),
+            &[roteiro.as_os_str()],
+            "olá, mundo\ncom acento".as_bytes(),
+            TIPO_TEXTO,
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(pasta.join("args")).unwrap(),
+            "--type|text/plain;charset=utf-8"
+        );
+        assert_eq!(
+            std::fs::read_to_string(pasta.join("dados")).unwrap(),
+            "olá, mundo\ncom acento"
+        );
+        let _ = std::fs::remove_dir_all(pasta);
+    }
+
+    #[test]
+    fn wl_copy_que_falha_vira_erro_e_programa_ausente_tambem() {
+        let pasta = pasta_de_teste("wlcopy-erro");
+        std::fs::create_dir_all(&pasta).unwrap();
+        let roteiro = roteiro_que_grava(&pasta, 3);
+        let erro = copiar_com_programa(
+            Path::new("/bin/sh"),
+            &[roteiro.as_os_str()],
+            b"x",
+            TIPO_TEXTO,
+        )
+        .unwrap_err();
+        assert!(format!("{erro:#}").contains("terminou com"), "{erro:#}");
+        let ausente = copiar_com_programa(Path::new("/não/existe/wl-copy"), &[], b"x", TIPO_TEXTO)
+            .unwrap_err();
+        assert!(format!("{ausente:#}").contains("executar o"), "{ausente:#}");
+        let _ = std::fs::remove_dir_all(pasta);
     }
 
     #[test]

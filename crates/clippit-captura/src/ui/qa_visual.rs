@@ -6,7 +6,7 @@
 //! ambiente isolado, com HOME e XDG falsos:
 //!
 //! ```text
-//! CLIPPIT_QA_DIR=/tmp/qa-captura CLIPPIT_QA_IDIOMA=pt \
+//! CLIPPIT_QA_DIR=/tmp/qa-captura CLIPPIT_QA_IDIOMA=pt CLIPPIT_QA_AVISOS_FATAIS=1 \
 //!   <executável de teste> ui::qa_visual --ignored --test-threads=1 --nocapture
 //! ```
 //!
@@ -27,10 +27,10 @@ use gtk::{gdk, gio, glib, graphene};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-const LARGURA: f64 = 960.0;
-const ALTURA: f64 = 600.0;
+pub(super) const LARGURA: f64 = 960.0;
+pub(super) const ALTURA: f64 = 600.0;
 
-fn bombear(ms: u64) {
+pub(super) fn bombear(ms: u64) {
     let contexto = glib::MainContext::default();
     let fim = Instant::now() + Duration::from_millis(ms);
     while Instant::now() < fim {
@@ -47,6 +47,28 @@ fn preparar_gtk() {
     }
 }
 
+fn fonte_da_tela(tamanho: f64, negrito: bool) -> pango::FontDescription {
+    let mut fonte = pango::FontDescription::new();
+    fonte.set_family("Inter, Cantarell, Noto Sans, DejaVu Sans, Sans");
+    fonte.set_absolute_size(tamanho * f64::from(pango::SCALE));
+    if negrito {
+        fonte.set_weight(pango::Weight::Bold);
+    }
+    fonte
+}
+
+/// O tamanho que um texto ocupa na tela de exemplo (pixels lógicos): para o QA desenhar caixas de OCR que
+/// batem com o que está desenhado.
+pub(super) fn medir(texto: &str, tamanho: f64) -> (f64, f64) {
+    let superficie = cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1).expect("superfície");
+    let cr = cairo::Context::new(&superficie).expect("contexto");
+    let layout = pangocairo::functions::create_layout(&cr);
+    layout.set_font_description(Some(&fonte_da_tela(tamanho, false)));
+    layout.set_text(texto);
+    let (largura, altura) = layout.pixel_size();
+    (f64::from(largura), f64::from(altura))
+}
+
 fn escreve(
     cr: &cairo::Context,
     x: f64,
@@ -57,13 +79,7 @@ fn escreve(
     texto: &str,
 ) {
     let layout = pangocairo::functions::create_layout(cr);
-    let mut fonte = pango::FontDescription::new();
-    fonte.set_family("Inter, Cantarell, Noto Sans, DejaVu Sans, Sans");
-    fonte.set_absolute_size(tamanho * f64::from(pango::SCALE));
-    if negrito {
-        fonte.set_weight(pango::Weight::Bold);
-    }
-    layout.set_font_description(Some(&fonte));
+    layout.set_font_description(Some(&fonte_da_tela(tamanho, negrito)));
     layout.set_text(texto);
     cr.set_source_rgb(cor.0, cor.1, cor.2);
     cr.move_to(x, y);
@@ -71,11 +87,24 @@ fn escreve(
 }
 
 /// Onde cada linha da tabela da tela de exemplo fica (pixels lógicos).
-const PRIMEIRA_LINHA: f64 = 200.0;
-const ALTURA_DA_LINHA: f64 = 34.0;
+pub(super) const PRIMEIRA_LINHA: f64 = 200.0;
+pub(super) const ALTURA_DA_LINHA: f64 = 34.0;
+/// Onde começa cada coluna da tabela.
+pub(super) const COLUNAS: [f64; 3] = [70.0, 250.0, 480.0];
+/// O que a tabela diz: (cliente, e-mail, valor).
+pub(super) const LINHAS: [(&str, &str, &str); 5] = [
+    ("Maria Souza", "maria.souza@exemplo.com", "R$ 1.250,00"),
+    ("João Pereira", "joao.pereira@exemplo.com", "R$ 480,90"),
+    ("Ana Lima", "ana.lima@exemplo.com", "R$ 2.310,00"),
+    ("Carlos Dias", "carlos.dias@exemplo.com", "R$ 96,50"),
+    ("Bia Nunes", "bia.nunes@exemplo.com", "R$ 760,00"),
+];
+/// A linha embaixo da tabela, com um CPF (válido, de exemplo): texto e posição do canto de cima.
+pub(super) const LINHA_DO_CPF: (&str, f64, f64) =
+    ("CPF do responsável: 529.982.247-25", 70.0, 380.0);
 
 /// Uma "tela" de exemplo: janela clara com título, tabela com e-mails e um gráfico de barras.
-fn tela_de_exemplo(escala: f64) -> cairo::ImageSurface {
+pub(super) fn tela_de_exemplo(escala: f64) -> cairo::ImageSurface {
     let imagem = cairo::ImageSurface::create(
         cairo::Format::ARgb32,
         (LARGURA * escala) as i32,
@@ -128,7 +157,7 @@ fn tela_de_exemplo(escala: f64) -> cairo::ImageSurface {
             "Clientes com pedidos em aberto",
         );
         // Cabeçalho e linhas da tabela.
-        let colunas = [70.0, 250.0, 480.0];
+        let colunas = COLUNAS;
         for (x, titulo) in colunas.iter().zip(["Cliente", "E-mail", "Valor"]) {
             escreve(
                 &cr,
@@ -140,14 +169,7 @@ fn tela_de_exemplo(escala: f64) -> cairo::ImageSurface {
                 titulo,
             );
         }
-        let linhas = [
-            ("Maria Souza", "maria.souza@exemplo.com", "R$ 1.250,00"),
-            ("João Pereira", "joao.pereira@exemplo.com", "R$ 480,90"),
-            ("Ana Lima", "ana.lima@exemplo.com", "R$ 2.310,00"),
-            ("Carlos Dias", "carlos.dias@exemplo.com", "R$ 96,50"),
-            ("Bia Nunes", "bia.nunes@exemplo.com", "R$ 760,00"),
-        ];
-        for (i, (nome, email, valor)) in linhas.iter().enumerate() {
+        for (i, (nome, email, valor)) in LINHAS.iter().enumerate() {
             let y = PRIMEIRA_LINHA + ALTURA_DA_LINHA * i as f64;
             if i % 2 == 0 {
                 cr.set_source_rgb(0.92, 0.92, 0.94);
@@ -158,6 +180,8 @@ fn tela_de_exemplo(escala: f64) -> cairo::ImageSurface {
             escreve(&cr, colunas[1], y, 16.0, false, escuro, email);
             escreve(&cr, colunas[2], y, 16.0, false, escuro, valor);
         }
+        let (texto, x, y) = LINHA_DO_CPF;
+        escreve(&cr, x, y, 14.0, false, (0.3, 0.3, 0.35), texto);
         // Gráfico de barras.
         for (i, altura) in [90.0, 140.0, 70.0, 180.0, 120.0].iter().enumerate() {
             cr.set_source_rgb(0.3, 0.55, 0.95);
@@ -170,6 +194,14 @@ fn tela_de_exemplo(escala: f64) -> cairo::ImageSurface {
 }
 
 fn nova_sessao(app: &gtk::Application, escala: f64) -> Rc<Sessao> {
+    nova_sessao_com(app, escala, CapturaConfig::default())
+}
+
+pub(super) fn nova_sessao_com(
+    app: &gtk::Application,
+    escala: f64,
+    config: CapturaConfig,
+) -> Rc<Sessao> {
     let entrada = Entrada {
         quadro: Quadro {
             geometria: Retangulo::novo(0.0, 0.0, LARGURA, ALTURA),
@@ -177,7 +209,7 @@ fn nova_sessao(app: &gtk::Application, escala: f64) -> Rc<Sessao> {
         },
         monitor: None,
     };
-    Sessao::nova(app, CapturaConfig::default(), vec![entrada], Modo::Janela).expect("sessão")
+    Sessao::nova(app, config, vec![entrada], Modo::Janela).expect("sessão")
 }
 
 /// Grava o que o widget mostra agora. `false` se ainda não desenhou nada.
@@ -203,7 +235,7 @@ fn salvar(widget: &impl IsA<gtk::Widget>, caminho: &str) -> bool {
     true
 }
 
-fn tirar_foto(sessao: &Sessao, pasta: &str, nome: &str) {
+pub(super) fn tirar_foto(sessao: &Sessao, pasta: &str, nome: &str) {
     bombear(250);
     let janela = sessao.janelas.borrow()[0].janela.clone();
     let arquivo = format!("{pasta}/{nome}.png");
@@ -230,12 +262,12 @@ fn achar<T: IsA<gtk::Widget>>(raiz: &gtk::Widget) -> Option<T> {
     None
 }
 
-fn p(x: f64, y: f64) -> Ponto {
+pub(super) fn p(x: f64, y: f64) -> Ponto {
     Ponto::novo(x, y)
 }
 
 /// Um arrasto completo com o mouse: aperta em `de`, passa por `por` e solta em `ate`.
-fn arrastar(sessao: &Rc<Sessao>, de: Ponto, por: &[Ponto], ate: Ponto, shift: bool) {
+pub(super) fn arrastar(sessao: &Rc<Sessao>, de: Ponto, por: &[Ponto], ate: Ponto, shift: bool) {
     sessao.pressionar(0, de);
     for ponto in por {
         sessao.arrastar(*ponto, shift);
@@ -245,11 +277,11 @@ fn arrastar(sessao: &Rc<Sessao>, de: Ponto, por: &[Ponto], ate: Ponto, shift: bo
     bombear(30);
 }
 
-fn anotacoes(sessao: &Sessao) -> Vec<Anotacao> {
+pub(super) fn anotacoes(sessao: &Sessao) -> Vec<Anotacao> {
     sessao.janelas.borrow()[0].editor.anotacoes().to_vec()
 }
 
-fn pixel_do_recorte(sessao: &Sessao, x: usize, y: usize) -> (u8, u8, u8, u8) {
+pub(super) fn pixel_do_recorte(sessao: &Sessao, x: usize, y: usize) -> (u8, u8, u8, u8) {
     let recorte = sessao
         .recorte()
         .expect("recorte")
@@ -258,15 +290,15 @@ fn pixel_do_recorte(sessao: &Sessao, x: usize, y: usize) -> (u8, u8, u8, u8) {
 }
 
 /// O que cada passo do QA precisa: o app, onde gravar as imagens, o idioma e a escala da imagem.
-struct Ambiente {
-    app: gtk::Application,
-    pasta: String,
-    idioma: String,
-    escala: f64,
+pub(super) struct Ambiente {
+    pub app: gtk::Application,
+    pub pasta: String,
+    pub idioma: String,
+    pub escala: f64,
 }
 
 impl Ambiente {
-    fn rotulo(&self, nome: &str) -> String {
+    pub(super) fn rotulo(&self, nome: &str) -> String {
         format!("{}-{nome}", self.idioma)
     }
 }
@@ -279,6 +311,13 @@ fn ambiente() -> Ambiente {
         .and_then(|v| v.parse().ok())
         .unwrap_or(1.0);
     std::fs::create_dir_all(&pasta).expect("criar a pasta de saída");
+    // Um aviso do GTK ("campo sem saída de foco", "tamanho negativo"…) é um defeito na nossa tela: com a
+    // variável ligada, ele derruba o QA em vez de passar batido no terminal.
+    if std::env::var_os("CLIPPIT_QA_AVISOS_FATAIS").is_some_and(|v| !v.is_empty()) {
+        glib::log_set_always_fatal(
+            glib::LogLevels::LEVEL_WARNING | glib::LogLevels::LEVEL_CRITICAL,
+        );
+    }
     clippit_core::set_language(&idioma);
     gtk::init().expect("GTK");
     preparar_gtk();
@@ -305,6 +344,7 @@ fn qa_captura() {
     let ambiente = ambiente();
     barras_e_cursores(&ambiente);
     fluxo_do_editor(&ambiente);
+    super::qa_ia::fluxos_da_ia(&ambiente);
 }
 
 fn fluxo_do_editor(ambiente: &Ambiente) {

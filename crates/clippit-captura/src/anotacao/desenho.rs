@@ -7,7 +7,7 @@ use super::cor::Cor;
 use super::modelo::{Anotacao, OPACIDADE_MARCADOR};
 use crate::geometria::{para_pixels, Ponto, Retangulo, RetanguloPx};
 use anyhow::{anyhow, Result};
-use cairo::{Context, ImageSurface, LineCap, LineJoin};
+use cairo::{Context, ImageSurface, LineCap, LineJoin, Operator};
 use std::f64::consts::TAU;
 
 /// Famílias de fonte do texto, na ordem de preferência (a primeira que existir na máquina).
@@ -266,6 +266,16 @@ fn passo(
     Ok(())
 }
 
+/// As tarjas no contexto, em pixels lógicos. Só para quem desenha por cima de outra coisa que não a imagem
+/// final (a borda de uma tarja pode ficar com meio pixel de transparência); a imagem que sai usa [`tarjar`].
+fn tarjas(cr: &Context, areas: &[Retangulo]) -> Result<(), cairo::Error> {
+    cr.set_source_rgba(0.0, 0.0, 0.0, 1.0);
+    for area in areas {
+        cr.rectangle(area.x, area.y, area.largura, area.altura);
+    }
+    cr.fill()
+}
+
 /// Desenha a anotação no contexto (em pixels lógicos, com a escala já aplicada pelo chamador). O mosaico
 /// não é desenho: mexe nos pixels e fica em [`aplicar`]; aqui ele não faz nada.
 pub fn desenhar(cr: &Context, anotacao: &Anotacao) -> Result<(), cairo::Error> {
@@ -317,6 +327,7 @@ pub fn desenhar(cr: &Context, anotacao: &Anotacao) -> Result<(), cairo::Error> {
             cor,
             diametro,
         } => passo(cr, *centro, *numero, *cor, *diametro),
+        Anotacao::Tarjas { areas } => tarjas(cr, areas),
         Anotacao::Mosaico { .. } => Ok(()),
     };
     cr.restore()?;
@@ -386,9 +397,35 @@ pub fn pixelar(superficie: &mut ImageSurface, area: RetanguloPx, bloco: u32) -> 
     Ok(())
 }
 
+/// Cobre as áreas com preto opaco, direto nos pixels da imagem. As bordas arredondam para fora: uma tarja
+/// nunca deixa meio pixel do que havia por baixo (uma letra que sobra na ponta de um e-mail ainda lê).
+pub fn tarjar(imagem: &mut ImageSurface, areas: &[Retangulo], escala: (f64, f64)) -> Result<()> {
+    let (largura, altura) = (f64::from(imagem.width()), f64::from(imagem.height()));
+    {
+        let cr = Context::new(&*imagem)?;
+        cr.set_operator(Operator::Source);
+        cr.set_source_rgba(0.0, 0.0, 0.0, 1.0);
+        for area in areas {
+            let esquerda = (area.x * escala.0).floor().clamp(0.0, largura);
+            let topo = (area.y * escala.1).floor().clamp(0.0, altura);
+            let direita = (area.direita() * escala.0).ceil().clamp(0.0, largura);
+            let baixo = (area.baixo() * escala.1).ceil().clamp(0.0, altura);
+            if direita > esquerda && baixo > topo {
+                cr.rectangle(esquerda, topo, direita - esquerda, baixo - topo);
+            }
+        }
+        cr.fill()?;
+    }
+    imagem.flush();
+    Ok(())
+}
+
 /// Aplica a anotação numa imagem cujos pixels valem `escala` por pixel lógico (telas com escala 2 têm
-/// o dobro de pixels). O mosaico mexe nos pixels; o resto é desenhado.
+/// o dobro de pixels). O mosaico e as tarjas mexem nos pixels; o resto é desenhado.
 pub fn aplicar(imagem: &mut ImageSurface, anotacao: &Anotacao, escala: (f64, f64)) -> Result<()> {
+    if let Anotacao::Tarjas { areas } = anotacao {
+        return tarjar(imagem, areas, escala);
+    }
     if let Anotacao::Mosaico { area, bloco } = anotacao {
         let (largura, altura) = (imagem.width().max(0) as u32, imagem.height().max(0) as u32);
         let Some(px) = para_pixels(area, escala.0, escala.1, largura, altura) else {
@@ -927,5 +964,135 @@ mod testes {
             "o contorno tracejado aparece ({no_contorno})"
         );
         assert!(eh_fundo(&s, 5, 5));
+    }
+
+    const PRETO_OPACO: (u8, u8, u8, u8) = (0, 0, 0, 255);
+
+    fn tarjas(areas: &[Retangulo]) -> Anotacao {
+        Anotacao::Tarjas {
+            areas: areas.to_vec(),
+        }
+    }
+
+    #[test]
+    fn tarjas_cobrem_a_area_inteira_com_preto_opaco_e_so_ela() {
+        let mut s = imagem_variada(100, 100);
+        let antes = bytes(&mut s);
+        aplicar(
+            &mut s,
+            &tarjas(&[Retangulo::novo(10.0, 10.0, 30.0, 20.0)]),
+            (1.0, 1.0),
+        )
+        .unwrap();
+        for (x, y) in [(10, 10), (39, 29), (25, 20), (10, 29), (39, 10)] {
+            assert_eq!(pixel(&s, x, y), PRETO_OPACO, "({x}, {y}) dentro da tarja");
+        }
+        // Um pixel para fora em cada lado continua como era.
+        let passo = s.stride() as usize;
+        let depois = bytes(&mut s);
+        for (x, y) in [(9, 10), (40, 10), (10, 9), (10, 30), (39, 30), (9, 29)] {
+            let i = y * passo + x * 4;
+            assert_eq!(
+                depois[i..i + 4],
+                antes[i..i + 4],
+                "({x}, {y}) fora da tarja"
+            );
+        }
+    }
+
+    #[test]
+    fn tarjas_arredondam_para_fora_com_escala_fracionada() {
+        // 10,4 px lógicos * 1,5 = 15,6 e 20,4 * 1,5 = 30,6: a tarja vai de 15 a 31 (exclusive), sem pixel
+        // cinza nas bordas, que deixaria a ponta de uma letra legível.
+        let mut s = superficie_lisa(60, 60, FUNDO);
+        aplicar(
+            &mut s,
+            &tarjas(&[Retangulo::novo(10.4, 10.4, 10.0, 10.0)]),
+            (1.5, 1.5),
+        )
+        .unwrap();
+        for (x, y) in [(15, 15), (30, 30), (15, 30), (30, 15), (22, 22)] {
+            assert_eq!(pixel(&s, x, y), PRETO_OPACO, "({x}, {y})");
+        }
+        for (x, y) in [(14, 20), (31, 20), (20, 14), (20, 31)] {
+            assert!(eh_fundo(&s, x, y), "({x}, {y}) fica intacto");
+        }
+    }
+
+    #[test]
+    fn tarja_que_acaba_no_meio_de_um_pixel_leva_o_pixel_inteiro() {
+        // Termina em 20,2 nos dois eixos: o pixel 20 tem 20% dentro da área e precisa ficar preto também.
+        let mut s = superficie_lisa(40, 40, FUNDO);
+        aplicar(
+            &mut s,
+            &tarjas(&[Retangulo::novo(10.0, 10.0, 10.2, 10.2)]),
+            (1.0, 1.0),
+        )
+        .unwrap();
+        assert_eq!(pixel(&s, 20, 15), PRETO_OPACO, "pixel da borda direita");
+        assert_eq!(pixel(&s, 15, 20), PRETO_OPACO, "pixel da borda de baixo");
+        assert_eq!(pixel(&s, 20, 20), PRETO_OPACO, "pixel do canto");
+        assert!(eh_fundo(&s, 21, 15));
+        assert!(eh_fundo(&s, 15, 21));
+    }
+
+    #[test]
+    fn tarjas_trocam_o_que_havia_e_nao_misturam() {
+        let mut s = superficie_lisa(40, 40, (200, 100, 50));
+        aplicar(
+            &mut s,
+            &tarjas(&[Retangulo::novo(5.0, 5.0, 10.0, 10.0)]),
+            (1.0, 1.0),
+        )
+        .unwrap();
+        assert_eq!(pixel(&s, 8, 8), PRETO_OPACO);
+        assert_eq!(pixel(&s, 20, 20), (200, 100, 50, 255));
+    }
+
+    #[test]
+    fn varias_tarjas_de_uma_vez_cada_uma_no_seu_lugar() {
+        let mut s = superficie_lisa(80, 40, FUNDO);
+        aplicar(
+            &mut s,
+            &tarjas(&[
+                Retangulo::novo(5.0, 5.0, 10.0, 10.0),
+                Retangulo::novo(50.0, 20.0, 20.0, 10.0),
+            ]),
+            (1.0, 1.0),
+        )
+        .unwrap();
+        assert_eq!(pixel(&s, 10, 10), PRETO_OPACO);
+        assert_eq!(pixel(&s, 60, 25), PRETO_OPACO);
+        assert!(eh_fundo(&s, 30, 15), "entre as duas nada muda");
+    }
+
+    #[test]
+    fn tarja_que_passa_da_borda_e_cortada_e_a_de_fora_nao_faz_nada() {
+        let mut s = superficie_lisa(40, 40, FUNDO);
+        aplicar(
+            &mut s,
+            &tarjas(&[
+                Retangulo::novo(30.0, 30.0, 100.0, 100.0),
+                Retangulo::novo(-20.0, -20.0, 25.0, 25.0),
+                Retangulo::novo(500.0, 500.0, 10.0, 10.0),
+                Retangulo::novo(10.0, 10.0, 0.0, 10.0),
+            ]),
+            (1.0, 1.0),
+        )
+        .unwrap();
+        assert_eq!(pixel(&s, 39, 39), PRETO_OPACO);
+        assert_eq!(pixel(&s, 30, 30), PRETO_OPACO);
+        assert_eq!(pixel(&s, 0, 0), PRETO_OPACO);
+        assert_eq!(pixel(&s, 4, 4), PRETO_OPACO);
+        assert!(eh_fundo(&s, 5, 5));
+        assert!(eh_fundo(&s, 10, 15), "largura zero não desenha nada");
+    }
+
+    #[test]
+    fn tarjas_sem_areas_deixam_a_imagem_como_esta() {
+        let mut s = imagem_variada(20, 20);
+        let antes = bytes(&mut s);
+        aplicar(&mut s, &tarjas(&[]), (2.0, 2.0)).unwrap();
+        assert_eq!(bytes(&mut s), antes);
     }
 }

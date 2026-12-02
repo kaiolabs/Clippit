@@ -182,6 +182,10 @@ pub enum Anotacao {
     /// Troca o que está na área por quadrados lisos de `bloco` px de lado. Não tem volta: depois de
     /// aplicado, os pixels originais não existem mais na imagem que sai.
     Mosaico { area: Retangulo, bloco: f64 },
+    /// Tapa as áreas com preto liso e opaco (esconder dados sensíveis). Como o mosaico, não tem volta na imagem
+    /// que sai: os pixels de baixo deixam de existir. É uma anotação só para o lote inteiro, então desfazer
+    /// devolve todas de uma vez.
+    Tarjas { areas: Vec<Retangulo> },
     /// Bolinha numerada.
     Passo {
         centro: Ponto,
@@ -634,6 +638,12 @@ mod testes {
                 area: Retangulo::novo(0.0, 0.0, 10.0, 10.0),
                 bloco: 8.0,
             },
+            Anotacao::Tarjas {
+                areas: vec![
+                    Retangulo::novo(1.0, 2.0, 30.0, 12.0),
+                    Retangulo::novo(40.0, 2.0, 30.0, 12.0),
+                ],
+            },
             Anotacao::Passo {
                 centro: p(3.0, 4.0),
                 numero: 2,
@@ -642,6 +652,7 @@ mod testes {
             },
         ];
         let json = serde_json::to_string(&lista).unwrap();
+        assert!(json.contains("\"tipo\":\"tarjas\""), "{json}");
         assert!(json.contains("\"tipo\":\"seta\""), "{json}");
         let volta: Vec<Anotacao> = serde_json::from_str(&json).unwrap();
         assert_eq!(volta, lista);

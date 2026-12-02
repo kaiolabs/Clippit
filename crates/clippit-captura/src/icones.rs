@@ -8,13 +8,6 @@
 use std::f64::consts::PI;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "as ferramentas do editor e as ações de IA usam o restante"
-    )
-)]
 pub enum Icone {
     Selecionar,
     Lapis,

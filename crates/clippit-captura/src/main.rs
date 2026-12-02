@@ -8,9 +8,12 @@ mod anotacao;
 mod captura;
 mod estilo;
 mod geometria;
+mod ia;
 mod icones;
 mod opcoes;
 mod saida;
+#[cfg(test)]
+mod testes_i18n;
 mod ui;
 
 rust_i18n::i18n!("../clippit-core/locales", fallback = "en");
@@ -88,6 +91,8 @@ fn ativar(app: &gtk::Application, opcoes: &opcoes::Opcoes) {
     let config = Config::load().unwrap_or_default();
     set_language(&config.ui.language);
     estilo::instalar();
+    // Sobras de uma captura que morreu no meio de uma ação de IA.
+    captura::PastaTemp::limpar_antigas(Duration::from_secs(3600));
 
     match iniciar(app, &config, opcoes) {
         Ok(sessao) => {

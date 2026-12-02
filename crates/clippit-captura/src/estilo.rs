@@ -13,6 +13,7 @@ pub const CSS: &str = r#"
 @define-color clip_accent #4c9dff;
 @define-color clip_accent_hover #6aafff;
 @define-color clip_danger #ff6b6b;
+@define-color clip_warn #f5b14c;
 
 window.captura {
     background-color: #000000;
@@ -164,6 +165,142 @@ button.captura-texto-ok {
 button.captura-texto-ok:hover {
     background-color: @clip_accent_hover;
 }
+
+button.captura-texto-ok:disabled {
+    opacity: 0.35;
+}
+
+/* O painel de perguntas à IA, ao lado da seleção. */
+.captura-painel {
+    background-color: alpha(@clip_bg, 0.97);
+    color: @clip_text;
+    border: 1px solid alpha(white, 0.10);
+    border-radius: 14px;
+    padding: 12px;
+    box-shadow: 0 8px 28px alpha(black, 0.5);
+}
+
+.captura-painel .titulo {
+    font-weight: 700;
+    font-size: 11pt;
+}
+
+.captura-painel .marca {
+    color: @clip_accent;
+}
+
+.captura-painel .destino {
+    color: @clip_muted;
+    font-size: 9pt;
+    font-weight: 600;
+}
+
+.captura-painel .destino.nuvem {
+    color: @clip_warn;
+}
+
+.captura-painel .como {
+    color: @clip_faint;
+    font-size: 9pt;
+}
+
+.captura-painel .como.fraco {
+    color: @clip_warn;
+}
+
+.captura-painel .privacidade {
+    color: @clip_warn;
+    background-color: alpha(@clip_warn, 0.10);
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 9pt;
+}
+
+.captura-painel .erro {
+    color: @clip_danger;
+    background-color: alpha(@clip_danger, 0.10);
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 9pt;
+}
+
+.captura-painel .pergunta {
+    color: @clip_muted;
+    font-size: 9pt;
+    font-weight: 600;
+}
+
+.captura-painel .resposta {
+    color: @clip_text;
+}
+
+.captura-painel .origem {
+    color: @clip_faint;
+    font-size: 8pt;
+}
+
+.captura-painel .esperando {
+    color: @clip_muted;
+}
+
+.captura-painel button.plano {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 8px;
+    border: none;
+    background: none;
+    box-shadow: none;
+    color: @clip_muted;
+}
+
+.captura-painel button.plano:hover {
+    background-color: alpha(white, 0.08);
+    color: @clip_text;
+}
+
+.captura-painel button.captura-chip {
+    min-height: 26px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid alpha(white, 0.12);
+    background: alpha(white, 0.04);
+    box-shadow: none;
+    color: @clip_text;
+}
+
+.captura-painel button.captura-chip:hover {
+    background-color: alpha(@clip_accent, 0.18);
+    border-color: alpha(@clip_accent, 0.55);
+}
+
+.captura-painel button.captura-chip.sugerido {
+    border-color: @clip_accent;
+    color: @clip_accent;
+}
+
+.captura-painel button.captura-chip:disabled {
+    opacity: 0.4;
+}
+
+.captura-painel entry {
+    min-height: 34px;
+    padding: 0 10px;
+    border-radius: 10px;
+    border: 1px solid alpha(white, 0.12);
+    background: alpha(black, 0.30);
+    box-shadow: none;
+    color: @clip_text;
+    caret-color: @clip_accent;
+}
+
+.captura-painel entry:focus-within {
+    border-color: @clip_accent;
+}
+
+.captura-painel entry:disabled {
+    opacity: 0.45;
+}
 "#;
 
 /// Instala o CSS na tela. Erros de CSS vão para o stderr, que é onde o GTK costuma reclamar.
@@ -198,6 +335,16 @@ mod testes {
         let abre = CSS.matches('{').count();
         let fecha = CSS.matches('}').count();
         assert_eq!(abre, fecha, "chaves do CSS desbalanceadas");
+    }
+
+    #[test]
+    fn cor_de_aviso_e_a_mesma_do_dashboard() {
+        let painel = include_str!("../../clippit-dashboard/src/ui/style.rs");
+        assert!(CSS.contains("@define-color clip_warn #f5b14c;"));
+        assert!(
+            painel.contains("#f5b14c"),
+            "o painel não usa mais #f5b14c nos avisos; atualize a captura"
+        );
     }
 
     #[test]

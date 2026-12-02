@@ -279,6 +279,43 @@ mod testes {
     }
 
     #[test]
+    fn tarjas_de_um_lote_voltam_juntas_com_um_desfazer() {
+        let mut e = editor();
+        e.adicionar(Anotacao::Tarjas {
+            areas: vec![
+                Retangulo::novo(10.0, 10.0, 20.0, 10.0),
+                Retangulo::novo(50.0, 60.0, 30.0, 10.0),
+            ],
+        })
+        .unwrap();
+        assert_eq!(pixel(e.imagem(), 15, 15), (0, 0, 0, 255));
+        assert_eq!(pixel(e.imagem(), 60, 65), (0, 0, 0, 255));
+        assert_eq!(e.anotacoes().len(), 1, "o lote é uma anotação só");
+
+        assert!(e.desfazer().unwrap());
+        assert_eq!(pixel(e.imagem(), 15, 15), BRANCO);
+        assert_eq!(pixel(e.imagem(), 60, 65), BRANCO);
+        assert!(e.vazio());
+
+        assert!(e.refazer().unwrap());
+        assert_eq!(pixel(e.imagem(), 15, 15), (0, 0, 0, 255));
+        assert_eq!(pixel(e.imagem(), 60, 65), (0, 0, 0, 255));
+    }
+
+    #[test]
+    fn tarja_por_cima_de_um_desenho_esconde_o_desenho_e_desfazer_o_traz_de_volta() {
+        let mut e = editor();
+        e.adicionar(quadrado(10.0, 10.0, 20.0)).unwrap();
+        e.adicionar(Anotacao::Tarjas {
+            areas: vec![Retangulo::novo(0.0, 0.0, 40.0, 40.0)],
+        })
+        .unwrap();
+        assert_eq!(pixel(e.imagem(), 20, 20), (0, 0, 0, 255));
+        e.desfazer().unwrap();
+        assert_eq!(pixel(e.imagem(), 20, 20), VERMELHO_NO_PIXEL);
+    }
+
+    #[test]
     fn recorte_sai_com_as_anotacoes_e_no_tamanho_pedido() {
         let mut e = editor();
         e.adicionar(quadrado(10.0, 10.0, 20.0)).unwrap();

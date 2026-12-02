@@ -6,10 +6,13 @@ use super::barras::{self, BarraAcoes, CaixaDeTexto};
 use super::cena::{Cena, Visao};
 use super::edicao::{cursor_do_ponteiro, ligar_ferramentas, ligar_texto, EdicaoDeTexto};
 use super::ferramentas::{self, BarraFerramentas};
+use super::ia::{ligar_painel, EstadoIa, Pedido};
+use super::painel_ia::{Atalho, PainelIa};
 use crate::anotacao::{Editor, Ferramenta, Prancheta};
 use crate::captura::imagem::png_bytes;
 use crate::captura::Quadro;
-use crate::geometria::{self, Inicio, Ponto, Retangulo, Selecao};
+use crate::geometria::{self, Inicio, Ponto, Retangulo, RetanguloPx, Selecao};
+use crate::ia::ClippitCorrect;
 use crate::saida::{self, Copia};
 use anyhow::{anyhow, Context, Result};
 use chrono::Local;
@@ -32,6 +35,17 @@ pub enum Modo {
     Janela,
 }
 
+/// A área escolhida como imagem, e de onde ela veio.
+pub(super) struct Recorte {
+    /// O monitor da seleção.
+    pub monitor: usize,
+    /// Onde a imagem começa, em pixels da imagem do monitor.
+    pub area: RetanguloPx,
+    /// Pixels da imagem por pixel lógico.
+    pub escala: (f64, f64),
+    pub imagem: cairo::ImageSurface,
+}
+
 /// O que cada monitor traz para a sessão.
 pub struct Entrada {
     pub quadro: Quadro,
@@ -41,14 +55,16 @@ pub struct Entrada {
 
 pub(super) struct JanelaMonitor {
     pub(super) janela: gtk::ApplicationWindow,
-    overlay: gtk::Overlay,
+    pub(super) overlay: gtk::Overlay,
     pub(super) cena: Cena,
-    etiqueta: gtk::Label,
+    pub(super) etiqueta: gtk::Label,
     dica: gtk::Label,
-    toast: gtk::Label,
-    barra: BarraAcoes,
+    pub(super) toast: gtk::Label,
+    pub(super) barra: BarraAcoes,
     pub(super) ferramentas: BarraFerramentas,
     pub(super) texto: CaixaDeTexto,
+    /// O painel de perguntas à IA.
+    pub(super) painel: PainelIa,
     /// A imagem do monitor com as anotações por cima, e o desfazer.
     pub(super) editor: Editor,
     /// A textura da imagem sem anotação nenhuma, para voltar a ela sem refazer os pixels.
@@ -69,17 +85,21 @@ pub(super) struct Estado {
     /// Contador dos avisos, para um aviso velho não apagar o novo.
     aviso: u64,
     encerrada: bool,
+    /// O painel de perguntas e o que a IA está fazendo.
+    pub(super) ia: EstadoIa,
 }
 
 pub struct Sessao {
     app: gtk::Application,
-    config: CapturaConfig,
+    pub(super) config: CapturaConfig,
     pub(super) janelas: RefCell<Vec<JanelaMonitor>>,
     pub(super) estado: RefCell<Estado>,
     /// A cor e o tamanho da letra do campo de texto aberto (muda a cada texto).
     pub(super) estilo_texto: gtk::CssProvider,
     /// A área de transferência do GTK, quando foi por ela que copiamos.
-    clipboard: RefCell<Option<gdk::Clipboard>>,
+    pub(super) clipboard: RefCell<Option<gdk::Clipboard>>,
+    /// O programa que faz o OCR e responde às perguntas (um falso nos testes).
+    pub(super) correct: RefCell<ClippitCorrect>,
     /// Mantém o programa vivo, depois de fechar, enquanto a imagem copiada ainda é nossa.
     retencao: RefCell<Option<gio::ApplicationHoldGuard>>,
     codigo_saida: Cell<u8>,
@@ -118,6 +138,12 @@ fn estilo_do_texto() -> gtk::CssProvider {
     provider
 }
 
+/// Quanto tempo uma mensagem fica na tela: 2,6 s para as curtas e mais para as compridas, até 12 s.
+fn duracao_do_aviso(texto: &str) -> Duration {
+    let letras = texto.chars().count() as u64;
+    Duration::from_millis((1800 + 45 * letras).clamp(2600, 12_000))
+}
+
 fn tamanho_preferido(widget: &impl IsA<gtk::Widget>) -> (f64, f64) {
     let (_, natural) = widget.preferred_size();
     (f64::from(natural.width()), f64::from(natural.height()))
@@ -153,12 +179,13 @@ impl Sessao {
             let g = preparadas[0].0.quadro.geometria;
             Retangulo::novo(0.0, 0.0, g.largura, g.altura)
         };
+        let ia_acoes = config.ia_acoes;
         let sessao = Rc::new_cyclic(|fraca: &Weak<Sessao>| {
             let janelas = preparadas
                 .into_iter()
                 .enumerate()
                 .map(|(i, (entrada, textura))| {
-                    construir_janela(fraca, i, app, entrada, textura, modo)
+                    construir_janela(fraca, i, app, entrada, textura, modo, ia_acoes)
                 })
                 .collect();
             Sessao {
@@ -174,8 +201,10 @@ impl Sessao {
                     texto: None,
                     aviso: 0,
                     encerrada: false,
+                    ia: EstadoIa::default(),
                 }),
                 clipboard: RefCell::new(None),
+                correct: RefCell::new(ClippitCorrect::padrao()),
                 retencao: RefCell::new(None),
                 codigo_saida: Cell::new(0),
             }
@@ -248,16 +277,30 @@ impl Sessao {
     pub(super) fn pressionar(self: &Rc<Self>, idx: usize, p: Ponto) {
         // Clicar em qualquer lugar da tela termina a caixa de texto que estiver aberta.
         self.confirmar_texto();
+        // E tira o foco do campo do painel: as letras voltam a escolher ferramentas.
+        if let Some(j) = self.janelas.borrow().get(idx) {
+            GtkWindowExt::set_focus(&j.janela, gtk::Widget::NONE);
+        }
         if self.comecar_desenho(idx, p) {
             return;
         }
-        {
+        let trocou_de_monitor = self.estado.borrow().monitor != Some(idx);
+        if trocou_de_monitor {
+            self.fechar_painel_ia();
+        }
+        let inicio = {
             let mut e = self.estado.borrow_mut();
             if e.monitor != Some(idx) {
                 e.monitor = Some(idx);
                 e.selecao = Selecao::nova(self.limite(idx));
             }
-            e.gesto = Some(e.selecao.pressionar(p));
+            let inicio = e.selecao.pressionar(p);
+            e.gesto = Some(inicio);
+            inicio
+        };
+        // Uma seleção nova é outra imagem: a conversa com a IA sobre a anterior não vale mais.
+        if inicio == Inicio::Criando {
+            self.fechar_painel_ia();
         }
         self.atualizar();
     }
@@ -310,6 +353,7 @@ impl Sessao {
     /// Botão direito: desfaz a seleção e deixa escolher outra.
     fn cancelar_selecao(self: &Rc<Self>) {
         self.cancelar_texto();
+        self.fechar_painel_ia();
         {
             let mut e = self.estado.borrow_mut();
             e.prancheta.cancelar();
@@ -344,8 +388,8 @@ impl Sessao {
         match tecla {
             gdk::Key::Escape => {
                 // Esc desfaz uma coisa de cada vez: primeiro o texto aberto, depois o desenho em
-                // andamento e só então fecha a captura.
-                if !self.cancelar_texto() && !self.cancelar_desenho() {
+                // andamento, depois o painel da IA e só então fecha a captura.
+                if !self.cancelar_texto() && !self.cancelar_desenho() && !self.fechar_painel_ia() {
                     self.fechar();
                 }
                 true
@@ -428,6 +472,18 @@ impl Sessao {
 
     /// A área escolhida como imagem nova (com o que foi desenhado por cima, quando houver).
     pub(super) fn recorte(&self) -> Result<Option<cairo::ImageSurface>> {
+        Ok(self.recorte_com_origem()?.map(|r| r.imagem))
+    }
+
+    /// Troca o `clippit-correct` por um falso (o QA visual conversa com um roteiro, não com o modelo).
+    #[cfg(test)]
+    pub(super) fn usar_correct(&self, correct: ClippitCorrect) {
+        *self.correct.borrow_mut() = correct;
+    }
+
+    /// [`recorte`](Self::recorte) com o que as ações de IA precisam para devolver o resultado ao lugar certo
+    /// da tela: o monitor, onde o recorte começa na imagem dele e a escala.
+    pub(super) fn recorte_com_origem(&self) -> Result<Option<Recorte>> {
         let e = self.estado.borrow();
         let (Some(idx), Some(sel)) = (e.monitor, e.selecao.retangulo()) else {
             return Ok(None);
@@ -445,7 +501,12 @@ impl Sessao {
             janela.quadro.imagem.height().max(0) as u32,
         )
         .ok_or_else(|| anyhow!("a área escolhida é pequena demais"))?;
-        Ok(Some(janela.editor.recortar(area)?))
+        Ok(Some(Recorte {
+            monitor: idx,
+            area,
+            escala: (sx, sy),
+            imagem: janela.editor.recortar(area)?,
+        }))
     }
 
     pub fn copiar(self: &Rc<Self>) {
@@ -481,7 +542,7 @@ impl Sessao {
     fn copiar_imagem(&self, superficie: &cairo::ImageSurface) -> Result<()> {
         let png = png_bytes(superficie)?;
         if saida::copia_do_ambiente() == Copia::WlCopy {
-            match saida::copiar_com_wl_copy(&png) {
+            match saida::copiar_com_wl_copy(&png, saida::TIPO_PNG) {
                 Ok(()) => return Ok(()),
                 Err(erro) => {
                     eprintln!("clippit-captura: wl-copy falhou ({erro:#}); usando o GTK");
@@ -584,8 +645,18 @@ impl Sessao {
         self.janelas.borrow().get(idx).map(|j| j.janela.clone())
     }
 
-    /// Mostra uma mensagem curta na parte de baixo do monitor ativo.
+    /// Mostra uma mensagem curta na parte de baixo do monitor ativo. Some sozinha: mais devagar quando é
+    /// comprida (um erro tem de dar tempo de ser lido).
     pub(super) fn aviso(self: &Rc<Self>, texto: &str, erro: bool) {
+        self.mostrar_aviso(texto, erro, Some(duracao_do_aviso(texto)));
+    }
+
+    /// Uma mensagem que fica até outra a substituir (o que está em andamento: "Lendo o texto…").
+    pub(super) fn aviso_fixo(self: &Rc<Self>, texto: &str) {
+        self.mostrar_aviso(texto, false, None);
+    }
+
+    fn mostrar_aviso(self: &Rc<Self>, texto: &str, erro: bool, duracao: Option<Duration>) {
         let (id, idx) = {
             let mut e = self.estado.borrow_mut();
             e.aviso += 1;
@@ -600,8 +671,9 @@ impl Sessao {
             }
             j.toast.set_visible(true);
         }
+        let Some(duracao) = duracao else { return };
         let fraca = Rc::downgrade(self);
-        glib::timeout_add_local_once(Duration::from_millis(2600), move || {
+        glib::timeout_add_local_once(duracao, move || {
             let Some(sessao) = fraca.upgrade() else {
                 return;
             };
@@ -635,6 +707,9 @@ impl Sessao {
         }
         let janelas = self.janelas.take();
         for j in &janelas {
+            // Sem foco antes de destruir: o campo do painel de IA recebe o "saiu do foco" que o GTK espera
+            // (senão ele reclama no terminal).
+            GtkWindowExt::set_focus(&j.janela, gtk::Widget::NONE);
             j.janela.destroy();
         }
         drop(janelas);
@@ -663,6 +738,7 @@ impl Sessao {
         let janelas = self.janelas.borrow();
         let ha_selecao = e.monitor.is_some() && e.selecao.retangulo().is_some();
         let (ferramenta, estilo) = (e.prancheta.ferramenta(), e.prancheta.estilo());
+        let ia_ocupada = e.ia.trabalho.is_some();
         for (i, j) in janelas.iter().enumerate() {
             let selecao = if e.monitor == Some(i) {
                 e.selecao.retangulo()
@@ -685,6 +761,17 @@ impl Sessao {
             j.texto
                 .raiz
                 .set_visible(e.texto.as_ref().is_some_and(|t| t.monitor == i));
+            for botao in [
+                &j.barra.ler_texto,
+                &j.barra.esconder,
+                &j.barra.perguntar,
+                &j.barra.traduzir,
+            ] {
+                botao.set_sensitive(!ia_ocupada);
+            }
+            j.painel
+                .raiz
+                .set_visible(selecao.is_some() && e.ia.painel == Some(i));
             match selecao {
                 Some(sel) => {
                     let (sx, sy) = j.quadro.escala();
@@ -739,7 +826,8 @@ impl Sessao {
         let eh_etiqueta = filho == j.etiqueta.upcast_ref::<gtk::Widget>();
         let eh_barra = filho == j.barra.raiz.upcast_ref::<gtk::Widget>();
         let eh_ferramentas = filho == j.ferramentas.raiz.upcast_ref::<gtk::Widget>();
-        if !eh_etiqueta && !eh_barra && !eh_ferramentas {
+        let eh_painel = filho == j.painel.raiz.upcast_ref::<gtk::Widget>();
+        if !eh_etiqueta && !eh_barra && !eh_ferramentas && !eh_painel {
             return None;
         }
         let sel = e.selecao.retangulo()?;
@@ -756,6 +844,27 @@ impl Sessao {
             Some(tamanho_preferido(&j.ferramentas.raiz)),
             &limite,
         );
+        if eh_painel {
+            if e.ia.painel != Some(idx) {
+                return None;
+            }
+            // A largura é fixa; a altura depende do texto da resposta.
+            let largura = f64::from(j.painel.raiz.width_request()).max(1.0);
+            let (_, altura, _, _) = j
+                .painel
+                .raiz
+                .measure(gtk::Orientation::Vertical, largura.round() as i32);
+            let ocupados: Vec<Retangulo> = [Some(d.acoes), d.ferramentas, Some(d.etiqueta)]
+                .into_iter()
+                .flatten()
+                .collect();
+            return em_pixels(geometria::posicionar_painel(
+                &sel,
+                (largura, f64::from(altura)),
+                &ocupados,
+                &limite,
+            ));
+        }
         if eh_etiqueta {
             em_pixels(d.etiqueta)
         } else if eh_barra {
@@ -774,6 +883,7 @@ fn construir_janela(
     entrada: Entrada,
     textura: gdk::Texture,
     modo: Modo,
+    ia_acoes: bool,
 ) -> JanelaMonitor {
     let quadro = entrada.quadro;
     let editor = Editor::novo(quadro.imagem.clone(), quadro.escala());
@@ -806,7 +916,7 @@ fn construir_janela(
         .wrap(true)
         .max_width_chars(80)
         .build();
-    let barra = barras::barra_acoes();
+    let barra = barras::barra_acoes(ia_acoes);
     barra.raiz.set_halign(gtk::Align::Start);
     barra.raiz.set_valign(gtk::Align::Start);
     let ferramentas = ferramentas::barra_ferramentas();
@@ -815,11 +925,13 @@ fn construir_janela(
     let texto = barras::caixa_de_texto();
     texto.raiz.set_halign(gtk::Align::Start);
     texto.raiz.set_valign(gtk::Align::Start);
+    let painel = PainelIa::novo((quadro.geometria.largura, quadro.geometria.altura));
     overlay.add_overlay(&dica);
     overlay.add_overlay(&etiqueta);
     overlay.add_overlay(&barra.raiz);
     overlay.add_overlay(&ferramentas.raiz);
     overlay.add_overlay(&texto.raiz);
+    overlay.add_overlay(&painel.raiz);
     overlay.add_overlay(&toast);
 
     let janela = gtk::ApplicationWindow::builder()
@@ -866,9 +978,45 @@ fn construir_janela(
             }
         }
     });
+    barra.ler_texto.connect_clicked({
+        let fraca = fraca.clone();
+        move |_| {
+            if let Some(s) = fraca.upgrade() {
+                s.ler_texto();
+            }
+        }
+    });
+    barra.esconder.connect_clicked({
+        let fraca = fraca.clone();
+        move |_| {
+            if let Some(s) = fraca.upgrade() {
+                s.esconder_dados();
+            }
+        }
+    });
+    barra.perguntar.connect_clicked({
+        let fraca = fraca.clone();
+        move |_| {
+            if let Some(s) = fraca.upgrade() {
+                // O mesmo botão abre e fecha o painel.
+                if !s.fechar_painel_ia() {
+                    s.abrir_painel_ia(None);
+                }
+            }
+        }
+    });
+    barra.traduzir.connect_clicked({
+        let fraca = fraca.clone();
+        move |_| {
+            if let Some(s) = fraca.upgrade() {
+                s.abrir_painel_ia(Some(Pedido::do_atalho(Atalho::Traduzir)));
+            }
+        }
+    });
 
     ligar_ferramentas(fraca, &ferramentas);
     ligar_texto(fraca, &texto);
+    ligar_painel(fraca, idx, &painel);
 
     // Mouse: arrastar com o botão esquerdo escolhe, move e redimensiona a área (ou desenha, com uma
     // ferramenta de desenho); o direito desfaz a seleção.
@@ -961,6 +1109,7 @@ fn construir_janela(
         barra,
         ferramentas,
         texto,
+        painel,
         editor,
         textura_original: textura,
         quadro,

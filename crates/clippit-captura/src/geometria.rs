@@ -517,6 +517,71 @@ pub fn posicionar_etiqueta(sel: &Retangulo, etiqueta: (f64, f64), limite: &Retan
     Ponto::novo(x, y)
 }
 
+/// Onde pôr o painel da IA (largo, com texto). A ordem de preferência: colado a uma das barras (embaixo da de
+/// ações, de preferência, com a borda direita alinhada à dela), depois colado à seleção e por fim ao lado das
+/// barras; vale o primeiro lugar em que o painel caiba inteiro na tela sem cobrir a seleção nem as barras
+/// (`ocupados`). Se a seleção ocupa quase a tela toda, o painel vai por dentro dela, no canto de baixo, saindo
+/// do caminho das barras: ele nunca fica fora da tela.
+pub fn posicionar_painel(
+    sel: &Retangulo,
+    painel: (f64, f64),
+    ocupados: &[Retangulo],
+    limite: &Retangulo,
+) -> Retangulo {
+    let (largura, altura) = painel;
+    let x_maximo = (limite.direita() - largura).max(limite.x);
+    let y_maximo = (limite.baixo() - altura).max(limite.y);
+    // Puxa para dentro da tela; se isso o empurra para cima de algo, o candidato é descartado abaixo.
+    let em = |x: f64, y: f64| {
+        Retangulo::novo(
+            x.clamp(limite.x, x_maximo),
+            y.clamp(limite.y, y_maximo),
+            largura,
+            altura,
+        )
+    };
+    let livre = |r: &Retangulo| !r.cruza(sel) && !ocupados.iter().any(|o| r.cruza(o));
+
+    // Empilhado: embaixo e em cima de cada coisa, com a borda direita alinhada à dela.
+    let empilhados = ocupados.iter().chain([sel]).flat_map(|o| {
+        let x = o.direita() - largura;
+        [
+            em(x, o.baixo() + MARGEM_BARRA),
+            em(x, o.y - MARGEM_BARRA - altura),
+        ]
+    });
+    // Lado a lado: à direita e à esquerda de cada coisa, com o topo alinhado ao dela.
+    let lado_a_lado = ocupados.iter().chain([sel]).flat_map(|o| {
+        [
+            em(o.direita() + MARGEM_BARRA, o.y),
+            em(o.x - MARGEM_BARRA - largura, o.y),
+        ]
+    });
+    // As barras vêm antes da seleção, e a de ações antes das outras (é a ordem de `ocupados`).
+    let mut candidatos: Vec<Retangulo> = empilhados.chain(lado_a_lado).collect();
+    // O painel tem de caber na tela de fato (só deixa de caber quando a tela é menor que ele).
+    candidatos.retain(|c| {
+        c.x >= limite.x
+            && c.y >= limite.y
+            && c.direita() <= limite.direita()
+            && c.baixo() <= limite.baixo()
+    });
+    if let Some(achado) = candidatos.into_iter().find(livre) {
+        return achado;
+    }
+
+    // Por dentro: no canto de baixo à direita da seleção, saindo do caminho das barras.
+    let mut dentro = em(
+        sel.direita() - largura - MARGEM_BARRA,
+        sel.baixo() - altura - MARGEM_BARRA,
+    );
+    for o in ocupados {
+        let desviado = desviar(dentro, o, limite);
+        dentro = em(desviado.x, desviado.y);
+    }
+    dentro
+}
+
 /// Onde ficam a etiqueta de tamanho e as barras em volta de uma seleção.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Disposicao {
@@ -992,5 +1057,107 @@ mod testes {
         let na_ponta = Retangulo::novo(980.0, 100.0, 20.0, 100.0);
         let pos = posicionar_etiqueta(&na_ponta, (90.0, 24.0), &TELA);
         assert_eq!(pos.x, 910.0);
+    }
+
+    const PAINEL: (f64, f64) = (420.0, 200.0);
+
+    /// A disposição normal das barras de uma seleção, como a sessão faz.
+    fn barras(sel: &Retangulo) -> Vec<Retangulo> {
+        let d = dispor(sel, (90.0, 24.0), (240.0, 44.0), Some((40.0, 330.0)), &TELA);
+        vec![d.acoes, d.ferramentas.unwrap(), d.etiqueta]
+    }
+
+    fn painel_para(sel: &Retangulo) -> (Retangulo, Vec<Retangulo>) {
+        let ocupados = barras(sel);
+        (posicionar_painel(sel, PAINEL, &ocupados, &TELA), ocupados)
+    }
+
+    fn confere_que_e_valido(sel: &Retangulo) {
+        let (painel, ocupados) = painel_para(sel);
+        assert!(
+            painel.x >= 0.0
+                && painel.y >= 0.0
+                && painel.direita() <= TELA.direita()
+                && painel.baixo() <= TELA.baixo(),
+            "{sel:?} → painel fora da tela: {painel:?}"
+        );
+        assert_eq!((painel.largura, painel.altura), PAINEL);
+        for o in &ocupados {
+            assert!(
+                !painel.cruza(o),
+                "{sel:?} → painel em cima de {o:?}: {painel:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn painel_fica_embaixo_da_barra_de_acoes_alinhado_a_direita() {
+        let sel = Retangulo::novo(100.0, 50.0, 500.0, 150.0);
+        let (painel, ocupados) = painel_para(&sel);
+        let acoes = ocupados[0];
+        assert_eq!(painel.direita(), acoes.direita());
+        assert_eq!(painel.y, acoes.baixo() + MARGEM_BARRA);
+        assert!(!painel.cruza(&sel));
+    }
+
+    #[test]
+    fn painel_sobe_para_cima_da_barra_quando_a_selecao_esta_embaixo() {
+        // A barra de ações vai para cima da seleção (não cabe embaixo) e o painel fica acima dela.
+        let sel = Retangulo::novo(100.0, 400.0, 500.0, 190.0);
+        let (painel, ocupados) = painel_para(&sel);
+        let acoes = ocupados[0];
+        assert!(acoes.baixo() <= sel.y, "a barra está acima da seleção");
+        assert!(painel.baixo() <= acoes.y, "{painel:?} {acoes:?}");
+        confere_que_e_valido(&sel);
+    }
+
+    #[test]
+    fn painel_vai_para_o_lado_quando_nao_cabe_nem_acima_nem_abaixo() {
+        // Seleção alta e estreita no meio da tela: sobra espaço dos lados.
+        let sel = Retangulo::novo(300.0, 10.0, 160.0, 580.0);
+        let (painel, _) = painel_para(&sel);
+        assert!(!painel.cruza(&sel), "{painel:?}");
+        confere_que_e_valido(&sel);
+    }
+
+    #[test]
+    fn painel_com_a_selecao_na_tela_toda_vai_por_dentro_sem_cobrir_as_barras() {
+        let sel = Retangulo::novo(0.0, 0.0, 1000.0, 600.0);
+        let (painel, ocupados) = painel_para(&sel);
+        assert!(sel.contem(Ponto::novo(painel.x, painel.y)));
+        confere_que_e_valido(&sel);
+        assert!(ocupados.iter().all(|o| !painel.cruza(o)));
+    }
+
+    #[test]
+    fn painel_nunca_sai_da_tela_nem_cobre_barras_em_varias_selecoes() {
+        let selecoes = [
+            Retangulo::novo(100.0, 100.0, 300.0, 60.0),
+            Retangulo::novo(500.0, 400.0, 200.0, 40.0),
+            Retangulo::novo(10.0, 10.0, 50.0, 50.0),
+            Retangulo::novo(700.0, 100.0, 290.0, 90.0),
+            Retangulo::novo(0.0, 0.0, 1000.0, 300.0),
+            Retangulo::novo(0.0, 300.0, 1000.0, 300.0),
+            Retangulo::novo(200.0, 100.0, 600.0, 400.0),
+            Retangulo::novo(900.0, 500.0, 100.0, 100.0),
+        ];
+        for sel in &selecoes {
+            confere_que_e_valido(sel);
+        }
+    }
+
+    #[test]
+    fn painel_maior_que_a_tela_fica_no_canto_sem_estourar() {
+        let pequena = Retangulo::novo(0.0, 0.0, 300.0, 200.0);
+        let sel = Retangulo::novo(10.0, 10.0, 100.0, 100.0);
+        let painel = posicionar_painel(&sel, (420.0, 260.0), &[], &pequena);
+        assert_eq!((painel.x, painel.y), (0.0, 0.0));
+    }
+
+    #[test]
+    fn painel_sem_barras_vai_embaixo_da_selecao() {
+        let sel = Retangulo::novo(100.0, 50.0, 400.0, 100.0);
+        let painel = posicionar_painel(&sel, PAINEL, &[], &TELA);
+        assert_eq!(painel, Retangulo::novo(500.0 - 420.0, 158.0, 420.0, 200.0));
     }
 }
