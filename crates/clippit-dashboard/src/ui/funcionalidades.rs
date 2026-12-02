@@ -36,10 +36,15 @@ fn rotulo_abrir(destino: Destino) -> String {
         Destino::Geral => t!("dash.guia.abrir_geral"),
         Destino::Lancador => t!("dash.guia.abrir_lancador"),
         Destino::Atalhos => t!("dash.guia.abrir_atalhos"),
+        Destino::AtalhosFixas => t!("dash.guia.abrir_teclas_fixas"),
         Destino::Privacidade => t!("dash.guia.abrir_privacidade"),
+        Destino::PrivacidadeRegras => t!("dash.guia.abrir_regras"),
         Destino::PrivacidadeCofre => t!("dash.guia.abrir_cofre"),
         Destino::Escrita => t!("dash.guia.abrir_escrita"),
         Destino::Ia => t!("dash.guia.abrir_ia"),
+        Destino::IaModelos => t!("dash.guia.abrir_modelos"),
+        Destino::IaNuvem => t!("dash.guia.abrir_nuvem"),
+        Destino::IaAgentes => t!("dash.guia.abrir_agentes"),
         Destino::IaAssistente => t!("dash.guia.abrir_assistente"),
         Destino::IaDocumentos => t!("dash.guia.abrir_documentos"),
         Destino::EscritaDesempenho => t!("dash.guia.abrir_desempenho"),
@@ -63,6 +68,18 @@ fn grupos() -> Vec<Grupo> {
                         "dash.guia.lancador_passo3",
                     ],
                     abrir: None,
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.teclas_titulo").into_owned(),
+                    resumo: t!("dash.guia.teclas_resumo").into_owned(),
+                    teclas: vec![":".into(), ";".into(), ">".into(), "?".into()],
+                    passos: passos![
+                        "dash.guia.teclas_passo1",
+                        "dash.guia.teclas_passo2",
+                        "dash.guia.teclas_passo3",
+                        "dash.guia.teclas_passo4",
+                    ],
+                    abrir: Some(Destino::AtalhosFixas),
                 },
                 Funcionalidade {
                     titulo: t!("dash.guia.contas_titulo").into_owned(),
@@ -168,6 +185,31 @@ fn grupos() -> Vec<Grupo> {
                     abrir: None,
                 },
                 Funcionalidade {
+                    titulo: t!("dash.guia.regras_titulo").into_owned(),
+                    resumo: t!("dash.guia.regras_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos![
+                        "dash.guia.regras_passo1",
+                        "dash.guia.regras_passo2",
+                        "dash.guia.regras_passo3",
+                        "dash.guia.regras_passo4",
+                    ],
+                    abrir: Some(Destino::PrivacidadeRegras),
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.protecao_titulo").into_owned(),
+                    resumo: t!("dash.guia.protecao_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos![
+                        "dash.guia.protecao_passo1",
+                        "dash.guia.protecao_passo2",
+                        "dash.guia.protecao_passo3",
+                        "dash.guia.protecao_passo4",
+                        "dash.guia.protecao_passo5",
+                    ],
+                    abrir: Some(Destino::Privacidade),
+                },
+                Funcionalidade {
                     titulo: t!("dash.guia.cofre_titulo").into_owned(),
                     resumo: t!("dash.guia.cofre_resumo").into_owned(),
                     teclas: vec!["{cofre}".into()],
@@ -175,6 +217,7 @@ fn grupos() -> Vec<Grupo> {
                         "dash.guia.cofre_passo1",
                         "dash.guia.cofre_passo2",
                         "dash.guia.cofre_passo3",
+                        "dash.guia.cofre_passo4",
                     ],
                     abrir: Some(Destino::PrivacidadeCofre),
                 },
@@ -211,18 +254,11 @@ fn grupos() -> Vec<Grupo> {
                     ],
                     abrir: Some(Destino::Geral),
                 },
-                Funcionalidade {
-                    titulo: t!("dash.guia.ocr_regiao_titulo").into_owned(),
-                    resumo: t!("dash.guia.ocr_regiao_resumo").into_owned(),
-                    teclas: vec!["{ocr_regiao}".into()],
-                    passos: passos![
-                        "dash.guia.ocr_regiao_passo1",
-                        "dash.guia.ocr_regiao_passo2",
-                        "dash.guia.ocr_regiao_passo3",
-                        "dash.guia.ocr_regiao_passo4",
-                    ],
-                    abrir: Some(Destino::Geral),
-                },
+            ],
+        },
+        Grupo {
+            titulo: t!("dash.guia.grupo_tela").into_owned(),
+            itens: vec![
                 Funcionalidade {
                     titulo: t!("dash.guia.captura_titulo").into_owned(),
                     resumo: t!("dash.guia.captura_resumo").into_owned(),
@@ -233,6 +269,20 @@ fn grupos() -> Vec<Grupo> {
                         "dash.guia.captura_passo3",
                         "dash.guia.captura_passo4",
                         "dash.guia.captura_passo5",
+                        "dash.guia.captura_passo6",
+                        "dash.guia.captura_passo7",
+                    ],
+                    abrir: Some(Destino::Geral),
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.ocr_regiao_titulo").into_owned(),
+                    resumo: t!("dash.guia.ocr_regiao_resumo").into_owned(),
+                    teclas: vec!["{ocr_regiao}".into()],
+                    passos: passos![
+                        "dash.guia.ocr_regiao_passo1",
+                        "dash.guia.ocr_regiao_passo2",
+                        "dash.guia.ocr_regiao_passo3",
+                        "dash.guia.ocr_regiao_passo4",
                     ],
                     abrir: Some(Destino::Geral),
                 },
@@ -250,6 +300,7 @@ fn grupos() -> Vec<Grupo> {
                         "dash.guia.chat_ia_passo2",
                         "dash.guia.chat_ia_passo3",
                         "dash.guia.chat_ia_passo4",
+                        "dash.guia.chat_ia_passo5",
                     ],
                     abrir: Some(Destino::Ia),
                 },
@@ -275,6 +326,29 @@ fn grupos() -> Vec<Grupo> {
                         "dash.guia.comandos_passo1",
                         "dash.guia.comandos_passo2",
                         "dash.guia.comandos_passo3",
+                        "dash.guia.comandos_passo4",
+                    ],
+                    abrir: None,
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.segundo_plano_titulo").into_owned(),
+                    resumo: t!("dash.guia.segundo_plano_resumo").into_owned(),
+                    teclas: vec!["{fechar}".into(), "{parar}".into()],
+                    passos: passos![
+                        "dash.guia.segundo_plano_passo1",
+                        "dash.guia.segundo_plano_passo2",
+                        "dash.guia.segundo_plano_passo3",
+                    ],
+                    abrir: None,
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.atividade_titulo").into_owned(),
+                    resumo: t!("dash.guia.atividade_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos![
+                        "dash.guia.atividade_passo1",
+                        "dash.guia.atividade_passo2",
+                        "dash.guia.atividade_passo3",
                     ],
                     abrir: None,
                 },
@@ -298,7 +372,7 @@ fn grupos() -> Vec<Grupo> {
                 Funcionalidade {
                     titulo: t!("dash.guia.ditado_global_titulo").into_owned(),
                     resumo: t!("dash.guia.ditado_global_resumo").into_owned(),
-                    teclas: vec!["{ditado_global}".into(), "{ditar_ia}".into()],
+                    teclas: vec!["{ditado_global}".into()],
                     passos: passos![
                         "dash.guia.ditado_global_passo1",
                         "dash.guia.ditado_global_passo2",
@@ -317,6 +391,55 @@ fn grupos() -> Vec<Grupo> {
                     ],
                     abrir: Some(Destino::IaDocumentos),
                 },
+                Funcionalidade {
+                    titulo: t!("dash.guia.modelo_funcao_titulo").into_owned(),
+                    resumo: t!("dash.guia.modelo_funcao_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos![
+                        "dash.guia.modelo_funcao_passo1",
+                        "dash.guia.modelo_funcao_passo2",
+                        "dash.guia.modelo_funcao_passo3",
+                        "dash.guia.modelo_funcao_passo4",
+                    ],
+                    abrir: Some(Destino::Ia),
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.modelos_locais_titulo").into_owned(),
+                    resumo: t!("dash.guia.modelos_locais_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos![
+                        "dash.guia.modelos_locais_passo1",
+                        "dash.guia.modelos_locais_passo2",
+                        "dash.guia.modelos_locais_passo3",
+                        "dash.guia.modelos_locais_passo4",
+                    ],
+                    abrir: Some(Destino::IaModelos),
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.nuvem_titulo").into_owned(),
+                    resumo: t!("dash.guia.nuvem_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos![
+                        "dash.guia.nuvem_passo1",
+                        "dash.guia.nuvem_passo2",
+                        "dash.guia.nuvem_passo3",
+                        "dash.guia.nuvem_passo4",
+                        "dash.guia.nuvem_passo5",
+                    ],
+                    abrir: Some(Destino::IaNuvem),
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.mcp_titulo").into_owned(),
+                    resumo: t!("dash.guia.mcp_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos![
+                        "dash.guia.mcp_passo1",
+                        "dash.guia.mcp_passo2",
+                        "dash.guia.mcp_passo3",
+                        "dash.guia.mcp_passo4",
+                    ],
+                    abrir: Some(Destino::IaAgentes),
+                },
             ],
         },
         Grupo {
@@ -330,6 +453,9 @@ fn grupos() -> Vec<Grupo> {
                         "dash.guia.corretor_passo1",
                         "dash.guia.corretor_passo2",
                         "dash.guia.corretor_passo3",
+                        "dash.guia.corretor_passo4",
+                        "dash.guia.corretor_passo5",
+                        "dash.guia.corretor_passo6",
                     ],
                     abrir: Some(Destino::Escrita),
                 },
@@ -391,6 +517,28 @@ fn grupos() -> Vec<Grupo> {
                         "dash.guia.privacidade_passo5",
                     ],
                     abrir: Some(Destino::Privacidade),
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.indicador_titulo").into_owned(),
+                    resumo: t!("dash.guia.indicador_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos![
+                        "dash.guia.indicador_passo1",
+                        "dash.guia.indicador_passo2",
+                        "dash.guia.indicador_passo3",
+                    ],
+                    abrir: None,
+                },
+                Funcionalidade {
+                    titulo: t!("dash.guia.fora_gnome_titulo").into_owned(),
+                    resumo: t!("dash.guia.fora_gnome_resumo").into_owned(),
+                    teclas: Vec::new(),
+                    passos: passos![
+                        "dash.guia.fora_gnome_passo1",
+                        "dash.guia.fora_gnome_passo2",
+                        "dash.guia.fora_gnome_passo3",
+                    ],
+                    abrir: None,
                 },
             ],
         },
@@ -637,6 +785,80 @@ mod tests {
                                 f.titulo
                             );
                         }
+                    }
+                }
+            });
+        }
+    }
+
+    /// Quando não acha a chave, o `t!` devolve a própria chave (às vezes com o idioma na frente). Os cartões
+    /// usam chaves escritas dentro do `passos!`, que o teste de i18n não enxerga; este teste enxerga.
+    #[test]
+    fn nenhum_texto_do_guia_ficou_sem_traducao() {
+        for idioma in ["pt", "en"] {
+            com_idioma(idioma, || {
+                for grupo_dados in grupos() {
+                    assert!(
+                        !grupo_dados.titulo.contains("dash.guia"),
+                        "grupo sem tradução: {} ({idioma})",
+                        grupo_dados.titulo
+                    );
+                    for f in &grupo_dados.itens {
+                        for texto in textos_da_funcionalidade(f) {
+                            assert!(
+                                !texto.contains("dash.guia"),
+                                "texto sem tradução: {texto} ({idioma})"
+                            );
+                        }
+                        if let Some(destino) = f.abrir {
+                            let rotulo = rotulo_abrir(destino);
+                            assert!(
+                                !rotulo.contains("dash.guia"),
+                                "rótulo sem tradução: {rotulo} ({idioma})"
+                            );
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    /// `rotulo_abrir` cai em "Abrir Geral" para o que não conhece; só Geral pode terminar assim de propósito.
+    #[test]
+    fn cada_botao_abrir_do_guia_tem_o_rotulo_do_seu_destino() {
+        for idioma in ["pt", "en"] {
+            com_idioma(idioma, || {
+                let geral = rotulo_abrir(Destino::Geral);
+                for grupo_dados in grupos() {
+                    for f in &grupo_dados.itens {
+                        let Some(destino) = f.abrir else { continue };
+                        if destino != Destino::Geral {
+                            assert_ne!(
+                                rotulo_abrir(destino),
+                                geral,
+                                "\"{}\" abre {destino:?} mas o botão diz \"{geral}\" ({idioma})",
+                                f.titulo
+                            );
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    /// Dois cartões com o mesmo título confundem a busca e quem lê.
+    #[test]
+    fn os_titulos_do_guia_nao_se_repetem() {
+        for idioma in ["pt", "en"] {
+            com_idioma(idioma, || {
+                let mut vistos = HashSet::new();
+                for grupo_dados in grupos() {
+                    for f in &grupo_dados.itens {
+                        assert!(
+                            vistos.insert(f.titulo.clone()),
+                            "título repetido no guia: \"{}\" ({idioma})",
+                            f.titulo
+                        );
                     }
                 }
             });
