@@ -71,7 +71,11 @@ quando o GNOME não está rodando; no Nix, use `programs.clippit.quickshell = tr
 - O `clippit-shell` sobe a interface (o serviço de usuário `clippit-shell` faz isso ao entrar). Ele registra
   Alt+Espaço, Alt+C, Alt+I, Alt+A, Alt+K e Ctrl+Shift+E no Hyprland ou no Sway sozinho, de novo a cada recarga da
   configuração. No niri, ligue as teclas na configuração dele a `clippit-shell lancador`, `historico`, `ia`,
-  `acoes`, `assistente` e `modo_jogo`.
+  `acoes`, `assistente`, `modo_jogo` e `captura`.
+- A captura de tela (`Alt+P`, opcional: `captura = true`) é um programa à parte, o `clippit-captura`, e por isso
+  funciona igual em qualquer lugar: o Clippit pega a tecla sozinho no GNOME, no Hyprland e no Sway. No niri, no KDE e
+  no X11, ligue a tecla que quiser a `clippit-captura` (ou `clippit-shell captura`) na sua própria configuração; ali
+  ele tira a foto com o `grim` nos compositores wlroots e com o portal do desktop nos demais.
 - O `clippit-wl` lê e edita o campo de texto em foco (input-method-v2) e desenha o selo ao lado do cursor. Só um
   método de entrada roda por vez: não funciona junto com fcitx5 ou ibus.
 - Precisa de `quickshell`, `wtype`, `grim`, `wl-clipboard` (o pacote do Nix já traz).

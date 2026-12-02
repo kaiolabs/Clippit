@@ -55,6 +55,9 @@ ShellRoot {
         function modo_jogo(): void {
             assistenteRoot.toggleGameMode();
         }
+        function captura(): void {
+            lancadorRoot.captura();
+        }
         function estado(): string {
             return JSON.stringify({compositor: Compositor.kind, ime: Ime.available, aberto: lancadorRoot.open, tela: lancadorRoot.view,
                 corretor: corretor.state_, selo: corretor.badgeShown, trabalhando: corretor.working, fila: corretor.queue.length,

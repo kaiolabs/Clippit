@@ -74,8 +74,12 @@ itself when GNOME isn't running; with Nix, set `programs.clippit.quickshell = tr
 
 - `clippit-shell` starts it (the `clippit-shell` user service does it at login). It registers Alt+Space, Alt+C,
   Alt+I, Alt+A, Alt+K and Ctrl+Shift+E with Hyprland or Sway by itself, again after every config reload.
-  On niri, bind the keys in its config to `clippit-shell lancador`, `historico`, `ia`, `acoes`, `assistente`
-  and `modo_jogo`.
+  On niri, bind the keys in its config to `clippit-shell lancador`, `historico`, `ia`, `acoes`, `assistente`,
+  `modo_jogo` and `captura`.
+- The screenshot tool (`Alt+P`, opt-in with `captura = true`) is a program of its own, `clippit-captura`, so it works
+  the same everywhere: Clippit takes the key by itself on GNOME, Hyprland and Sway. On niri, KDE and X11 bind any key
+  to `clippit-captura` (or `clippit-shell captura`) in your own config; there it takes the picture with `grim` on
+  wlroots compositors and with the desktop portal everywhere else.
 - `clippit-wl` reads and edits the focused text field (input-method-v2) and draws the badge next to the
   cursor. Only one input method can run at a time: it doesn't work together with fcitx5 or ibus.
 - Needs `quickshell`, `wtype`, `grim`, `wl-clipboard` (the Nix package brings them).

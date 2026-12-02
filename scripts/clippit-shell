@@ -3,7 +3,7 @@
 # faz isso é a extensão.
 #   clippit-shell                  → sobe a interface (o serviço clippit-shell.service roda isto)
 #   clippit-shell key '<Alt>space' → um atalho foi apertado (o compositor chama)
-#   clippit-shell lancador|ia|historico|acoes|assistente|modo_jogo
+#   clippit-shell lancador|ia|historico|acoes|assistente|modo_jogo|captura
 dir="${CLIPPIT_QUICKSHELL:-}"
 if [ -z "$dir" ]; then
     base="$(dirname "$(readlink -f "$0")")"

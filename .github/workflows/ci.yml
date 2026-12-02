@@ -113,6 +113,9 @@ jobs:
       - name: OCR by region (selection geometry and notification preview)
         run: node scripts/test-ocrregiao.mjs
 
+      - name: Screenshot (Alt+P) trigger, work folder and photo manifest
+        run: node scripts/test-captura.mjs
+
       - name: Developer toolbox (launcher ">" prefix)
         run: node scripts/test-devtools.mjs
 

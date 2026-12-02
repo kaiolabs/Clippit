@@ -15,6 +15,10 @@
 #   GNOME_HEADLESS_SMOKE_CONTINUAR=1 — a fumaça não para na primeira seção que falha: roda as seguintes e lista todas
 #     as que falharam no fim (continua saindo com erro). Para os canários, que querem saber o que funciona em cada
 #     versão do GNOME.
+#   GNOME_HEADLESS_SECOES — quais seções a fumaça roda, na ordem (padrão "_turno_fundo _ditado_ocr _captura _cofre"); para
+#     repetir só a que se está mexendo, por exemplo GNOME_HEADLESS_SECOES=_captura
+#   GNOME_HEADLESS_MONITOR — monitores virtuais, um tamanho por palavra (padrão 1280x800): "2560x1600" dá para testar escala 2 e
+#     "1280x800 1024x768" sobe dois monitores lado a lado (a captura de tela, que tem uma janela por monitor)
 #   GNOME_HEADLESS_GDB=1 — sobe o Shell sob o gdb em lote (precisa do gdb), que imprime no shell.log como ele terminou e
 #     a pilha de quem caiu. Só para investigar um Shell que morre sem dizer por quê.
 #
@@ -29,8 +33,8 @@
 #     sistema real: antes cada shell ativava PackageKit e GeoClue na máquina);
 #   - só aceita base em /tmp ou /var/tmp (o `start` faz rm -rf da base);
 #   - o PATH do Shell de teste não tem nada que more na casa de verdade (nem ~/.local/bin com as ferramentas instaladas) e
-#     clippit-busca, clippit-cofre, clippit-correct, pw-record e tesseract são falsos (em scripts/tests/gnome/): nenhum
-#     banco, microfone ou cofre de ninguém é aberto.
+#     clippit-busca, clippit-captura, clippit-cofre, clippit-correct, pw-record e tesseract são falsos (em
+#     scripts/tests/gnome/): nenhum banco, microfone, cofre ou tela de ninguém é aberto.
 #   GNOME_HEADLESS_MAX_SEC (1500) — prazo de vida de cada base
 #   GNOME_HEADLESS_MEM_MAX (3G) — teto de memória da base (sem swap); GNOME_HEADLESS_CPU_QUOTA (300%)
 #   GNOME_HEADLESS_MAX_INSTANCES (2) — shells de teste vivos ao mesmo tempo
@@ -384,6 +388,8 @@ _start() {
   install -m 755 "$ROOT/scripts/tests/gnome/clippit-cofre-falso.py" "$BASE/home/.local/bin/clippit-cofre"
   # A busca também é de mentira (anota os argumentos e devolve lista vazia): nenhum banco de ninguém é aberto.
   install -m 755 "$ROOT/scripts/tests/gnome/clippit-busca-falso.sh" "$BASE/home/.local/bin/clippit-busca"
+  # A captura de tela também (só anota que o Alt+P a chamou): nenhuma janela de verdade abre durante a fumaça.
+  install -m 755 "$ROOT/scripts/tests/gnome/clippit-captura-falso.sh" "$BASE/home/.local/bin/clippit-captura"
   # Cópia da extensão (não link): mexer nos arquivos do repositório durante a fumaça não recarrega o Shell de teste.
   cp -a "$(realpath "$EXT")" "$BASE/data/gnome-shell/extensions/clippit-corretor@clippit"
   local major
@@ -446,9 +452,13 @@ KF
     if [ "${GNOME_HEADLESS_GDB:-}" = 1 ]; then
       depurador=(gdb -q -batch -ex 'set pagination off' -ex 'set confirm off' -ex run -ex 'bt 30' --args)
     fi
+    local monitores=() tamanho
+    for tamanho in ${GNOME_HEADLESS_MONITOR:-1280x800}; do
+      monitores+=(--virtual-monitor "$tamanho")
+    done
     setsid nohup ${_SEM_GPU[@]+"${_SEM_GPU[@]}"} bash -c 'echo $$ >"$1"; shift; exec "$@"' _ "$BASE/shell.pid" \
       stdbuf -oL -eL ${depurador[@]+"${depurador[@]}"} "$GNOME_SHELL_BIN" --wayland --headless --no-x11 --unsafe-mode \
-      --virtual-monitor 1280x800 \
+      "${monitores[@]}" \
       > "$BASE/shell.log" 2>&1 &
   )
   if [ -z "${GNOME_HEADLESS_DENTRO_DO_ESCOPO:-}" ]; then
@@ -788,6 +798,91 @@ _ditado_ocr() {
   _log_failures "$BASE/ditado-ocr-tail.log" "ditado global e OCR por região" || return 1
 }
 
+# Chama com.clippit.Lancador.Capturar(pasta) no Shell do teste e imprime a resposta (ou o erro do D-Bus).
+_dbus_capturar() {
+  local BASE="$1" pasta="$2"
+  # shellcheck disable=SC1090
+  . "$BASE/env.sh"
+  XDG_RUNTIME_DIR="$BASE/runtime" gdbus call --session --dest com.clippit.Lancador --object-path /com/clippit/Lancador \
+    --method com.clippit.Lancador.Capturar "$pasta"
+}
+
+# Captura de tela (Alt+P), com o clippit-captura falso: a tecla só fica reservada com `captura = true`, o Alt+P de
+# verdade (teclado virtual) chama o programa, e o D-Bus Capturar entrega uma foto por monitor e recusa qualquer
+# pasta que não seja a dele.
+_captura() {
+  local BASE="$1" log="$BASE/shell.log" mark0 i ev n ruim
+  local chamadas="$BASE/runtime/clippit-captura-falso/chamadas.log"
+  local trabalho="$BASE/runtime/clippit-captura" pasta="$BASE/runtime/clippit-captura/fumaca" alvo="$BASE/captura-alvo"
+  mark0="$(_marca "$log")"
+  rm -rf "$BASE/runtime/clippit-captura-falso" "$trabalho" "$alvo"
+
+  # Desligada por padrão: a tecla continua livre para os outros programas.
+  _conf "$BASE" 'captura = false'
+  _esperar_atalhos "$BASE" 'captura=0' || return 1
+  _conf "$BASE" 'captura = true'
+  _esperar_atalhos "$BASE" 'captura=1' || return 1
+
+  # Alt+P de verdade: a tecla reservada chama o programa.
+  _exigir_ok "$BASE" captura-tecla.js 's/__TECLA__/KEY_p/; s/__MODS__/KEY_Alt_L/' || return 1
+  for i in $(seq 1 20); do
+    grep -qs '^chamado' "$chamadas" && break
+    sleep 0.5
+  done
+  grep -qs '^chamado args= ' "$chamadas" || { echo "smoke: o Alt+P não chamou o clippit-captura" >&2; return 1; }
+
+  # Uma foto por monitor, em PNG de uso só do dono, e o manifesto que o programa lê.
+  mkdir -p -m 700 "$trabalho" "$pasta"
+  ev="$(_dbus_capturar "$BASE" "$pasta" 2>&1)" || { echo "smoke: Capturar falhou: $ev" >&2; return 1; }
+  python3 - "$ev" "$pasta" <<'PY' || { echo "smoke: o manifesto ou os PNG da captura estão errados: $ev" >&2; return 1; }
+import ast, json, os, stat, struct, sys
+
+bruto, pasta = sys.argv[1], sys.argv[2]
+itens = json.loads(ast.literal_eval(bruto.strip())[0])
+if not itens:
+    sys.exit("manifesto vazio")
+for i, item in enumerate(itens):
+    if item["arquivo"] != f"{pasta}/mon{i}.png":
+        sys.exit(f"arquivo inesperado: {item['arquivo']}")
+    if item["largura"] <= 0 or item["altura"] <= 0 or item["escala"] <= 0:
+        sys.exit(f"tamanho ou escala inválidos: {item}")
+    modo = stat.S_IMODE(os.stat(item["arquivo"]).st_mode)
+    if modo != 0o600:
+        sys.exit(f"{item['arquivo']} está com modo {modo:o}, não 600")
+    with open(item["arquivo"], "rb") as f:
+        cabecalho = f.read(24)
+    if cabecalho[:8] != b"\x89PNG\r\n\x1a\n":
+        sys.exit(f"{item['arquivo']} não é um PNG")
+    largura, altura = struct.unpack(">II", cabecalho[16:24])
+    if largura < item["largura"] or altura < item["altura"]:
+        sys.exit(f"o PNG ({largura}x{altura}) é menor que o monitor ({item['largura']}x{item['altura']})")
+PY
+
+  # Só a pasta de trabalho do programa: nada de outro lugar, de "..", de subpasta nem de link que aponte para fora.
+  mkdir -p "$alvo"
+  ln -s "$alvo" "$trabalho/enlace"
+  for ruim in "$alvo" "$trabalho/../captura-alvo" "$trabalho/enlace" "$pasta/sub" "$trabalho" "$trabalho/inexistente"; do
+    if ev="$(_dbus_capturar "$BASE" "$ruim" 2>&1)"; then
+      echo "smoke: Capturar aceitou a pasta $ruim: $ev" >&2
+      return 1
+    fi
+  done
+  [ -z "$(ls -A "$alvo")" ] || { echo "smoke: Capturar escreveu fora da pasta de trabalho dele" >&2; return 1; }
+
+  # Desligar solta a tecla na hora: o Alt+P deixa de chamar o programa.
+  _conf "$BASE" 'captura = false'
+  _esperar_atalhos "$BASE" 'captura=0' || return 1
+  n="$(wc -l < "$chamadas")"
+  _exigir_ok "$BASE" captura-tecla.js 's/__TECLA__/KEY_p/; s/__MODS__/KEY_Alt_L/' || return 1
+  sleep 1.5
+  [ "$(wc -l < "$chamadas")" = "$n" ] || { echo "smoke: o Alt+P chamou o programa com a captura desligada" >&2; return 1; }
+
+  rm -rf "$trabalho" "$alvo"
+  sleep 0.5
+  tail -n +"$mark0" "$log" >"$BASE/captura-tail.log"
+  _log_failures "$BASE/captura-tail.log" "captura de tela" || return 1
+}
+
 _smoke() {
   local BASE="$1" log="$BASE/shell.log"
   if [ ! -f "$BASE/env.sh" ]; then
@@ -828,7 +923,7 @@ _smoke() {
   # canários do CI, onde o que interessa é saber o que funciona em cada versão do GNOME) as seguintes ainda rodam e o
   # fim lista todas as que falharam; o resultado continua sendo falha.
   local secao falhas=""
-  for secao in _turno_fundo _ditado_ocr _cofre; do
+  for secao in ${GNOME_HEADLESS_SECOES:-_turno_fundo _ditado_ocr _captura _cofre}; do
     if ! "$secao" "$BASE"; then
       falhas="$falhas ${secao#_}"
       [ "${GNOME_HEADLESS_SMOKE_CONTINUAR:-0}" = 1 ] || break
@@ -849,8 +944,8 @@ _limpar_secao() {
   ev="$(_eval "$(_ler_js secao-limpar.js)" "$BASE" 2>&1 || true)"
   grep -q '"OK"' <<<"$ev" || echo "smoke: limpeza entre seções não confirmou: $ev" >&2
   # Apagar o arquivo não faz o Shell soltar as teclas (ele só relê quando o arquivo muda): reescreve desligado.
-  _conf "$BASE" 'ditado_global = false' 'ocr_regiao = false'
-  _esperar_atalhos "$BASE" 'ditado=0 ocr=0' || true
+  _conf "$BASE" 'ditado_global = false' 'ocr_regiao = false' 'captura = false'
+  _esperar_atalhos "$BASE" 'ditado=0 ocr=0 captura=0' || true
 }
 
 # Espera até o cofre-estado.js bater no padrão (ex.: modo=lista).

@@ -134,7 +134,7 @@ function confValue(key, fallback) {
 // @shortcuts:begin (o scripts/test-shortcuts.mjs testa este trecho)
 const SHORTCUTS = {
     lancador: '<Alt>space', ia: '<Alt>i', acoes: '<Alt>a', assistente: '<Alt>k', modo_jogo: '<Control><Shift>e',
-    ocr_regiao: '<Control><Alt>r',
+    ocr_regiao: '<Control><Alt>r', captura: '<Alt>p',
     sugestoes: '<Alt>o', aplicar: '<Alt>s', ajuste: '<Alt>f', emoji: '<Alt>e', snippets: '<Alt>semicolon',
     fila_modo: '<Alt>q', fila_proximo: '<Alt>n',
     ditado_global: '<Control><Alt>v', ditar_ia: 'desligado',
@@ -293,11 +293,13 @@ function setGrab(owner, field, accel, want, fn, id, tag, quiet = false) {
 // Registra atalhos que podem mudar com o painel aberto: confere a cada 2 s e
 // troca na hora (sem precisar religar nada). Se o GNOME não deixou reservar (a tecla
 // estava com outro programa), tenta de novo na próxima conferida.
+// Um terceiro item opcional, `ativo()`, deixa o atalho solto enquanto devolver false: a tecla só é
+// reservada com o recurso ligado e continua livre para os outros programas com ele desligado.
 function bindShortcuts(owner, list) {
     const cur = {}, warned = {};
     const apply = () => {
-        for (const [id, fn] of list) {
-            const want = keyOf(id);
+        for (const [id, fn, ativo] of list) {
+            const want = ativo && !ativo() ? 'desligado' : keyOf(id);
             if (cur[id] === want)
                 continue;
             if (cur[id] && cur[id] !== 'desligado')
@@ -4324,6 +4326,7 @@ class Lancador {
             <method name="Print"><arg type="s" direction="in" name="onde"/><arg type="s" direction="in" name="caminho"/>
                 <arg type="s" direction="out" name="resultado"/></method>
             <method name="AreaHash"><arg type="s" direction="out" name="sha256"/></method>
+            <method name="Capturar"><arg type="s" direction="in" name="pasta"/><arg type="s" direction="out" name="json"/></method>
         </interface></node>`;
         this._dbus = Gio.DBusExportedObject.wrapJSObject(iface, {
             Abrir: tela => this.toggleView(['historico', 'ia', 'fila'].includes(tela) ? tela : 'root'),
@@ -4339,6 +4342,12 @@ class Lancador {
             PrintAsync: ([onde, caminho], inv) => {
                 this._aiPrint(onde, caminho).then(r => inv.return_value(new GLib.Variant('(s)', [r])))
                     .catch(e => inv.return_value(new GLib.Variant('(s)', [`erro: ${e.message}`])));
+            },
+            // Captura de tela (clippit-captura): uma foto por monitor para congelar a tela. Falha vira erro de
+            // D-Bus de verdade, para o programa tentar o próximo jeito de capturar.
+            CapturarAsync: ([pasta], inv) => {
+                this._aiCapturar(pasta).then(json => inv.return_value(new GLib.Variant('(s)', [json])))
+                    .catch(e => inv.return_dbus_error('org.freedesktop.DBus.Error.Failed', String(e?.message ?? e)));
             },
         });
         try {
@@ -6246,6 +6255,33 @@ class Lancador {
         }
         const tracker = Shell.WindowTracker.get_default();
         return onde === 'janela' && win ? `${tracker.get_window_app(win)?.get_name() ?? ''} — ${win.get_title() ?? ''}` : 'tela';
+    }
+
+    // Uma foto por monitor, para o clippit-captura congelar a tela. Cada PNG vai para `pasta` (que o programa
+    // criou, 0700, dentro do runtime do usuário) e o resultado é o manifesto em JSON (ver capturaManifesto).
+    // As fotos saem juntas: cada uma é gravada numa linha de execução própria, então com vários monitores
+    // o tempo é o do maior, não a soma.
+    async _aiCapturar(pasta) {
+        if (!capturaPastaValida(pasta, GLib.get_user_runtime_dir())
+            || !GLib.file_test(pasta, GLib.FileTest.IS_DIR) || GLib.file_test(pasta, GLib.FileTest.IS_SYMLINK))
+            throw new Error('pasta de trabalho inválida');
+        const monitores = Main.layoutManager.monitors.map(m => ({
+            x: m.x, y: m.y, width: m.width, height: m.height, escala: m.geometryScale,
+        }));
+        if (!monitores.length)
+            throw new Error('nenhum monitor');
+        const manifesto = capturaManifesto(monitores, pasta);
+        // O lançador (se estiver aberto) some da foto: fica transparente só durante a captura.
+        const hide = [this._panel, this._side].filter(Boolean);
+        hide.forEach(a => (a.opacity = 0));
+        try {
+            if (hide.length)
+                await sleep(180);
+            await Promise.all(monitores.map((m, i) => fotografarArea(m, manifesto[i].arquivo)));
+        } finally {
+            hide.forEach(a => (a.opacity = 255));
+        }
+        return JSON.stringify(manifesto);
     }
 
     _winOp(w, op) {
@@ -10877,6 +10913,221 @@ class OcrRegiao {
     }
 }
 
+// @captura:begin (scripts/test-captura.mjs)
+// A captura de tela (Alt+P) é um programa à parte, o clippit-captura: ele desenha a seleção, o editor e as ações
+// de IA. A extensão só reserva o atalho, abre o programa e, quando ele pede (D-Bus `Capturar`), fotografa cada
+// monitor por dentro do Shell: o único jeito de congelar a tela no GNOME sem o diálogo de permissão do portal.
+const CAPTURA_APP_ID = 'com.clippit.Captura';
+const CAPTURA_PASTA = 'clippit-captura';
+
+// A pasta de trabalho que o programa pede: só uma pasta logo abaixo de $XDG_RUNTIME_DIR/clippit-captura/.
+// Um caminho qualquer que chegue pelo D-Bus nunca é escrito (nada de `..`, de outro lugar ou de subpasta).
+function capturaPastaValida(pasta, runtime) {
+    if (typeof pasta !== 'string' || typeof runtime !== 'string' || !runtime.startsWith('/'))
+        return false;
+    const base = `${runtime.replace(/\/+$/, '')}/${CAPTURA_PASTA}/`;
+    if (!pasta.startsWith(base))
+        return false;
+    return /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(pasta.slice(base.length).replace(/\/+$/, ''));
+}
+
+// O que o programa recebe: um item por monitor, com a posição e o tamanho lógicos (os mesmos do Shell), a
+// escala e o PNG daquele monitor. A imagem pode ter mais pixels que `largura × altura` (telas HiDPI).
+function capturaManifesto(monitores, pasta) {
+    const base = pasta.replace(/\/+$/, '');
+    return monitores.map((m, i) => ({
+        x: m.x, y: m.y, largura: m.width, altura: m.height,
+        escala: m.escala > 0 ? m.escala : 1,
+        arquivo: `${base}/mon${i}.png`,
+    }));
+}
+
+// A janela da captura é a nossa? (o `app_id` do GTK vira o wm_class no Wayland)
+function capturaEhJanelaDela(wmClass) {
+    return wmClass === CAPTURA_APP_ID;
+}
+
+// Entre as janelas da captura (uma por monitor), a que está sob o ponteiro: é nela que a pessoa vai usar o teclado.
+// Sem nenhuma sob o ponteiro, a primeira.
+function capturaJanelaSobPonteiro(retangulos, x, y) {
+    const i = retangulos.findIndex(r => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
+    return i >= 0 ? i : 0;
+}
+// @captura:end
+
+// Foto de um retângulo da tela num PNG de uso só do dono (0600). Resolve quando o arquivo está pronto.
+function fotografarArea(rect, caminho) {
+    return new Promise((resolve, reject) => {
+        let stream;
+        try {
+            stream = Gio.File.new_for_path(caminho).replace(null, false, Gio.FileCreateFlags.PRIVATE, null);
+        } catch (e) {
+            reject(e);
+            return;
+        }
+        new Shell.Screenshot().screenshot_area(rect.x, rect.y, rect.width, rect.height, stream, (o, res) => {
+            try {
+                o.screenshot_area_finish(res);
+                resolve();
+            } catch (e) {
+                reject(e);
+            } finally {
+                try {
+                    stream.close(null);
+                } catch (_e) {}
+            }
+        });
+    });
+}
+
+// Alt+P: abre a captura de tela. O atalho só é reservado com `captura = true` no corretor.conf (como no OCR por
+// região): com o recurso desligado a tecla continua livre para os outros programas. Liga e desliga na hora.
+class Captura {
+    constructor() {
+        this._grabs = new Map();
+        this._janelaId = 0;     // 'window-created' enquanto espera a janela da captura aparecer
+        this._prazoId = 0;
+        this._focoIds = new Set();
+        this._observadas = [];  // janelas novas à espera de dizer quem são (o wm_class chega logo depois de criadas)
+        this._observador = {};  // dono das ligações acima (separado de `this`, que é dono das ligações das janelas da captura)
+        this._minhas = [];      // as janelas da captura (uma por monitor)
+    }
+
+    enable() {
+        bindShortcuts(this, [['captura', () => this._abrir(), () => confOn('captura', false)]]);
+    }
+
+    disable() {
+        unbindShortcuts(this);
+        this._soltarEspera();
+        for (const w of this._minhas)
+            this._desligar(w);
+        this._minhas = [];
+        for (const accel of [...this._grabs.keys()])
+            this._setKey(accel, false);
+        if (this._accelId) {
+            global.display.disconnect(this._accelId);
+            this._accelId = 0;
+        }
+    }
+
+    _setKey(accel, want, fn, id = null, quiet = false) {
+        return setGrab(this, '_grabs', accel, want, fn, id, 'captura: ', quiet);
+    }
+
+    _abrir() {
+        const cmd = clippitTool('clippit-captura');
+        if (!GLib.file_test(cmd, GLib.FileTest.IS_EXECUTABLE)) {
+            Main.notify('Clippit — Captura',
+                'O programa da captura de tela não está instalado. Rode o scripts/install.sh de novo para atualizar o Clippit.');
+            return;
+        }
+        this._esperarJanela();
+        try {
+            // Com o contexto de lançamento do Shell o programa nasce com o "ticket" de ativação: o GNOME deixa
+            // a janela dele pegar o foco (sem isso o Esc não chegaria nela).
+            const app = Gio.AppInfo.create_from_commandline(GLib.shell_quote(cmd), 'Clippit — Captura',
+                Gio.AppInfoCreateFlags.NONE);
+            app.launch([], global.create_app_launch_context(global.get_current_time(), -1));
+        } catch (e) {
+            this._soltarEspera();
+            console.log(`${TAG} captura: ${e.message}`);
+            Main.notify('Clippit — Captura', `Não consegui abrir a captura: ${e.message}`);
+        }
+    }
+
+    // Quando as janelas da captura aparecem o Shell cuida de duas coisas:
+    //  - sem animação: a captura é uma foto da tela exatamente onde ela está, então tem que aparecer e sumir
+    //    sem se mexer (o GNOME faria a janela "crescer" de baixo para cima ao abrir e encolher ao fechar);
+    //  - com foco: o GNOME nem sempre deixa uma janela nova, que não nasceu de um clique, pegar o teclado.
+    // O wm_class só chega depois que a janela é criada (e antes de ela aparecer): cada janela nova espera por ele.
+    _esperarJanela() {
+        this._soltarEspera();
+        this._janelaId = global.display.connect('window-created', (_d, win) => {
+            if (this._conferir(win))
+                return;
+            this._observadas.push(win);
+            win.connectObject('notify::wm-class', () => this._conferir(win), this._observador);
+        });
+        this._prazoId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 10, () => {
+            this._prazoId = 0;
+            this._soltarEspera();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    // A janela é da captura? Se for, tira a animação dela e agenda o foco. Devolve true se for.
+    _conferir(win) {
+        if (this._minhas.includes(win))
+            return true;
+        if (!capturaEhJanelaDela(win.get_wm_class()))
+            return false;
+        this._minhas.push(win);
+        const ator = win.get_compositor_private();
+        if (ator) {
+            Main.wm.skipNextEffect?.(ator);
+            try {
+                win.connectObject('unmanaging', () => Main.wm.skipNextEffect?.(ator), this);
+            } catch (_e) {} // sinal que o GNOME antigo não tem: só fica a animação de fechar
+        }
+        win.connectObject('unmanaged', () => {
+            this._minhas = this._minhas.filter(w => w !== win);
+        }, this);
+        if (!this._focoIds.size) {
+            for (const ms of [150, 450]) {
+                const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+                    this._focoIds.delete(id);
+                    this._darFoco();
+                    return GLib.SOURCE_REMOVE;
+                });
+                this._focoIds.add(id);
+            }
+        }
+        return true;
+    }
+
+    // Foco para a janela que está sob o ponteiro: é nela que a pessoa vai usar o teclado. Duas conferidas, a
+    // segunda para o caso de as janelas dos outros monitores terem aparecido depois da primeira.
+    _darFoco() {
+        try {
+            if (!this._minhas.length)
+                return;
+            const [x, y] = global.get_pointer();
+            const alvo = this._minhas[capturaJanelaSobPonteiro(this._minhas.map(w => w.get_frame_rect()), x, y)];
+            if (global.display.focus_window !== alvo)
+                alvo.activate(global.get_current_time());
+        } catch (_e) {}
+    }
+
+    _desligar(win) {
+        try {
+            win.disconnectObject(this);
+        } catch (_e) {}
+    }
+
+    _soltarEspera() {
+        if (this._janelaId) {
+            global.display.disconnect(this._janelaId);
+            this._janelaId = 0;
+        }
+        if (this._prazoId) {
+            GLib.source_remove(this._prazoId);
+            this._prazoId = 0;
+        }
+        for (const id of this._focoIds)
+            GLib.source_remove(id);
+        this._focoIds.clear();
+        // As que ainda não se identificaram não interessam mais; as da captura seguem ligadas (a animação de
+        // fechar é tirada só no fim, e o prazo de espera pode acabar antes de a pessoa terminar a captura).
+        for (const w of this._observadas) {
+            try {
+                w.disconnectObject(this._observador);
+            } catch (_e) {}
+        }
+        this._observadas = [];
+    }
+}
+
 function clippitRunGarantir() {
     GLib.mkdir_with_parents(CLIPPIT_RUN, 0o700);
 }
@@ -11424,6 +11675,8 @@ export class Corretor {
         this._fonteCopia.enable();
         this._ocrRegiao = new OcrRegiao(this);
         this._ocrRegiao.enable();
+        this._captura = new Captura();
+        this._captura.enable();
         this._cofreAutoTrava = new CofreAutoTrava();
         this._cofreAutoTrava.enable();
         this._indicadorBtn = indicadorInstalar(this);
@@ -11478,6 +11731,8 @@ export class Corretor {
         this._assistente = null;
         this._ocrRegiao?.disable();
         this._ocrRegiao = null;
+        this._captura?.disable();
+        this._captura = null;
         this._cofreAutoTrava?.disable();
         this._cofreAutoTrava = null;
         this._closePanel();

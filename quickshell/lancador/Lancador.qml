@@ -121,6 +121,16 @@ Scope {
         Atalhos.set(l, Conf.keyOf("emoji"), true, () => l.toggleView("emoji"), true);
         Atalhos.set(l, Conf.keyOf("snippets"), true, () => l.toggleSnippets(), true);
         Atalhos.set(l, Conf.value("atalho_historico", "<Alt>c"), true, () => l.toggleView("historico"), true);
+        // Screenshot: the key is only taken with `captura = true`, so it stays free for other programs otherwise.
+        // Running `clippit-shell captura` (or `clippit-captura`) from your own bind always works.
+        if (Conf.on("captura", false))
+            Atalhos.set(l, Conf.keyOf("captura"), true, () => l.captura(), true);
+    }
+
+    // The screenshot tool is its own program (clippit-captura): it freezes the screen, lets you pick an area,
+    // annotate, copy or save. Nothing to keep here once it starts.
+    function captura() {
+        Sys.launch(Sys.tool("clippit-captura"));
     }
 
     // Keys that only exist while the launcher is open come from the window
