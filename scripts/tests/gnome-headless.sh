@@ -830,6 +830,9 @@ _captura() {
     sleep 0.5
   done
   grep -qs '^chamado args= ' "$chamadas" || { echo "smoke: o Alt+P não chamou o clippit-captura" >&2; return 1; }
+  # Com o "ticket" de ativação o GNOME deixa a janela nova pegar o foco (sem ele o Esc podia não chegar nela).
+  grep -qs '^chamado args= ticket=sim$' "$chamadas" \
+    || { echo "smoke: o clippit-captura nasceu sem o ticket de ativação do Shell ($(tail -1 "$chamadas"))" >&2; return 1; }
 
   # Uma foto por monitor, em PNG de uso só do dono, e o manifesto que o programa lê.
   mkdir -p -m 700 "$trabalho" "$pasta"

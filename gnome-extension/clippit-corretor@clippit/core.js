@@ -11024,10 +11024,11 @@ class Captura {
         }
         this._esperarJanela();
         try {
-            // Com o contexto de lançamento do Shell o programa nasce com o "ticket" de ativação: o GNOME deixa
-            // a janela dele pegar o foco (sem isso o Esc não chegaria nela).
+            // Com o contexto de lançamento do Shell e a flag de startup notification o programa nasce com o "ticket"
+            // de ativação: o GNOME deixa a janela dele pegar o foco (sem isso o Esc podia não chegar nela). Sem a
+            // flag o ticket não é criado; a fumaça confere que ele chega.
             const app = Gio.AppInfo.create_from_commandline(GLib.shell_quote(cmd), 'Clippit — Captura',
-                Gio.AppInfoCreateFlags.NONE);
+                Gio.AppInfoCreateFlags.SUPPORTS_STARTUP_NOTIFICATION);
             app.launch([], global.create_app_launch_context(global.get_current_time(), -1));
         } catch (e) {
             this._soltarEspera();
