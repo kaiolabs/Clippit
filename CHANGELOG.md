@@ -169,8 +169,8 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
     cloud, without loading a model or calling the cloud), and the privacy module gains
     `achar_dados_sensiveis`, which says where the email, phone, CPF, CNPJ, card, key and password are in a text.
   - **Settings → General → Screenshot** (turn it off, folder, file format, close after copying, AI actions), **Capture
-    the screen** in **Shortcuts → Open** and a card in the **Feature guide**. The pictures that pass between programs
-    live in a private folder under `$XDG_RUNTIME_DIR` and are deleted right away.
+    the screen** in **Shortcuts → Capture and read the screen** and a card in the **Feature guide**. The pictures that
+    pass between programs live in a private folder under `$XDG_RUNTIME_DIR` and are deleted right away.
   - Installed by `install.sh`, removed by `uninstall.sh` and packaged by `nix/package.nix`. See
     [docs/configuration.md](docs/configuration.md#screenshot-tool).
   - Tests: every step of the editor and of the AI panel is driven and saved as a PNG in a Broadway display
@@ -212,8 +212,33 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   On purpose, it is **not** encryption of the whole history, it holds text only (500 items, 128 KiB each), and while
   it is unlocked another program running as you can still ask the daemon for its contents. GNOME extension and
   Settings only; Quickshell has no vault screen yet.
+- **Settings → Shortcuts → Fixed keys:** a read-only page, linked from **Shortcuts**, with the keys that come built in
+  and cannot be changed, grouped by where they work: what to type in the launcher (`:` emoji, `;` snippets, `>`
+  developer tools, `?` AI chat), launcher lists (arrows, `PgUp`/`PgDn` to jump 5, `Enter`, `Del`), the AI chat (send,
+  copy the last reply, approve or deny an AI request, answer a question with options, `@` to attach), the emoji grid,
+  the reply assistant, the spell checker, the screenshot tool (one letter per tool, copy, save, undo, redo, line
+  thickness, move and resize the area, clear the selection, close) and how to cancel region OCR and global dictation.
 
 ### Changed
+- **Feature guide and Shortcuts brought up to date with what Clippit does now:**
+  - The guide has a new **Capture and read the screen** group (the screenshot tool with its tools, keys and AI
+    actions, and region OCR) and new cards for the copy rules, the history protection, the model of each feature,
+    local models, cloud and subscriptions (providers, keys, projects and usage), AI in the background, **What the
+    AI did**, external agents (MCP), the top-bar icon and the fixed keys. The **Hyprland, Sway and niri** card says
+    plainly what only the GNOME extension has (vault, paste queue, asking your documents, developer tools, browser
+    search, global dictation, region OCR, the activity screen and the top-bar icon). The AI chat, screenshot and
+    spell-checker cards got the steps they were missing (approving or denying a request, `@` attachments, every tool
+    and key, what the checker corrects and its speed and quality settings), and the **Open** buttons now go to the
+    exact page (Fixed keys, Copy rules, Local models, Cloud and subscriptions, External agents…). Stale wording
+    fixed: the old "local AI" group name, "task" instead of "feature", and the screenshot card telling you to turn it
+    on although it is on by default.
+  - Shortcuts are grouped by what they do: **Open**, **Write and correct** (now with the reply assistant),
+    **Capture and read the screen** (the screenshot tool and region OCR together), **Paste queue and dictation** and
+    **System** (game mode). Region OCR and global dictation now say they are off by default, and the descriptions of
+    the keys that change meaning in the vault, in conversations and in the AI chat were completed.
+  - New tests keep both screens honest in Portuguese and English: no untranslated text, every **Open** button has the
+    label of the page it opens, no card repeats a title, every shortcut and group has a title and a description, and
+    each screenshot tool has a letter of its own.
 - **Local models and Cloud and subscriptions pages simplified:** the per-task model block moved out of **Local models**
   (it now has the engine and graphics card, the default model for the GPU and for the CPU, vision and search, and the
   downloads, with a link to the per-feature choice) and **Cloud and subscriptions** is ordered by what you come to do:
