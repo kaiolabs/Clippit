@@ -15,7 +15,7 @@
 #   GNOME_HEADLESS_SMOKE_CONTINUAR=1 — a fumaça não para na primeira seção que falha: roda as seguintes e lista todas
 #     as que falharam no fim (continua saindo com erro). Para os canários, que querem saber o que funciona em cada
 #     versão do GNOME.
-#   GNOME_HEADLESS_SECOES — quais seções a fumaça roda, na ordem (padrão "_turno_fundo _ditado_ocr _captura _recarga _cofre"); para
+#   GNOME_HEADLESS_SECOES — quais seções a fumaça roda, na ordem (padrão "_turno_fundo _ditado_ocr _captura _recarga _busca _cofre"); para
 #     repetir só a que se está mexendo, por exemplo GNOME_HEADLESS_SECOES=_captura
 #   GNOME_HEADLESS_MONITOR — monitores virtuais, um tamanho por palavra (padrão 1280x800): "2560x1600" dá para testar escala 2 e
 #     "1280x800 1024x768" sobe dois monitores lado a lado (a captura de tela, que tem uma janela por monitor)
@@ -417,6 +417,9 @@ KF
     # o Shell de teste só enxerga o sistema e as ferramentas falsas; no CI também não há ferramentas instaladas.
     export PATH="$BASE/home/.local/bin:$(_path_sem_casa "$casa_real")"
     export CLIPPIT_BUSCA="$BASE/home/.local/bin/clippit-busca"
+    # A pasta de aplicativos da pessoa precisa existir antes do Shell subir: é ela que o GIO vigia para avisar que
+    # chegou um app (a seção _busca põe .desktop de mentira aqui depois).
+    mkdir -p "$XDG_DATA_HOME/applications"
     # Nunca a GPU de verdade (a NVIDIA do desenvolvedor já falhou por falta de memória com shells de teste):
     # Mesa por software e só o EGL da Mesa, mesmo onde há outros fornecedores instalados.
     export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe __GLX_VENDOR_LIBRARY_NAME=mesa
@@ -1357,7 +1360,7 @@ _smoke() {
   # canários do CI, onde o que interessa é saber o que funciona em cada versão do GNOME) as seguintes ainda rodam e o
   # fim lista todas as que falharam; o resultado continua sendo falha.
   local secao falhas=""
-  for secao in ${GNOME_HEADLESS_SECOES:-_turno_fundo _ditado_ocr _captura _recarga _cofre}; do
+  for secao in ${GNOME_HEADLESS_SECOES:-_turno_fundo _ditado_ocr _captura _recarga _busca _cofre}; do
     if ! "$secao" "$BASE"; then
       falhas="$falhas ${secao#_}"
       [ "${GNOME_HEADLESS_SMOKE_CONTINUAR:-0}" = 1 ] || break
@@ -1396,6 +1399,119 @@ _recarga() {
   _esperar_atalhos "$BASE" 'captura=0' || return 1
   tail -n +"$mark" "$log" >"$BASE/recarga-tail.log"
   _log_failures "$BASE/recarga-tail.log" "recarga a quente com defeito no desligamento" || return 1
+}
+
+# Busca do lançador (apps, painéis de Configurações, ações dos apps) dentro do Shell de verdade. Apps de mentira
+# (zzbusca-*.desktop e dois painéis escondidos, que só criam um arquivo quando abertos) entram na lista de aplicativos; o
+# índice tem de enxergá-los pelo "installed-changed", achá-los pelo nome do idioma, pelo original, por palavra-chave,
+# sinônimo e categoria, abrir de verdade (app, painel e ação), aprender a escolha e esquecer o app que sumiu.
+_busca() {
+  local BASE="$1" log="$BASE/shell.log" apps="$BASE/data/applications" mark i f
+  mkdir -p "$apps"
+  rm -f "$BASE"/runtime/zzbusca-*
+  # Os "Exec" só criam um arquivo na pasta de execução, que a fumaça confere depois.
+  cat >"$apps/zzbusca-arquivos.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Zzfiles Manager
+Name[pt_BR]=Zzarquivos Gerenciador
+Comment=App de mentira da fumaça
+Keywords=zzpasta;
+Categories=Utility;
+Exec=touch $BASE/runtime/zzbusca-app
+Actions=nova-janela;
+
+[Desktop Action nova-janela]
+Name=New Window Zz
+Name[pt_BR]=Nova janela Zz
+Exec=touch $BASE/runtime/zzbusca-acao
+EOF
+  cat >"$apps/zzbusca-nav.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Zznav Browser
+GenericName=Web Browser
+Categories=Network;WebBrowser;
+Exec=true
+Actions=privada;
+
+[Desktop Action privada]
+Name=New Private Window
+Name[pt_BR]=Nova janela privada
+Exec=true
+EOF
+  for f in a:Alfa b:Beta; do
+    cat >"$apps/zzbusca-lanc-${f%%:*}.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Zzl ${f##*:}
+Exec=touch $BASE/runtime/zzbusca-lanc-${f%%:*}
+EOF
+  done
+  cat >"$apps/gnome-zzbusca-panel.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Zzpainel Rede
+Name[pt_BR]=Zzpainel de Rede
+Keywords=zzconexao;
+Categories=GNOME;GTK;Settings;X-GNOME-Settings-Panel;
+NoDisplay=true
+Exec=touch $BASE/runtime/zzbusca-painel
+EOF
+  cat >"$apps/gnome-zzwifi-panel.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Zzwifi
+Categories=GNOME;GTK;Settings;X-GNOME-Settings-Panel;
+NoDisplay=true
+Exec=gnome-control-center wifi
+EOF
+  mark="$(_marca "$log")"
+  _busca_esperar "$BASE" zzbusca-nav.desktop 0 || return 1
+  _exigir_ok "$BASE" busca-indice.js || return 1
+  grep 'busca-fumaca:' "$log" | tail -1 | sed 's/^.*busca-fumaca:/  busca:/'
+  # Abrir de verdade: o app, o painel escondido e a ação. Cada um cria o seu arquivo.
+  _exigir_ok "$BASE" busca-abrir.js || return 1
+  for f in app painel acao; do
+    for i in $(seq 1 30); do
+      [ -e "$BASE/runtime/zzbusca-$f" ] && break
+      sleep 0.3
+    done
+    if [ ! -e "$BASE/runtime/zzbusca-$f" ]; then
+      echo "smoke: busca: abrir ($f) pelo item da lista não executou o programa" >&2
+      return 1
+    fi
+  done
+  # Aprende o que a pessoa escolhe para um texto, e a escolha fica gravada.
+  _exigir_ok "$BASE" busca-aprender.js || return 1
+  for i in $(seq 1 30); do
+    [ -e "$BASE/runtime/zzbusca-lanc-b" ] && break
+    sleep 0.3
+  done
+  [ -e "$BASE/runtime/zzbusca-lanc-b" ] || { echo "smoke: busca: o Enter no item não abriu o app escolhido" >&2; return 1; }
+  [ ! -e "$BASE/runtime/zzbusca-lanc-a" ] || { echo "smoke: busca: abriu o app errado" >&2; return 1; }
+  _exigir_ok "$BASE" busca-aprender-depois.js || return 1
+  # O app some do GNOME: some da busca (o índice se refaz sozinho).
+  rm -f "$apps/zzbusca-nav.desktop"
+  _busca_esperar "$BASE" zzbusca-nav.desktop 1 || return 1
+  _exigir_ok "$BASE" busca-removido.js || return 1
+  rm -f "$apps"/zzbusca-*.desktop "$apps"/gnome-zz*-panel.desktop "$BASE"/runtime/zzbusca-*
+  tail -n +"$mark" "$log" >"$BASE/busca-tail.log"
+  _log_failures "$BASE/busca-tail.log" "busca do lançador" || return 1
+}
+
+# Espera o índice da busca enxergar (sumiu=0) ou deixar de enxergar (sumiu=1) o app de mentira $2.
+_busca_esperar() {
+  local BASE="$1" id="$2" sumiu="$3" i ev
+  for i in $(seq 1 30); do
+    ev="$(_eval "$(_ler_js busca-pronto.js | sed "s/__ID__/$id/; s/__SUMIU__/$sumiu/")" "$BASE" 2>&1 || true)"
+    grep -q '"OK"' <<<"$ev" && return 0
+    sleep 0.5
+  done
+  local acao="passou a enxergar"
+  [ "$sumiu" = 1 ] && acao="deixou de enxergar"
+  echo "smoke: busca: o índice não $acao $id: $ev" >&2
+  return 1
 }
 
 # Depois de uma seção que falhou no meio (só no modo "continuar"): solta o que ela possa ter deixado preso para a
