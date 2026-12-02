@@ -95,6 +95,26 @@ pub fn linha_liga(
     linha
 }
 
+/// Interruptor com mais um controle ao lado, entre o texto e o interruptor (o botão que escolhe o modelo de uma
+/// função, por exemplo). Quem usa o controle trata o clique dele; clicar no resto da linha liga e desliga.
+pub fn linha_liga_com_extra(
+    titulo: &str,
+    subtitulo: &str,
+    ligada: bool,
+    extra: &impl IsA<gtk::Widget>,
+    ao_mudar: impl Fn(bool) + 'static,
+) -> adw::ActionRow {
+    let linha = linha_info(titulo, subtitulo);
+    let chave = gtk::Switch::new();
+    chave.set_valign(gtk::Align::Center);
+    chave.set_active(ligada);
+    chave.connect_active_notify(move |c| ao_mudar(c.is_active()));
+    linha.add_suffix(extra);
+    linha.add_suffix(&chave);
+    linha.set_activatable_widget(Some(&chave));
+    linha
+}
+
 /// Interruptor ligado a uma chave do `corretor.conf` (o arquivo que a extensão e a IA também leem).
 pub fn linha_liga_conf(
     titulo: &str,

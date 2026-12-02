@@ -41,6 +41,7 @@ const MOSTRAM_TEXTO: &[&str] = &[
     "nota(",
     "linha_info(",
     "linha_liga(",
+    "linha_liga_com_extra(",
     "linha_liga_conf(",
     "linha_liga_config(",
     "linha_numero(",

@@ -2,6 +2,7 @@
 //! ela é configurada (modelos locais, nuvem, assistente, documentos, agentes externos).
 
 mod funcoes;
+mod modelo_funcao;
 
 use super::conf;
 use super::kit::linhas::{grupo, linha_link, linha_link_resumo};
@@ -11,7 +12,19 @@ use libadwaita as adw;
 use rust_i18n::t;
 
 pub fn create_page() -> gtk::Widget {
-    let (estado, funcoes) = funcoes::grupos();
+    pagina(funcoes::grupos())
+}
+
+/// A página com o contexto dos modelos já em mãos (a tela de QA o entrega com dados de mentira).
+#[cfg(test)]
+fn pagina_com(ctx: std::rc::Rc<modelo_funcao::Contexto>) -> gtk::Widget {
+    pagina(funcoes::grupos_com(ctx))
+}
+
+#[cfg(test)]
+pub(crate) use modelo_funcao::qa::desenhar as desenhar_qa;
+
+fn pagina((estado, funcoes): (adw::PreferencesGroup, adw::PreferencesGroup)) -> gtk::Widget {
     Pagina::nova()
         .com(&estado)
         .com(&funcoes)

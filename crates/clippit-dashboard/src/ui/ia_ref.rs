@@ -3,8 +3,6 @@
 use rust_i18n::t;
 use serde_json::Value;
 
-pub const OPCAO_NUVEM: &str = "__nuvem__";
-
 /// `(id da tarefa, chave modelo_* no corretor.conf)`.
 pub const TAREFAS: &[(&str, &str)] = &[
     ("corretor", "modelo_corretor"),
@@ -23,25 +21,6 @@ pub fn nome_tarefa(id: &str) -> String {
         "doutor" => t!("dash.modelos.tarefa_doutor").into(),
         outro => outro.to_string(),
     }
-}
-
-pub fn descricao_tarefa(id: &str) -> String {
-    match id {
-        "corretor" => t!("dash.modelos.tarefa_corretor_desc").into(),
-        "chat" => t!("dash.modelos.tarefa_chat_desc").into(),
-        "assistente" => t!("dash.modelos.tarefa_assistente_desc").into(),
-        "acoes" => t!("dash.modelos.tarefa_acoes_desc").into(),
-        "doutor" => t!("dash.modelos.tarefa_doutor_desc").into(),
-        _ => String::new(),
-    }
-}
-
-/// Chaves de tarefa que podem apontar para a nuvem.
-pub fn chave_e_tarefa_modelo(key: &str) -> Option<(&str, String)> {
-    TAREFAS
-        .iter()
-        .find(|(_, k)| *k == key)
-        .map(|(id, _)| (*id, nome_tarefa(id)))
 }
 
 fn id_provedor_valido(prov: &str) -> bool {
@@ -220,56 +199,47 @@ pub fn mapa_rapido_de_provedores(dados: &Value) -> std::collections::HashMap<Str
     out
 }
 
-pub fn iguais_outras_tarefas(
-    chave_atual: &str,
-    rapido_por_id: Option<&std::collections::HashMap<String, bool>>,
-) -> Vec<(&'static str, String, String)> {
-    let filtra_corretor = chave_atual == "modelo_corretor";
-    TAREFAS
-        .iter()
-        .filter(|(_, chave)| *chave != chave_atual)
-        .filter_map(|(id, chave)| {
-            let valor = super::conf::get(chave)?;
-            if !is_referencia_nuvem(&valor) {
-                return None;
-            }
-            if filtra_corretor {
-                if let Some(mapa) = rapido_por_id {
-                    if corretor_rejeita_referencia(&valor, mapa) {
-                        return None;
-                    }
-                }
-            }
-            let esforco = super::conf::get(&super::esforco::chave(id));
-            let nome = nome_tarefa(id);
-            let rotulo = t!(
-                "dash.modelos.igual_outra_tarefa",
-                nome = nome,
-                rotulo = rotulo_curto_nuvem(&valor, esforco.as_deref())
-            );
-            Some((*id, rotulo.into(), valor))
-        })
-        .collect()
-}
-
 pub fn nome_programa_corretor(referencia: &str) -> String {
     parse_referencia_nuvem(referencia)
         .map(|(p, _)| nome_provedor_curto(&p.to_lowercase()))
         .unwrap_or_else(|| t!("dash.modelos.modelo_escolhido").into())
 }
 
-pub fn texto_aviso_corretor(programa: &str, reserva_local: bool) -> String {
-    let quem = if reserva_local {
-        t!("dash.modelos.quem_corrige_local")
+/// O nome do arquivo de um modelo, sem a pasta e sem o `.gguf`.
+pub fn nome_do_arquivo(caminho: &str) -> String {
+    let nome = std::path::Path::new(caminho)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| caminho.to_string());
+    let sem_extensao = nome
+        .len()
+        .checked_sub(5)
+        .filter(|&i| nome.is_char_boundary(i) && nome[i..].eq_ignore_ascii_case(".gguf"));
+    match sem_extensao {
+        Some(i) => nome[..i].to_string(),
+        None => nome,
+    }
+}
+
+/// "732 MB" ou "2,6 GB".
+pub fn tamanho_do_modelo(mb: u64) -> String {
+    if mb >= 1024 {
+        format!("{:.1} GB", mb as f64 / 1024.0).replace('.', ",")
     } else {
-        t!("dash.modelos.quem_corrige_dicionario")
-    };
-    t!(
-        "dash.modelos.aviso_corretor_corpo",
-        programa = programa,
-        quem = quem
-    )
-    .into()
+        format!("{mb} MB")
+    }
+}
+
+/// Um modelo de `--modelos` (`locais`): o nome do catálogo ("Qwen 3.5 4B") ou o do arquivo, e o tamanho.
+pub fn modelo_local(m: &Value, catalogo: &[Value]) -> (String, String) {
+    let arquivo = m["arquivo"].as_str().unwrap_or("");
+    let nome = catalogo
+        .iter()
+        .find(|c| c["arquivo"].as_str() == Some(arquivo))
+        .and_then(|c| c["nome"].as_str())
+        .map(String::from)
+        .unwrap_or_else(|| nome_do_arquivo(arquivo));
+    (nome, tamanho_do_modelo(m["mb"].as_u64().unwrap_or(0)))
 }
 
 #[cfg(test)]
@@ -279,15 +249,41 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn aviso_do_corretor_diz_quem_corrige_de_verdade() {
-        com_idioma("pt", || {
-            let com = texto_aviso_corretor("Codex", true);
-            let sem = texto_aviso_corretor("Codex", false);
-            assert!(com.contains("o Codex leva vários"));
-            assert!(com.contains("usa o modelo do seu computador"));
-            assert!(sem.contains("usa o dicionário"));
-            assert!(!sem.contains("modelo do seu computador"));
-        });
+    fn o_nome_do_arquivo_do_modelo_perde_a_pasta_e_o_gguf() {
+        assert_eq!(
+            nome_do_arquivo("/home/ana/m/Qwen3.5-4B-Q4_K_M.gguf"),
+            "Qwen3.5-4B-Q4_K_M"
+        );
+        assert_eq!(
+            nome_do_arquivo("Qwen3.5-4B-Q4_K_M.gguf"),
+            "Qwen3.5-4B-Q4_K_M"
+        );
+        assert_eq!(nome_do_arquivo("~/m/MAIUSCULO.GGUF"), "MAIUSCULO");
+        assert_eq!(nome_do_arquivo("sem-extensao"), "sem-extensao");
+        assert_eq!(nome_do_arquivo(".gguf"), "");
+        assert_eq!(nome_do_arquivo("ação.gguf"), "ação");
+    }
+
+    #[test]
+    fn o_tamanho_dos_modelos() {
+        assert_eq!(tamanho_do_modelo(732), "732 MB");
+        assert_eq!(tamanho_do_modelo(1024), "1,0 GB");
+        assert_eq!(tamanho_do_modelo(2662), "2,6 GB");
+    }
+
+    #[test]
+    fn o_modelo_do_computador_leva_o_nome_do_catalogo() {
+        let catalogo = [json!({"arquivo": "qwen-4b.gguf", "nome": "Qwen 3.5 4B"})];
+        let no_catalogo = json!({"arquivo": "qwen-4b.gguf", "mb": 2662});
+        let de_fora = json!({"arquivo": "outro-modelo.gguf", "mb": 732});
+        assert_eq!(
+            modelo_local(&no_catalogo, &catalogo),
+            ("Qwen 3.5 4B".to_string(), "2,6 GB".to_string())
+        );
+        assert_eq!(
+            modelo_local(&de_fora, &catalogo),
+            ("outro-modelo".to_string(), "732 MB".to_string())
+        );
     }
 
     #[test]

@@ -376,6 +376,24 @@ popover listview > row:selected { background-color: alpha(@clip_accent, 0.16); b
 window.clippit-dashboard label.clip-nota { color: @clip_muted; font-size: 9pt; margin: 0 12px; }
 /* Valor à direita de uma linha que abre outra tela (kit::linhas::linha_link_resumo). */
 window.clippit-dashboard label.clip-resumo { color: @clip_muted; font-size: 9pt; margin-right: 4px; }
+/* Modelo de uma função (Inteligência artificial): o botão com o nome do modelo e o menu que ele abre. */
+window.clippit-dashboard menubutton.clip-modelo > button {
+    min-height: 0; padding: 5px 10px; border-radius: 8px; border: none; box-shadow: none;
+    background-color: alpha(white, 0.06); background-image: none; color: @clip_text;
+}
+window.clippit-dashboard menubutton.clip-modelo > button:hover { background-color: alpha(white, 0.11); background-image: none; }
+window.clippit-dashboard menubutton.clip-modelo > button:checked { background-color: alpha(@clip_accent, 0.16); background-image: none; }
+window.clippit-dashboard label.clip-modelo-nome { color: @clip_text; font-size: 9pt; font-weight: 600; }
+window.clippit-dashboard label.clip-modelo-origem { color: @clip_muted; font-size: 8pt; }
+window.clippit-dashboard label.clip-modelo-secao { color: @clip_faint; font-size: 8pt; font-weight: 600; margin: 10px 10px 2px 10px; }
+window.clippit-dashboard button.clip-modelo-item {
+    min-height: 0; padding: 5px 10px; border-radius: 6px; border: none; box-shadow: none;
+    background-color: transparent; background-image: none;
+}
+window.clippit-dashboard button.clip-modelo-item:hover { background-color: alpha(white, 0.06); background-image: none; }
+window.clippit-dashboard label.clip-modelo-item-titulo { color: @clip_text; font-size: 9pt; }
+window.clippit-dashboard label.clip-modelo-item-detalhe { color: @clip_muted; font-size: 8pt; }
+window.clippit-dashboard image.clip-modelo-marca { color: @clip_accent; }
 "#;
 
 pub fn install() {
