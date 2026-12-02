@@ -3,6 +3,7 @@
 //! Desenha com nós do GSK (a imagem vira uma textura da GPU), então arrastar a seleção numa tela 4K
 //! continua fluido: a cada quadro só mudam quatro retângulos escuros e a borda.
 
+use crate::anotacao::{desenho, Anotacao};
 use crate::geometria::{Alca, Retangulo};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
@@ -36,6 +37,8 @@ mod imp {
     pub struct Cena {
         pub textura: RefCell<Option<gdk::Texture>>,
         pub visao: RefCell<Visao>,
+        /// O desenho que está sendo feito (botão apertado), por cima da imagem.
+        pub previa: RefCell<Option<Anotacao>>,
     }
 
     #[glib::object_subclass]
@@ -69,6 +72,14 @@ mod imp {
             let (l, a) = (sel.largura as f32, sel.altura as f32);
             let retangulo =
                 |x: f32, y: f32, l: f32, a: f32| graphene::Rect::new(x, y, l.max(0.0), a.max(0.0));
+
+            // O desenho em andamento só aparece dentro da seleção, como vai sair na imagem.
+            if let Some(previa) = self.previa.borrow().as_ref() {
+                snapshot.push_clip(&retangulo(x, y, l, a));
+                let cr = snapshot.append_cairo(&tudo);
+                let _ = desenho::desenhar_previa(&cr, previa);
+                snapshot.pop();
+            }
 
             // Quatro faixas escuras em volta da seleção (a área capturada fica com o brilho original).
             snapshot.append_color(&escuro, &retangulo(0.0, 0.0, w, y));
@@ -118,6 +129,18 @@ impl Cena {
 
     pub fn definir_visao(&self, visao: Visao) {
         *self.imp().visao.borrow_mut() = visao;
+        self.queue_draw();
+    }
+
+    /// Troca a imagem mostrada (depois de desenhar, desfazer ou refazer).
+    pub fn definir_textura(&self, textura: gdk::Texture) {
+        *self.imp().textura.borrow_mut() = Some(textura);
+        self.queue_draw();
+    }
+
+    /// Mostra (ou tira, com `None`) o desenho que ainda está sendo feito.
+    pub fn definir_previa(&self, previa: Option<Anotacao>) {
+        *self.imp().previa.borrow_mut() = previa;
         self.queue_draw();
     }
 }

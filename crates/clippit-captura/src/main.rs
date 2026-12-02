@@ -4,6 +4,7 @@
 //! niri, KDE e X11: só o jeito de tirar a foto da tela muda (ver `captura/`). É um programa à parte, e quem
 //! o chama (extensão do GNOME, Quickshell ou o atalho de quem usa niri/KDE/X11) só dispara este binário.
 
+mod anotacao;
 mod captura;
 mod estilo;
 mod geometria;
@@ -92,6 +93,13 @@ fn ativar(app: &gtk::Application, opcoes: &opcoes::Opcoes) {
         Ok(sessao) => {
             SESSAO.with(|s| *s.borrow_mut() = Some(sessao.clone()));
             sessao.mostrar();
+            if let Some(arquivo) = &opcoes.anotacoes {
+                if let Err(erro) = sessao.carregar_anotacoes(arquivo) {
+                    eprintln!("clippit-captura: {erro:#}");
+                    sessao.falhar();
+                    return;
+                }
+            }
             if let Some(area) = opcoes.selecao {
                 sessao.pre_selecionar(area, opcoes.saida.clone());
             }

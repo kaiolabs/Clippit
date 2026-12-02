@@ -3,6 +3,8 @@
 //! Tudo em pixels lógicos da janela de um monitor (o que o GTK entrega nos eventos) e sem GTK aqui dentro,
 //! para poder testar sem tela. A conversão para os pixels da imagem congelada fica em [`para_pixels`].
 
+use serde::{Deserialize, Serialize};
+
 /// Folga (px) em volta de uma alça em que o clique ainda conta como "peguei a alça".
 pub const RAIO_ALCA: f64 = 8.0;
 /// Menor lado (px) de uma seleção ao soltar o mouse; menos que isso foi só um clique, não uma área.
@@ -10,7 +12,7 @@ pub const MINIMO: f64 = 4.0;
 /// Distância (px) entre a seleção e as barras que ficam junto dela.
 pub const MARGEM_BARRA: f64 = 8.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Ponto {
     pub x: f64,
     pub y: f64,
@@ -22,7 +24,7 @@ impl Ponto {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Retangulo {
     pub x: f64,
     pub y: f64,

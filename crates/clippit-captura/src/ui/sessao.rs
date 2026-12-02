@@ -2,9 +2,12 @@
 //!
 //! Tudo o que muda de estado passa por aqui. Os widgets só desenham e repassam o mouse e o teclado.
 
-use super::barras::{self, BarraAcoes};
+use super::barras::{self, BarraAcoes, CaixaDeTexto};
 use super::cena::{Cena, Visao};
-use crate::captura::imagem::{png_bytes, recortar};
+use super::edicao::{cursor_do_ponteiro, ligar_ferramentas, ligar_texto, EdicaoDeTexto};
+use super::ferramentas::{self, BarraFerramentas};
+use crate::anotacao::{Editor, Ferramenta, Prancheta};
+use crate::captura::imagem::png_bytes;
 use crate::captura::Quadro;
 use crate::geometria::{self, Inicio, Ponto, Retangulo, Selecao};
 use crate::saida::{self, Copia};
@@ -36,23 +39,33 @@ pub struct Entrada {
     pub monitor: Option<gdk::Monitor>,
 }
 
-struct JanelaMonitor {
-    janela: gtk::ApplicationWindow,
+pub(super) struct JanelaMonitor {
+    pub(super) janela: gtk::ApplicationWindow,
     overlay: gtk::Overlay,
-    cena: Cena,
+    pub(super) cena: Cena,
     etiqueta: gtk::Label,
     dica: gtk::Label,
     toast: gtk::Label,
     barra: BarraAcoes,
+    pub(super) ferramentas: BarraFerramentas,
+    pub(super) texto: CaixaDeTexto,
+    /// A imagem do monitor com as anotações por cima, e o desfazer.
+    pub(super) editor: Editor,
+    /// A textura da imagem sem anotação nenhuma, para voltar a ela sem refazer os pixels.
+    pub(super) textura_original: gdk::Texture,
     quadro: Quadro,
 }
 
-struct Estado {
-    selecao: Selecao,
+pub(super) struct Estado {
+    pub(super) selecao: Selecao,
     /// O monitor onde está a seleção (só um por vez).
-    monitor: Option<usize>,
-    /// O que o botão do mouse está fazendo agora, se estiver apertado.
+    pub(super) monitor: Option<usize>,
+    /// O que o botão do mouse está fazendo agora na seleção, se estiver apertado.
     gesto: Option<Inicio>,
+    /// A ferramenta, a cor, a espessura e o desenho em andamento.
+    pub(super) prancheta: Prancheta,
+    /// A caixa de texto aberta, se houver.
+    pub(super) texto: Option<EdicaoDeTexto>,
     /// Contador dos avisos, para um aviso velho não apagar o novo.
     aviso: u64,
     encerrada: bool,
@@ -61,8 +74,10 @@ struct Estado {
 pub struct Sessao {
     app: gtk::Application,
     config: CapturaConfig,
-    janelas: RefCell<Vec<JanelaMonitor>>,
-    estado: RefCell<Estado>,
+    pub(super) janelas: RefCell<Vec<JanelaMonitor>>,
+    pub(super) estado: RefCell<Estado>,
+    /// A cor e o tamanho da letra do campo de texto aberto (muda a cada texto).
+    pub(super) estilo_texto: gtk::CssProvider,
     /// A área de transferência do GTK, quando foi por ela que copiamos.
     clipboard: RefCell<Option<gdk::Clipboard>>,
     /// Mantém o programa vivo, depois de fechar, enquanto a imagem copiada ainda é nossa.
@@ -71,7 +86,7 @@ pub struct Sessao {
 }
 
 /// A imagem congelada como textura da GPU. Copia os pixels; a superfície continua sendo usada para recortar.
-fn textura_de(superficie: &mut cairo::ImageSurface) -> Result<gdk::Texture> {
+pub(super) fn textura_de(superficie: &mut cairo::ImageSurface) -> Result<gdk::Texture> {
     superficie.flush();
     let (largura, altura, passo) = (superficie.width(), superficie.height(), superficie.stride());
     let bytes = {
@@ -88,6 +103,19 @@ fn textura_de(superficie: &mut cairo::ImageSurface) -> Result<gdk::Texture> {
         passo.max(0) as usize,
     )
     .upcast())
+}
+
+/// O CSS do campo de texto, instalado na tela: a cor e o tamanho da letra vêm a cada texto aberto.
+fn estilo_do_texto() -> gtk::CssProvider {
+    let provider = gtk::CssProvider::new();
+    if let Some(display) = gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+        );
+    }
+    provider
 }
 
 fn tamanho_preferido(widget: &impl IsA<gtk::Widget>) -> (f64, f64) {
@@ -137,10 +165,13 @@ impl Sessao {
                 app: app.clone(),
                 config,
                 janelas: RefCell::new(janelas),
+                estilo_texto: estilo_do_texto(),
                 estado: RefCell::new(Estado {
                     selecao: Selecao::nova(primeiro_limite),
                     monitor: None,
                     gesto: None,
+                    prancheta: Prancheta::default(),
+                    texto: None,
                     aviso: 0,
                     encerrada: false,
                 }),
@@ -168,6 +199,12 @@ impl Sessao {
         self.codigo_saida.get()
     }
 
+    /// Encerra a captura marcando que algo deu errado (o código de saída do processo vira 1).
+    pub fn falhar(self: &Rc<Self>) {
+        self.codigo_saida.set(1);
+        self.fechar();
+    }
+
     /// Começa já com uma área escolhida (`--selecao`). Com `saida`, salva a área nesse arquivo e fecha.
     pub fn pre_selecionar(self: &Rc<Self>, area: Retangulo, saida: Option<PathBuf>) {
         {
@@ -191,7 +228,7 @@ impl Sessao {
     }
 
     /// O limite da seleção num monitor: a janela inteira, em pixels lógicos.
-    fn limite(&self, idx: usize) -> Retangulo {
+    pub(super) fn limite(&self, idx: usize) -> Retangulo {
         self.janelas
             .borrow()
             .get(idx)
@@ -208,7 +245,12 @@ impl Sessao {
 
     // ---- mouse ----------------------------------------------------------------------------------
 
-    fn pressionar(&self, idx: usize, p: Ponto) {
+    pub(super) fn pressionar(self: &Rc<Self>, idx: usize, p: Ponto) {
+        // Clicar em qualquer lugar da tela termina a caixa de texto que estiver aberta.
+        self.confirmar_texto();
+        if self.comecar_desenho(idx, p) {
+            return;
+        }
         {
             let mut e = self.estado.borrow_mut();
             if e.monitor != Some(idx) {
@@ -220,13 +262,24 @@ impl Sessao {
         self.atualizar();
     }
 
-    fn arrastar(&self, p: Ponto) {
-        self.estado.borrow_mut().selecao.arrastar(p);
+    /// `restringir` é o Shift: linhas em múltiplos de 45° e formas quadradas.
+    pub(super) fn arrastar(&self, p: Ponto, restringir: bool) {
+        {
+            let mut e = self.estado.borrow_mut();
+            if e.prancheta.desenhando() {
+                e.prancheta.mover(p, restringir);
+            } else {
+                e.selecao.arrastar(p);
+            }
+        }
         self.atualizar();
     }
 
-    fn soltar(&self, idx: usize, p: Ponto) {
-        {
+    pub(super) fn soltar(self: &Rc<Self>, idx: usize, p: Ponto, restringir: bool) {
+        let desenhando = self.estado.borrow().prancheta.desenhando();
+        if desenhando {
+            self.terminar_desenho(idx, p, restringir);
+        } else {
             let mut e = self.estado.borrow_mut();
             e.selecao.soltar(p);
             e.gesto = None;
@@ -239,7 +292,12 @@ impl Sessao {
         let nome = {
             let e = self.estado.borrow();
             if e.monitor == Some(idx) {
-                e.selecao.cursor(p)
+                cursor_do_ponteiro(
+                    &e.selecao,
+                    e.prancheta.ferramenta(),
+                    e.prancheta.desenhando(),
+                    p,
+                )
             } else {
                 "crosshair"
             }
@@ -250,9 +308,11 @@ impl Sessao {
     }
 
     /// Botão direito: desfaz a seleção e deixa escolher outra.
-    fn cancelar_selecao(&self) {
+    fn cancelar_selecao(self: &Rc<Self>) {
+        self.cancelar_texto();
         {
             let mut e = self.estado.borrow_mut();
+            e.prancheta.cancelar();
             e.selecao.limpar();
             e.monitor = None;
             e.gesto = None;
@@ -273,18 +333,47 @@ impl Sessao {
 
     // ---- teclado --------------------------------------------------------------------------------
 
-    fn tecla(self: &Rc<Self>, idx: usize, tecla: gdk::Key, mods: gdk::ModifierType) -> bool {
+    pub(super) fn tecla(
+        self: &Rc<Self>,
+        idx: usize,
+        tecla: gdk::Key,
+        mods: gdk::ModifierType,
+    ) -> bool {
         let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
         let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
         match tecla {
             gdk::Key::Escape => {
-                self.fechar();
+                // Esc desfaz uma coisa de cada vez: primeiro o texto aberto, depois o desenho em
+                // andamento e só então fecha a captura.
+                if !self.cancelar_texto() && !self.cancelar_desenho() {
+                    self.fechar();
+                }
                 true
             }
             gdk::Key::Return | gdk::Key::KP_Enter => {
-                self.copiar();
+                if self.texto_aberto() {
+                    self.confirmar_texto();
+                } else {
+                    self.copiar();
+                }
                 true
             }
+            gdk::Key::z | gdk::Key::Z if ctrl && shift => {
+                self.refazer();
+                true
+            }
+            gdk::Key::z | gdk::Key::Z if ctrl => {
+                self.desfazer();
+                true
+            }
+            gdk::Key::y | gdk::Key::Y if ctrl => {
+                self.refazer();
+                true
+            }
+            gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add if !ctrl => {
+                self.mudar_espessura(1.0)
+            }
+            gdk::Key::minus | gdk::Key::KP_Subtract if !ctrl => self.mudar_espessura(-1.0),
             gdk::Key::c | gdk::Key::C if ctrl => {
                 self.copiar();
                 true
@@ -323,6 +412,14 @@ impl Sessao {
                 self.atualizar();
                 true
             }
+            // Uma letra sozinha escolhe a ferramenta (V, P, L, A, R, E, H, T, M, N).
+            outra if !ctrl && !mods.contains(gdk::ModifierType::ALT_MASK) => outra
+                .to_unicode()
+                .and_then(Ferramenta::da_tecla)
+                .is_some_and(|ferramenta| {
+                    self.escolher_ferramenta(ferramenta);
+                    true
+                }),
             _ => false,
         }
     }
@@ -330,7 +427,7 @@ impl Sessao {
     // ---- o que a captura faz --------------------------------------------------------------------
 
     /// A área escolhida como imagem nova (com o que foi desenhado por cima, quando houver).
-    fn recorte(&self) -> Result<Option<cairo::ImageSurface>> {
+    pub(super) fn recorte(&self) -> Result<Option<cairo::ImageSurface>> {
         let e = self.estado.borrow();
         let (Some(idx), Some(sel)) = (e.monitor, e.selecao.retangulo()) else {
             return Ok(None);
@@ -348,10 +445,11 @@ impl Sessao {
             janela.quadro.imagem.height().max(0) as u32,
         )
         .ok_or_else(|| anyhow!("a área escolhida é pequena demais"))?;
-        Ok(Some(recortar(&janela.quadro.imagem, area)?))
+        Ok(Some(janela.editor.recortar(area)?))
     }
 
     pub fn copiar(self: &Rc<Self>) {
+        self.confirmar_texto();
         let superficie = match self.recorte() {
             Ok(Some(s)) => s,
             Ok(None) => return,
@@ -400,6 +498,7 @@ impl Sessao {
     }
 
     pub fn salvar(self: &Rc<Self>) {
+        self.confirmar_texto();
         let superficie = match self.recorte() {
             Ok(Some(s)) => s,
             Ok(None) => return,
@@ -433,6 +532,7 @@ impl Sessao {
     }
 
     pub fn salvar_como(self: &Rc<Self>) {
+        self.confirmar_texto();
         let superficie = match self.recorte() {
             Ok(Some(s)) => s,
             Ok(None) => return,
@@ -485,7 +585,7 @@ impl Sessao {
     }
 
     /// Mostra uma mensagem curta na parte de baixo do monitor ativo.
-    fn aviso(self: &Rc<Self>, texto: &str, erro: bool) {
+    pub(super) fn aviso(self: &Rc<Self>, texto: &str, erro: bool) {
         let (id, idx) = {
             let mut e = self.estado.borrow_mut();
             e.aviso += 1;
@@ -538,6 +638,9 @@ impl Sessao {
             j.janela.destroy();
         }
         drop(janelas);
+        if let Some(display) = gdk::Display::default() {
+            gtk::style_context_remove_provider_for_display(&display, &self.estilo_texto);
+        }
         let clipboard = self.clipboard.borrow().clone();
         if let Some(clipboard) = clipboard.filter(|c| c.is_local()) {
             *self.retencao.borrow_mut() = Some(self.app.hold());
@@ -553,12 +656,13 @@ impl Sessao {
     // ---- aparência ------------------------------------------------------------------------------
 
     /// Leva o estado para os widgets: seleção, etiqueta, barra e dica de cada monitor.
-    fn atualizar(&self) {
+    pub(super) fn atualizar(&self) {
         let Ok(e) = self.estado.try_borrow() else {
             return;
         };
         let janelas = self.janelas.borrow();
         let ha_selecao = e.monitor.is_some() && e.selecao.retangulo().is_some();
+        let (ferramenta, estilo) = (e.prancheta.ferramenta(), e.prancheta.estilo());
         for (i, j) in janelas.iter().enumerate() {
             let selecao = if e.monitor == Some(i) {
                 e.selecao.retangulo()
@@ -570,6 +674,17 @@ impl Sessao {
                 alcas: selecao.is_some(),
             });
             j.dica.set_visible(!ha_selecao && e.gesto.is_none());
+            j.cena
+                .definir_previa(selecao.and_then(|_| e.prancheta.previa()));
+            j.ferramentas.sincronizar(
+                ferramenta,
+                estilo,
+                j.editor.pode_desfazer(),
+                j.editor.pode_refazer(),
+            );
+            j.texto
+                .raiz
+                .set_visible(e.texto.as_ref().is_some_and(|t| t.monitor == i));
             match selecao {
                 Some(sel) => {
                     let (sx, sy) = j.quadro.escala();
@@ -580,27 +695,51 @@ impl Sessao {
                     ));
                     j.etiqueta.set_visible(true);
                     j.barra.raiz.set_visible(e.gesto.is_none());
+                    j.ferramentas.raiz.set_visible(e.gesto.is_none());
                 }
                 None => {
                     j.etiqueta.set_visible(false);
                     j.barra.raiz.set_visible(false);
+                    j.ferramentas.raiz.set_visible(false);
                 }
             }
             j.overlay.queue_allocate();
         }
     }
 
-    /// Onde o overlay deve pôr a etiqueta e a barra desta janela (`get-child-position`).
+    /// Onde o overlay deve pôr cada filho desta janela (`get-child-position`): a caixa de texto no clique,
+    /// a etiqueta e as duas barras em volta da seleção.
     fn posicao_do_filho(&self, idx: usize, filho: &gtk::Widget) -> Option<gdk::Rectangle> {
         let janelas = self.janelas.try_borrow().ok()?;
         let j = janelas.get(idx)?;
-        let eh_etiqueta = filho == j.etiqueta.upcast_ref::<gtk::Widget>();
-        let eh_barra = filho == j.barra.raiz.upcast_ref::<gtk::Widget>();
-        if !eh_etiqueta && !eh_barra {
-            return None;
-        }
         let e = self.estado.try_borrow().ok()?;
         if e.monitor != Some(idx) {
+            return None;
+        }
+        let em_pixels = |r: Retangulo| {
+            Some(gdk::Rectangle::new(
+                r.x.round() as i32,
+                r.y.round() as i32,
+                r.largura.ceil() as i32,
+                r.altura.ceil() as i32,
+            ))
+        };
+        if filho == j.texto.raiz.upcast_ref::<gtk::Widget>() {
+            let texto = e.texto.as_ref().filter(|t| t.monitor == idx)?;
+            let (largura, altura) = tamanho_preferido(&j.texto.raiz);
+            // A caixa cresce com o texto, mas não passa da borda da janela.
+            let espaco = (j.quadro.geometria.largura - texto.pos.x).max(1.0);
+            return em_pixels(Retangulo::novo(
+                texto.pos.x,
+                texto.pos.y,
+                largura.min(espaco),
+                altura,
+            ));
+        }
+        let eh_etiqueta = filho == j.etiqueta.upcast_ref::<gtk::Widget>();
+        let eh_barra = filho == j.barra.raiz.upcast_ref::<gtk::Widget>();
+        let eh_ferramentas = filho == j.ferramentas.raiz.upcast_ref::<gtk::Widget>();
+        if !eh_etiqueta && !eh_barra && !eh_ferramentas {
             return None;
         }
         let sel = e.selecao.retangulo()?;
@@ -614,16 +753,16 @@ impl Sessao {
             &sel,
             tamanho_preferido(&j.etiqueta),
             tamanho_preferido(&j.barra.raiz),
-            None,
+            Some(tamanho_preferido(&j.ferramentas.raiz)),
             &limite,
         );
-        let r = if eh_etiqueta { d.etiqueta } else { d.acoes };
-        Some(gdk::Rectangle::new(
-            r.x.round() as i32,
-            r.y.round() as i32,
-            r.largura.ceil() as i32,
-            r.altura.ceil() as i32,
-        ))
+        if eh_etiqueta {
+            em_pixels(d.etiqueta)
+        } else if eh_barra {
+            em_pixels(d.acoes)
+        } else {
+            em_pixels(d.ferramentas?)
+        }
     }
 }
 
@@ -637,7 +776,8 @@ fn construir_janela(
     modo: Modo,
 ) -> JanelaMonitor {
     let quadro = entrada.quadro;
-    let cena = Cena::novo(textura);
+    let editor = Editor::novo(quadro.imagem.clone(), quadro.escala());
+    let cena = Cena::novo(textura.clone());
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&cena));
 
@@ -669,9 +809,17 @@ fn construir_janela(
     let barra = barras::barra_acoes();
     barra.raiz.set_halign(gtk::Align::Start);
     barra.raiz.set_valign(gtk::Align::Start);
+    let ferramentas = ferramentas::barra_ferramentas();
+    ferramentas.raiz.set_halign(gtk::Align::Start);
+    ferramentas.raiz.set_valign(gtk::Align::Start);
+    let texto = barras::caixa_de_texto();
+    texto.raiz.set_halign(gtk::Align::Start);
+    texto.raiz.set_valign(gtk::Align::Start);
     overlay.add_overlay(&dica);
     overlay.add_overlay(&etiqueta);
     overlay.add_overlay(&barra.raiz);
+    overlay.add_overlay(&ferramentas.raiz);
+    overlay.add_overlay(&texto.raiz);
     overlay.add_overlay(&toast);
 
     let janela = gtk::ApplicationWindow::builder()
@@ -719,7 +867,11 @@ fn construir_janela(
         }
     });
 
-    // Mouse: arrastar com o botão esquerdo escolhe, move e redimensiona; o direito desfaz.
+    ligar_ferramentas(fraca, &ferramentas);
+    ligar_texto(fraca, &texto);
+
+    // Mouse: arrastar com o botão esquerdo escolhe, move e redimensiona a área (ou desenha, com uma
+    // ferramenta de desenho); o direito desfaz a seleção.
     let arrasto = gtk::GestureDrag::builder().button(1).build();
     arrasto.connect_drag_begin({
         let fraca = fraca.clone();
@@ -733,7 +885,7 @@ fn construir_janela(
         let fraca = fraca.clone();
         move |gesto, dx, dy| {
             if let (Some(s), Some((x0, y0))) = (fraca.upgrade(), gesto.start_point()) {
-                s.arrastar(Ponto::novo(x0 + dx, y0 + dy));
+                s.arrastar(Ponto::novo(x0 + dx, y0 + dy), com_shift(gesto));
             }
         }
     });
@@ -741,7 +893,7 @@ fn construir_janela(
         let fraca = fraca.clone();
         move |gesto, dx, dy| {
             if let (Some(s), Some((x0, y0))) = (fraca.upgrade(), gesto.start_point()) {
-                s.soltar(idx, Ponto::novo(x0 + dx, y0 + dy));
+                s.soltar(idx, Ponto::novo(x0 + dx, y0 + dy), com_shift(gesto));
             }
         }
     });
@@ -770,6 +922,20 @@ fn construir_janela(
     cena.add_controller(movimento);
     cena.set_cursor_from_name(Some("crosshair"));
 
+    // Roda do mouse: espessura do traço (com uma ferramenta de desenho).
+    let rolagem = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    rolagem.connect_scroll({
+        let fraca = fraca.clone();
+        move |_, _, dy| {
+            let passo = if dy < 0.0 { 1.0 } else { -1.0 };
+            match fraca.upgrade() {
+                Some(s) if s.mudar_espessura(passo) => Propagation::Stop,
+                _ => Propagation::Proceed,
+            }
+        }
+    });
+    cena.add_controller(rolagem);
+
     let teclas = gtk::EventControllerKey::new();
     teclas.connect_key_pressed({
         let fraca = fraca.clone();
@@ -793,8 +959,19 @@ fn construir_janela(
         dica,
         toast,
         barra,
+        ferramentas,
+        texto,
+        editor,
+        textura_original: textura,
         quadro,
     }
+}
+
+/// O Shift está apertado neste gesto?
+fn com_shift(gesto: &gtk::GestureDrag) -> bool {
+    gesto
+        .current_event_state()
+        .contains(gdk::ModifierType::SHIFT_MASK)
 }
 
 #[cfg(test)]

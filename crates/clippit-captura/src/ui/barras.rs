@@ -1,5 +1,5 @@
-//! As barras que ficam junto da seleção. Aqui só se montam os widgets; quem decide onde ficam e o que cada
-//! botão faz é a sessão.
+//! As barras e a caixa de texto que ficam junto da seleção. Aqui só se montam os widgets; quem decide onde
+//! ficam e o que cada botão faz é a sessão.
 
 use super::icone;
 use crate::icones::Icone;
@@ -41,5 +41,40 @@ pub fn barra_acoes() -> BarraAcoes {
         copiar,
         salvar,
         fechar,
+    }
+}
+
+/// A caixa onde se digita um texto da anotação: o campo e o botão que confirma.
+pub struct CaixaDeTexto {
+    pub raiz: gtk::Box,
+    pub vista: gtk::TextView,
+    pub confirmar: gtk::Button,
+}
+
+pub fn caixa_de_texto() -> CaixaDeTexto {
+    let vista = gtk::TextView::builder()
+        .css_classes(["captura-texto"])
+        .wrap_mode(gtk::WrapMode::None)
+        .accepts_tab(false)
+        .left_margin(0)
+        .right_margin(0)
+        .top_margin(0)
+        .bottom_margin(0)
+        .valign(gtk::Align::Start)
+        .build();
+    let confirmar = icone::botao(Icone::Confirmar, &t!("captura.acao_confirmar_texto"));
+    confirmar.add_css_class("captura-texto-ok");
+    confirmar.set_valign(gtk::Align::Start);
+    let raiz = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(8)
+        .visible(false)
+        .build();
+    raiz.append(&vista);
+    raiz.append(&confirmar);
+    CaixaDeTexto {
+        raiz,
+        vista,
+        confirmar,
     }
 }

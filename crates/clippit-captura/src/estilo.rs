@@ -110,6 +110,60 @@ window.captura {
 .captura-toast.erro {
     border-color: alpha(@clip_danger, 0.55);
 }
+
+/* O seletor de cor, espessura e preenchimento que abre ao lado da barra de ferramentas. */
+popover.captura-popover > contents {
+    background-color: alpha(@clip_bg, 0.98);
+    color: @clip_text;
+    border: 1px solid alpha(white, 0.10);
+    border-radius: 12px;
+    padding: 12px;
+    box-shadow: 0 8px 28px alpha(black, 0.5);
+}
+
+popover.captura-popover button.captura-cor {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    background: none;
+    box-shadow: none;
+}
+
+popover.captura-popover button.captura-cor:hover {
+    background-color: alpha(white, 0.10);
+}
+
+/* A caixa onde se digita o texto da anotação. A cor e o tamanho da letra vêm do código. */
+textview.captura-texto {
+    font-family: "Inter", "Cantarell", "Noto Sans", "DejaVu Sans", sans-serif;
+    font-weight: 600;
+    background: none;
+}
+
+textview.captura-texto text {
+    padding: 0;
+    margin: 0;
+    background-color: alpha(black, 0.30);
+    box-shadow: 0 0 0 1px alpha(@clip_accent, 0.95);
+}
+
+button.captura-texto-ok {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    background-color: @clip_accent;
+    background-image: none;
+    color: #0b1b33;
+    box-shadow: 0 4px 14px alpha(black, 0.45);
+}
+
+button.captura-texto-ok:hover {
+    background-color: @clip_accent_hover;
+}
 "#;
 
 /// Instala o CSS na tela. Erros de CSS vão para o stderr, que é onde o GTK costuma reclamar.
@@ -117,6 +171,10 @@ pub fn instalar() {
     let Some(display) = gdk::Display::default() else {
         return;
     };
+    // Fundo preto e barras escuras: a escala e a caixa de marcar do seletor de cor saem no tema escuro.
+    if let Some(configuracoes) = gtk::Settings::default() {
+        configuracoes.set_gtk_application_prefer_dark_theme(true);
+    }
     let provider = gtk::CssProvider::new();
     provider.connect_parsing_error(|_, secao, erro| {
         eprintln!("clippit-captura: CSS inválido em {secao}: {erro}");

@@ -18,6 +18,7 @@ Opções:
   --imagem ARQ[,ARQ...]   usa estas imagens no lugar da tela (abre em janela comum)
   --escala N              com --imagem: quantos pixels da imagem valem 1 px lógico (padrão 1)
   --metodo NOME           força como capturar: gnome, grim ou portal
+  --anotacoes ARQ.json    desenha por cima da imagem as anotações deste arquivo (testes e QA)
   --selecao X,Y,L,A       já começa com esta área selecionada (pixels lógicos)
   --saida ARQ             com --selecao: salva a área em ARQ e sai, sem esperar ninguém
   --fechar-em MS          fecha sozinho depois de MS milissegundos
@@ -30,6 +31,7 @@ pub struct Opcoes {
     pub imagens: Vec<PathBuf>,
     pub escala: Option<f64>,
     pub metodo: Option<Metodo>,
+    pub anotacoes: Option<PathBuf>,
     pub selecao: Option<Retangulo>,
     pub saida: Option<PathBuf>,
     pub fechar_em_ms: Option<u64>,
@@ -96,6 +98,9 @@ pub fn analisar<I: IntoIterator<Item = String>>(args: I) -> Result<Comando, Stri
             "--metodo" => {
                 let nome = valor(&mut args, "--metodo")?;
                 opcoes.metodo = Some(nome.parse::<Metodo>()?);
+            }
+            "--anotacoes" => {
+                opcoes.anotacoes = Some(PathBuf::from(valor(&mut args, "--anotacoes")?))
             }
             "--selecao" => {
                 let n = numeros(&valor(&mut args, "--selecao")?, 4, "--selecao")?;
@@ -209,5 +214,16 @@ mod testes {
             panic!("deveria entender");
         };
         assert_eq!(o.fechar_em_ms, Some(1500));
+    }
+
+    #[test]
+    fn anotacoes_vem_de_um_arquivo() {
+        let Ok(Comando::Executar(o)) = ler(&["--imagem", "a.png", "--anotacoes", "x.json"]) else {
+            panic!("deveria entender");
+        };
+        assert_eq!(o.anotacoes, Some(PathBuf::from("x.json")));
+        assert!(ler(&["--anotacoes"])
+            .unwrap_err()
+            .contains("precisa de um valor"));
     }
 }

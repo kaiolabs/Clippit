@@ -16,6 +16,9 @@ clippit-core = { path = "../clippit-core" }
 # 4.10 traz `Widget::color`, `Monitor::connector`, `FileDialog` e `AlertDialog`.
 gtk = { version = "0.9", package = "gtk4", features = ["v4_10"] }
 cairo = { version = "0.20", package = "cairo-rs", features = ["png"] }
+# O texto das anotações é desenhado com o pango (as mesmas fontes do resto do desktop).
+pango = "0.20"
+pangocairo = "0.20"
 anyhow.workspace = true
 chrono.workspace = true
 dirs.workspace = true

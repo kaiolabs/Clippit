@@ -634,6 +634,8 @@ dependencies = [
  "dirs",
  "gtk4",
  "image",
+ "pango",
+ "pangocairo",
  "rust-i18n",
  "serde",
  "serde_json",

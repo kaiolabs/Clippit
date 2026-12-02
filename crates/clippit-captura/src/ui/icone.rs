@@ -47,3 +47,15 @@ pub fn botao(icone: Icone, dica: &str) -> gtk::Button {
     botao.update_property(&[gtk::accessible::Property::Label(dica)]);
     botao
 }
+
+/// Botão marcável só com o ícone (as ferramentas), com as mesmas regras do [`botao`].
+pub fn botao_alternavel(icone: Icone, dica: &str) -> gtk::ToggleButton {
+    let botao = gtk::ToggleButton::builder()
+        .child(&widget(icone, 18))
+        .tooltip_text(dica)
+        .focusable(false)
+        .focus_on_click(false)
+        .build();
+    botao.update_property(&[gtk::accessible::Property::Label(dica)]);
+    botao
+}

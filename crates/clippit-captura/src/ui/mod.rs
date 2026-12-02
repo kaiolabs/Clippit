@@ -2,7 +2,11 @@
 
 mod barras;
 mod cena;
+mod edicao;
+mod ferramentas;
 mod icone;
+#[cfg(test)]
+mod qa_visual;
 mod sessao;
 
 pub use sessao::{Entrada, Modo, Sessao};
