@@ -1,0 +1,13 @@
+captura:
+  titulo_janela: "Clippit — Captura de tela"
+  dica: "Arraste para escolher uma área  ·  Esc cancela"
+  acao_copiar: "Copiar (Enter)"
+  acao_salvar: "Salvar (Ctrl+S)"
+  acao_fechar: "Fechar (Esc)"
+  toast_copiado: "Imagem copiada"
+  toast_salvo: "Salvo em %{caminho}"
+  erro_copiar: "Não consegui copiar: %{motivo}"
+  erro_salvar: "Não consegui salvar: %{motivo}"
+  erro_captura_titulo: "Não consegui capturar a tela"
+  salvar_como_titulo: "Salvar captura como"
+  ok: "OK"

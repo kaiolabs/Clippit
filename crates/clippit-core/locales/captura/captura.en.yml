@@ -1,0 +1,13 @@
+captura:
+  titulo_janela: "Clippit — Screenshot"
+  dica: "Drag to choose an area  ·  Esc cancels"
+  acao_copiar: "Copy (Enter)"
+  acao_salvar: "Save (Ctrl+S)"
+  acao_fechar: "Close (Esc)"
+  toast_copiado: "Image copied"
+  toast_salvo: "Saved to %{caminho}"
+  erro_copiar: "Could not copy: %{motivo}"
+  erro_salvar: "Could not save: %{motivo}"
+  erro_captura_titulo: "Could not capture the screen"
+  salvar_como_titulo: "Save screenshot as"
+  ok: "OK"

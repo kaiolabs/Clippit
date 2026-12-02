@@ -1,0 +1,25 @@
+[package]
+name = "clippit-captura"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Captura de tela do Clippit: seleciona uma área, anota, copia ou salva (Alt+P)."
+
+[[bin]]
+name = "clippit-captura"
+path = "src/main.rs"
+
+[dependencies]
+clippit-core = { path = "../clippit-core" }
+
+# 4.10 traz `Widget::color`, `Monitor::connector`, `FileDialog` e `AlertDialog`.
+gtk = { version = "0.9", package = "gtk4", features = ["v4_10"] }
+cairo = { version = "0.20", package = "cairo-rs", features = ["png"] }
+anyhow.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+image.workspace = true
+rust-i18n.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -311,6 +311,8 @@ format; `desligado` disables a shortcut. Easier: **Settings → Shortcuts → Ch
 | `atalho_modo_jogo` | `<Control><Shift>e` | Toggle game mode |
 | `atalho_ocr_regiao` | `<Control><Alt>r` | Select a screen region and copy its text (OCR). Off unless `ocr_regiao=true`. |
 | `ocr_regiao` | `false` | Read text from a screen region you drag. **Opt-in:** captures part of the screen locally; the PNG lives only in `$XDG_RUNTIME_DIR/clippit-corretor/` (mode `0600`) and is deleted right after use. Only the copied text can enter clipboard history (normal privacy rules). **Settings → General → Images.** |
+| `atalho_captura` | `<Alt>p` | Take a screenshot: drag an area, mark it up, copy or save it (`clippit-captura`). Off unless `captura=true`. |
+| `captura` | `false` | Turn on the screenshot tool. **Opt-in:** the shortcut stays free for other apps until you enable it. The screen is captured and edited locally; nothing is uploaded. The AI actions of the tool (read text, hide sensitive data, ask, translate) follow the same local/cloud rules as the chat. Folder, format and AI actions: `[captura]` in `config.toml`. **Settings → General → Screenshot.** |
 | `atalho_sugestoes` | `<Alt>o` | Open the spell-check suggestions |
 | `atalho_aplicar` | `<Alt>s` | Apply all corrections |
 | `atalho_ajuste` | `<Alt>f` | Type an adjustment in the reply assistant |
@@ -427,6 +429,10 @@ start: restart it after editing by hand (`systemctl --user restart clippit`).
 | `history.store_html` | `true` | When the clipboard offers `text/html`, store it in `clipboard_meta` for paste-with-formatting. |
 | `features.enable_ocr` | `true` | Read the text in images so you can search for it. |
 | `ocr.languages` | `por+eng` | Tesseract languages. |
+| `captura.pasta` | empty | Folder where the screenshot tool saves files. Empty means `Clippit` inside your Pictures folder; `~` is accepted. |
+| `captura.formato` | `png` | File type of saved screenshots: `png` or `jpg`. |
+| `captura.fechar_ao_copiar` | `true` | Close the screenshot tool right after copying or saving. |
+| `captura.ia_acoes` | `true` | Show the AI actions (read text, hide sensitive data, ask, translate) in the screenshot toolbar. |
 | `vault.auto_lock_minutes` | `5` | Minutes without use until the vault locks itself (`0` = only when you lock it or the screen locks). |
 | `ui.language` | `en` | Language of the settings app and popup (`pt`, `en`). |
 | `ui.show_notifications` | `true` | Notify on each copy (popup only). |

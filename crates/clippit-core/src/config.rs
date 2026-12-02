@@ -19,6 +19,70 @@ pub struct Config {
     pub ocr: OCRConfig,
     #[serde(default)]
     pub vault: VaultConfig,
+    #[serde(default)]
+    pub captura: CapturaConfig,
+}
+
+/// Captura de tela (`clippit-captura`, Alt+P). Quem liga o recurso e escolhe a tecla é o `corretor.conf`
+/// (`captura`, `atalho_captura`), porque a extensão e o Quickshell só leem aquele arquivo.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CapturaConfig {
+    /// Pasta onde "Salvar" grava a imagem. Vazia = `Clippit` dentro da pasta Imagens do usuário.
+    #[serde(default)]
+    pub pasta: String,
+
+    /// Formato do arquivo salvo: `png` ou `jpg`.
+    #[serde(default = "default_captura_formato")]
+    pub formato: String,
+
+    /// Fecha a captura depois de copiar ou salvar.
+    #[serde(default = "default_true")]
+    pub fechar_ao_copiar: bool,
+
+    /// Mostra as ações de IA (ler texto, esconder dados sensíveis, perguntar, traduzir) na barra da captura.
+    #[serde(default = "default_true")]
+    pub ia_acoes: bool,
+}
+
+impl Default for CapturaConfig {
+    fn default() -> Self {
+        Self {
+            pasta: String::new(),
+            formato: default_captura_formato(),
+            fechar_ao_copiar: default_true(),
+            ia_acoes: default_true(),
+        }
+    }
+}
+
+impl CapturaConfig {
+    /// A pasta de verdade: a configurada (com `~` aceito) ou `Imagens/Clippit`.
+    pub fn pasta_efetiva(&self) -> PathBuf {
+        let escolhida = self.pasta.trim();
+        if let Some(resto) = escolhida.strip_prefix('~') {
+            let home = dirs::home_dir().unwrap_or_default();
+            return home.join(resto.trim_start_matches('/'));
+        }
+        if !escolhida.is_empty() {
+            return PathBuf::from(escolhida);
+        }
+        dirs::picture_dir()
+            .or_else(|| dirs::home_dir().map(|h| h.join("Pictures")))
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("Clippit")
+    }
+
+    /// `png` ou `jpg`; qualquer outra coisa vira `png`.
+    pub fn formato_valido(&self) -> &'static str {
+        match self.formato.trim().to_ascii_lowercase().as_str() {
+            "jpg" | "jpeg" => "jpg",
+            _ => "png",
+        }
+    }
+}
+
+fn default_captura_formato() -> String {
+    "png".to_string()
 }
 
 /// Cofre do histórico (PR E).
@@ -473,6 +537,7 @@ impl Default for Config {
             autocomplete: AutocompleteConfig::default(),
             ocr: OCRConfig::default(),
             vault: VaultConfig::default(),
+            captura: CapturaConfig::default(),
         }
     }
 }
@@ -686,5 +751,54 @@ mod tests {
         let _ = std::fs::remove_file(&path);
 
         assert!(Config::load_from(&path).is_err());
+    }
+
+    #[test]
+    fn captura_has_sensible_defaults_and_old_files_keep_them() {
+        let cfg = Config::parse("[general]\nmax_history_items = 10\n").unwrap();
+        assert_eq!(cfg.captura.formato, "png");
+        assert!(cfg.captura.fechar_ao_copiar);
+        assert!(cfg.captura.ia_acoes);
+        assert!(cfg.captura.pasta.is_empty());
+
+        let cfg = Config::parse("[captura]\nformato = \"jpg\"\nia_acoes = false\n").unwrap();
+        assert_eq!(cfg.captura.formato, "jpg");
+        assert!(!cfg.captura.ia_acoes);
+        assert!(
+            cfg.captura.fechar_ao_copiar,
+            "o que não foi dito segue o padrão"
+        );
+    }
+
+    #[test]
+    fn captura_folder_defaults_to_pictures_clippit_and_accepts_tilde() {
+        let padrao = CapturaConfig::default().pasta_efetiva();
+        assert!(padrao.ends_with("Clippit"), "{padrao:?}");
+
+        let cfg = CapturaConfig {
+            pasta: "/tmp/prints".into(),
+            ..CapturaConfig::default()
+        };
+        assert_eq!(cfg.pasta_efetiva(), PathBuf::from("/tmp/prints"));
+
+        let cfg = CapturaConfig {
+            pasta: "~/Capturas".into(),
+            ..CapturaConfig::default()
+        };
+        let esperado = dirs::home_dir().unwrap_or_default().join("Capturas");
+        assert_eq!(cfg.pasta_efetiva(), esperado);
+    }
+
+    #[test]
+    fn captura_format_only_accepts_png_or_jpg() {
+        let com = |f: &str| CapturaConfig {
+            formato: f.into(),
+            ..CapturaConfig::default()
+        };
+        assert_eq!(com("png").formato_valido(), "png");
+        assert_eq!(com("JPG").formato_valido(), "jpg");
+        assert_eq!(com(" jpeg ").formato_valido(), "jpg");
+        assert_eq!(com("webp").formato_valido(), "png");
+        assert_eq!(com("").formato_valido(), "png");
     }
 }
