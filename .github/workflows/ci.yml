@@ -48,8 +48,47 @@ jobs:
       - name: Tests
         run: cargo test --workspace
 
+      # A interface da captura de tela (Alt+P) num display Broadway, sem monitor: o fluxo do editor, o painel da IA e as
+      # tarjas dos dados sensíveis, em português e em inglês, em escala 1 e 2 (como numa tela HiDPI). Por enquanto NÃO
+      # bloqueia o PR (`continue-on-error`): vermelho aqui vira um aviso na página da execução, e quem revisa lê o log
+      # e as imagens do artefato. Quando tiver rodado algumas vezes sem falha neste runner, tire o `continue-on-error`.
+      - name: Screenshot tool UI check (Broadway)
+        id: qa_captura
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y libgtk-4-bin
+          bash scripts/tests/qa-captura.sh
+
+      - name: Screenshot tool UI check failed
+        if: steps.qa_captura.outcome == 'failure'
+        run: echo "::warning title=Screenshot tool UI check failed::Read the log of the check above and the qa-captura artifact. It does not block the merge yet."
+
+      - name: Screenshot tool UI check images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-captura
+          path: target/qa-captura
+          retention-days: 7
+          if-no-files-found: ignore
+
       - name: Build
         run: cargo build --workspace --release
+
+      # A captura de tela num Sway sem monitor (wlroots, o mesmo wlr-screencopy do Hyprland e do niri): uma janela em tela
+      # cheia por monitor, o Esc, o segundo Alt+P e o recorte pelo grim, no programa que o passo acima acabou de compilar.
+      # Foi validado num contêiner Ubuntu 24.04 (Sway 1.9), ainda não neste runner: como o do Broadway, NÃO bloqueia o PR
+      # por enquanto (vermelho aqui vira um aviso, e o log do passo traz o fim do log do Sway e do programa).
+      - name: Screenshot tool on Sway (headless)
+        id: qa_captura_sway
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y --no-install-recommends sway grim wtype
+          bash scripts/tests/captura-sway.sh target/release/clippit-captura
+
+      - name: Screenshot tool on Sway failed
+        if: steps.qa_captura_sway.outcome == 'failure'
+        run: echo "::warning title=Screenshot tool on Sway failed::Read the log of the check above. It does not block the merge yet."
 
   scripts:
     name: Scripts and GNOME extension

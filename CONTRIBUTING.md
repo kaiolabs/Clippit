@@ -91,6 +91,26 @@ clippit-doutor --relatorio                            # health of every part
   a row sits outside its group or the sidebar highlights the wrong section. Its header explains how to run it in an
   isolated environment (fake `HOME`/`XDG_*`, own `CLIPPIT_IPC_PATH`) so it never touches your settings or the daemon.
   Use it for the screenshots a PR needs.
+- **Screenshot tool (Alt+P), every step to PNG**: `scripts/tests/qa-captura.sh` runs the ignored test
+  `ui::qa_visual::qa_captura` (`crates/clippit-captura/src/ui/`) on its own Broadway display, in an isolated
+  environment (fake `HOME`/`XDG_*`, a fake `clippit-correct`, no Wayland, no network). It drives the editor with the
+  mouse and keyboard (tools, text, undo, copy), the AI panel and the redaction boxes, in Portuguese and English at
+  scale 1 and 2, and fails on any GTK warning. The PNG of each step ends up in
+  `target/qa-captura/<language>-x<scale>/`; use them for the screenshots a PR needs. It needs `gtk4-broadwayd`
+  (package `libgtk-4-bin`). CI runs it too, without blocking the PR for now.
+- **Screenshot tool in a real GNOME Shell**: the headless harness has an optional section that runs the compiled
+  app (not the fake one) under a GNOME Shell: Alt+P opens one fullscreen window per monitor with the keyboard
+  focus, Esc closes it on the first press, a second Alt+P closes it, and dragging a box plus Enter copies a crop of
+  the exact size. After `start`, run `GNOME_HEADLESS_CAPTURA_BIN=target/debug/clippit-captura
+  GNOME_HEADLESS_SECOES=_captura_app scripts/tests/gnome-headless.sh smoke`; start with
+  `GNOME_HEADLESS_MONITOR="1280x800 1024x768"` for two monitors. It is not part of the default smoke test because
+  the GNOME CI jobs do not build Rust.
+- **Screenshot tool on Sway** (wlroots, the same `wlr-screencopy` Hyprland and niri use):
+  `scripts/tests/captura-sway.sh target/debug/clippit-captura` starts its own headless Sway with two virtual monitors
+  (software rendering, isolated `HOME` and `XDG_*`) and checks one fullscreen window per monitor with the keyboard
+  focus, Esc closing it on the first press, a second instance closing the first, and a `--selecao`/`--saida` crop taken
+  through `grim` with the exact size and colour. It needs `sway`, `grim`, `wtype` and `python3`. CI runs it after the
+  release build, without blocking the PR for now.
 - **Extension screenshots**: write an output folder to `$XDG_RUNTIME_DIR/clippit-corretor/selftest-foto`
   and rewrite `core.js`; on load the extension photographs its main views into that folder. This probe
   does not load the AI. (`selftest-lancador` and `selftest-novidades` do load the AI: don't run them

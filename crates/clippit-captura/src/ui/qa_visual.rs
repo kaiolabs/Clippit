@@ -2,12 +2,14 @@
 //! desenhar com o mouse, digitar texto, desfazer, copiar o recorte) com conferência por código e uma imagem
 //! PNG de cada tela para olhar o resultado sem abrir a janela.
 //!
-//! Não roda no `cargo test` normal: precisa de um display (o Broadway serve, sem navegador). Roda de um
-//! ambiente isolado, com HOME e XDG falsos:
+//! Não roda no `cargo test` normal: precisa de um display (o Broadway serve, sem navegador). O jeito de rodar é
+//! `scripts/tests/qa-captura.sh`: ele monta o ambiente isolado (HOME e XDG falsos, servidor Broadway próprio,
+//! variáveis limpas, sem Wayland), roda em português e em inglês, em escala 1 e 2, e deixa as imagens em
+//! `target/qa-captura/`. O CI também roda esse script. À mão, de um ambiente isolado:
 //!
 //! ```text
 //! CLIPPIT_QA_DIR=/tmp/qa-captura CLIPPIT_QA_IDIOMA=pt CLIPPIT_QA_AVISOS_FATAIS=1 \
-//!   <executável de teste> ui::qa_visual --ignored --test-threads=1 --nocapture
+//!   <executável de teste> ui::qa_visual::qa_captura --exact --ignored --test-threads=1 --nocapture
 //! ```
 //!
 //! A imagem de fundo é uma "tela" desenhada aqui mesmo, com texto, uma tabela e um gráfico, para que o
@@ -319,6 +321,9 @@ fn ambiente() -> Ambiente {
         );
     }
     clippit_core::set_language(&idioma);
+    // O programa de verdade tem nome (o GApplication o tira do argv[0]); sem ele o seletor de arquivos reclama, ao salvar,
+    // que não sabe qual aplicativo põe o arquivo na lista de recentes.
+    glib::set_prgname(Some("clippit-captura-qa"));
     gtk::init().expect("GTK");
     preparar_gtk();
     estilo::instalar();
@@ -344,7 +349,118 @@ fn qa_captura() {
     let ambiente = ambiente();
     barras_e_cursores(&ambiente);
     fluxo_do_editor(&ambiente);
+    salvar_como(&ambiente);
     super::qa_ia::fluxos_da_ia(&ambiente);
+}
+
+/// O seletor de arquivos aberto, se houver. Sem o portal (no Broadway não há) o diálogo nativo do GTK mostra o
+/// `FileChooserDialog` dele como uma janela comum.
+fn seletor_de_arquivos() -> Option<gtk::FileChooserDialog> {
+    gtk::Window::list_toplevels()
+        .into_iter()
+        .find_map(|janela| janela.downcast::<gtk::FileChooserDialog>().ok())
+}
+
+fn esperar_seletor() -> gtk::FileChooserDialog {
+    for _ in 0..15 {
+        bombear(200);
+        if let Some(seletor) = seletor_de_arquivos() {
+            return seletor;
+        }
+    }
+    panic!("o Ctrl+Shift+S não abriu o seletor de arquivos");
+}
+
+/// Salvar pelo teclado. Ctrl+Shift+S ("Salvar como"): Cancelar fecha o seletor sem gravar nada e a captura segue aberta;
+/// Salvar grava o recorte num PNG, com o nome que o seletor propôs, na pasta configurada. Ctrl+S salva direto, sem
+/// seletor, na mesma pasta. O PNG tem o tamanho da seleção em pixels reais (com a escala).
+fn salvar_como(ambiente: &Ambiente) {
+    let Ambiente {
+        app, pasta, escala, ..
+    } = ambiente;
+    let destino = format!("{pasta}/salvar-como");
+    let _ = std::fs::remove_dir_all(&destino);
+    std::fs::create_dir_all(&destino).expect("criar a pasta do Salvar como");
+    let config = CapturaConfig {
+        pasta: destino.clone(),
+        fechar_ao_copiar: false,
+        ..CapturaConfig::default()
+    };
+    let sessao = nova_sessao_com(app, *escala, config);
+    sessao.mostrar();
+    bombear(400);
+    let ctrl = gdk::ModifierType::CONTROL_MASK;
+    let ctrl_shift = ctrl | gdk::ModifierType::SHIFT_MASK;
+    assert!(
+        sessao.tecla(0, gdk::Key::a, ctrl),
+        "Ctrl+A seleciona a tela toda"
+    );
+    let gravados = || -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(&destino)
+            .expect("ler a pasta do Salvar como")
+            .map(|e| e.expect("entrada").path())
+            .collect()
+    };
+    let confere_png = |caminho: &std::path::Path| {
+        let nome = caminho.file_name().expect("nome").to_string_lossy();
+        assert!(
+            nome.starts_with("Clippit ") && nome.ends_with(".png"),
+            "o nome proposto: {nome}"
+        );
+        let cabecalho = std::fs::read(caminho).expect("ler o PNG");
+        assert_eq!(&cabecalho[..8], b"\x89PNG\r\n\x1a\n", "{nome} é um PNG");
+        let largura = u32::from_be_bytes(cabecalho[16..20].try_into().expect("largura"));
+        let altura = u32::from_be_bytes(cabecalho[20..24].try_into().expect("altura"));
+        assert_eq!(
+            (largura, altura),
+            ((LARGURA * escala) as u32, (ALTURA * escala) as u32),
+            "{nome} tem o tamanho da tela de exemplo, em pixels reais"
+        );
+    };
+
+    // Cancelar.
+    assert!(sessao.tecla(0, gdk::Key::S, ctrl_shift));
+    let seletor = esperar_seletor();
+    let arquivo = format!("{pasta}/{}.png", ambiente.rotulo("07-salvar-como"));
+    let mut gravou = false;
+    for _ in 0..10 {
+        bombear(300);
+        gravou = salvar(&seletor, &arquivo);
+        if gravou {
+            break;
+        }
+    }
+    assert!(gravou, "o seletor de arquivos não desenhou");
+    seletor.response(gtk::ResponseType::Cancel);
+    bombear(500);
+    assert!(seletor_de_arquivos().is_none(), "Cancelar fechou o seletor");
+    assert!(sessao.ativa(), "cancelar não fecha a captura");
+    assert!(gravados().is_empty(), "cancelar não grava nada");
+
+    // Salvar.
+    assert!(sessao.tecla(0, gdk::Key::S, ctrl_shift));
+    let seletor = esperar_seletor();
+    seletor.response(gtk::ResponseType::Accept);
+    bombear(800);
+    assert!(seletor_de_arquivos().is_none(), "Salvar fechou o seletor");
+    let arquivos = gravados();
+    assert_eq!(arquivos.len(), 1, "um PNG gravado: {arquivos:?}");
+    confere_png(&arquivos[0]);
+
+    // Ctrl+S salva direto: sem seletor, um segundo arquivo na mesma pasta.
+    assert!(sessao.tecla(0, gdk::Key::s, ctrl));
+    bombear(500);
+    assert!(seletor_de_arquivos().is_none(), "Ctrl+S não abre seletor");
+    let arquivos = gravados();
+    assert_eq!(arquivos.len(), 2, "o Ctrl+S gravou outro PNG: {arquivos:?}");
+    for arquivo in &arquivos {
+        confere_png(arquivo);
+    }
+    assert!(
+        sessao.ativa(),
+        "com fechar_ao_copiar desligado a captura segue aberta"
+    );
+    sessao.fechar();
 }
 
 fn fluxo_do_editor(ambiente: &Ambiente) {
