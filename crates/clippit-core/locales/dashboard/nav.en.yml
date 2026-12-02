@@ -16,6 +16,7 @@ dash:
     agentes: "External agents"
     guia: "Feature guide"
     atalhos_lancador: "Inside the launcher"
+    atalhos_fixas: "Fixed keys"
     escrita_selo: "Suggestion badge"
     escrita_apps: "Apps without the checker"
     escrita_desempenho: "Speed and performance"

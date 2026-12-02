@@ -66,32 +66,18 @@ pub const INNER: &[(&str, &str)] = &[
 
 /// Atalhos globais agrupados na página principal.
 pub const MAIN_GROUPS: &[(&str, &[&str])] = &[
-    (
-        "abrir",
-        &[
-            "lancador",
-            "ia",
-            "emoji",
-            "snippets",
-            "cofre",
-            "assistente",
-            "captura",
-        ],
-    ),
+    // O primeiro grupo tem de ser "abrir": a tela põe nele o atalho do histórico, que vem do config.toml.
+    ("abrir", &["lancador", "ia", "emoji", "snippets", "cofre"]),
     (
         "escrever",
-        &["acoes", "sugestoes", "aplicar", "ajuste", "modo_jogo"],
+        &["acoes", "assistente", "ajuste", "sugestoes", "aplicar"],
     ),
+    ("tela", &["captura", "ocr_regiao"]),
     (
         "fila_ditado",
-        &[
-            "fila_modo",
-            "fila_proximo",
-            "ditado_global",
-            "ditar_ia",
-            "ocr_regiao",
-        ],
+        &["fila_modo", "fila_proximo", "ditado_global", "ditar_ia"],
     ),
+    ("sistema", &["modo_jogo"]),
 ];
 
 /// Atalhos de dentro do lançador, por grupo.
@@ -135,7 +121,9 @@ pub fn titulo_grupo(id: &str) -> String {
     match id {
         "abrir" => t!("dash.atalhos.grupo_abrir_titulo").into_owned(),
         "escrever" => t!("dash.atalhos.grupo_escrever_titulo").into_owned(),
+        "tela" => t!("dash.atalhos.grupo_tela_titulo").into_owned(),
         "fila_ditado" => t!("dash.atalhos.grupo_fila_titulo").into_owned(),
+        "sistema" => t!("dash.atalhos.grupo_sistema_titulo").into_owned(),
         "lancador" => t!("dash.atalhos.grupo_lancador_titulo").into_owned(),
         "chat" => t!("dash.atalhos.grupo_chat_titulo").into_owned(),
         "historico" => t!("dash.atalhos.grupo_historico_titulo").into_owned(),
@@ -785,6 +773,39 @@ mod tests {
                     "o grupo \"{grupo_id}\" cita \"{id}\", que não está em SHORTCUTS"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn o_primeiro_grupo_global_e_o_que_abre_o_historico() {
+        // `hotkeys::create_page` põe a linha do histórico (que vem do config.toml) no primeiro grupo.
+        assert_eq!(MAIN_GROUPS[0].0, "abrir");
+    }
+
+    #[test]
+    fn todo_grupo_e_todo_atalho_tem_titulo_e_descricao_nos_dois_idiomas() {
+        use crate::ui::testes_i18n::com_idioma;
+        for idioma in ["pt", "en"] {
+            com_idioma(idioma, || {
+                for (grupo_id, _) in MAIN_GROUPS.iter().chain(INNER_GROUPS.iter()) {
+                    let titulo = titulo_grupo(grupo_id);
+                    assert!(
+                        titulo != *grupo_id && !titulo.contains("dash.atalhos"),
+                        "o grupo \"{grupo_id}\" está sem título ({idioma})"
+                    );
+                }
+                for id in ids() {
+                    let (t, d) = (titulo(id), descricao(id));
+                    assert!(
+                        t != id && !t.contains("dash.atalhos"),
+                        "o atalho \"{id}\" está sem título ({idioma})"
+                    );
+                    assert!(
+                        !d.trim().is_empty() && !d.contains("dash.atalhos"),
+                        "o atalho \"{id}\" está sem descrição ({idioma})"
+                    );
+                }
+            });
         }
     }
 

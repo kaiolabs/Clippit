@@ -24,10 +24,11 @@ use libadwaita as adw;
 use std::time::{Duration, Instant};
 
 /// Toda tela que o painel tem, com o nome que vai no arquivo.
-const TELAS: [(&str, Destino); 20] = [
+const TELAS: [(&str, Destino); 21] = [
     ("geral", Destino::Geral),
     ("atalhos", Destino::Atalhos),
     ("atalhos-lancador", Destino::AtalhosLancador),
+    ("atalhos-fixas", Destino::AtalhosFixas),
     ("privacidade", Destino::Privacidade),
     ("privacidade-regras", Destino::PrivacidadeRegras),
     ("privacidade-cofre", Destino::PrivacidadeCofre),
@@ -176,8 +177,24 @@ fn preparar_gtk() {
     }
 }
 
+/// Espera a tela terminar de medir o conteúdo. Uma página montada na hora ainda não sabe a própria altura: sem esta
+/// espera a rolagem escolhida pode ser a errada ou a conta de "já chegou ao fim" sair errada, e a imagem de uma tela
+/// comprida sai uma vez só, sem rolar (visto na tela das teclas fixas, em inglês).
+fn esperar_altura_estavel(janela: &adw::Window) {
+    let mut anterior = -1_i64;
+    for _ in 0..12 {
+        bombear(250);
+        let atual = rolagem_da_tela(janela).map_or(0, |r| r.vadjustment().upper() as i64);
+        if atual == anterior {
+            return;
+        }
+        anterior = atual;
+    }
+}
+
 /// Grava a tela de cima até embaixo: um arquivo por "página" de rolagem (`nome.png`, `nome-2.png`…).
 pub(crate) fn salvar_tela(janela: &adw::Window, pasta: &str, prefixo: &str, nome: &str) {
+    esperar_altura_estavel(janela);
     let rolagem = rolagem_da_tela(janela);
     if let Some(r) = &rolagem {
         r.vadjustment().set_value(0.0);

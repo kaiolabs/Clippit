@@ -18,6 +18,7 @@ pub enum Destino {
     Lancador,
     // Subpáginas
     AtalhosLancador,
+    AtalhosFixas,
     PrivacidadeRegras,
     PrivacidadeCofre,
     PrivacidadeApps,

@@ -83,6 +83,12 @@ pub fn create_page() -> gtk::Widget {
         Destino::AtalhosLancador,
         resumo,
     ));
+    dentro.add(&linha_link_resumo(
+        &t!("dash.atalhos.fixas_link_titulo"),
+        &t!("dash.atalhos.fixas_link_desc"),
+        Destino::AtalhosFixas,
+        || t!("dash.atalhos.fixas_resumo").to_string(),
+    ));
     pagina.com(&dentro).construir()
 }
 

@@ -16,6 +16,7 @@ dash:
     agentes: "Agentes externos"
     guia: "Guia de funcionalidades"
     atalhos_lancador: "Dentro do lançador"
+    atalhos_fixas: "Teclas fixas"
     escrita_selo: "Selo de sugestões"
     escrita_apps: "Apps sem o corretor"
     escrita_desempenho: "Velocidade e desempenho"

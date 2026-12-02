@@ -25,6 +25,7 @@ mod regras;
 mod regras_form;
 mod shell;
 pub mod style;
+mod teclas_fixas;
 #[cfg(test)]
 pub(crate) mod testes_i18n;
 #[cfg(test)]

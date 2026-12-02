@@ -5,7 +5,7 @@
 use crate::ui::kit::Destino;
 use crate::ui::{
     agentes_externos, assistente, cofre, documentos, escrita, funcionalidades, general, hotkeys,
-    ia, lancador, modelos, privacy, provedores, regras,
+    ia, lancador, modelos, privacy, provedores, regras, teclas_fixas,
 };
 use rust_i18n::t;
 
@@ -73,6 +73,12 @@ pub fn subpaginas() -> Vec<SubPagina> {
             secao: Destino::Atalhos,
             titulo: || t!("dash.nav.atalhos_lancador").to_string(),
             construir: hotkeys::create_page_lancador,
+        },
+        SubPagina {
+            destino: Destino::AtalhosFixas,
+            secao: Destino::Atalhos,
+            titulo: || t!("dash.nav.atalhos_fixas").to_string(),
+            construir: teclas_fixas::create_page,
         },
         SubPagina {
             destino: Destino::PrivacidadeRegras,
