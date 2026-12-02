@@ -4810,8 +4810,10 @@ class Lancador {
         this._emojiBar = new St.BoxLayout({style: LSTYLE.emojiBar, visible: false});
         panel.add_child(this._emojiBar);
         // Coleções do histórico (chips sob a busca).
+        // EXTERNAL: rola de lado (roda do mouse, setas, o chip escolhido entra na área visível) mas sem desenhar a barra
+        // de rolagem, que aparecia como um fio azul sobre os chips.
         this._colecoesBar = new St.ScrollView({
-            hscrollbar_policy: St.PolicyType.AUTOMATIC, vscrollbar_policy: St.PolicyType.NEVER,
+            hscrollbar_policy: St.PolicyType.EXTERNAL, vscrollbar_policy: St.PolicyType.NEVER,
             overlay_scrollbars: true, visible: false, style: 'padding: 0 10px 4px 10px;',
         });
         this._colecoesBox = new St.BoxLayout({style: 'spacing: 6px;'});
