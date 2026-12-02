@@ -5773,7 +5773,7 @@ def destino_ver_imagem():
     rotulo = IA.rotulo("chat")
     if not rotulo["valido"]:
         return {**base, "aviso": f"O modelo escolhido para o chat não existe nos provedores ({rotulo['curto']}). "
-                                 "Veja Configurações → Provedores de IA."}
+                                 "Veja Configurações → Inteligência artificial."}
     base.update(local=rotulo["local"], nuvem=rotulo["nuvem"], provedor=rotulo["provedor"], modelo=rotulo["modelo"])
     if rotulo["local"]:
         return {**base, "pode_enviar": True, "visao": visao_local_possivel(load_config())}
@@ -5817,7 +5817,7 @@ def ver_imagem(payload):
     else:
         raise PedidoRecusado(
             falha_ocr or "O modelo escolhido não enxerga imagens e o Tesseract não achou texto nesta captura. "
-                         "Escolha um modelo com visão em Configurações → Provedores de IA.")
+                         "Escolha um modelo com visão em Configurações → Inteligência artificial.")
     resposta = IA.completar("chat", {
         "messages": [{"role": "system", "content": VER_IMAGEM_SYSTEM}, {"role": "user", "content": conteudo}],
         "temperature": 0.2, "max_tokens": 900,
