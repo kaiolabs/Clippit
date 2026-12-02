@@ -121,9 +121,9 @@ Scope {
         Atalhos.set(l, Conf.keyOf("emoji"), true, () => l.toggleView("emoji"), true);
         Atalhos.set(l, Conf.keyOf("snippets"), true, () => l.toggleSnippets(), true);
         Atalhos.set(l, Conf.value("atalho_historico", "<Alt>c"), true, () => l.toggleView("historico"), true);
-        // Screenshot: the key is only taken with `captura = true`, so it stays free for other programs otherwise.
+        // Screenshot: on by default; `captura = false` frees the key for other programs.
         // Running `clippit-shell captura` (or `clippit-captura`) from your own bind always works.
-        if (Conf.on("captura", false))
+        if (Conf.on("captura", true))
             Atalhos.set(l, Conf.keyOf("captura"), true, () => l.captura(), true);
     }
 

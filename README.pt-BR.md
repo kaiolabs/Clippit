@@ -20,7 +20,7 @@ para a nuvem — só quando você pede uma pesquisa na web ou liga um provedor e
 | **Agentes externos** *(opcional)* — um servidor MCP para o Claude Code, o Codex ou o Cursor procurarem no seu histórico e nos documentos (só leitura) | — |
 | **Ditado em qualquer lugar** *(opcional)* — fale em qualquer app: o texto é colado no campo em foco, ou **Ditar para a IA** manda para o chat | `Ctrl+Alt+V` grava / termina |
 | **Ler texto da tela** *(opcional)* — arraste um retângulo e o texto dele é lido aqui mesmo (OCR) e copiado | `Ctrl+Alt+R` |
-| **Captura de tela** *(opcional)* — a tela congela, você arrasta uma área e marca por cima (lápis, seta, retângulo, marca-texto, texto, passos numerados, mosaico), depois copia ou salva; a IA pode ler o texto, esconder e-mails, telefones, CPF/CNPJ e chaves, responder perguntas sobre a imagem ou traduzir. Ela nunca envia nem compartilha nada sozinha | `Alt+P` |
+| **Captura de tela** — a tela congela, você arrasta uma área e marca por cima (lápis, seta, retângulo, marca-texto, texto, passos numerados, mosaico), depois copia ou salva; a IA pode ler o texto, esconder e-mails, telefones, CPF/CNPJ e chaves, responder perguntas sobre a imagem ou traduzir. Ela nunca envia nem compartilha nada sozinha | `Alt+P` |
 | **Caixa de ferramentas do dev** — JSON, Base64, URL, hashes, UUID, timestamps, JWT e trocas de caixa, direto no lançador | `>` no lançador |
 | **Favoritos e histórico do navegador** *(opcional)* — favoritos (e histórico) do Firefox e dos navegadores baseados em Chromium na busca do lançador | — |
 | **Cofre do histórico** — chaves de API e senhas num arquivo cifrado, fora do histórico; mover uma cópia para lá apaga todas as cópias; trava sozinho parado, ao bloquear a tela e ao suspender | comando **Cofre** (`atalho_cofre` opcional) |
@@ -73,7 +73,7 @@ quando o GNOME não está rodando; no Nix, use `programs.clippit.quickshell = tr
   Alt+Espaço, Alt+C, Alt+I, Alt+A, Alt+K e Ctrl+Shift+E no Hyprland ou no Sway sozinho, de novo a cada recarga da
   configuração. No niri, ligue as teclas na configuração dele a `clippit-shell lancador`, `historico`, `ia`,
   `acoes`, `assistente`, `modo_jogo` e `captura`.
-- A captura de tela (`Alt+P`, opcional: `captura = true`) é um programa à parte, o `clippit-captura`, e por isso
+- A captura de tela (`Alt+P`, ligada de fábrica: `captura = false` solta a tecla) é um programa à parte, o `clippit-captura`, e por isso
   funciona igual em qualquer lugar: o Clippit pega a tecla sozinho no GNOME, no Hyprland e no Sway. No niri, no KDE e
   no X11, ligue a tecla que quiser a `clippit-captura` (ou `clippit-shell captura`) na sua própria configuração; ali
   ele tira a foto com o `grim` nos compositores wlroots e com o portal do desktop nos demais.
@@ -213,8 +213,9 @@ o chaveiro não existir). A nuvem vem **desligada** até você consentir.
   guardá-lo, com as mesmas regras de privacidade. A única exceção ao "roda no seu computador": se você ligar também
   a limpeza do texto ditado e o chat usar um modelo na nuvem, esse texto vai para o provedor. Esses recursos, a
   caixa de ferramentas do dev e a busca no navegador existem só na extensão do GNOME por enquanto.
-- A **captura de tela** fica desligada até você ligar, e a tecla dela só é reservada enquanto estiver ligada. A imagem
-  da tela existe na memória e, por instantes, numa pasta que só você lê (apagada logo depois); não há envio nem link
+- A **captura de tela** vem ligada, mas não faz nada até você apertar a tecla dela (`Alt+P`); com `captura = false`
+  (**Configurações → Geral → Captura de tela**) ela fica desligada e a tecla, livre para outros programas. A imagem da
+  tela existe na memória e, por instantes, numa pasta que só você lê (apagada logo depois); não há envio nem link
   para compartilhar. O mosaico e as tarjas pretas trocam de verdade os pixels que cobrem na imagem que sai (`Ctrl+Z`
   só desfaz até você copiar ou salvar). Ler o texto e esconder dados sensíveis rodam no seu computador (Tesseract);
   **Perguntar à IA** e **Traduzir** mostram antes se a pergunta vai para um modelo local ou para um provedor na nuvem,

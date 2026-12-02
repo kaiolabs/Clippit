@@ -94,7 +94,7 @@ dash:
     ocr_regiao_passo4: Languages match General; the shortcut lives under Shortcuts. Tesseract must be installed.
     captura_titulo: Screenshot
     captura_resumo: 'Take a screenshot: select an area, mark it up, then copy, save or ask the AI'
-    captura_passo1: 'Off by default: enable it under General. Then {captura} freezes the screen; drag to select an area and use the handles to adjust it.'
+    captura_passo1: '{captura} freezes the screen: drag to select an area and use the handles to adjust it. To free that key for another app, turn it off under General.'
     captura_passo2: 'Draw on top: pen, arrow, rectangle, text, numbered steps and mosaic. Ctrl+Z undoes. Mosaic and black bars really hide what is under them: they cannot be undone in the image that comes out.'
     captura_passo3: 'Enter or Ctrl+C copies the image; Ctrl+S saves it to the folder chosen under General. Esc closes.'
     captura_passo4: 'In the action bar the AI reads the text, hides emails, phone numbers, CPF/CNPJ numbers and keys, answers questions about the image and translates it. It runs on your computer or on the provider you set up, and nothing goes to the cloud without a click from you.'

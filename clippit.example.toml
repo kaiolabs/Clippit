@@ -30,4 +30,4 @@ languages = "por+eng"          # Tesseract languages
 pasta = ""                     # where Save writes ("" = Pictures/Clippit; "~" works)
 formato = "png"                # "png" or "jpg"
 fechar_ao_copiar = true        # close the screenshot tool after copying or saving
-ia_acoes = true                # AI actions in the screenshot toolbar (turn the tool on with captura=true in corretor.conf)
+ia_acoes = true                # AI actions in the screenshot toolbar (the tool itself is on by default; captura=false in corretor.conf turns it off)

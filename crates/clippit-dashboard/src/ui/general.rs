@@ -191,7 +191,7 @@ pub fn create_page() -> gtk::Widget {
         &t!("dash.geral.captura_ligar_titulo"),
         &t!("dash.geral.captura_ligar_desc"),
         "captura",
-        false,
+        true,
     ));
     captura.add(&linha_com_selos(
         &t!("dash.geral.captura_tecla_titulo"),

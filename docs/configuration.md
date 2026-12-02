@@ -311,8 +311,8 @@ format; `desligado` disables a shortcut. Easier: **Settings → Shortcuts → Ch
 | `atalho_modo_jogo` | `<Control><Shift>e` | Toggle game mode |
 | `atalho_ocr_regiao` | `<Control><Alt>r` | Select a screen region and copy its text (OCR). Off unless `ocr_regiao=true`. |
 | `ocr_regiao` | `false` | Read text from a screen region you drag. **Opt-in:** captures part of the screen locally; the PNG lives only in `$XDG_RUNTIME_DIR/clippit-corretor/` (mode `0600`) and is deleted right after use. Only the copied text can enter clipboard history (normal privacy rules). **Settings → General → Images.** |
-| `atalho_captura` | `<Alt>p` | Take a screenshot: drag an area, mark it up, copy or save it (`clippit-captura`). Off unless `captura=true`. |
-| `captura` | `false` | Turn on the screenshot tool. **Opt-in:** the shortcut stays free for other apps until you enable it. The screen is captured and edited locally; nothing is uploaded. The AI actions of the tool (read text, hide sensitive data, ask, translate) follow the same local/cloud rules as the chat. Folder, format and AI actions: `[captura]` in `config.toml`. **Settings → General → Screenshot.** |
+| `atalho_captura` | `<Alt>p` | Take a screenshot: drag an area, mark it up, copy or save it (`clippit-captura`). Reserved only while `captura` is not `false`. |
+| `captura` | `true` | The screenshot tool, **on by default**: nothing is captured until you press the shortcut, and `false` turns it off and frees the shortcut for other apps. The screen is captured and edited locally; nothing is uploaded. The AI actions of the tool (read text, hide sensitive data, ask, translate) follow the same local/cloud rules as the chat. Folder, format and AI actions: `[captura]` in `config.toml`. **Settings → General → Screenshot.** |
 | `atalho_sugestoes` | `<Alt>o` | Open the spell-check suggestions |
 | `atalho_aplicar` | `<Alt>s` | Apply all corrections |
 | `atalho_ajuste` | `<Alt>f` | Type an adjustment in the reply assistant |
@@ -404,9 +404,14 @@ For automated tests only: `CLIPPIT_NAVEGADOR_RAIZ` points the browser search at 
 ### Screenshot tool
 
 `clippit-captura` is a program of its own (not part of the launcher or the extension), so it works the same on every
-desktop. It is off unless `captura = true` (**Settings → General → Screenshot**); only then does Clippit take
-`Alt+P` (`atalho_captura`) on GNOME, Hyprland and Sway. On niri, KDE and X11 bind any key to `clippit-captura` (or
-`clippit-shell captura`) in your own config. Pressing the key again while the tool is open closes it.
+desktop. It is on by default and nothing is captured until you press the key; `captura = false` (**Settings → General →
+Screenshot**) turns it off and frees `Alt+P` (`atalho_captura`) for other apps. While it is on, Clippit takes that key on
+GNOME, Hyprland and Sway. On niri, KDE and X11 bind any key to `clippit-captura` (or `clippit-shell captura`) in your
+own config. Pressing the key again while the tool is open closes it.
+
+On GNOME the screen is photographed the instant you press the key, before the tool starts, so what disappears when a
+new window appears is still in the picture: Clippit's own launcher, history or assistant panel (which step aside when
+the tool shows up, so they never sit on top of the frozen picture or hold the keyboard), a menu, a tooltip.
 
 The screen is frozen by the first of these methods that works:
 

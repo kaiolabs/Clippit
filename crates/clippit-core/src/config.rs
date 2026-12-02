@@ -23,7 +23,7 @@ pub struct Config {
     pub captura: CapturaConfig,
 }
 
-/// Captura de tela (`clippit-captura`, Alt+P). Quem liga o recurso e escolhe a tecla é o `corretor.conf`
+/// Captura de tela (`clippit-captura`, Alt+P). Quem desliga o recurso (vem ligado) e escolhe a tecla é o `corretor.conf`
 /// (`captura`, `atalho_captura`), porque a extensão e o Quickshell só leem aquele arquivo.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CapturaConfig {
