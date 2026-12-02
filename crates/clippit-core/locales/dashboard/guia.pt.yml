@@ -92,6 +92,13 @@ dash:
     ocr_regiao_passo2: '{ocr_regiao} abre a sobreposição; arraste o retângulo. Esc cancela.'
     ocr_regiao_passo3: O texto vai para a área de transferência; a imagem some na hora.
     ocr_regiao_passo4: Os idiomas são os mesmos de Geral; a tecla de atalho fica em Atalhos. Precisa do Tesseract instalado.
+    captura_titulo: Captura de tela
+    captura_resumo: 'Tire um print: marque uma área, desenhe por cima e copie, salve ou pergunte à IA'
+    captura_passo1: 'Desligada por padrão: ligue em Geral. Depois {captura} congela a tela; arraste para marcar a área e use as alças para ajustar.'
+    captura_passo2: 'Desenhe por cima: lápis, seta, retângulo, texto, passos numerados e mosaico. Ctrl+Z desfaz. O mosaico e as tarjas escondem de verdade: na imagem que sai não dá para desfazer.'
+    captura_passo3: 'Enter ou Ctrl+C copia a imagem; Ctrl+S salva na pasta escolhida em Geral. Esc fecha.'
+    captura_passo4: 'Na barra de ações a IA lê o texto, esconde e-mails, telefones, CPF e chaves, responde perguntas sobre a imagem e traduz. Roda no seu computador ou no provedor que você configurou, e nada vai para a nuvem sem um clique seu.'
+    captura_passo5: 'No niri, KDE e X11, ligue uma tecla ao comando clippit-captura nas configurações do seu sistema.'
     chat_ia_titulo: Chat com a IA
     chat_ia_resumo: Por padrão roda no seu computador; a nuvem só com seu consentimento
     chat_ia_passo1: '{ia} abre o chat (ou digite ? no lançador).'

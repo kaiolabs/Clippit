@@ -113,6 +113,8 @@ dash:
     snippets_desc: "Opens the snippet list (same as typing ;)"
     sugestoes_titulo: "Open correction suggestions"
     sugestoes_desc: "Same as clicking the badge"
+    tela_titulo: "Capture the screen"
+    tela_desc: "Select an area to copy, mark up or ask the AI about (turn on in General)"
     transformar_titulo: "Transform item"
     transformar_desc: "In history: UPPERCASE, JSON, translate…; again reverts"
     voltar_titulo: "Back to start"

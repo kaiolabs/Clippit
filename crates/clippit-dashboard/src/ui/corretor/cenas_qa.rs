@@ -160,6 +160,12 @@ fn desenhar_guia_busca(janela: &adw::Window, pasta: &str, prefixo: &str) {
     bombear(400);
     let arquivo = format!("{pasta}/{prefixo}-lancador-guia-busca.png");
     gravar_com_repeticao(janela, &arquivo);
+    // O card da captura de tela, aberto pela busca (só ele cita o comando `clippit-captura`, nos dois idiomas): os
+    // cinco passos, com a tecla trocada pela de verdade, têm de caber sem cortar.
+    busca.set_text("clippit-captura");
+    bombear(400);
+    let arquivo = format!("{pasta}/{prefixo}-lancador-guia-captura.png");
+    gravar_com_repeticao(janela, &arquivo);
     busca.set_text("zzz-sem-resultado");
     bombear(400);
     let arquivo = format!("{pasta}/{prefixo}-lancador-guia-vazio.png");

@@ -20,6 +20,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("assistente", "<Alt>k"),
     ("modo_jogo", "<Control><Shift>e"),
     ("ocr_regiao", "<Control><Alt>r"),
+    ("captura", "<Alt>p"),
     ("sugestoes", "<Alt>o"),
     ("aplicar", "<Alt>s"),
     ("ajuste", "<Alt>f"),
@@ -67,7 +68,15 @@ pub const INNER: &[(&str, &str)] = &[
 pub const MAIN_GROUPS: &[(&str, &[&str])] = &[
     (
         "abrir",
-        &["lancador", "ia", "emoji", "snippets", "cofre", "assistente"],
+        &[
+            "lancador",
+            "ia",
+            "emoji",
+            "snippets",
+            "cofre",
+            "assistente",
+            "captura",
+        ],
     ),
     (
         "escrever",
@@ -144,6 +153,7 @@ pub fn titulo(id: &str) -> String {
         "apagar" => t!("dash.atalhos.apagar_titulo").into_owned(),
         "aplicar" => t!("dash.atalhos.aplicar_titulo").into_owned(),
         "assistente" => t!("dash.atalhos.assistente_titulo").into_owned(),
+        "captura" => t!("dash.atalhos.tela_titulo").into_owned(),
         "categoria" => t!("dash.atalhos.categoria_titulo").into_owned(),
         "cofre" => t!("dash.atalhos.cofre_titulo").into_owned(),
         "colar_html" => t!("dash.atalhos.colar_html_titulo").into_owned(),
@@ -193,6 +203,7 @@ pub fn descricao(id: &str) -> String {
         "apagar" => t!("dash.atalhos.apagar_desc").into_owned(),
         "aplicar" => t!("dash.atalhos.aplicar_desc").into_owned(),
         "assistente" => t!("dash.atalhos.assistente_desc").into_owned(),
+        "captura" => t!("dash.atalhos.tela_desc").into_owned(),
         "categoria" => t!("dash.atalhos.categoria_desc").into_owned(),
         "cofre" => t!("dash.atalhos.cofre_desc").into_owned(),
         "colar_html" => t!("dash.atalhos.colar_html_desc").into_owned(),
@@ -747,6 +758,40 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn todo_atalho_global_aparece_em_um_grupo() {
+        // Um atalho fora dos grupos existe, mas nunca aparece na página: ninguém o troca nem sabe dele.
+        for (id, ..) in SHORTCUTS {
+            let n = MAIN_GROUPS
+                .iter()
+                .filter(|(_, ids)| ids.contains(id))
+                .count();
+            assert_eq!(
+                n, 1,
+                "o atalho \"{id}\" precisa estar em exatamente um grupo de MAIN_GROUPS (está em {n})"
+            );
+        }
+    }
+
+    #[test]
+    fn grupos_globais_so_citam_atalhos_que_existem() {
+        // `grupo_ids` ignora um id desconhecido sem avisar: o erro de digitação sumiria com a linha.
+        for (grupo_id, ids) in MAIN_GROUPS {
+            for id in *ids {
+                assert!(
+                    SHORTCUTS.iter().any(|s| s.0 == *id),
+                    "o grupo \"{grupo_id}\" cita \"{id}\", que não está em SHORTCUTS"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_captura_de_tela_abre_com_alt_p_como_na_extensao() {
+        assert_eq!(default_of("captura"), "<Alt>p");
+        assert!(atalho_de("captura").is_some());
     }
 
     #[test]

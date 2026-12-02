@@ -223,6 +223,19 @@ fn grupos() -> Vec<Grupo> {
                     ],
                     abrir: Some(Destino::Geral),
                 },
+                Funcionalidade {
+                    titulo: t!("dash.guia.captura_titulo").into_owned(),
+                    resumo: t!("dash.guia.captura_resumo").into_owned(),
+                    teclas: vec!["{captura}".into()],
+                    passos: passos![
+                        "dash.guia.captura_passo1",
+                        "dash.guia.captura_passo2",
+                        "dash.guia.captura_passo3",
+                        "dash.guia.captura_passo4",
+                        "dash.guia.captura_passo5",
+                    ],
+                    abrir: Some(Destino::Geral),
+                },
             ],
         },
         Grupo {

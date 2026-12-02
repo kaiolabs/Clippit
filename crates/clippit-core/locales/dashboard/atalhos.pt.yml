@@ -113,6 +113,8 @@ dash:
     snippets_desc: "Direto na lista de textos prontos (é o mesmo que digitar ;)"
     sugestoes_titulo: "Abrir as sugestões do corretor"
     sugestoes_desc: "O mesmo que clicar no selo"
+    tela_titulo: "Capturar a tela"
+    tela_desc: "Marque uma área para copiar, desenhar por cima ou perguntar à IA (ligue em Geral)"
     transformar_titulo: "Transformar o item"
     transformar_desc: "No histórico: MAIÚSCULAS, JSON, traduzir…; de novo volta"
     voltar_titulo: "Voltar para o início"
