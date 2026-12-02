@@ -179,9 +179,9 @@ assert.match(source, /c\?\._lancador\?\._panel\)\s*c\._lancador\._close\(\)/, 'f
 assert.match(source, /c\?\._assistente\?\._panel\)\s*c\._assistente\._close\(\)/, 'e o painel do assistente');
 assert.match(source, /Main\.overview\.visible\)\s*Main\.overview\.hide\(\)/, 'e a Visão Geral, que também segura o teclado');
 
-// ---- chips do histórico: rolam de lado, mas sem desenhar a barra de rolagem ----------------------------------------
-const chips = source.split('this._colecoesBar = new St.ScrollView({')[1].split('});')[0];
-assert.match(chips, /hscrollbar_policy: St\.PolicyType\.EXTERNAL/, 'os chips não mostram a barra de rolagem');
-assert.doesNotMatch(chips, /hscrollbar_policy: St\.PolicyType\.(AUTOMATIC|ALWAYS)/);
+// ---- chips do histórico: quebram em linhas, sem barra de rolagem de lado (o detalhe fica em test-colecoes-linhas.mjs) ----
+const chips = source.split('this._colecoesBar = ')[1].split('});')[0];
+assert.match(chips, /compat\.box\(\{\s*vertical: true/, 'os chips são uma coluna de linhas');
+assert.doesNotMatch(chips, /St\.ScrollView|hscrollbar_policy/, 'e não rolam de lado');
 
 console.log('test-captura: ok');
