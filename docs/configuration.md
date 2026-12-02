@@ -51,7 +51,9 @@ Same switches in the settings app: **Artificial intelligence** (the first page o
 | `idle_seconds` | `60` | The model unloads after this many seconds without use (e.g. 30, 60, 120, 300, 900, 3600). `0` never unloads for idleness — the model stays in RAM/VRAM until you unload it or change this setting. |
 | `especulativo` | `false` | Speculative decoding with the small model (no gain measured on Qwen 3.5). |
 
-Change models from the settings app (**Artificial intelligence → Local models**), or from the terminal:
+Pick each feature's model in the settings app (**Artificial intelligence → Features**: every row has a button with
+the model it uses), download models and choose the default ones for the GPU and the CPU in **Artificial
+intelligence → Local models**, or do it from the terminal:
 
 ```bash
 clippit-correct --modelos               # catalog, downloaded files, current choice (JSON)
@@ -67,12 +69,13 @@ then unloads. It also ends a `llama-server` that Clippit itself left behind on i
 18089), for example after a crash: a model left like that would otherwise keep the next one from starting.
 Clippit never touches a `llama-server` that is on another port, or that belongs to another user.
 
-Any GGUF model that `llama-server` can run works. In **Settings → Artificial intelligence → Local models**
-every model list has **Choose file…** (any `.gguf` on your disk) and **Download models** accepts a Hugging Face
-link or repository name.
+Any GGUF model that `llama-server` can run works. In **Settings → Artificial intelligence → Features** every
+feature's model menu has **Choose a file (.gguf)…** (any `.gguf` on your disk), and **Local models → Download
+models** accepts a Hugging Face link or repository name.
 
-In **Settings → Artificial intelligence → Cloud and subscriptions** you can turn cloud use on, pick remote
-models per task, and manage API keys. The cloud switch and its limits are keys of `corretor.conf` (table below); API keys are
+In **Settings → Artificial intelligence → Cloud and subscriptions** you can turn cloud use on, connect
+subscriptions, manage API keys and see which features use a provider (the model of each feature is picked in
+**Features**). The cloud switch and its limits are keys of `corretor.conf` (table below); API keys are
 **not** — they never go in that file (see "API keys" below).
 
 ### Cloud consent and limits
@@ -146,9 +149,9 @@ reads it, so there is no **Remover…** for it.
 failure the result falls back to the dictionary only, or to the local model when it is already loaded
 and `nuvem_fallback_local` is on.
 
-**Choosing a model:** **Choose model…** in **Settings → Artificial intelligence → Local models**, and
-**Choose…** / **Choose models…** on a provider row (**Cloud and subscriptions**), open the **Choose model**
-window. Pick the provider at the top
+**Choosing a model:** **Choose a cloud model…** in a feature's model menu (**Settings → Artificial
+intelligence → Features**), and **Choose…** / **Choose models…** on a provider row (**Cloud and subscriptions**),
+open the **Choose model** window. Pick the provider at the top
 (each one shows whether it is ready, has no key, or is not installed), search by name or id, narrow the list
 to free models or to those with tools or vision, and sort by name, lowest price or largest context. Context
 and prices (US$ per million tokens) are shown only when the provider reports them. The one the task uses
@@ -164,8 +167,9 @@ task keeps its own `modelo_<tarefa>` and `esforco_<tarefa>`. With more than one 
 **Use in N tasks** and writes them all at once (all or nothing); a task that already uses the model is left
 alone. Because of that, with several tasks ticked the effort level only goes to the tasks that switch models:
 to give each task its own level, save one task at a time. The line beside the button says what will happen, or
-why the button is off. On the **Local models** page each task's menu also offers **Same as …** to copy a
-model (and its effort) that another task already uses. The corrector is listed too, but it stays off for
+why the button is off. In **Features**, each feature's model menu also offers **Same as another feature** to copy a
+model (and its effort) that another feature already uses, and a row says so when its model needs the cloud and the
+cloud is off or when the spell checker's model is too slow. The corrector is listed too, but it stays off for
 subscription programs (Codex, Claude Code): they are too slow to correct while you type.
 
 **Model version and effort (Claude Code, Codex):** the list is not written by hand: Clippit asks the
@@ -181,8 +185,8 @@ to `modelo_<tarefa>` and reaches the program as `--effort <nível>` (Claude Code
 `-c model_reasoning_effort="<nível>"` (Codex). The level belongs to the model beside it: when the task
 already uses the selected model, only the level changed and **Use this model** saves just the new level;
 switching the task to a local model (or back to **Default**) clears the level. **Settings → Artificial
-intelligence → Local models** shows it next to the model ("Claude Code · opus · effort High"; "default model"
-is the one the program picks for your account). If the program does not answer, the picker
+intelligence → Features** shows it under the model name ("Claude Code · effort High"; "Program default"
+is the model the program picks for your account). If the program does not answer, the picker
 shows the short list from the catalog and says so.
 
 **Chat with Claude Code and Codex:** in the launcher chat, these programs work like in the terminal with
@@ -240,7 +244,7 @@ requires the token file.
 
 **CLI bridges (experimental):** `cli-claude` and `cli-codex` run the official `claude` and `codex`
 programs you signed into with your subscription; Clippit does not read their tokens. Different tasks can use
-the same model or different models from the same provider (pick per task in **Artificial intelligence → Local models**). No Clippit
+the same model or different models from the same provider (pick per feature in **Artificial intelligence → Features**). No Clippit
 tools and no images on this path. Check the provider terms before automated use. Claude Pro/Max and ChatGPT
 Plus subscriptions do **not** include API keys.
 

@@ -177,6 +177,16 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
     (`scripts/tests/qa-captura.sh`, Portuguese and English at scale 1 and 2), the real program runs under a headless
     Sway (`scripts/tests/captura-sway.sh`) and, as an opt-in section of the GNOME headless smoke test, under a real
     GNOME Shell with one and two monitors. CI runs the first two without blocking the PR for now.
+- **Pick each feature's model right where you turn it on (Settings → Artificial intelligence → Features):** every row
+  (AI chat, Text actions, Reply assistant, Spell checker with AI, Doctor with AI) now has a button with the model it
+  uses and where it runs ("On this computer", "Claude Code · effort Medium", "OpenRouter"). It opens a menu with the
+  default, the models already on the computer (with their size), the current cloud model, **Same as another
+  feature**, and the ways to get another one (**Choose a cloud model…**, **Choose a file (.gguf)…**, **Download
+  models…**). When the cloud model has effort levels, they sit at the bottom of the same menu. A row says so when it
+  cannot work: **The cloud is off** (with a **Turn on…** shortcut) or **Too slow for the proofreader** (with **Change
+  model**). Nothing changes on disk: it is the same `modelo_<id>` and `esforco_<id>` as before.
+- **Cloud and subscriptions → Features that use a provider:** a read-only list of which feature uses which cloud
+  model (and, with the cloud off, that it is stopped), each row opening Artificial intelligence to change it.
 - **Developer toolbox:** type `>` in the launcher (or pick **Ferramentas de desenvolvedor**) for JSON format and
   minify, Base64, URL encode and decode, SHA-256, SHA-1 and MD5, UUID v4, timestamp and date conversion, JWT decode
   (read-only, no signature check) and camelCase, snake_case, kebab-case and upper/lower case, plus character, word
@@ -204,6 +214,11 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   Settings only; Quickshell has no vault screen yet.
 
 ### Changed
+- **Local models and Cloud and subscriptions pages simplified:** the per-task model block moved out of **Local models**
+  (it now has the engine and graphics card, the default model for the GPU and for the CPU, vision and search, and the
+  downloads, with a link to the per-feature choice) and **Cloud and subscriptions** is ordered by what you come to do:
+  the cloud switch, the features using a provider, subscriptions, API keys, local servers and, last, the accounts' usage
+  and the projects. The word **task** became **feature** everywhere in these screens, to match Artificial intelligence.
 - **Settings → General:** the row of the OCR by region key is now labelled **Region OCR shortcut** (**Tecla do OCR por
   região**; it was **Capture shortcut**), so it is not mistaken for the screenshot tool's `Alt+P`.
 - **Settings app rebuilt around six sections** (`clippit-dashboard`): the sidebar lists **General**, **Shortcuts**,
@@ -271,6 +286,7 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   defaults.
 
 ### Fixed
+- **Launcher history filter chips** no longer show a horizontal scrollbar.
 - Clipboard daemon: with a copy rule that changes the text (trim, clean a link), the original text went through the
   privacy checks and the rules again on every 80 ms poll for as long as it stayed on the clipboard.
 - **The launcher did not open when the AI (or the chat) was turned off:** the start screen built the "Perguntar à
