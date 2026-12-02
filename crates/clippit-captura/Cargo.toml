@@ -13,8 +13,10 @@ path = "src/main.rs"
 [dependencies]
 clippit-core = { path = "../clippit-core" }
 
-# 4.10 traz `Widget::color`, `Monitor::connector`, `FileDialog` e `AlertDialog`.
-gtk = { version = "0.9", package = "gtk4", features = ["v4_10"] }
+# A mesma feature do resto do workspace (o popup e o dashboard usam v4_6): o cargo junta as features de todos os crates
+# na mesma compilação, e uma feature maior aqui marcaria como obsoleta (deprecated) a API que eles usam, o que o
+# `clippy -D warnings` do CI não deixa passar.
+gtk = { version = "0.9", package = "gtk4", features = ["v4_6"] }
 cairo = { version = "0.20", package = "cairo-rs", features = ["png"] }
 # O texto das anotações é desenhado com o pango (as mesmas fontes do resto do desktop).
 pango = "0.20"

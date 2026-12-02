@@ -13,7 +13,7 @@ pub fn widget(icone: Icone, tamanho: i32) -> gtk::DrawingArea {
         .can_target(false)
         .build();
     area.set_draw_func(move |area, cr, largura, altura| {
-        let cor = area.color();
+        let cor = area.style_context().color();
         let lado = f64::from(largura.min(altura));
         let _ = cr.save();
         cr.translate(

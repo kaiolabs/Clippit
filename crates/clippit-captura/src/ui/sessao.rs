@@ -102,6 +102,8 @@ pub struct Sessao {
     pub(super) correct: RefCell<ClippitCorrect>,
     /// Mantém o programa vivo, depois de fechar, enquanto a imagem copiada ainda é nossa.
     retencao: RefCell<Option<gio::ApplicationHoldGuard>>,
+    /// O diálogo de "Salvar como" aberto: o nativo some se ninguém o segura.
+    dialogo_salvar: RefCell<Option<gtk::FileChooserNative>>,
     codigo_saida: Cell<u8>,
 }
 
@@ -206,6 +208,7 @@ impl Sessao {
                 clipboard: RefCell::new(None),
                 correct: RefCell::new(ClippitCorrect::padrao()),
                 retencao: RefCell::new(None),
+                dialogo_salvar: RefCell::new(None),
                 codigo_saida: Cell::new(0),
             }
         });
@@ -609,17 +612,27 @@ impl Sessao {
         let _ = std::fs::create_dir_all(&pasta);
         let nome =
             saida::nome_do_arquivo(&Local::now().naive_local(), self.config.formato_valido());
-        let dialogo = gtk::FileDialog::builder()
-            .title(t!("captura.salvar_como_titulo").into_owned())
-            .initial_name(nome)
-            .initial_folder(&gio::File::for_path(&pasta))
-            .build();
         let janela = self.janela_ativa();
+        // Nativo: no Wayland usa o seletor de arquivos do portal (o do GNOME, do KDE...), com o visual do desktop.
+        let dialogo = gtk::FileChooserNative::new(
+            Some(&t!("captura.salvar_como_titulo")),
+            janela.as_ref(),
+            gtk::FileChooserAction::Save,
+            None,
+            None,
+        );
+        dialogo.set_modal(true);
+        dialogo.set_current_name(&nome);
+        let _ = dialogo.set_current_folder(Some(&gio::File::for_path(&pasta)));
         let sessao = self.clone();
-        dialogo.save(janela.as_ref(), gio::Cancellable::NONE, move |resultado| {
+        dialogo.connect_response(move |dialogo, resposta| {
+            // Um diálogo nativo some se ninguém o segura: ficou na sessão até aqui.
+            sessao.dialogo_salvar.borrow_mut().take();
             // Cancelar o diálogo não é erro: a captura continua aberta.
-            let Ok(arquivo) = resultado else { return };
-            let Some(caminho) = arquivo.path() else {
+            if resposta != gtk::ResponseType::Accept {
+                return;
+            }
+            let Some(caminho) = dialogo.file().and_then(|arquivo| arquivo.path()) else {
                 return;
             };
             match saida::salvar_em(&superficie, &caminho) {
@@ -638,6 +651,8 @@ impl Sessao {
                 ),
             }
         });
+        dialogo.show();
+        *self.dialogo_salvar.borrow_mut() = Some(dialogo);
     }
 
     fn janela_ativa(&self) -> Option<gtk::ApplicationWindow> {

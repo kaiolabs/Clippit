@@ -101,7 +101,7 @@ fn seletor_de_cor(cor: Rc<Cell<Cor>>) -> gtk::DrawingArea {
         .build();
     area.set_draw_func(move |area, cr, largura, altura| {
         let lado = f64::from(largura.min(altura));
-        let c = area.color();
+        let c = area.style_context().color();
         icones::desenhar(
             cr,
             Icone::Paleta,

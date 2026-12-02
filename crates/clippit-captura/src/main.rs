@@ -201,15 +201,19 @@ fn preparar(opcoes: &opcoes::Opcoes) -> Result<(Vec<ui::Entrada>, ui::Modo)> {
 /// Quando nem a captura funcionou, o usuário precisa saber por quê: uma janela de aviso, não só o stderr.
 fn mostrar_erro(app: &gtk::Application, detalhe: &str) {
     // O aplicativo só fica vivo enquanto a janela de aviso existir.
-    let guarda = app.hold();
-    let dialogo = gtk::AlertDialog::builder()
-        .message(t!("captura.erro_captura_titulo").into_owned())
-        .detail(detalhe)
-        .buttons([t!("captura.ok").into_owned()])
+    let guarda = RefCell::new(Some(app.hold()));
+    let dialogo = gtk::MessageDialog::builder()
+        .message_type(gtk::MessageType::Error)
+        .text(t!("captura.erro_captura_titulo").into_owned())
+        .secondary_text(detalhe)
         .build();
-    dialogo.choose(None::<&gtk::Window>, gio::Cancellable::NONE, move |_| {
-        drop(guarda);
+    dialogo.add_button(&t!("captura.ok"), gtk::ResponseType::Ok);
+    // Tanto o botão quanto o X da janela chegam aqui; o aplicativo larga a janela e pode sair.
+    dialogo.connect_response(move |dialogo, _| {
+        dialogo.close();
+        guarda.borrow_mut().take();
     });
+    dialogo.present();
     // Se ninguém responder em um minuto, não deixa o processo preso.
     let app = app.clone();
     glib::timeout_add_local_once(Duration::from_secs(60), move || app.quit());

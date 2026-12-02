@@ -7,7 +7,7 @@ use crate::anotacao::{desenho, Anotacao};
 use crate::geometria::{Alca, Retangulo};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{gdk, glib, graphene, gsk};
+use gtk::{gdk, glib, graphene};
 use std::cell::RefCell;
 
 /// Lado (px) do quadradinho de cada alça.
@@ -59,7 +59,7 @@ mod imp {
             }
             let tudo = graphene::Rect::new(0.0, 0.0, w, h);
             if let Some(textura) = self.textura.borrow().as_ref() {
-                snapshot.append_scaled_texture(textura, gsk::ScalingFilter::Linear, &tudo);
+                snapshot.append_texture(textura, &tudo);
             }
 
             let escuro = gdk::RGBA::new(0.0, 0.0, 0.0, ESCURECER);
