@@ -161,6 +161,9 @@ jobs:
       - name: Browser bookmarks and history search (launcher)
         run: node scripts/test-navegador.mjs
 
+      - name: Launcher search engine (apps, Settings panels, app actions, typos, synonyms)
+        run: node scripts/test-busca.mjs
+
       - name: History vault (launcher screen, locking, secret copies)
         run: node scripts/test-cofre.mjs
 

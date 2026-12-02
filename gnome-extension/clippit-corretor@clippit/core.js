@@ -2780,6 +2780,10 @@ const BUSCA_CMD = (() => {
 const LAUNCH_WIDTH = 760;
 const LAUNCH_HEIGHT = 470;
 const LAUNCH_ROWS = 40;
+// Pausa na digitação antes das buscas de fora do Shell (arquivos, histórico, navegador) e antes da varredura por nome
+// em todas as pastas (a mais lenta; só quando a pessoa parou de verdade).
+const BUSCA_PAUSA_MS = 110;
+const BUSCA_PROFUNDA_MS = 450;
 // Mesmo tamanho em todas as telas (início, histórico e IA): a janela não pula.
 const VIEW_SIZE = {root: [1040, 640], historico: [1040, 640], fila: [1040, 640], ia: [1040, 640]};
 const KEEP_TEXT_SECONDS = 300; // fechou sem querer? reabrindo em até 5 min, o texto volta
@@ -3540,6 +3544,495 @@ function matchScore(query, text) {
     }
     return 0;
 }
+
+// ---- Busca do lançador: índice de tudo o que dá para abrir -----------------------------------------------------------
+//
+// Cada coisa que o lançador abre (app, painel de Configurações do GNOME, ação de um app) vira uma "entrada" com os
+// textos já sem acento e em minúsculas, cada um com um peso. Digitar só compara a consulta com esses textos: nada de
+// reler o .desktop, tirar acento ou montar tabela de edição a cada tecla. As equivalências português ↔ inglês
+// ("arquivos" abre o Files, "files" abre o Arquivos) e as categorias do .desktop entram quando a entrada é montada, não
+// quando se busca. Este trecho não depende do GNOME: o scripts/test-busca.mjs roda ele no Node.
+// @busca:begin (scripts/test-busca.mjs)
+const BUSCA_MINIMO = 40;
+const BUSCA_PALAVRAS = /[\s\-_./()[\]:,;|+&]+/;
+
+const buscaNorm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+// Só as palavras, separadas por um espaço: "Wi-Fi (Ethernet)" → "wi fi ethernet".
+const buscaPalavras = s => buscaNorm(s).split(BUSCA_PALAVRAS).filter(Boolean).join(' ');
+
+// Ligações que não ajudam a achar nada ("editor DE texto"): saem da consulta quando sobra outra palavra.
+const BUSCA_LIGACOES = new Set(['de', 'do', 'da', 'dos', 'das', 'o', 'a', 'os', 'as', 'e', 'em', 'no', 'na', 'nos', 'nas',
+    'para', 'pra', 'com', 'the', 'of', 'to', 'an', 'and', 'in', 'for']);
+// Palavras de pedido ("abrir chrome", "configurações do wifi"): contam se casarem, mas não derrubam o resultado se não
+// casarem. Sozinhas, valem como qualquer outra palavra.
+const BUSCA_MOLES = new Set(['abrir', 'abre', 'open', 'iniciar', 'executar', 'launch', 'configuracoes', 'configuracao',
+    'config', 'ajustes', 'settings', 'preferencias', 'opcoes', 'painel']);
+
+// ---- Equivalências ----------------------------------------------------------------------------------------------------
+// Para o app que tiver um dos GATILHOS no nome, no nome original, no nome genérico, no executável ou no id ("#nautilus"
+// casa o id org.gnome.Nautilus), as palavras de TAMBÉM (e os próprios gatilhos) passam a achar o app. Escreva em português
+// natural: acento e maiúscula não importam. Para outra língua ou outro app, é só acrescentar uma linha.
+const BUSCA_GRUPOS = [
+    // Programas do dia a dia (a maioria já é coberta pelas categorias abaixo; aqui entra o que elas não dizem)
+    [['weather', 'meteorologia', '#weather'], ['clima', 'tempo', 'previsão do tempo', 'previsão', 'temperatura', 'forecast']],
+    [['camera', 'câmera', '#snapshot', 'cheese'], ['webcam', 'foto', 'selfie', 'fotografar']],
+    [['image viewer', 'visualizador de imagens', '#eog', '#loupe'], ['imagens', 'fotos', 'photos', 'pictures', 'figuras', 'png', 'jpg', 'jpeg']],
+    [['videos', 'vídeos', '#totem', 'movie player'], ['filmes', 'movies', 'assistir', 'mp4', 'player de vídeo']],
+    [['rhythmbox', '#rhythmbox3'], ['música', 'music', 'player de música', 'mp3', 'playlist']],
+    [['sound recorder', 'gravador de som', '#soundrecorder'], ['gravador', 'gravar áudio', 'microfone', 'voz', 'recorder']],
+    [['characters', 'caracteres', '#characters'], ['emoji', 'símbolos', 'símbolo', 'acentos', 'unicode']],
+    [['document viewer', 'visualizador de documentos', '#evince', '#papers'], ['pdf', 'documentos', 'leitor de pdf', 'epub', 'ler pdf']],
+    [['document scanner', 'digitalizador de documentos', '#simple-scan'], ['scanner', 'digitalizar', 'escanear', 'escâner']],
+    [['clocks', 'relógios', '#clocks'], ['alarme', 'alarm', 'cronômetro', 'stopwatch', 'temporizador', 'timer', 'hora mundial']],
+    [['fonts', 'fontes', '#font-viewer'], ['tipografia', 'typography', 'letras']],
+    [['help', 'ajuda', '#yelp'], ['manual', 'suporte', 'documentação', 'tutorial']],
+    [['tour', '#tour'], ['tutorial', 'dicas', 'tips', 'boas-vindas', 'welcome']],
+    [['logs', 'registros', '#logs'], ['journal', 'journalctl', 'diagnóstico', 'erros']],
+    [['passwords and keys', 'senhas e chaves', '#seahorse.application'], ['senhas', 'passwords', 'chaves', 'keys', 'gpg', 'ssh', 'credenciais']],
+    [['obsidian', '#obsidian'], ['notas', 'anotações', 'markdown', 'vault', 'notes']],
+    // Sistema
+    [['system monitor', 'monitor do sistema', '#systemmonitor', 'task manager'],
+        ['gerenciador de tarefas', 'task manager', 'processos', 'processes', 'cpu', 'memória', 'ram', 'desempenho', 'performance', 'htop']],
+    [['disks', 'discos', '#diskutility'], ['partições', 'partitions', 'hd', 'ssd', 'pendrive', 'formatar', 'unidades', 'drives']],
+    [['disk usage analyzer', 'analisador de uso de disco', 'analisador de uso de discos', '#baobab'],
+        ['espaço em disco', 'uso do disco', 'armazenamento', 'storage', 'limpar disco', 'o que ocupa espaço']],
+    [['#software'], ['loja', 'store', 'loja de aplicativos', 'app store', 'instalar programas', 'instalar', 'baixar apps']],
+    [['software updater', 'atualizador de programas', '#update-manager'], ['atualizar', 'atualizações', 'updates', 'upgrade']],
+    [['software and updates', 'software e atualizações', 'programas e atualizações', '#software-properties-gtk'],
+        ['repositórios', 'ppa', 'drivers', 'fontes de software']],
+    [['startup applications', 'aplicativos de inicialização', 'programas ao iniciar', '#gnome-session-properties'],
+        ['inicialização', 'autostart', 'iniciar com o sistema', 'login', 'boot']],
+    [['language support', 'suporte a idiomas', '#gnome-language-selector'], ['idioma', 'idiomas', 'language', 'linguagem', 'teclado', 'input method', 'locale']],
+    [['firewall configuration', 'configuração do firewall', '#gufw'], ['firewall', 'segurança', 'portas', 'bloquear conexões']],
+    [['nvidia x server settings', 'nvidia-settings'], ['nvidia', 'placa de vídeo', 'gpu', 'driver', 'gráfica']],
+    [['parental controls', 'controle parental'], ['crianças', 'filhos', 'restrição', 'família', 'bloquear apps']],
+    [['main menu', 'menu principal', '#alacarte'], ['editar menu', 'menus', 'lançadores']],
+    [['backups', 'backup', '#dejadup'], ['cópia de segurança', 'restaurar', 'restore', 'deja dup']],
+    [['file roller', 'archive manager', '#file-roller'], ['zip', 'rar', 'tar', 'compactar', 'descompactar', 'extrair', '7z', 'gz', 'arquivo compactado']],
+    [['usb flasher', 'gravador usb', 'popsicle', 'etcher'], ['iso', 'pendrive', 'boot', 'gravar iso', 'bootável', 'flash']],
+    [['gear lever'], ['appimage', 'instalar appimage']],
+    // Ferramentas
+    [['visual studio code', '#code'], ['vscode', 'vs code', 'code', 'editor de código']],
+    [['obs studio'], ['gravar tela', 'screen recorder', 'streaming', 'transmissão', 'live', 'gravação de tela']],
+    [['screenshot', 'captura de tela', 'flameshot', 'lightshot', 'shutter', 'ksnip', 'spectacle'],
+        ['print', 'printscreen', 'capturar tela', 'screen capture', 'recortar tela', 'tirar print']],
+    [['virtualbox', 'virt-manager', 'gnome boxes', 'vmware', 'qemu'], ['máquina virtual', 'virtual machine', 'vm', 'virtualização']],
+    [['wine', 'winetricks', 'bottles', 'garrafas', 'protontricks', 'protonplus', 'proton'],
+        ['windows', 'exe', 'compatibilidade windows', 'emulador de windows']],
+    [['remmina', 'anydesk', 'teamviewer'], ['acesso remoto', 'remoto', 'rdp', 'vnc', 'área de trabalho remota']],
+];
+
+// O mesmo para o nome de uma ação de app ("Nova janela anônima"): quem digita "incognito" ou "privada" acha a mesma ação
+// em qualquer língua. Fica separado dos de cima para "library" ou "store" não mexerem na busca dos apps.
+const BUSCA_GRUPOS_ACOES = [
+    [['new private window', 'private window', 'new incognito window', 'incognito window', 'nova janela anônima',
+        'nova janela privada', 'nova janela inprivate', 'janela anônima', 'janela privada', 'inprivate'],
+        ['incognito', 'anônimo', 'anônima', 'privada', 'privado', 'private', 'navegação privada', 'janela anônima', 'janela privada']],
+    [['new window', 'nova janela'], ['nova janela', 'new window', 'abrir janela']],
+    [['new empty window', 'nova janela vazia'], ['nova janela', 'new window', 'janela vazia']],
+    [['new tab', 'nova aba', 'nova guia'], ['nova aba', 'nova guia', 'new tab', 'aba', 'tab', 'guia']],
+    [['new document', 'novo documento'], ['documento', 'word', 'texto', 'novo documento']],
+    [['new spreadsheet', 'nova planilha'], ['planilha', 'excel', 'tabela', 'nova planilha']],
+    [['new presentation', 'nova apresentação'], ['apresentação', 'slides', 'powerpoint', 'nova apresentação']],
+    [['new terminal', 'novo terminal'], ['terminal', 'console', 'novo terminal']],
+    [['compose a message', 'compose', 'new message', 'nova mensagem', 'escrever mensagem'], ['email', 'e-mail', 'escrever email', 'novo email', 'enviar email']],
+    [['library', 'biblioteca'], ['biblioteca', 'library', 'jogos', 'games']],
+    [['store', 'loja'], ['loja', 'store', 'comprar']],
+    [['friends', 'amigos'], ['amigos', 'friends', 'contatos']],
+    [['settings', 'configurações'], ['ajustes', 'preferências', 'preferences', 'opções']],
+];
+
+// Categorias do .desktop (a lista oficial da freedesktop.org) → como as pessoas chamam. Só entram as que dizem algo.
+const BUSCA_CATEGORIAS = {
+    webbrowser: ['navegador', 'navegador web', 'browser', 'internet', 'web', 'site'],
+    network: ['rede', 'internet'],
+    email: ['email', 'e-mail', 'correio'],
+    instantmessaging: ['mensagens', 'chat', 'conversa', 'mensageiro'],
+    chat: ['mensagens', 'chat', 'conversa', 'bate-papo'],
+    videoconference: ['videochamada', 'reunião', 'chamada de vídeo', 'meeting'],
+    filetransfer: ['transferência', 'download', 'baixar'],
+    p2p: ['torrent', 'download'],
+    remoteaccess: ['acesso remoto', 'remoto', 'rdp', 'vnc'],
+    filemanager: ['arquivos', 'gerenciador de arquivos', 'explorador', 'explorador de arquivos', 'explorer', 'pastas', 'file manager', 'files', 'folders'],
+    terminalemulator: ['terminal', 'console', 'shell', 'linha de comando', 'prompt', 'command line'],
+    texteditor: ['editor de texto', 'text editor', 'bloco de notas', 'notepad', 'editor'],
+    ide: ['ide', 'editor de código', 'code editor', 'programação', 'código'],
+    development: ['programação', 'desenvolvimento', 'dev', 'código'],
+    debugger: ['depurador', 'debug'],
+    database: ['banco de dados', 'sql', 'database', 'dados'],
+    revisioncontrol: ['git', 'controle de versão'],
+    game: ['jogo', 'jogos', 'game', 'games'],
+    emulator: ['emulador'],
+    roleplaying: ['rpg'],
+    simulation: ['simulador', 'simulação'],
+    strategygame: ['estratégia'],
+    logicgame: ['quebra-cabeça', 'puzzle'],
+    audio: ['áudio', 'som', 'música', 'music'],
+    music: ['música', 'music'],
+    player: ['player', 'tocar', 'reprodutor'],
+    video: ['vídeo', 'filmes'],
+    audiovideo: ['multimídia', 'áudio e vídeo'],
+    recorder: ['gravador', 'gravar'],
+    mixer: ['mixer', 'volume'],
+    graphics: ['imagem', 'gráficos', 'desenho', 'arte'],
+    photography: ['fotografia', 'fotos'],
+    viewer: ['visualizador', 'ver'],
+    '2dgraphics': ['desenho', 'imagem'],
+    '3dgraphics': ['3d', 'modelagem'],
+    rastergraphics: ['imagem', 'pixel'],
+    vectorgraphics: ['vetor', 'desenho vetorial'],
+    scanning: ['scanner', 'digitalizar'],
+    ocr: ['ocr', 'reconhecer texto'],
+    office: ['escritório', 'office'],
+    wordprocessor: ['documento', 'word', 'processador de texto', 'texto'],
+    spreadsheet: ['planilha', 'excel', 'tabela'],
+    presentation: ['apresentação', 'slides', 'powerpoint'],
+    calendar: ['calendário', 'agenda'],
+    contactmanagement: ['contatos', 'agenda'],
+    projectmanagement: ['projetos', 'gestão'],
+    finance: ['finanças', 'dinheiro'],
+    chart: ['gráficos', 'diagrama'],
+    flowchart: ['fluxograma', 'diagrama'],
+    system: ['sistema'],
+    settings: ['configurações', 'ajustes', 'preferências'],
+    hardwaresettings: ['hardware', 'dispositivos'],
+    desktopsettings: ['área de trabalho', 'aparência'],
+    packagemanager: ['pacotes', 'instalar', 'atualizar'],
+    monitor: ['monitor', 'desempenho'],
+    security: ['segurança'],
+    filesystem: ['sistema de arquivos', 'disco'],
+    accessibility: ['acessibilidade'],
+    printing: ['impressora', 'imprimir'],
+    archiving: ['compactar', 'zip', 'arquivo compactado'],
+    compression: ['compactar', 'zip'],
+    calculator: ['calculadora', 'calc', 'contas'],
+    clock: ['relógio', 'alarme', 'timer'],
+    education: ['educação', 'estudo'],
+    science: ['ciência'],
+    math: ['matemática'],
+    astronomy: ['astronomia'],
+    maps: ['mapas', 'navegação', 'gps'],
+    languages: ['idiomas', 'tradução'],
+    virtualization: ['máquina virtual', 'vm'],
+};
+
+// As categorias que dizem o que o app É (navegador, terminal, jogo...) valem quase como um nome genérico; as largas
+// (rede, desenvolvimento, áudio, escritório...) só ajudam a achar quando nada mais casa.
+const BUSCA_CATEGORIAS_FORTES = new Set(['webbrowser', 'email', 'instantmessaging', 'chat', 'videoconference', 'remoteaccess',
+    'filemanager', 'terminalemulator', 'texteditor', 'ide', 'database', 'game', 'emulator', 'scanning', 'ocr', 'wordprocessor',
+    'spreadsheet', 'presentation', 'calendar', 'calculator', 'clock', 'compression', 'virtualization', 'p2p']);
+
+// Painéis de Configurações do GNOME (o que vem depois de "gnome-control-center" no Exec) → como as pessoas chamam.
+const BUSCA_PAINEIS = {
+    wifi: ['wifi', 'wi-fi', 'wireless', 'internet', 'rede sem fio', 'conexão', 'hotspot', 'roteador', 'redes'],
+    bluetooth: ['bluetooth', 'fones', 'fone de ouvido', 'headset', 'pareamento', 'parear', 'sem fio'],
+    network: ['rede', 'network', 'ethernet', 'cabo de rede', 'vpn', 'proxy', 'ip', 'dns', 'internet', 'conexão', 'lan'],
+    sound: ['som', 'áudio', 'sound', 'volume', 'microfone', 'alto-falante', 'caixas de som', 'fone', 'saída de áudio', 'entrada de áudio', 'speaker'],
+    display: ['tela', 'telas', 'monitor', 'monitores', 'display', 'displays', 'resolução', 'brilho', 'escala', 'taxa de atualização',
+        'segundo monitor', 'tela dupla', 'orientação', 'luz noturna', 'night light', 'projetor'],
+    power: ['energia', 'power', 'bateria', 'battery', 'suspensão', 'suspender', 'economia de energia', 'desligar tela', 'perfil de energia'],
+    keyboard: ['teclado', 'keyboard', 'atalhos', 'atalhos de teclado', 'shortcuts', 'layout', 'idioma do teclado', 'abnt'],
+    mouse: ['mouse', 'touchpad', 'ponteiro', 'cursor', 'rolagem', 'velocidade do mouse', 'toque'],
+    printers: ['impressoras', 'impressora', 'printers', 'printer', 'imprimir', 'cups'],
+    datetime: ['data e hora', 'data', 'hora', 'fuso horário', 'timezone', 'relógio', 'horário'],
+    region: ['região', 'idioma', 'language', 'formatos', 'formato de data', 'moeda', 'locale', 'idioma do sistema'],
+    about: ['sobre', 'about', 'versão', 'informações do sistema', 'sistema operacional', 'hardware', 'nome do computador', 'hostname', 'memória', 'processador'],
+    users: ['usuários', 'users', 'contas', 'conta de usuário', 'senha', 'login', 'login automático'],
+    privacy: ['privacidade', 'privacy', 'segurança', 'localização', 'bloqueio de tela', 'histórico', 'lixeira', 'permissões'],
+    notifications: ['notificações', 'notifications', 'avisos', 'não perturbe', 'alertas', 'banners'],
+    'online-accounts': ['contas online', 'online accounts', 'google', 'nextcloud', 'microsoft', 'contas', 'email', 'calendário'],
+    background: ['aparência', 'appearance', 'fundo de tela', 'papel de parede', 'wallpaper', 'tema', 'tema escuro', 'modo escuro', 'dark mode', 'cor de destaque', 'estilo'],
+    applications: ['aplicativos', 'apps', 'applications', 'aplicativos padrão', 'padrão', 'default apps', 'permissões de apps'],
+    multitasking: ['multitarefa', 'multitasking', 'cantos ativos', 'hot corner', 'áreas de trabalho', 'workspaces', 'janelas'],
+    search: ['pesquisa', 'search', 'busca', 'tracker', 'indexação', 'localsearch', 'pastas de busca'],
+    sharing: ['compartilhamento', 'sharing', 'compartilhar', 'tela remota', 'remote desktop', 'ssh', 'nome do dispositivo'],
+    'universal-access': ['acessibilidade', 'accessibility', 'leitor de tela', 'lupa', 'zoom', 'texto grande', 'contraste', 'teclado na tela'],
+    color: ['cor', 'color', 'perfil de cor', 'calibração', 'icc'],
+    wacom: ['wacom', 'mesa digitalizadora', 'caneta', 'tablet gráfico'],
+    wwan: ['rede móvel', 'celular', 'dados móveis', '4g', '5g', 'modem', 'chip'],
+    system: ['sistema', 'system'],
+};
+// "gnome-control-center system datetime" e "gnome-control-center datetime" são o mesmo painel.
+const buscaPainelDe = comando => {
+    const args = String(comando ?? '').trim().split(/\s+/).slice(1).filter(a => !a.startsWith('-') && !a.startsWith('%'));
+    const completo = args.join(' ').toLowerCase();
+    if (!completo)
+        return '';
+    return completo in BUSCA_PAINEIS ? completo : (args.at(-1) ?? '').toLowerCase();
+};
+
+// ---- Textos de uma entrada --------------------------------------------------------------------------------------------
+// Um campo é um texto já pronto para comparar: t (inteiro), c (sem hífen, ponto e sublinhado: "wi-fi" → "wifi"), f (as
+// palavras separadas por espaço: "wi fi", para comparar com a frase digitada), w (as palavras) e o peso.
+// "proprio" é o que fala da própria coisa (o nome da ação), em oposição ao do app dono dela; "nome" marca os nomes de
+// verdade, os únicos em que iniciais e erro de digitação valem.
+function buscaCampo(texto, peso, proprio = true, nome = false) {
+    const t = buscaNorm(texto);
+    if (!t)
+        return null;
+    const w = t.split(BUSCA_PALAVRAS).filter(Boolean);
+    if (!w.length)
+        return null;
+    return {t, c: t.replace(/[-_.]/g, ''), f: w.join(' '), w, p: peso, proprio, nome};
+}
+
+const buscaPrepararGrupos = grupos => grupos.map(([gatilhos, tambem]) => ({
+    gatilhos: gatilhos.map(g => g.startsWith('#') ? g : buscaPalavras(g)),
+    palavras: [...gatilhos.filter(g => !g.startsWith('#')), ...tambem],
+}));
+const BUSCA_GRUPOS_N = buscaPrepararGrupos(BUSCA_GRUPOS);
+const BUSCA_GRUPOS_ACOES_N = buscaPrepararGrupos(BUSCA_GRUPOS_ACOES);
+
+// Palavras que o dicionário acrescenta para quem tem esses textos (e esse id) no nome.
+function buscaEquivalentes(textos, id, grupos = BUSCA_GRUPOS_N) {
+    const alvo = ` ${textos.map(buscaPalavras).filter(Boolean).join(' | ')} `;
+    const idCompleto = buscaNorm(String(id ?? '').replace(/\.desktop$/i, ''));
+    const saida = [];
+    for (const g of grupos) {
+        const bate = g.gatilhos.some(gt => gt.startsWith('#')
+            ? idCompleto === gt.slice(1) || idCompleto.endsWith(`.${gt.slice(1)}`)
+            : alvo.includes(` ${gt} `));
+        if (bate)
+            saida.push(...g.palavras);
+    }
+    return saida;
+}
+
+// Uma entrada do índice. `d`: {tipo: 'app' | 'config' | 'acao', id, nome, nomeOriginal, generico, genericoOriginal,
+// palavras, descricao, descricaoOriginal, categorias ("Network;WebBrowser;"), executavel, comando, painel, pai: {nome,
+// nomeOriginal}}.
+function buscaEntrada(d) {
+    const campos = [];
+    const vistos = new Map();
+    // O mesmo texto vindo de dois lugares (a palavra-chave "zip" e o "zip" do dicionário) fica uma vez só, com o maior peso.
+    const add = (texto, peso, proprio = true, nome = false) => {
+        const c = buscaCampo(texto, peso, proprio, nome);
+        if (!c)
+            return;
+        const antes = vistos.get(c.t);
+        if (antes) {
+            antes.p = Math.max(antes.p, c.p);
+            antes.proprio ||= c.proprio;
+            antes.nome ||= c.nome;
+            return;
+        }
+        vistos.set(c.t, c);
+        campos.push(c);
+    };
+    const exe = String(d.executavel ?? '').trim().split(/\s+/)[0].split('/').pop();
+    const idCurto = String(d.id ?? '').replace(/\.desktop$/i, '').split('.').pop() || String(d.id ?? '');
+
+    if (d.tipo === 'acao') {
+        add(d.nome, 1, true, true);
+        for (const e of buscaEquivalentes([d.nome], '', BUSCA_GRUPOS_ACOES_N)) // "janela anônima" também é "incognito"
+            add(e, 0.85);
+        add(d.pai?.nome, 0.6, false, true);
+        add(d.pai?.nomeOriginal, 0.55, false, true);
+        return {tipo: 'acao', id: d.id ?? '', acao: d.acao ?? '', nome: String(d.nome ?? ''), campos, exigeProprio: true};
+    }
+
+    add(d.nome, 1, true, true);
+    add(d.nomeOriginal, 0.95, true, true);
+    // O nome genérico ("Navegador web") diz o que o app é: quem digita "navegador" quer os navegadores, não o
+    // "Ícone do navegador".
+    add(d.generico, 0.9);
+    add(d.genericoOriginal, 0.85);
+    for (const k of d.palavras ?? [])
+        add(k, 0.65);
+    if (d.tipo === 'config') {
+        for (const e of BUSCA_PAINEIS[d.painel] ?? [])
+            add(e, 0.85);
+    } else {
+        add(exe, 0.6);
+        add(idCurto, 0.55);
+        // Outros nomes do mesmo app, vindos do dicionário (curado, então vale quase como um nome genérico)
+        for (const e of buscaEquivalentes([d.nome, d.nomeOriginal, d.generico, d.genericoOriginal, exe], d.id))
+            add(e, 0.85);
+        for (const cat of String(d.categorias ?? '').split(';')) {
+            const chave = cat.trim().toLowerCase();
+            for (const e of BUSCA_CATEGORIAS[chave] ?? [])
+                add(e, BUSCA_CATEGORIAS_FORTES.has(chave) ? 0.85 : 0.55);
+        }
+    }
+    add(d.descricao, 0.5);
+    add(d.descricaoOriginal, 0.45);
+    return {tipo: d.tipo === 'config' ? 'config' : 'app', id: d.id ?? '', painel: d.painel ?? '', campos, exigeProprio: false};
+}
+
+// ---- Comparar ---------------------------------------------------------------------------------------------------------
+// Distância de edição (com troca de letras vizinhas), que desiste assim que passa de `max`.
+function buscaDistancia(a, b, max) {
+    const n = a.length;
+    const m = b.length;
+    if (Math.abs(n - m) > max)
+        return max + 1;
+    let anterior2 = null;
+    let anterior = Array.from({length: m + 1}, (_, j) => j);
+    for (let i = 1; i <= n; i++) {
+        const atual = [i];
+        let minimo = i;
+        for (let j = 1; j <= m; j++) {
+            let v = Math.min(anterior[j] + 1, atual[j - 1] + 1, anterior[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+            if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
+                v = Math.min(v, anterior2[j - 2] + 1);
+            atual.push(v);
+            if (v < minimo)
+                minimo = v;
+        }
+        if (minimo > max)
+            return max + 1;
+        anterior2 = anterior;
+        anterior = atual;
+    }
+    return anterior[m];
+}
+
+// Um erro de digitação no começo de uma palavra ("crom" → chrome).
+const buscaPerto = (q, palavra) => buscaDistancia(q, palavra.slice(0, q.length + 1), 1) <= 1;
+
+// Iniciais: cada letra da consulta é o começo de uma palavra, uma depois da outra, e a última pode ser um pedaço maior
+// ("gch" → Google Chrome, "vsc" → Visual Studio Code). Só se pula uma palavra de ligação ("Banco de Dados" → "bd") e
+// ligação nunca é inicial. É isso que separa iniciais de coincidência: "code" não acha "Controle de volume" e "gi" não
+// acha "Gravar um arquivo de imagem".
+function buscaEncadeado(q, palavras, qi = 0, wi = 0, comeco = true) {
+    for (let w = wi; w < palavras.length; w++) {
+        const p = palavras[w];
+        const ligacao = BUSCA_LIGACOES.has(p);
+        if (!ligacao && p[0] === q[qi] && (p.startsWith(q.slice(qi)) || buscaEncadeado(q, palavras, qi + 1, w + 1, false)))
+            return true;
+        if (!comeco && !ligacao)
+            return false; // sem palavra de ligação, a próxima inicial tem de ser a da palavra seguinte
+    }
+    return false;
+}
+
+// De 0 a 100: o quanto o termo `q` (já normalizado) combina com um campo. Começo do texto > começo de palavra > iniciais
+// > aparece no meio > um erro de digitação. Termo de uma letra só vale como começo (senão toda letra aparece em tudo).
+// Iniciais e erro de digitação só valem para nomes: em palavra-chave e descrição trariam só ruído.
+function buscaNivel(q, c, frase = false) {
+    const t = frase ? c.f : c.t;
+    const nome = c.nome;
+    if (t === q || c.c === q)
+        return 100;
+    if (t.startsWith(q))
+        return 100 - Math.min(20, t.length - q.length);
+    if (c.c.startsWith(q))
+        return 100 - Math.min(20, c.c.length - q.length);
+    // Começo de uma palavra do meio ou do fim: quanto mais para o fim, menos diz sobre o que a coisa é.
+    for (let i = 1; i < c.w.length; i++) {
+        if (c.w[i].startsWith(q))
+            return 80 - Math.min(10, 3 * (i - 1));
+    }
+    if (q.length < 2)
+        return 0;
+    if (nome && buscaEncadeado(q, c.w))
+        return 70;
+    if (t.includes(q) || c.c.includes(q))
+        return 60;
+    if (nome && !frase && q.length >= 4 && c.w.some(w => buscaPerto(q, w)))
+        return 45;
+    return 0;
+}
+
+// A consulta em termos: sem acento, sem as ligações ("de", "para") e com as palavras de pedido ("abrir") marcadas como
+// moles. Dentro de um termo, "-", "_" e "." somem: "wi-fi" e "wifi" são a mesma coisa.
+function buscaTermos(consulta) {
+    const todos = buscaNorm(consulta).split(' ')
+        .map(t => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}+#]+$/gu, '').replace(/[-_.]/g, ''))
+        .filter(Boolean);
+    const uteis = todos.filter(t => !BUSCA_LIGACOES.has(t));
+    const termos = (uteis.length ? uteis : todos).slice(0, 8);
+    const moles = termos.map(t => BUSCA_MOLES.has(t));
+    // `frase`: o que foi digitado, com as ligações ("editor de texto" casa inteiro com o nome "Editor de Texto").
+    return {termos, moles: moles.every(Boolean) ? moles.map(() => false) : moles, frase: todos.slice(0, 8).join(' ')};
+}
+
+// A pontuação de uma entrada para a consulta (0 = não combina). Uma palavra: o melhor campo. Várias: cada uma precisa
+// casar com algum campo (podem ser campos diferentes, em qualquer ordem) e vale a média; a frase inteira também conta.
+// As entradas que dependem de um dono (ações de um app) só aparecem se a consulta casar com algo delas mesmas.
+function buscaPontuar(entrada, consulta) {
+    const {termos, moles, frase: digitado} = consulta;
+    if (!termos.length)
+        return 0;
+    const campos = entrada.campos;
+    const melhor = (q, soProprios) => {
+        let s = 0;
+        let proprio = false;
+        for (const c of campos) {
+            if (soProprios && !c.proprio)
+                continue;
+            const v = buscaNivel(q, c) * c.p;
+            if (v > s)
+                s = v;
+            if (v >= BUSCA_MINIMO && c.proprio)
+                proprio = true;
+        }
+        return {s, proprio};
+    };
+    if (termos.length === 1)
+        return melhor(termos[0], entrada.exigeProprio).s;
+    let frase = 0;
+    const util = termos.join(' ');
+    for (const c of campos) {
+        if (entrada.exigeProprio && !c.proprio)
+            continue;
+        const v = Math.max(buscaNivel(util, c, true), digitado === util ? 0 : buscaNivel(digitado, c, true)) * c.p;
+        if (v > frase)
+            frase = v;
+    }
+    let soma = 0;
+    let contados = 0;
+    let proprio = false;
+    for (let i = 0; i < termos.length; i++) {
+        const r = melhor(termos[i], false);
+        if (r.s < BUSCA_MINIMO) {
+            if (moles[i])
+                continue; // "abrir", "configurações": não precisam casar
+            soma = 0;
+            contados = 0;
+            break;
+        }
+        soma += r.s;
+        contados++;
+        proprio ||= r.proprio;
+    }
+    const porTermos = contados && (!entrada.exigeProprio || proprio) ? soma / contados : 0;
+    return Math.max(frase, porTermos);
+}
+
+// Para arquivos e pastas (o helper scripts/clippit_ia/arquivos_busca.py traz os nomes): de 0 a 100 o quanto o nome
+// combina com o que está digitado agora; 0 = alguma palavra não aparece. É o que tira da lista o que o helper achou para
+// um texto antigo. `consulta` é o texto digitado, em qualquer forma: aqui ele é normalizado.
+function buscaNotaDeNome(consulta, nome) {
+    const ts = buscaNorm(consulta).match(/[\p{L}\p{N}_.+#-]+/gu)?.slice(0, 6) ?? [];
+    if (!ts.length)
+        return 0;
+    const n = buscaNorm(nome);
+    const q = ts.join(' ');
+    if (n === q)
+        return 100;
+    if (n.startsWith(q))
+        return 90;
+    if (!ts.every(t => n.includes(t)))
+        return 0;
+    const palavras = n.split(BUSCA_PALAVRAS).filter(Boolean);
+    return ts.every(t => palavras.some(p => p.startsWith(t))) ? 80 : 60;
+}
+
+// As entradas que combinam com o que foi digitado, da melhor para a pior.
+function buscaConsultar(entradas, texto, minimo = BUSCA_MINIMO) {
+    const consulta = buscaTermos(texto);
+    if (!consulta.termos.length)
+        return [];
+    const saida = [];
+    for (const entrada of entradas) {
+        const score = buscaPontuar(entrada, consulta);
+        if (score >= minimo)
+            saida.push({entrada, score});
+    }
+    return saida.sort((a, b) => b.score - a.score);
+}
+// @busca:end
 
 // ---- Calculadora e conversões ------------------------------------------------
 
@@ -4328,10 +4821,129 @@ function virtualPointer() {
     return _vptr;
 }
 
+// ---- Índice dos apps do lançador ---------------------------------------------------------------------------------------
+// Lê do GNOME o que dá para abrir (apps, painéis de Configurações e ações dos apps, como "Nova janela anônima") e monta as
+// entradas da busca (buscaEntrada, mais acima). Fica na memória e só é refeito quando o GNOME avisa que a lista de apps
+// instalados mudou: digitar nunca relê .desktop.
+function buscaDescreverApp(info) {
+    // O nome sem tradução (Name, não o localizado) também vale: quem digita "files" acha o "Arquivos".
+    const texto = chave => {
+        try {
+            return info.get_string?.(chave) ?? '';
+        } catch (_e) {
+            return '';
+        }
+    };
+    const lista = chave => {
+        try {
+            return info.get_string_list?.(chave) ?? [];
+        } catch (_e) {
+            return [];
+        }
+    };
+    return {
+        id: info.get_id() ?? '',
+        nome: info.get_name() ?? '', nomeOriginal: texto('Name'),
+        generico: info.get_generic_name?.() ?? '', genericoOriginal: texto('GenericName'),
+        palavras: [...(info.get_keywords?.() ?? []), ...lista('Keywords')],
+        descricao: info.get_description?.() ?? '', descricaoOriginal: texto('Comment'),
+        categorias: info.get_categories?.() ?? '',
+        executavel: info.get_executable?.() ?? '', comando: info.get_commandline?.() ?? '',
+    };
+}
+
+class IndiceDeApps {
+    constructor() {
+        this._entradas = null;
+        this._infos = new Map();
+        this._apps = [];
+        this._sinal = 0;
+        this._ocioso = 0;
+    }
+
+    ligar() {
+        try {
+            this._sinal = Shell.AppSystem.get_default().connect('installed-changed', () => {
+                this._entradas = null; // refeito na próxima busca; o aviso costuma vir em rajada
+            });
+        } catch (e) {
+            console.log(`${TAG} índice de apps: sem aviso de instalação (${e.message})`);
+        }
+        // Monta com o GNOME já calmo, para a primeira abertura do lançador não pagar por isso.
+        this._ocioso = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, 4, () => {
+            this._ocioso = 0;
+            this.entradas();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    desligar() {
+        if (this._sinal) {
+            Shell.AppSystem.get_default().disconnect(this._sinal);
+            this._sinal = 0;
+        }
+        if (this._ocioso) {
+            GLib.source_remove(this._ocioso);
+            this._ocioso = 0;
+        }
+        this._entradas = null;
+        this._infos.clear();
+        this._apps = [];
+    }
+
+    // Os apps que aparecem no menu de aplicativos (Gio.AppInfo).
+    apps() {
+        this.entradas();
+        return this._apps;
+    }
+
+    // O Gio.AppInfo de um id de .desktop (app, painel de Configurações ou dono de uma ação).
+    info(id) {
+        this.entradas();
+        return this._infos.get(id) ?? null;
+    }
+
+    entradas() {
+        if (this._entradas)
+            return this._entradas;
+        const entradas = [];
+        const infos = new Map();
+        const apps = [];
+        for (const info of Shell.AppSystem.get_default().get_installed()) {
+            try {
+                const d = buscaDescreverApp(info);
+                if (!d.id)
+                    continue;
+                if (info.should_show()) {
+                    apps.push(info);
+                    infos.set(d.id, info);
+                    entradas.push(buscaEntrada({tipo: 'app', ...d}));
+                    for (const acao of info.list_actions?.() ?? []) {
+                        const nome = info.get_action_name(acao) ?? '';
+                        if (nome)
+                            entradas.push(buscaEntrada({tipo: 'acao', id: d.id, acao, nome, pai: {nome: d.nome, nomeOriginal: d.nomeOriginal}}));
+                    }
+                } else if (d.categorias.includes('X-GNOME-Settings-Panel')) {
+                    // Wi-Fi, Bluetooth, Som…: escondidos do menu, mas é o que "wifi" ou "som" quer abrir.
+                    infos.set(d.id, info);
+                    entradas.push(buscaEntrada({tipo: 'config', ...d, painel: buscaPainelDe(d.comando)}));
+                }
+            } catch (e) {
+                console.log(`${TAG} índice de apps: ignorei ${info.get_id?.()} (${e.message})`);
+            }
+        }
+        this._entradas = entradas;
+        this._infos = infos;
+        this._apps = apps;
+        return entradas;
+    }
+}
+
 class Lancador {
     constructor(corretor) {
         this._c = corretor;
         this._grabs = new Map();
+        this._indice = new IndiceDeApps();
         this._usage = this._loadUsage();
         // Vale para o lançador inteiro, não para cada abertura: uma ação do cofre ainda em andamento ao fechar e
         // reabrir continua ocupando a trava.
@@ -4349,6 +4961,7 @@ class Lancador {
             System.gc();
             return GLib.SOURCE_REMOVE;
         });
+        this._indice.ligar();
         bindShortcuts(this, [['lancador', () => {
             if (this._panel && !this._grab)
                 this._wake(); // estava solto: volta
@@ -4723,6 +5336,7 @@ class Lancador {
 
     disable() {
         this._close();
+        this._indice.desligar();
         this._gamesMon?.cancel();
         this._gamesMon = null;
         if (this._gamesId) {
@@ -4791,7 +5405,7 @@ class Lancador {
         this._zoom = false;
         this._consumed = false;
         this._wasHistory = undefined;
-        this._async = {files: [], history: [], semanticItems: [], navegador: []};
+        this._async = {files: [], history: [], semanticItems: [], navegador: [], profundo: []};
         this._devSrc = '';
         this._devOut = null;
         this._cofreAoFechar?.();
@@ -4799,7 +5413,7 @@ class Lancador {
         this._semInfo = null;
         this._btState = undefined;
         this._answer = null;
-        this._apps = Shell.AppSystem.get_default().get_installed().filter(a => a.should_show());
+        this._apps = this._indice.apps();
 
         const panel = compat.box({vertical: true, reactive: true, style: LSTYLE.panel});
         panel.set_size(LAUNCH_WIDTH, LAUNCH_HEIGHT);
@@ -7370,8 +7984,8 @@ class Lancador {
         const start = pos - q.length - 1;
         const gen = this._mentionGen = (this._mentionGen ?? 0) + 1;
         const apps = q
-            ? this._apps.map(a => ({a, s: matchScore(q, a.get_name())})).filter(x => x.s > 0)
-                .sort((x, y) => y.s - x.s).slice(0, 5).map(x => x.a)
+            ? buscaConsultar(this._indice.entradas(), q).filter(r => r.entrada.tipo === 'app').slice(0, 5)
+                .map(r => this._indice.info(r.entrada.id)).filter(Boolean)
             : this._apps.map(a => ({a, n: this._usage[`app:${a.get_id()}`] ?? 0})).sort((x, y) => y.n - x.n)
                 .slice(0, 5).map(x => x.a);
         const items = apps.map(a => ({tipo: 'app', nome: a.get_name(), id: a.get_id(), gicon: a.get_icon(), sub: 'App'}));
@@ -7908,6 +8522,10 @@ class Lancador {
             GLib.source_remove(this._debounceId);
             this._debounceId = 0;
         }
+        if (this._profundoId) {
+            GLib.source_remove(this._profundoId);
+            this._profundoId = 0;
+        }
         if (this._semDebounceId) {
             GLib.source_remove(this._semDebounceId);
             this._semDebounceId = 0;
@@ -8351,8 +8969,10 @@ class Lancador {
             this._render();
             return;
         }
-        if (item.key)
+        if (item.key) {
+            this._aprender(item.key);
             this._bump(item.key);
+        }
         const fn = alt && item.alt ? item.alt : item.run;
         if (!item.keepOpen) {
             this._consumed = true; // fez o que queria: não guarda o texto
@@ -8402,18 +9022,32 @@ class Lancador {
                 GLib.source_remove(this._debounceId);
                 this._debounceId = 0;
             }
+            if (this._profundoId) {
+                GLib.source_remove(this._profundoId);
+                this._profundoId = 0;
+            }
             if (this._semDebounceId) {
                 GLib.source_remove(this._semDebounceId);
                 this._semDebounceId = 0;
             }
             return;
         }
-        // Buscas mais lentas (arquivos, histórico) esperam a digitação parar.
+        // Buscas de fora (arquivos, histórico) esperam um instante de pausa na digitação: o suficiente para não abrir um
+        // processo por tecla, curto o bastante para a lista não parecer travada.
         if (this._debounceId)
             GLib.source_remove(this._debounceId);
-        this._debounceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 220, () => {
+        this._debounceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, BUSCA_PAUSA_MS, () => {
             this._debounceId = 0;
             this._searchAsync(this._entry.text.trim());
+            return GLib.SOURCE_REMOVE;
+        });
+        // A varredura por nome em todas as pastas (a que acha o que nenhum índice conhece) é mais lenta e usa o disco:
+        // só começa quando a pessoa parou de verdade, e o que ela achar entra na lista quando chegar.
+        if (this._profundoId)
+            GLib.source_remove(this._profundoId);
+        this._profundoId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, BUSCA_PROFUNDA_MS, () => {
+            this._profundoId = 0;
+            this._buscarProfundo(this._entry.text.trim());
             return GLib.SOURCE_REMOVE;
         });
         if (this._semDebounceId)
@@ -8449,7 +9083,7 @@ class Lancador {
         if (cbMode || hq.length >= 3)
             jobs.push(runProcess(this._argsHistorico(hq), null, 5).then(o => ['history', JSON.parse(o)]));
         if (!cbMode && this._view === 'root' && q.length >= 3 && !q.startsWith('?'))
-            jobs.push(runProcess([BUSCA_CMD, 'arquivos', q], null, 6).then(o => ['files', JSON.parse(o)]));
+            jobs.push(runProcess([BUSCA_CMD, 'arquivos', q, '--pastas'], null, 6).then(o => ['files', JSON.parse(o)]));
         if (!cbMode && this._view === 'root' && navegadorBuscaOn() && q.length >= 2 && !q.startsWith('?'))
             jobs.push(runProcess([BUSCA_CMD, 'navegador', q, '--limite', '12'], null, 4).then(o => ['navegador', JSON.parse(o)]));
         for (const job of jobs) {
@@ -8462,6 +9096,22 @@ class Lancador {
             } catch (e) {
                 console.log(`${TAG} lançador: busca falhou: ${e.message}`);
             }
+        }
+    }
+
+    // A busca lenta por nome em todas as pastas (fd). Chega depois das outras e só vale se a pessoa ainda estiver nessa busca.
+    async _buscarProfundo(q) {
+        if (this._view !== 'root' || q.length < 3 || /^[?;:>]/.test(q) || this._isHistory(q))
+            return;
+        const gen = this._gen;
+        try {
+            const dados = JSON.parse(await runProcess([BUSCA_CMD, 'arquivos', q, '--pastas', '--profundo'], null, 6));
+            if (gen !== this._gen || !this._panel || !Array.isArray(dados))
+                return;
+            this._async.profundo = dados;
+            this._refresh(true);
+        } catch (e) {
+            console.log(`${TAG} lançador: busca profunda falhou: ${e.message}`);
         }
     }
 
@@ -8602,6 +9252,23 @@ class Lancador {
                 .filter(x => x.n > 0).sort((x, y) => y.n - x.n).slice(0, 5);
             for (const {a} of used)
                 items.push(this._appItem(a, 100, 'Mais usados'));
+            // Uso novo no Clippit: completa com os mais usados do próprio GNOME (os mesmos do menu de aplicativos).
+            if (used.length < 5) {
+                try {
+                    const ja = new Set(used.map(x => x.a.get_id()));
+                    for (const app of Shell.AppUsage.get_default().get_most_used()) {
+                        const info = app.get_app_info?.();
+                        if (!info || ja.has(info.get_id()) || !info.should_show())
+                            continue;
+                        items.push(this._appItem(info, 90 - ja.size, 'Mais usados'));
+                        ja.add(info.get_id());
+                        if (ja.size >= 5)
+                            break;
+                    }
+                } catch (e) {
+                    console.log(`${TAG} lançador: sem os mais usados do GNOME (${e.message})`);
+                }
+            }
             items.push(...sugestoesDeComandos(this._commands(),
                 ['cmd:historico', 'cmd:ia', 'cmd:game', 'cmd:clippit', 'cmd:lock']));
             return items;
@@ -8635,16 +9302,8 @@ class Lancador {
         if (prefixed)
             items.push(this._webItem(prefixed, pm[2], 950));
 
-        // Apps
-        for (const a of this._apps) {
-            const s = Math.max(
-                matchScore(q, a.get_name()),
-                matchScore(q, a.get_generic_name?.() ?? '') * 0.7,
-                ...((a.get_keywords?.() ?? []).map(k => matchScore(q, k) * 0.6)),
-                matchScore(q, a.get_executable?.() ?? '') * 0.6);
-            if (s >= 40)
-                items.push(this._appItem(a, s + 200 + this._usageBoost(`app:${a.get_id()}`), 'Apps'));
-        }
+        // Apps, painéis de Configurações (Wi-Fi, Som…) e ações dos apps (Nova janela anônima…)
+        items.push(...this._itemsDoIndice(q));
 
         // Janelas abertas
         const tracker = Shell.WindowTracker.get_default();
@@ -8687,15 +9346,7 @@ class Lancador {
                 },
             });
         }
-        for (const f of this._async.files.slice(0, 5)) {
-            const s = matchScore(q, f.nome);
-            items.push({
-                id: `file:${f.uri}`, section: 'Arquivos', gicon: Gio.content_type_get_icon(Gio.content_type_guess(f.nome, null)[0]),
-                score: 100 + s * 0.5, title: f.nome, subtitle: f.pasta, hint: 'Abrir',
-                run: () => Gio.AppInfo.launch_default_for_uri(f.uri, global.create_app_launch_context(0, -1)),
-                alt: () => this._showInFolder(f.uri),
-            });
-        }
+        items.push(...this._itemsDeArquivos(q));
 
         // Site digitado direto
         if (/^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(q) && !/^\d+([.,]\d+)*$/.test(q)) {
@@ -8729,19 +9380,134 @@ class Lancador {
         return top;
     }
 
+    _abrirApp(a) {
+        const app = Shell.AppSystem.get_default().lookup_app(a.get_id());
+        if (app)
+            app.activate();
+        else
+            a.launch([], global.create_app_launch_context(0, -1));
+    }
+
     _appItem(a, score, section) {
         return {
             id: `app:${a.get_id()}`, key: `app:${a.get_id()}`, section, gicon: a.get_icon(), icon: 'application-x-executable-symbolic',
             score, title: a.get_name(), subtitle: a.get_description?.() ?? '', hint: 'Abrir',
-            run: () => {
-                const app = Shell.AppSystem.get_default().lookup_app(a.get_id());
-                if (app)
-                    app.activate();
-                else
-                    a.launch([], global.create_app_launch_context(0, -1));
-            },
+            run: () => this._abrirApp(a),
+            altHint: 'Nova janela',
             alt: () => Shell.AppSystem.get_default().lookup_app(a.get_id())?.open_new_window(-1),
         };
+    }
+
+    // Painel de Configurações do GNOME (Wi-Fi, Som, Teclado…): o .desktop dele é escondido do menu, mas abre direto no painel.
+    _configItem(a, e, score) {
+        return {
+            id: `cfg:${a.get_id()}`, key: `cfg:${e.painel || a.get_id()}`, section: 'Configurações do sistema', gicon: a.get_icon(),
+            icon: 'preferences-system-symbolic', score, title: a.get_name(),
+            subtitle: a.get_description?.() || 'Configurações do GNOME', hint: 'Abrir',
+            run: () => this._abrirApp(a),
+        };
+    }
+
+    // Ação que o app oferece no menu de contexto do ícone ("Nova janela anônima", "Nova planilha"…).
+    _acaoItem(a, e, score) {
+        return {
+            id: `acao:${e.id}:${e.acao}`, key: `acao:${e.id}:${e.acao}`, section: 'Ações dos apps', gicon: a.get_icon(),
+            icon: 'application-x-executable-symbolic', score, title: e.nome, subtitle: a.get_name(), hint: 'Executar',
+            run: () => {
+                const app = Shell.AppSystem.get_default().lookup_app(e.id);
+                if (app)
+                    app.launch_action(e.acao, global.get_current_time(), -1);
+                else
+                    a.launch_action(e.acao, global.create_app_launch_context(0, -1));
+            },
+        };
+    }
+
+    // Tudo do índice que combina com `q`. A nota final soma o quanto combina, o tipo (app > painel > ação) e o que você
+    // costuma escolher (no geral e para este mesmo texto); só os melhores de cada tipo viram item da lista.
+    _itemsDoIndice(q) {
+        const qn = buscaNorm(q);
+        const aprendidos = this._aprendidos(qn);
+        const candidatos = {app: [], config: [], acao: []};
+        for (const {entrada: e, score} of buscaConsultar(this._indice.entradas(), q)) {
+            const chave = e.tipo === 'app' ? `app:${e.id}` : e.tipo === 'config' ? `cfg:${e.painel || e.id}` : `acao:${e.id}:${e.acao}`;
+            const base = e.tipo === 'app' ? 200 + score : e.tipo === 'config' ? 190 + score * 0.95 : 175 + score * 0.9;
+            candidatos[e.tipo].push({e, final: base + this._usageBoost(chave) + (aprendidos?.[chave] ?? 0)});
+        }
+        const itens = [];
+        for (const [tipo, limite] of [['app', 12], ['config', 4], ['acao', 6]]) {
+            for (const {e, final} of candidatos[tipo].sort((x, y) => y.final - x.final).slice(0, limite)) {
+                const info = this._indice.info(e.id);
+                if (!info)
+                    continue;
+                itens.push(tipo === 'app' ? this._appItem(info, final, 'Apps')
+                    : tipo === 'config' ? this._configItem(info, e, final) : this._acaoItem(info, e, final));
+            }
+        }
+        return itens;
+    }
+
+    // O que você escolheu quando digitou isto (ou o começo disto): vale mais para o mesmo texto e um pouco menos para um
+    // texto mais comprido. Só reordena o que já combina; nunca traz o que não combina.
+    _aprendidos(qn) {
+        const mapa = this._usage._q;
+        if (!mapa || qn.length < 2)
+            return null;
+        const saida = {};
+        for (const [antes, escolhas] of Object.entries(mapa)) {
+            if (!qn.startsWith(antes))
+                continue;
+            for (const [chave, n] of Object.entries(escolhas))
+                saida[chave] = Math.max(saida[chave] ?? 0, Math.min(60, 25 + n * 10) - (qn.length - antes.length) * 5);
+        }
+        return saida;
+    }
+
+    _aprender(chave) {
+        const qn = buscaNorm(this._entry?.text ?? '');
+        if (this._view !== 'root' || qn.length < 2 || qn.length > 40 || !/^(app|cfg|acao|cmd):/.test(chave))
+            return;
+        const mapa = (this._usage._q ??= {});
+        const escolhas = (mapa[qn] ??= {});
+        escolhas[chave] = (escolhas[chave] ?? 0) + 1;
+        const textos = Object.keys(mapa); // guarda só os 150 mais recentes
+        for (const velho of textos.slice(0, Math.max(0, textos.length - 150)))
+            delete mapa[velho];
+    }
+
+    // Pastas e arquivos que o helper achou pelo nome (rápido: favoritos, recentes, Tracker; devagar: fd em tudo). O que ele
+    // achou para um texto antigo some assim que deixa de combinar com o que está digitado agora.
+    _itemsDeArquivos(q) {
+        const qn = buscaNorm(q);
+        const vistos = new Set();
+        const pastas = [];
+        const arquivos = [];
+        for (const f of [...(this._async.files ?? []), ...(this._async.profundo ?? [])]) {
+            if (!f?.uri || vistos.has(f.uri))
+                continue;
+            vistos.add(f.uri);
+            const nota = buscaNotaDeNome(qn, f.nome);
+            if (!nota)
+                continue;
+            (f.tipo === 'pasta' ? pastas : arquivos).push({f, nota: nota + (f.recente ? 4 : 0)});
+        }
+        const abrir = uri => () => Gio.AppInfo.launch_default_for_uri(uri, global.create_app_launch_context(0, -1));
+        const itens = [];
+        for (const {f, nota} of pastas.slice(0, 4)) {
+            itens.push({
+                id: `pasta:${f.uri}`, section: 'Pastas', gicon: Gio.content_type_get_icon('inode/directory'),
+                score: 110 + nota * 0.5, title: f.nome, subtitle: f.pasta, hint: 'Abrir',
+                run: abrir(f.uri), altHint: 'Mostrar na pasta', alt: () => this._showInFolder(f.uri),
+            });
+        }
+        for (const {f, nota} of arquivos.slice(0, 5)) {
+            itens.push({
+                id: `file:${f.uri}`, section: 'Arquivos', gicon: Gio.content_type_get_icon(Gio.content_type_guess(f.nome, null)[0]),
+                score: 100 + nota * 0.5, title: f.nome, subtitle: f.pasta, hint: 'Abrir',
+                run: abrir(f.uri), altHint: 'Mostrar na pasta', alt: () => this._showInFolder(f.uri),
+            });
+        }
+        return itens;
     }
 
     _historyItem(h, score) {
@@ -9397,6 +10163,10 @@ class Lancador {
         if (this._debounceId) {
             GLib.source_remove(this._debounceId);
             this._debounceId = 0;
+        }
+        if (this._profundoId) {
+            GLib.source_remove(this._profundoId);
+            this._profundoId = 0;
         }
         const continua = opts.confirmed != null || opts.aprovacao;
         const upTo = continua ? Math.max(0, opts.upTo ?? 0) : this._chat.length;
@@ -10279,7 +11049,7 @@ class Lancador {
         else if (it)
             this._setFooter(this._view === 'texto' ? 'Texto selecionado' : 'Clippit',
                 this._view === 'texto' ? 'edit-select-all-symbolic' : 'edit-find-symbolic',
-                [{label: it.hint ?? 'Abrir', key: '↵'}, it.alt && {label: 'Ação extra', key: keyLabel('copiar')},
+                [{label: it.hint ?? 'Abrir', key: '↵'}, it.alt && {label: it.altHint ?? 'Ação extra', key: keyLabel('copiar')},
                     this._view === 'texto' && {label: 'Voltar', key: '⌫'}]);
         else
             this._setFooter('Clippit', 'edit-find-symbolic', []);
