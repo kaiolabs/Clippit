@@ -424,6 +424,41 @@ pub fn aviso(
     None
 }
 
+/// O que uma função tem gravado no `corretor.conf`, para saber quais usam um provedor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Escolha {
+    pub funcao: Funcao,
+    pub ligada: bool,
+    pub valor: String,
+    pub nivel: Option<String>,
+}
+
+/// Uma função que está com o modelo de um provedor (assinatura, chave de API ou servidor), e não o do computador.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsoDeProvedor {
+    pub funcao: Funcao,
+    /// O id do provedor (`cli-claude`, `openrouter`…).
+    pub provedor: String,
+    pub modelo: Rotulo,
+}
+
+/// As funções ligadas que usam um provedor, na ordem em que a página as mostra. Função desligada não usa nada.
+pub fn usos_de_provedor(escolhas: &[Escolha]) -> Vec<UsoDeProvedor> {
+    escolhas
+        .iter()
+        .filter(|e| e.ligada)
+        .filter_map(|e| {
+            let valor = e.valor.trim();
+            let (provedor, _) = parse_referencia_nuvem(valor)?;
+            Some(UsoDeProvedor {
+                funcao: e.funcao,
+                provedor: provedor.to_lowercase(),
+                modelo: rotulo(valor, e.nivel.as_deref()),
+            })
+        })
+        .collect()
+}
+
 /// A descrição da função. No Chat, quando o modelo é um programa que trabalha sozinho (Codex, Claude Code), ela
 /// diz também como ele age: o acesso que tem e se conversa no Clippit ou no terminal.
 pub fn descricao_da_funcao(funcao: &Funcao, valor: &str, acesso: &str, modo: &str) -> String {
@@ -868,5 +903,61 @@ mod testes {
                 acoes.descricao()
             );
         });
+    }
+
+    fn escolha(id: &str, valor: &str, ligada: bool) -> Escolha {
+        Escolha {
+            funcao: *FUNCOES.iter().find(|f| f.id == id).unwrap(),
+            ligada,
+            valor: valor.to_string(),
+            nivel: None,
+        }
+    }
+
+    #[test]
+    fn so_as_funcoes_ligadas_com_modelo_de_provedor_contam() {
+        pt(|| {
+            let usos = usos_de_provedor(&[
+                escolha("chat", "cli-claude:claude-haiku-4-5-20251001", true),
+                escolha("acoes", "/home/ana/m/qwen-4b.gguf", true),
+                escolha("assistente", "", true),
+                escolha(
+                    "corretor",
+                    "openrouter:meta-llama/llama-3.3-70b-instruct:free",
+                    false,
+                ),
+                escolha(
+                    "doutor",
+                    "OpenRouter:meta-llama/llama-3.3-70b-instruct:free",
+                    true,
+                ),
+            ]);
+            let ids: Vec<_> = usos.iter().map(|u| u.funcao.id).collect();
+            assert_eq!(ids, ["chat", "doutor"]);
+            assert_eq!(usos[0].provedor, "cli-claude");
+            assert_eq!(usos[0].modelo.modelo, "claude-haiku-4-5");
+            assert_eq!(usos[1].provedor, "openrouter");
+        });
+    }
+
+    #[test]
+    fn o_esforco_guardado_entra_no_rotulo_do_provedor() {
+        pt(|| {
+            let mut e = escolha("chat", "cli-claude:claude-haiku-4-5", true);
+            e.nivel = Some("medium".into());
+            let usos = usos_de_provedor(&[e]);
+            assert_eq!(usos.len(), 1);
+            assert!(
+                usos[0].modelo.origem.contains("esforço"),
+                "{:?}",
+                usos[0].modelo
+            );
+        });
+    }
+
+    #[test]
+    fn sem_nenhuma_funcao_em_provedor_a_lista_fica_vazia() {
+        assert!(usos_de_provedor(&[escolha("chat", "", true)]).is_empty());
+        assert!(usos_de_provedor(&[]).is_empty());
     }
 }

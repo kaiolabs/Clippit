@@ -11,7 +11,7 @@ mod popover;
 #[cfg(test)]
 pub(crate) mod qa;
 
-pub use dados::{Funcao, FUNCOES};
+pub use dados::{Funcao, UsoDeProvedor, FUNCOES};
 
 use crate::ui::backend::{restart_ai, run_async};
 use crate::ui::conf;
@@ -29,6 +29,23 @@ use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+
+/// As funções que estão com o modelo de um provedor agora, lidas do `corretor.conf`. Com a IA toda desligada, nenhuma.
+pub fn usos_de_provedor_agora() -> Vec<UsoDeProvedor> {
+    if !conf::get_bool("ia", true) {
+        return Vec::new();
+    }
+    let escolhas: Vec<dados::Escolha> = FUNCOES
+        .iter()
+        .map(|f| dados::Escolha {
+            funcao: *f,
+            ligada: conf::get_bool(f.chave_liga, true),
+            valor: conf::get(f.chave_modelo).unwrap_or_default(),
+            nivel: conf::get(&f.chave_esforco()),
+        })
+        .collect();
+    dados::usos_de_provedor(&escolhas)
+}
 
 /// Largura do botão do modelo, em caracteres: todos iguais, para a coluna ficar alinhada (o nome comprido é cortado
 /// com "…" e a dica mostra inteiro).

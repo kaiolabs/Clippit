@@ -21,6 +21,8 @@ fn pagina_com(ctx: std::rc::Rc<modelo_funcao::Contexto>) -> gtk::Widget {
     pagina(funcoes::grupos_com(ctx))
 }
 
+pub(crate) use modelo_funcao::{usos_de_provedor_agora, UsoDeProvedor};
+
 #[cfg(test)]
 pub(crate) use modelo_funcao::qa::desenhar as desenhar_qa;
 

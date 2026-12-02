@@ -3,6 +3,7 @@
 //! A página:
 //! - `pagina`: monta a página e refaz a lista de provedores
 //! - `nuvem`: o grupo "Nuvem" (interruptor com consentimento, limite, reserva local, uso de hoje)
+//! - `em_uso`: o grupo "Funções que usam um provedor" (qual função usa qual modelo, com atalho para trocá-lo)
 //! - `grupo` e `lista`: os grupos de provedores e o cabeçalho de cada linha
 //! - `assinatura`: Claude Code e Codex (instalar, entrar, escolher modelos)
 //! - `api`, `chave`, `teste` e `oauth`: o corpo dos provedores de chave de API e dos locais
@@ -21,6 +22,7 @@ mod assinatura;
 mod chave;
 mod conta;
 mod dialogos;
+mod em_uso;
 mod formulario;
 mod grupo;
 mod lista;

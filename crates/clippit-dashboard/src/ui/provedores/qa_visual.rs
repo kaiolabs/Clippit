@@ -3,6 +3,7 @@
 use super::pagina::montar_pagina_fixture;
 use super::projetos::{gravar, Projeto};
 use crate::ui::agentes_externos::montar_pagina_fixture as agentes_fixture;
+use crate::ui::kit::ajustes::salvar_conf_varios;
 use crate::ui::modelos::montar_pagina_fixture as modelos_fixture;
 use crate::ui::qa_visual::{bombear, salvar, salvar_tela};
 use adw::prelude::*;
@@ -27,6 +28,30 @@ fn preparar_projetos_qa() {
             nome: t!("dash.nuvem.projetos_qa_site").into(),
             ..Default::default()
         },
+    ]);
+}
+
+/// Duas funções com o modelo de um provedor, para o grupo "Funções que usam um provedor" ter o que mostrar.
+fn preparar_funcoes_qa() {
+    salvar_conf_varios(&[
+        ("ia", "true"),
+        ("ia_chat", "true"),
+        ("modelo_chat", "cli-claude:claude-haiku-4-5-20251001"),
+        ("esforco_chat", "medium"),
+        ("ia_doutor", "true"),
+        (
+            "modelo_doutor",
+            "openrouter:meta-llama/llama-3.3-70b-instruct:free",
+        ),
+    ]);
+}
+
+/// Todas as funções com o modelo do computador: o grupo mostra que nenhuma usa um provedor.
+fn limpar_funcoes_qa() {
+    salvar_conf_varios(&[
+        ("modelo_chat", ""),
+        ("esforco_chat", ""),
+        ("modelo_doutor", ""),
     ]);
 }
 
@@ -182,6 +207,7 @@ pub(crate) fn desenhar_nuvem(
     altura: i32,
 ) {
     preparar_projetos_qa();
+    preparar_funcoes_qa();
     let titulo_nuvem = t!("dash.nuvem.grupo_titulo");
     let ligada = janela_com_pagina(&titulo_nuvem, dados_populados(), true, largura, altura);
     ligada.present();
@@ -192,6 +218,31 @@ pub(crate) fn desenhar_nuvem(
     salvar_tela(&ligada, pasta, prefixo, "ia-nuvem-ligada");
     ligada.close();
     bombear(200);
+
+    // Como a página abre de verdade: nenhuma linha aberta, para ver tudo o que há de uma vez.
+    let fechada = janela_com_pagina(&titulo_nuvem, dados_populados(), true, largura, altura);
+    fechada.present();
+    bombear(1200);
+    salvar_tela(&fechada, pasta, prefixo, "ia-nuvem-resumo");
+    fechada.close();
+    bombear(200);
+
+    // Nuvem desligada, mas há funções com modelo de provedor: a lista avisa que elas estão paradas.
+    let desligada = janela_com_pagina(&titulo_nuvem, dados_populados(), false, largura, altura);
+    desligada.present();
+    bombear(1200);
+    salvar_tela(&desligada, pasta, prefixo, "ia-nuvem-desligada");
+    desligada.close();
+    bombear(200);
+
+    limpar_funcoes_qa();
+    let vazia = janela_com_pagina(&titulo_nuvem, dados_populados(), true, largura, altura);
+    vazia.present();
+    bombear(1200);
+    salvar_tela(&vazia, pasta, prefixo, "ia-nuvem-sem-funcoes");
+    vazia.close();
+    bombear(200);
+    preparar_funcoes_qa();
 
     let erro = janela_com_pagina(&titulo_nuvem, dados_erro_uso(), true, largura, altura);
     erro.present();
@@ -262,4 +313,5 @@ pub(crate) fn desenhar_nuvem(
         j.close();
         bombear(150);
     }
+    limpar_funcoes_qa();
 }

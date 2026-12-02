@@ -122,15 +122,18 @@ pub(crate) fn montar_pagina(opcoes: OpcoesMontagem) -> gtk::Widget {
     let nuvem_ligada = Rc::new(Cell::new(conf::get_bool("nuvem", false)));
     let faixa_servico = Rc::new(RefCell::new(None::<adw::Banner>));
     let dependentes: Rc<RefCell<Vec<gtk::Widget>>> = Rc::new(RefCell::new(Vec::new()));
+    let em_uso = super::em_uso::construir();
 
     let aplicar_nuvem = {
         let dependentes = dependentes.clone();
         let nuvem_ligada = nuvem_ligada.clone();
+        let atualizar_em_uso = em_uso.atualizar.clone();
         Rc::new(move |ligada: bool| {
             nuvem_ligada.set(ligada);
             for w in dependentes.borrow().iter() {
                 w.set_sensitive(ligada);
             }
+            atualizar_em_uso(ligada);
         })
     };
 
@@ -173,11 +176,10 @@ pub(crate) fn montar_pagina(opcoes: OpcoesMontagem) -> gtk::Widget {
     let uso_row = nuvem.uso.clone();
     let linha_erro: Rc<RefCell<Option<adw::ActionRow>>> = Rc::new(RefCell::new(None));
     let btn_uso_tentar: Rc<RefCell<Option<gtk::Button>>> = Rc::new(RefCell::new(None));
-    pagina = pagina.com(&nuvem.grupo);
+    pagina = pagina.com(&nuvem.grupo).com(&em_uso.grupo);
 
     let dados_pagina: Rc<RefCell<Value>> = Rc::new(RefCell::new(Value::Null));
     let projetos = super::projetos::construir(dados_pagina.clone());
-    pagina = pagina.com(&projetos.grupo);
     dependentes
         .borrow_mut()
         .push(projetos.grupo.clone().upcast());
@@ -203,7 +205,6 @@ pub(crate) fn montar_pagina(opcoes: OpcoesMontagem) -> gtk::Widget {
     };
 
     let contas = super::conta::construir(atualizar_para_conta);
-    pagina = pagina.com(&contas);
     dependentes.borrow_mut().push(contas.clone().upcast());
 
     let carregando = linha_carregando(&t!("dash.nuvem.carregando"));
@@ -294,10 +295,13 @@ pub(crate) fn montar_pagina(opcoes: OpcoesMontagem) -> gtk::Widget {
         .botao_chaves_cabecalho()
         .set_header_suffix(Some(&botao_add));
 
+    // Primeiro o que a pessoa vem fazer (conectar uma assinatura ou uma chave); o uso das contas e os projetos, que
+    // são ajuste fino, ficam no fim.
     for g in grupos.para_a_pagina() {
         pagina = pagina.com(g);
         dependentes.borrow_mut().push(g.clone().upcast());
     }
+    pagina = pagina.com(&contas).com(&projetos.grupo);
 
     let widget = pagina.construir();
 

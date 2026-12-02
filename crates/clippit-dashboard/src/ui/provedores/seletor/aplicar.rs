@@ -319,7 +319,7 @@ mod tests {
             None,
         );
         assert!(d.sensivel);
-        assert_eq!(d.rotulo, "Usar em 2 tarefas");
+        assert_eq!(d.rotulo, "Usar em 2 funções");
     }
 
     fn decidir_groq_llama(marcadas: &[Tarefa], le: &LeConf) -> Decisao {
@@ -361,7 +361,7 @@ mod tests {
         assert!(varias.dica.chars().count() <= 64, "{}", varias.dica);
         assert!(varias
             .explicacao
-            .contains("Cada tarefa marcada recebe o nível"));
+            .contains("Cada função marcada recebe o nível"));
     }
 
     #[test]
