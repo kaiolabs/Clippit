@@ -6261,29 +6261,15 @@ class Lancador {
 
     // Uma foto por monitor, para o clippit-captura congelar a tela. Cada PNG vai para `pasta` (que o programa
     // criou, 0700, dentro do runtime do usuário) e o resultado é o manifesto em JSON (ver capturaManifesto).
-    // As fotos saem juntas: cada uma é gravada numa linha de execução própria, então com vários monitores
-    // o tempo é o do maior, não a soma.
+    // Se o Alt+P já fotografou (ver Captura._abrir), entrega essas fotos: a tela como estava no instante da tecla,
+    // com o lançador ou o histórico do Clippit abertos, se estavam. Senão fotografa agora. Nada some da foto: ela
+    // mostra o que a pessoa vê.
     async _aiCapturar(pasta) {
         if (!capturaPastaValida(pasta, GLib.get_user_runtime_dir())
             || !GLib.file_test(pasta, GLib.FileTest.IS_DIR) || GLib.file_test(pasta, GLib.FileTest.IS_SYMLINK))
             throw new Error('pasta de trabalho inválida');
-        const monitores = Main.layoutManager.monitors.map(m => ({
-            x: m.x, y: m.y, width: m.width, height: m.height, escala: m.geometryScale,
-        }));
-        if (!monitores.length)
-            throw new Error('nenhum monitor');
-        const manifesto = capturaManifesto(monitores, pasta);
-        // O lançador (se estiver aberto) some da foto: fica transparente só durante a captura.
-        const hide = [this._panel, this._side].filter(Boolean);
-        hide.forEach(a => (a.opacity = 0));
-        try {
-            if (hide.length)
-                await sleep(180);
-            await Promise.all(monitores.map((m, i) => fotografarArea(m, manifesto[i].arquivo)));
-        } finally {
-            hide.forEach(a => (a.opacity = 255));
-        }
-        return JSON.stringify(manifesto);
+        const fotos = this._c?._captura?.fotos;
+        return fotos ? fotos.entregar(pasta) : capturaFotografarAgora(pasta);
     }
 
     _winOp(w, op) {
@@ -10955,6 +10941,16 @@ function capturaJanelaSobPonteiro(retangulos, x, y) {
     const i = retangulos.findIndex(r => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
     return i >= 0 ? i : 0;
 }
+
+// A foto tirada no instante do Alt+P vale por poucos segundos: o programa a pede logo que sobe (uma fração de
+// segundo). Uma mais velha que isso é de outro momento da tela e não pode ser entregue como se fosse a de agora.
+// Os tempos são os do GLib.get_monotonic_time(), em microssegundos.
+const CAPTURA_FOTO_VALIDADE_MS = 8000;
+
+function capturaFotoValida(tiradaEm, agora, validadeMs = CAPTURA_FOTO_VALIDADE_MS) {
+    return Number.isFinite(tiradaEm) && Number.isFinite(agora) && tiradaEm > 0 && agora >= tiradaEm
+        && (agora - tiradaEm) / 1000 <= validadeMs;
+}
 // @captura:end
 
 // Foto de um retângulo da tela num PNG de uso só do dono (0600). Resolve quando o arquivo está pronto.
@@ -10982,10 +10978,112 @@ function fotografarArea(rect, caminho) {
     });
 }
 
+// Os monitores como o Shell os vê: posição e tamanho lógicos e a escala (o que vai para o manifesto das fotos).
+function capturaMonitores() {
+    return Main.layoutManager.monitors.map(m => ({
+        x: m.x, y: m.y, width: m.width, height: m.height, escala: m.geometryScale,
+    }));
+}
+
+// Foto de um retângulo da tela como PNG na memória (GLib.Bytes): nada vai para o disco enquanto ninguém pedir.
+function fotografarEmMemoria(rect) {
+    return new Promise((resolve, reject) => {
+        const stream = Gio.MemoryOutputStream.new_resizable();
+        new Shell.Screenshot().screenshot_area(rect.x, rect.y, rect.width, rect.height, stream, (o, res) => {
+            try {
+                o.screenshot_area_finish(res);
+                stream.close(null);
+                resolve(stream.steal_as_bytes());
+            } catch (e) {
+                try {
+                    stream.close(null);
+                } catch (_e) {}
+                reject(e);
+            }
+        });
+    });
+}
+
+// Grava a foto (PNG) num arquivo de uso só do dono (0600).
+function gravarFoto(caminho, bytes) {
+    Gio.File.new_for_path(caminho).replace_contents(bytes.toArray(), null, false, Gio.FileCreateFlags.PRIVATE, null);
+}
+
+// Uma foto por monitor direto na pasta de trabalho do programa: o jeito de quando ninguém tirou antes (o programa aberto
+// fora do Alt+P, por exemplo). Cada uma é gravada numa linha de execução própria, então com vários monitores o tempo é
+// o do maior, não a soma. Nada sai da tela para a foto: o que estiver aberto, inclusive o lançador do Clippit, aparece.
+async function capturaFotografarAgora(pasta) {
+    const monitores = capturaMonitores();
+    if (!monitores.length)
+        throw new Error('nenhum monitor');
+    const manifesto = capturaManifesto(monitores, pasta);
+    await Promise.all(monitores.map((m, i) => fotografarArea(m, manifesto[i].arquivo)));
+    return JSON.stringify(manifesto);
+}
+
+// As fotos dos monitores tiradas no instante do Alt+P, antes de o programa subir (ver Captura._abrir). O que some quando
+// outra janela chega — o lançador e o histórico do Clippit, um menu, uma dica — ainda está nelas; se a foto saísse só
+// quando o programa a pedisse, a captura nunca pegaria essas coisas. Ficam na memória (nenhum PNG no disco até o
+// programa pedir) e só valem por CAPTURA_FOTO_VALIDADE_MS.
+class FotosDaCaptura {
+    constructor() {
+        this._pronta = null;
+        this._prazoId = 0;
+    }
+
+    // Começa a fotografar todos os monitores já. Uma foto anterior que ainda estava guardada é trocada.
+    tirar() {
+        this.descartar();
+        const monitores = capturaMonitores();
+        if (!monitores.length)
+            return;
+        const fotos = Promise.all(monitores.map(m => fotografarEmMemoria(m)));
+        fotos.catch(() => {}); // quem pedir depois vê a falha e fotografa de novo; sem ninguém pedindo não é erro solto
+        this._pronta = {em: GLib.get_monotonic_time(), monitores, fotos};
+        this._prazoId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, CAPTURA_FOTO_VALIDADE_MS, () => {
+            this._prazoId = 0;
+            this._pronta = null;
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    descartar() {
+        if (this._prazoId) {
+            GLib.source_remove(this._prazoId);
+            this._prazoId = 0;
+        }
+        this._pronta = null;
+    }
+
+    // O programa pediu (D-Bus Capturar): grava em `pasta` as fotos guardadas, se ainda valem, e devolve o manifesto
+    // (JSON). Sem elas, ou se a foto falhou, fotografa na hora. Cada foto guardada é entregue uma vez só.
+    async entregar(pasta) {
+        const pronta = this._pronta;
+        this.descartar();
+        if (pronta && capturaFotoValida(pronta.em, GLib.get_monotonic_time())) {
+            try {
+                const fotos = await pronta.fotos;
+                const manifesto = capturaManifesto(pronta.monitores, pasta);
+                fotos.forEach((bytes, i) => gravarFoto(manifesto[i].arquivo, bytes));
+                return JSON.stringify(manifesto);
+            } catch (e) {
+                console.log(`${TAG} captura: a foto do Alt+P falhou (${e.message}); fotografando de novo`);
+            }
+        }
+        return capturaFotografarAgora(pasta);
+    }
+}
+
 // Alt+P: abre a captura de tela. O atalho só é reservado com `captura = true` no corretor.conf (como no OCR por
 // região): com o recurso desligado a tecla continua livre para os outros programas. Liga e desliga na hora.
+// Vem ligada de fábrica (sem a chave no arquivo vale `true`).
 class Captura {
-    constructor() {
+    constructor(corretor = null) {
+        this._corretor = corretor; // o Clippit: o lançador e o painel do assistente saem da frente quando a captura abre
+        this.fotos = new FotosDaCaptura();
+        this._liberarId = 0;    // prazo para soltar a tela se a janela da captura demorar a ser desenhada
+        this._pintadas = 0;     // quantas janelas da captura já foram desenhadas
+        this._pintouDono = {};  // dono das ligações do primeiro quadro (separado de `this`: as de `this` são das janelas)
         this._grabs = new Map();
         this._janelaId = 0;     // 'window-created' enquanto espera a janela da captura aparecer
         this._prazoId = 0;
@@ -10996,12 +11094,14 @@ class Captura {
     }
 
     enable() {
-        bindShortcuts(this, [['captura', () => this._abrir(), () => confOn('captura', false)]]);
+        bindShortcuts(this, [['captura', () => this._abrir(), () => confOn('captura', true)]]);
     }
 
     disable() {
         unbindShortcuts(this);
         this._soltarEspera();
+        this._soltarLiberar();
+        this.fotos.descartar();
         for (const w of this._minhas)
             this._desligar(w);
         this._minhas = [];
@@ -11024,6 +11124,11 @@ class Captura {
                 'O programa da captura de tela não está instalado. Rode o scripts/install.sh de novo para atualizar o Clippit.');
             return;
         }
+        // Fotografa já, antes de o programa subir: o que some quando a janela dele aparece (o lançador e o histórico do
+        // Clippit, um menu, uma dica) ainda entra na foto, e é a foto que a captura mostra. Com a captura já na tela
+        // este Alt+P só avisa o programa, que fecha: não há nada a fotografar (a foto sairia com a própria captura).
+        if (!this._minhas.length)
+            this.fotos.tirar();
         this._esperarJanela();
         try {
             // Com o contexto de lançamento do Shell e a flag de startup notification o programa nasce com o "ticket"
@@ -11033,6 +11138,7 @@ class Captura {
                 Gio.AppInfoCreateFlags.SUPPORTS_STARTUP_NOTIFICATION);
             app.launch([], global.create_app_launch_context(global.get_current_time(), -1));
         } catch (e) {
+            this.fotos.descartar();
             this._soltarEspera();
             console.log(`${TAG} captura: ${e.message}`);
             Main.notify('Clippit — Captura', `Não consegui abrir a captura: ${e.message}`);
@@ -11076,17 +11182,77 @@ class Captura {
         win.connectObject('unmanaged', () => {
             this._minhas = this._minhas.filter(w => w !== win);
         }, this);
-        if (!this._focoIds.size) {
-            for (const ms of [150, 450]) {
-                const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
-                    this._focoIds.delete(id);
-                    this._darFoco();
-                    return GLib.SOURCE_REMOVE;
-                });
-                this._focoIds.add(id);
-            }
-        }
+        this._esperarPintar(ator);
+        if (!this._focoIds.size)
+            this._agendarFoco([150, 450]);
         return true;
+    }
+
+    // Pede o foco para a captura depois de cada atraso (ms). Vale quando o Shell não deixa uma janela nova pegar o
+    // teclado de primeira, e de novo depois que o lançador do Clippit solta o dele.
+    _agendarFoco(atrasos) {
+        for (const ms of atrasos) {
+            const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+                this._focoIds.delete(id);
+                this._darFoco();
+                return GLib.SOURCE_REMOVE;
+            });
+            this._focoIds.add(id);
+        }
+    }
+
+    // O lançador do Clippit (ou o histórico, ou o painel do assistente, ou a Visão Geral do GNOME) que estava aberto já
+    // está na foto, e é a foto que a captura mostra: ele sai da frente quando a captura é desenhada. Se ficasse, continuaria
+    // por cima da foto (e pegaria os cliques de quem vai marcar uma área) e, com o grab modal dele, o Shell não entregaria
+    // o teclado nem o mouse a nenhuma janela de programa (o Esc e o arrasto da captura não chegariam). A saída espera todas as janelas (uma por monitor) serem desenhadas, para a tela não ficar
+    // um instante sem o lançador e sem a foto; se alguma demorar demais (ou o GNOME não tiver o sinal) vale o prazo.
+    _esperarPintar(ator) {
+        if (!this._liberarId) {
+            this._liberarId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1500, () => {
+                this._liberarId = 0;
+                this._liberarTela();
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+        if (!ator)
+            return;
+        try {
+            ator.connectObject('first-frame', () => {
+                ator.disconnectObject(this._pintouDono);
+                if (++this._pintadas >= Main.layoutManager.monitors.length)
+                    this._liberarTela();
+            }, this._pintouDono);
+        } catch (_e) {} // sem o sinal só vale o prazo
+    }
+
+    _liberarTela() {
+        this._soltarLiberar();
+        try {
+            const c = this._corretor;
+            if (c?._lancador?._panel)
+                c._lancador._close();
+            if (c?._assistente?._panel)
+                c._assistente._close();
+            if (Main.overview.visible)
+                Main.overview.hide();
+        } catch (e) {
+            console.log(`${TAG} captura: não consegui tirar da frente o que estava aberto (${e.message})`);
+        }
+        // Soltar o grab devolve o foco ao programa que estava por baixo: a captura pede de novo.
+        this._agendarFoco([30, 250]);
+    }
+
+    _soltarLiberar() {
+        if (this._liberarId) {
+            GLib.source_remove(this._liberarId);
+            this._liberarId = 0;
+        }
+        this._pintadas = 0;
+        for (const w of this._minhas) {
+            try {
+                w.get_compositor_private()?.disconnectObject(this._pintouDono);
+            } catch (_e) {}
+        }
     }
 
     // Foco para a janela que está sob o ponteiro: é nela que a pessoa vai usar o teclado. Duas conferidas, a
@@ -11678,7 +11844,7 @@ export class Corretor {
         this._fonteCopia.enable();
         this._ocrRegiao = new OcrRegiao(this);
         this._ocrRegiao.enable();
-        this._captura = new Captura();
+        this._captura = new Captura(this);
         this._captura.enable();
         this._cofreAutoTrava = new CofreAutoTrava();
         this._cofreAutoTrava.enable();

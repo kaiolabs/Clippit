@@ -810,9 +810,9 @@ _dbus_capturar() {
     --method com.clippit.Lancador.Capturar "$pasta"
 }
 
-# Captura de tela (Alt+P), com o clippit-captura falso: a tecla só fica reservada com `captura = true`, o Alt+P de
-# verdade (teclado virtual) chama o programa, e o D-Bus Capturar entrega uma foto por monitor e recusa qualquer
-# pasta que não seja a dele.
+# Captura de tela (Alt+P), com o clippit-captura falso: a tecla vem reservada de fábrica e `captura = false` a solta, o
+# Alt+P de verdade (teclado virtual) chama o programa, o D-Bus Capturar entrega uma foto por monitor e recusa qualquer
+# pasta que não seja a dele, e com o histórico do Clippit aberto a foto sai com ele.
 _captura() {
   local BASE="$1" log="$BASE/shell.log" mark0 i ev n ruim
   local chamadas="$BASE/runtime/clippit-captura-falso/chamadas.log"
@@ -820,7 +820,10 @@ _captura() {
   mark0="$(_marca "$log")"
   rm -rf "$BASE/runtime/clippit-captura-falso" "$trabalho" "$alvo"
 
-  # Desligada por padrão: a tecla continua livre para os outros programas.
+  # Ligada de fábrica: sem a chave no arquivo a tecla já fica reservada. `captura = false` a solta, para quem quer a tecla
+  # livre para outros programas.
+  _conf "$BASE" '# sem a chave captura: vale o padrão'
+  _esperar_atalhos "$BASE" 'captura=1' || return 1
   _conf "$BASE" 'captura = false'
   _esperar_atalhos "$BASE" 'captura=0' || return 1
   _conf "$BASE" 'captura = true'
@@ -875,6 +878,9 @@ PY
   done
   [ -z "$(ls -A "$alvo")" ] || { echo "smoke: Capturar escreveu fora da pasta de trabalho dele" >&2; return 1; }
 
+  # Com o histórico do Clippit aberto, o Alt+P não o apaga: ele está na foto, mesmo fechando logo depois da tecla.
+  _captura_foto_do_lancador "$BASE" || return 1
+
   # Desligar solta a tecla na hora: o Alt+P deixa de chamar o programa.
   _conf "$BASE" 'captura = false'
   _esperar_atalhos "$BASE" 'captura=0' || return 1
@@ -887,6 +893,116 @@ PY
   sleep 0.5
   tail -n +"$mark0" "$log" >"$BASE/captura-tail.log"
   _log_failures "$BASE/captura-tail.log" "captura de tela" || return 1
+}
+
+# O estado do lançador do Clippit (captura-lancador.js), em JSON.
+_lancador_estado() {
+  _captura_estado "$1" captura-lancador.js
+}
+
+# Abre uma tela do lançador (historico, root, ia) pelo D-Bus, como o atalho do Clippit faz, e espera ele estar aberto, com
+# o teclado preso (é assim que ele fica de verdade) e a animação de abrir terminada. Imprime o estado.
+_lancador_abrir() {
+  local BASE="$1" tela="$2" i json
+  # shellcheck disable=SC1090
+  . "$BASE/env.sh"
+  XDG_RUNTIME_DIR="$BASE/runtime" gdbus call --session --dest com.clippit.Lancador --object-path /com/clippit/Lancador \
+    --method com.clippit.Lancador.Abrir "$tela" >/dev/null || { echo "smoke: o D-Bus Abrir falhou ($tela)" >&2; return 1; }
+  for i in $(seq 1 30); do
+    json="$(_lancador_estado "$BASE" || true)"
+    if [ -n "$json" ] && python3 -c 'import json, sys; e = json.loads(sys.argv[1]); sys.exit(0 if e.get("aberto") and e.get("segura") else 1)' "$json"; then
+      sleep 0.8
+      _lancador_estado "$BASE"
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo "smoke: o lançador não abriu ($tela): $json" >&2
+  return 1
+}
+
+# Fotografa um retângulo (x y largura altura, em unidades do Shell) para o PNG $6, como a pessoa vê a tela, e espera o
+# arquivo ficar completo.
+_captura_foto_area() {
+  local BASE="$1" x="$2" y="$3" w="$4" h="$5" arquivo="$6" i
+  rm -f "$arquivo"
+  _exigir_ok "$BASE" captura-foto-area.js "s|__X__|$x|; s|__Y__|$y|; s|__LARGURA__|$w|; s|__ALTURA__|$h|; s|__ARQUIVO__|$arquivo|" || return 1
+  for i in $(seq 1 40); do
+    if [ -s "$arquivo" ] && tail -c 8 "$arquivo" | grep -aq IEND; then
+      return 0
+    fi
+    sleep 0.25
+  done
+  echo "smoke: a foto de referência não ficou pronta: $arquivo" >&2
+  return 1
+}
+
+# Em que monitor está o ponto $2,$3 (unidades do Shell). Imprime: índice, x, y, largura, altura e escala dele.
+_captura_monitor_do_ponto() {
+  local BASE="$1" x="$2" y="$3" janelas
+  janelas="$(_captura_estado "$BASE")" || { echo "smoke: o Shell não respondeu sobre os monitores" >&2; return 1; }
+  python3 - "$janelas" "$x" "$y" <<'PY'
+import json, sys
+
+monitores = json.loads(sys.argv[1])["monitores"]
+x, y = int(sys.argv[2]), int(sys.argv[3])
+for i, m in enumerate(monitores):
+    if m["x"] <= x < m["x"] + m["w"] and m["y"] <= y < m["y"] + m["h"]:
+        print(i, m["x"], m["y"], m["w"], m["h"], int(m["escala"]))
+        break
+else:
+    sys.exit(f"o ponto {x},{y} não está em nenhum monitor")
+PY
+}
+
+# Confere que a foto PNG $2 mostra o que a referência $10 mostra (o histórico do Clippit aberto) e não o que a $11 mostra
+# (a tela sem ele), no retângulo $6,$7 $8x$9 (unidades do Shell). A foto começa em $3,$4 e cobre $5 unidades de largura (o
+# monitor inteiro, ou um recorte). A diferença média por canal (0 a 255) para a referência certa tem que ser pelo menos
+# quatro vezes menor que para a errada, e as duas referências têm que ser bem diferentes entre si (senão o teste não
+# distinguiria nada).
+_captura_comparar() {
+  local BASE="$1" foto="$2" fx="$3" fy="$4" flargura="$5" x="$6" y="$7" w="$8" h="$9" com="${10}" sem="${11}" js resultado
+  js="$(_ler_js captura-comparar.js | sed "s|__FOTO_X__|$fx|g; s|__FOTO_Y__|$fy|g; s|__FOTO_LARGURA__|$flargura|g; s|__FOTO__|$foto|g; s|__COM__|$com|g; s|__SEM__|$sem|g; s|__X__|$x|g; s|__Y__|$y|g; s|__LARGURA__|$w|g; s|__ALTURA__|$h|g")"
+  resultado="$(_eval_json "$js" "$BASE")" || { echo "smoke: o Shell não respondeu à comparação das fotos" >&2; return 1; }
+  python3 - "$resultado" <<'PY' || { echo "smoke: a foto da captura não mostra o histórico do Clippit aberto: $resultado" >&2; return 1; }
+import json, sys
+
+r = json.loads(sys.argv[1])
+if "erro" in r:
+    sys.exit(r["erro"])
+if r["referencias"] < 4:
+    sys.exit(f"as duas referências são parecidas demais ({r['referencias']}): o teste não distingue com e sem o histórico")
+if r["comLancador"] * 4 > r["semLancador"]:
+    sys.exit(f"a foto não se parece com a tela com o histórico aberto: {r}")
+PY
+}
+
+# Alt+P com o histórico do Clippit aberto: a foto que a captura recebe tem o histórico, mesmo que ele feche logo depois da
+# tecla. Era o que se perdia: o lançador ficava transparente na hora de fotografar e a captura nunca o pegava. A foto sai
+# no instante da tecla, então a prova é fechar o histórico DEPOIS do Alt+P e só então pedir a foto (o D-Bus Capturar).
+_captura_foto_do_lancador() {
+  local BASE="$1" chamadas="$BASE/runtime/clippit-captura-falso/chamadas.log"
+  local pasta="$BASE/runtime/clippit-captura/lancador"
+  local com="$BASE/captura-ref-com.png" sem="$BASE/captura-ref-sem.png"
+  local estado x y w h i mx my mw mh escala n k
+  estado="$(_lancador_abrir "$BASE" historico)" || return 1
+  read -r x y w h < <(python3 -c 'import json, sys; e = json.loads(sys.argv[1]); print(e["x"], e["y"], e["w"], e["h"])' "$estado")
+  read -r i mx my mw mh escala < <(_captura_monitor_do_ponto "$BASE" "$x" "$y") || return 1
+  _captura_foto_area "$BASE" "$x" "$y" "$w" "$h" "$com" || return 1
+  n="$(wc -l < "$chamadas")"
+  _exigir_ok "$BASE" captura-tecla.js 's/__TECLA__/KEY_p/; s/__MODS__/KEY_Alt_L/' || return 1
+  for k in $(seq 1 20); do
+    [ "$(wc -l < "$chamadas")" -gt "$n" ] && break
+    sleep 0.25
+  done
+  [ "$(wc -l < "$chamadas")" -gt "$n" ] || { echo "smoke: o Alt+P com o histórico aberto não chamou o clippit-captura" >&2; return 1; }
+  _exigir_ok "$BASE" lancador-fechar.js || return 1
+  sleep 0.6
+  _captura_foto_area "$BASE" "$x" "$y" "$w" "$h" "$sem" || return 1
+  mkdir -p -m 700 "$pasta"
+  _dbus_capturar "$BASE" "$pasta" >/dev/null 2>&1 || { echo "smoke: Capturar falhou depois do Alt+P com o histórico aberto" >&2; return 1; }
+  _captura_comparar "$BASE" "$pasta/mon$i.png" "$mx" "$my" "$mw" "$x" "$y" "$w" "$h" "$com" "$sem" || return 1
+  rm -rf "$pasta" "$com" "$sem"
 }
 
 # Solta o teclado do Shell (teclado-livre.js: a Visão Geral e os menus do painel que a fumaça deixou abertos) e espera
@@ -923,11 +1039,11 @@ _captura_pixels_por_unidade() {
   fi
 }
 
-# O estado das janelas do clippit-captura de verdade no Shell (captura-janelas.js), em JSON; sem saída se o Shell não
-# respondeu. A resposta do Eval vem como `(true, '<json>')`.
-_captura_estado() {
-  local BASE="$1" ev
-  ev="$(_eval "$(_ler_js captura-janelas.js)" "$BASE" 2>/dev/null)" || return 1
+# Avalia o JS no Shell e imprime em JSON o objeto que ele responde (o Eval devolve `(true, '<json>')`); sem saída se o
+# Shell não respondeu.
+_eval_json() {
+  local JS="$1" BASE="$2" ev
+  ev="$(_eval "$JS" "$BASE" 2>/dev/null)" || return 1
   python3 - "$ev" <<'PY'
 import re, sys
 
@@ -936,6 +1052,14 @@ if not m:
     sys.exit(1)
 print(m.group(1))
 PY
+}
+
+# O estado das janelas do clippit-captura de verdade no Shell (captura-janelas.js), em JSON; sem saída se o Shell não
+# respondeu. Com $2 devolve o de outro script de scripts/tests/gnome que responda um objeto do mesmo jeito
+# (captura-lancador.js: o lançador do Clippit).
+_captura_estado() {
+  local BASE="$1" js="${2:-captura-janelas.js}"
+  _eval_json "$(_ler_js "$js")" "$BASE"
 }
 
 # Espera (até ~15 s) a captura ter exatamente $2 janelas. Imprime o último estado; só tem sucesso se chegou lá.
@@ -1059,11 +1183,55 @@ if not m.group(1):
 dados = base64.b64decode(m.group(1))
 if dados[:8] != b"\x89PNG\r\n\x1a\n":
     sys.exit("o que foi copiado não é um PNG")
+# Fica guardado ao lado (captura-clipboard.png) para quem quiser olhar o recorte ou comparar o conteúdo.
+open(sys.argv[1][: -len(".txt")] + ".png", "wb").write(dados)
 largura, altura = struct.unpack(">II", dados[16:24])
 quer = (int(sys.argv[2]), int(sys.argv[3]))
 if (largura, altura) != quer:
     sys.exit(f"o recorte copiado tem {largura}x{altura} px, e eram esperados {quer[0]}x{quer[1]}")
 PY
+}
+
+# Alt+P com o histórico do Clippit aberto, com o programa de verdade. O histórico segura o teclado e o mouse do Shell (grab
+# modal) e, enquanto fizer isso, nenhuma janela de programa recebe nada (o Shell até diz que ela tem o foco): ele precisa sair
+# da frente quando a captura aparece, e o foco passar para ela (o _captura_abrir já exige as janelas certas e o foco nelas).
+# A foto, tirada no instante da tecla, mostra o histórico: arrastar sobre ele e copiar dá um recorte com o conteúdo dele.
+_captura_com_lancador() {
+  local BASE="$1" estado x y w h rx ry rw=400 rh=300 i k mon mx my mw mh escala pixels
+  local com="$BASE/captura-ref-com.png" sem="$BASE/captura-ref-sem.png"
+  estado="$(_lancador_abrir "$BASE" historico)" || return 1
+  read -r x y w h < <(python3 -c 'import json, sys; e = json.loads(sys.argv[1]); print(e["x"], e["y"], e["w"], e["h"])' "$estado")
+  # O recorte começa 300 à direita e 120 abaixo do canto do painel: o miolo dele, onde ficam a lista e a prévia.
+  rx=$((x + 300))
+  ry=$((y + 120))
+  read -r i mx my mw mh escala < <(_captura_monitor_do_ponto "$BASE" "$rx" "$ry") || return 1
+  _captura_foto_area "$BASE" "$rx" "$ry" "$rw" "$rh" "$com" || return 1
+  _captura_abrir "$BASE" || { echo "smoke: com o histórico aberto a captura não ganhou o foco do teclado" >&2; return 1; }
+  # O histórico saiu da frente e soltou o teclado e o mouse (nenhum grab modal).
+  for k in $(seq 1 20); do
+    estado="$(_lancador_estado "$BASE" || true)"
+    if [ -n "$estado" ] && python3 -c 'import json, sys; e = json.loads(sys.argv[1]); sys.exit(0 if not e["aberto"] and e["modais"] == 0 else 1)' "$estado"; then
+      break
+    fi
+    sleep 0.25
+  done
+  python3 -c 'import json, sys; e = json.loads(sys.argv[1]); sys.exit(0 if not e["aberto"] and e["modais"] == 0 else 1)' "$estado" \
+    || { echo "smoke: o histórico continuou por cima da captura ou segurando o teclado: $estado" >&2; return 1; }
+  # Arrasta sobre o histórico congelado e copia: o recorte tem o tamanho certo e o que o histórico mostrava.
+  sleep 0.5
+  _exigir_ok "$BASE" captura-mouse.js \
+    "s/__PASSOS__/[[\"m\",$rx,$ry],[\"d\"],[\"m\",$((rx + 200)),$((ry + 150))],[\"m\",$((rx + rw)),$((ry + rh))],[\"u\"]]/" \
+    || return 1
+  _captura_esperar_mouse "$BASE" || return 1
+  sleep 0.5
+  _exigir_ok "$BASE" captura-tecla.js 's/__TECLA__/KEY_Return/; s/__MODS__//' || return 1
+  _captura_esperar_fechar "$BASE" "Enter sobre o histórico" || return 1
+  pixels="$(_captura_pixels_por_unidade "$BASE" "$escala")"
+  _captura_conferir_clipboard "$BASE" $((rw * pixels)) $((rh * pixels)) \
+    || { echo "smoke: o recorte sobre o histórico está errado" >&2; return 1; }
+  _captura_foto_area "$BASE" "$rx" "$ry" "$rw" "$rh" "$sem" || return 1
+  _captura_comparar "$BASE" "$BASE/captura-clipboard.png" "$rx" "$ry" "$rw" "$rx" "$ry" "$rw" "$rh" "$com" "$sem" || return 1
+  rm -f "$com" "$sem"
 }
 
 # A captura de tela de verdade (o binário compilado em GNOME_HEADLESS_CAPTURA_BIN, no lugar do falso) num Shell de
@@ -1108,6 +1276,9 @@ _captura_app() {
   _captura_abrir "$BASE" || return 1
   _exigir_ok "$BASE" captura-tecla.js 's/__TECLA__/KEY_p/; s/__MODS__/KEY_Alt_L/' || return 1
   _captura_esperar_fechar "$BASE" "segundo Alt+P" sair || return 1
+
+  # Com o histórico do Clippit aberto (o grab dele segurava o teclado e o mouse, e a captura não reagia a nada).
+  _captura_com_lancador "$BASE" || return 1
 
   # Arrasta 400x300 em cada monitor, a partir do canto de cima dele, e Enter copia: o recorte tem 400x300 vezes a
   # escala do monitor, e a captura fecha.
