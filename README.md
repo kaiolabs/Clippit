@@ -20,6 +20,7 @@ only when you ask for a web search or turn on a provider under **AI Providers**.
 | **External agents** *(opt-in)* — an MCP server so Claude Code, Codex or Cursor can search your history and documents (read-only) | — |
 | **Global dictation** *(opt-in)* — speak in any app: the text is pasted into the focused field, or **Ditar para a IA** sends it to the chat | `Ctrl+Alt+V` records / stops |
 | **Read text from the screen** *(opt-in)* — drag a rectangle and the text in it is read locally (OCR) and copied | `Ctrl+Alt+R` |
+| **Screenshot tool** *(opt-in)* — the screen freezes, you drag an area and mark it up (pen, arrow, box, highlighter, text, numbered steps, mosaic), then copy or save it; the AI can read its text, hide emails, phone and ID numbers and keys, answer questions about it or translate it. It never uploads or shares anything by itself | `Alt+P` |
 | **Developer toolbox** — JSON, Base64, URL, hashes, UUID, timestamps, JWT decode and case conversions, right in the launcher | `>` in the launcher |
 | **Browser bookmarks and history** *(opt-in)* — matching bookmarks (and history) from Firefox and Chromium-based browsers in the launcher search | — |
 | **History vault** — API keys and passwords in an encrypted file, out of the history; moving a clip there erases every text copy (screenshots that show it are left alone); it locks itself when idle, on screen lock and on suspend | command **Cofre** (`atalho_cofre` optional) |
@@ -217,6 +218,13 @@ available). Cloud use stays **off** until you opt in.
   privacy rules. The one exception to "runs on your computer": if you also turn on cleanup of dictated text and
   the chat uses a cloud model, that text is sent to the provider. These features, the developer toolbox and the
   browser search exist only in the GNOME extension for now.
+- The **screenshot tool** is off until you turn it on, and its key is only reserved while it is on. The picture of the
+  screen lives in memory and, for a moment, in a folder only you can read (deleted right after); there is no upload
+  and no share link. Mosaic and black bars really replace the pixels under them in the image that comes out (`Ctrl+Z`
+  undoes them only until you copy or save). Reading the text and hiding sensitive data run on your computer
+  (Tesseract); **Ask the AI** and **Translate** show first whether the question goes to a local model or to a cloud
+  provider, and a cloud provider only receives the selected image after you click to send it. What you copy is a
+  normal image on the clipboard, so the history can keep it under the usual rules (`privacy.enable_image_capture`).
 - **Browser search** is off until you turn it on; it only reads your bookmarks (and, if you choose, history),
   drops URLs that carry credentials or tokens, and never copies anything into the clipboard history.
 - The **history vault** keeps API keys and passwords in an encrypted file instead of the clipboard history

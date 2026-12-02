@@ -20,6 +20,7 @@ para a nuvem — só quando você pede uma pesquisa na web ou liga um provedor e
 | **Agentes externos** *(opcional)* — um servidor MCP para o Claude Code, o Codex ou o Cursor procurarem no seu histórico e nos documentos (só leitura) | — |
 | **Ditado em qualquer lugar** *(opcional)* — fale em qualquer app: o texto é colado no campo em foco, ou **Ditar para a IA** manda para o chat | `Ctrl+Alt+V` grava / termina |
 | **Ler texto da tela** *(opcional)* — arraste um retângulo e o texto dele é lido aqui mesmo (OCR) e copiado | `Ctrl+Alt+R` |
+| **Captura de tela** *(opcional)* — a tela congela, você arrasta uma área e marca por cima (lápis, seta, retângulo, marca-texto, texto, passos numerados, mosaico), depois copia ou salva; a IA pode ler o texto, esconder e-mails, telefones, CPF/CNPJ e chaves, responder perguntas sobre a imagem ou traduzir. Ela nunca envia nem compartilha nada sozinha | `Alt+P` |
 | **Caixa de ferramentas do dev** — JSON, Base64, URL, hashes, UUID, timestamps, JWT e trocas de caixa, direto no lançador | `>` no lançador |
 | **Favoritos e histórico do navegador** *(opcional)* — favoritos (e histórico) do Firefox e dos navegadores baseados em Chromium na busca do lançador | — |
 | **Cofre do histórico** — chaves de API e senhas num arquivo cifrado, fora do histórico; mover uma cópia para lá apaga todas as cópias; trava sozinho parado, ao bloquear a tela e ao suspender | comando **Cofre** (`atalho_cofre` opcional) |
@@ -212,6 +213,13 @@ o chaveiro não existir). A nuvem vem **desligada** até você consentir.
   guardá-lo, com as mesmas regras de privacidade. A única exceção ao "roda no seu computador": se você ligar também
   a limpeza do texto ditado e o chat usar um modelo na nuvem, esse texto vai para o provedor. Esses recursos, a
   caixa de ferramentas do dev e a busca no navegador existem só na extensão do GNOME por enquanto.
+- A **captura de tela** fica desligada até você ligar, e a tecla dela só é reservada enquanto estiver ligada. A imagem
+  da tela existe na memória e, por instantes, numa pasta que só você lê (apagada logo depois); não há envio nem link
+  para compartilhar. O mosaico e as tarjas pretas trocam de verdade os pixels que cobrem na imagem que sai (`Ctrl+Z`
+  só desfaz até você copiar ou salvar). Ler o texto e esconder dados sensíveis rodam no seu computador (Tesseract);
+  **Perguntar à IA** e **Traduzir** mostram antes se a pergunta vai para um modelo local ou para um provedor na nuvem,
+  e o provedor só recebe a imagem selecionada depois que você clica para enviar. O que você copia é uma imagem comum
+  na área de transferência, então o histórico pode guardá-la pelas regras de sempre (`privacy.enable_image_capture`).
 - A **busca no navegador** fica desligada até você ligar; ela só lê seus favoritos (e o histórico, se você
   escolher), descarta endereços com credenciais ou tokens e nunca copia nada para o histórico da área de
   transferência.

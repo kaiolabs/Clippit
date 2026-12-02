@@ -401,6 +401,68 @@ Two small additions to the launcher search. Both run locally; nothing here sends
 
 For automated tests only: `CLIPPIT_NAVEGADOR_RAIZ` points the browser search at fake browser profiles.
 
+### Screenshot tool
+
+`clippit-captura` is a program of its own (not part of the launcher or the extension), so it works the same on every
+desktop. It is off unless `captura = true` (**Settings → General → Screenshot**); only then does Clippit take
+`Alt+P` (`atalho_captura`) on GNOME, Hyprland and Sway. On niri, KDE and X11 bind any key to `clippit-captura` (or
+`clippit-shell captura`) in your own config. Pressing the key again while the tool is open closes it.
+
+The screen is frozen by the first of these methods that works:
+
+- `gnome`: GNOME with the Clippit extension. The extension takes the picture inside the shell (one per monitor), with
+  no permission prompt.
+- `grim`: Hyprland, Sway, niri and other wlroots compositors (never on GNOME). Needs `grim`.
+- `portal`: everything else (KDE, X11…) and the last fallback, through `org.freedesktop.portal.Screenshot`; it may ask
+  for permission the first time.
+
+Drag to choose an area and adjust it by its handles; there is one window per monitor. Keys:
+
+- `Ctrl+A` selects the whole monitor. The arrows move the area 1 px (`Ctrl`: 10 px); with `Shift` they resize it.
+- `V` `P` `L` `A` `R` `E` `H` `T` `M` `N` pick the tool: select and move, pencil, line, arrow, rectangle, ellipse,
+  highlighter, text, mosaic, numbered steps. `+` and `-` change the thickness; colour and fill are in the toolbar.
+- `Ctrl+Z` undoes; `Ctrl+Shift+Z` or `Ctrl+Y` redoes.
+- `Enter` or `Ctrl+C` copies the image (with what you drew). Then the tool closes, unless `captura.fechar_ao_copiar`
+  is `false`.
+- `Ctrl+S` saves in `captura.pasta` and `Ctrl+Shift+S` lets you choose where. Files are named
+  `Clippit 2026-12-31 23-59-59.png` (`.jpg` with `captura.formato = "jpg"`).
+- `Esc` closes one thing at a time (open text, a drawing in progress, the AI panel) and then the tool.
+
+The AI actions in the toolbar (`captura.ia_acoes`) always work on the flattened selection, exactly what would be copied:
+
+- **Read the text** reads it with Tesseract, locally, and copies it.
+- **Hide sensitive data** finds emails, phone numbers, CPF/CNPJ, card numbers and keys in that text and puts black
+  bars over them. Check before copying; `Ctrl+Z` undoes all the bars at once.
+- **Ask the AI** opens a panel with a question box and quick buttons (describe, explain an error, extract data,
+  summarize, translate). It shows first where the question goes, `Local · model` or `Cloud · provider · model`; with a
+  cloud model it says the selected image will be sent to that provider, and nothing is sent before you click.
+  A model that can see images looks at the picture; otherwise it answers from the text read from it and says so.
+- **Translate** opens the same panel with the question already written (into English, or into Brazilian Portuguese
+  if the text is already English). With a local model it is sent at once; with a cloud model it waits for your click
+  (Send, or the Translate button, which lights up).
+
+They run through `clippit-correct` (`--ocr-caixas`, `--ver-imagem`, and `--ver-imagem-destino` for the line that says
+where the question would go) with the models, the cloud switch (`nuvem`) and the daily limit of the chat: with
+`nuvem = false` the panel says so and nothing is sent to a cloud provider. Mosaic and black bars replace the pixels
+under them in the image that comes out; they are only undoable until you copy or save.
+
+The picture of the screen lives in memory and, for a moment, in a `0700` folder under `$XDG_RUNTIME_DIR/clippit-captura/`
+that is deleted right after (leftovers from a program that died are swept on the next start). There is no upload and no
+share link. What you copy is a normal image on the clipboard, so the history can keep it under the usual privacy rules
+(`privacy.enable_image_capture`).
+
+Command line, for other launchers and for testing:
+
+```text
+clippit-captura                         freeze the screen and start
+clippit-captura --imagem a.png[,b.png]  open existing images in a normal window instead of the screen
+clippit-captura --metodo grim           force gnome, grim or portal
+clippit-captura --selecao X,Y,W,H --saida out.png   save that area (logical pixels, first monitor) and exit
+```
+
+For automated tests only: `CLIPPIT_CAPTURA_CORRECT` points the AI actions at another program, and
+`CLIPPIT_CAPTURA_DEBUG=1` prints how long the capture took.
+
 ### AI activity log
 
 | Key | Default | Meaning |

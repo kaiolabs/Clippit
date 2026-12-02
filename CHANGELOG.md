@@ -143,6 +143,36 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   Tesseract and copied (Esc cancels). The screenshot is written to a folder only you can read, used once and deleted
   right away, also on error; the languages come from `[ocr] languages` in `config.toml` (default `por+eng`). The
   copied text can enter the history under the normal privacy rules. GNOME extension only.
+- **Screenshot tool (opt-in, `Alt+P`):** a new program, `clippit-captura`, in the spirit of Lightshot and in Clippit's
+  own look. With `captura = true` the key freezes the screen (one window per monitor); drag an area and adjust it by
+  its handles, mark it up with the pencil, line, arrow, rectangle, ellipse, highlighter, text, numbered steps and
+  mosaic (colour, thickness, fill, undo and redo), then copy it (`Enter`, `Ctrl+C`) or save it (`Ctrl+S` into the
+  folder you chose, `Ctrl+Shift+S` to pick one). Everything runs on your computer: there is no upload and no share
+  link. Pressing the key again while it is open closes it.
+  - **Every desktop, not only GNOME:** it is a program of its own, and only how the picture is taken changes: the
+    extension inside the GNOME shell (no permission prompt), `grim` on Hyprland, Sway, niri and other wlroots
+    compositors, and the desktop portal on KDE, X11 and as a fallback. Clippit takes `Alt+P` by itself on GNOME,
+    Hyprland and Sway, only while `captura` is on; on niri, KDE and X11 bind any key to `clippit-captura` (or
+    `clippit-shell captura`). On HiDPI monitors the image keeps the real resolution.
+  - **AI in the toolbar (`captura.ia_acoes`):** **read the text** (Tesseract, copied), **hide sensitive data** (black
+    bars over emails, phone and CPF/CNPJ numbers, cards and keys found in the text; one `Ctrl+Z` undoes them all),
+    **ask the AI** about the image and **translate** the text in it. The panel says first whether the question goes to
+    a local model or to a cloud provider; a cloud provider only receives the selected image after you click to send
+    it, and never with `nuvem = false`. A model that cannot see images answers from the OCR text and says so. Mosaic
+    and black bars really replace the pixels under them in the image that comes out.
+  - `clippit-correct` gains `--ocr-caixas` (the words with their boxes, in the pixels of the original image),
+    `--ver-imagem` (vision with an OCR fallback) and `--ver-imagem-destino` (where the answer would come from, local or
+    cloud, without loading a model or calling the cloud), and the privacy module gains
+    `achar_dados_sensiveis`, which says where the email, phone, CPF, CNPJ, card, key and password are in a text.
+  - **Settings → General → Screenshot** (turn it on, folder, file format, close after copying, AI actions), **Capture
+    the screen** in **Shortcuts → Open** and a card in the **Feature guide**. The pictures that pass between programs
+    live in a private folder under `$XDG_RUNTIME_DIR` and are deleted right away.
+  - Installed by `install.sh`, removed by `uninstall.sh` and packaged by `nix/package.nix`. See
+    [docs/configuration.md](docs/configuration.md#screenshot-tool).
+  - Tests: every step of the editor and of the AI panel is driven and saved as a PNG in a Broadway display
+    (`scripts/tests/qa-captura.sh`, Portuguese and English at scale 1 and 2), the real program runs under a headless
+    Sway (`scripts/tests/captura-sway.sh`) and, as an opt-in section of the GNOME headless smoke test, under a real
+    GNOME Shell with one and two monitors. CI runs the first two without blocking the PR for now.
 - **Developer toolbox:** type `>` in the launcher (or pick **Ferramentas de desenvolvedor**) for JSON format and
   minify, Base64, URL encode and decode, SHA-256, SHA-1 and MD5, UUID v4, timestamp and date conversion, JWT decode
   (read-only, no signature check) and camelCase, snake_case, kebab-case and upper/lower case, plus character, word
@@ -170,6 +200,8 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
   Settings only; Quickshell has no vault screen yet.
 
 ### Changed
+- **Settings → General:** the row of the OCR by region key is now labelled **Region OCR shortcut** (**Tecla do OCR por
+  região**; it was **Capture shortcut**), so it is not mistaken for the screenshot tool's `Alt+P`.
 - **Settings app rebuilt around six sections** (`clippit-dashboard`): the sidebar lists **General**, **Shortcuts**,
   **Privacy**, **Writing**, **Artificial intelligence** and **Launcher**, and the details open one click deeper (back
   button in the title bar) instead of one long page per feature. The old pages moved in: **Cofre**, **Regras** and the
