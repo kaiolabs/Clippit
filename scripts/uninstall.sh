@@ -20,10 +20,11 @@ rm -f "$HOME/.local/share/gnome-shell/extensions/$EXT_UUID"
 
 echo "==> Removing programs"
 for f in clippit-daemon clippit-popup clippit-dashboard clippit-correct clippit-busca clippit-historico \
-         clippit-doutor clippit-jogos-nvidia clippit-shell clippit-mcp clippit-cofre clippit-wl; do
+         clippit-doutor clippit-jogos-nvidia clippit-shell clippit-mcp clippit-cofre clippit-wl clippit-captura; do
     rm -f "${BIN:?}/$f"
 done
-rm -f "$HOME/.local/share/applications/clippit.desktop" "$HOME/.local/share/icons/hicolor/256x256/apps/clippit.png"
+rm -f "$HOME/.local/share/applications/clippit.desktop" "$HOME/.local/share/applications/com.clippit.Captura.desktop" \
+   "$HOME/.local/share/icons/hicolor/256x256/apps/clippit.png"
 
 echo "==> Removing the Alt+C shortcut"
 KB=org.gnome.settings-daemon.plugins.media-keys

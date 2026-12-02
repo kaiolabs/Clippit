@@ -167,6 +167,9 @@ jobs:
           node scripts/check-gnome-api.mjs
           node scripts/test-check-gnome-api.mjs
 
+      - name: Installer .desktop entries (dashboard and screenshot)
+        run: bash scripts/tests/test-install-desktop.sh
+
       - name: Sintaxe e guardas do harness gnome-headless
         run: |
           bash -n scripts/tests/gnome-headless.sh
