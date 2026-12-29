@@ -1,7 +1,6 @@
 use anyhow::{anyhow, Context, Result};
 use interprocess::local_socket::prelude::LocalSocketStream;
 use interprocess::local_socket::traits::{Stream, StreamCommon as _};
-use interprocess::local_socket::{GenericNamespaced, ToNsName};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::time::Duration;
 use zeroize::Zeroizing;
@@ -62,9 +61,7 @@ impl IpcClient {
         espera_resposta: Duration,
         max_resposta: u64,
     ) -> Result<IpcResponse> {
-        let name = path
-            .to_ns_name::<GenericNamespaced>()
-            .context("socket path inválido para IPC")?;
+        let name = crate::transport::socket_name(path).context("socket path inválido para IPC")?;
         let mut stream = LocalSocketStream::connect(name)
             .context("Failed to connect to daemon. Is clippit-daemon running?")?;
 
@@ -324,11 +321,7 @@ mod tests {
 
     /// Nome único por teste: nunca o socket de verdade do daemon do usuário.
     fn nome_unico() -> String {
-        format!(
-            "/tmp/clippit-teste-ipc-cliente-{}-{}.sock",
-            std::process::id(),
-            CONTADOR.fetch_add(1, Ordering::SeqCst)
-        )
+        crate::transport::test_socket_path("cliente", CONTADOR.fetch_add(1, Ordering::SeqCst))
     }
 
     fn eu() -> u32 {
@@ -354,7 +347,7 @@ mod tests {
 
     /// Socket que atende UMA conexão como o teste mandar (daemon travado, defeituoso ou malicioso).
     fn servidor_falso(nome: &str, atender: impl FnOnce(LocalSocketStream) + Send + 'static) {
-        let name = nome.to_ns_name::<GenericNamespaced>().expect("nome");
+        let name = crate::transport::socket_name(nome).expect("nome");
         let listener = ListenerOptions::new()
             .name(name)
             .create_sync()

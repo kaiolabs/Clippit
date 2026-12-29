@@ -1,0 +1,22 @@
+{
+  "ping_request": "Ping",
+  "ping_response": "Pong",
+  "history_request": {"QueryHistoryMetadata": {"limit": 50, "offset": 0}},
+  "history_response": {
+    "HistoryMetadataResponse": {
+      "entries": [{
+        "id": 7,
+        "content_type": "Text",
+        "content_text": "Texto de teste — não é dado do usuário",
+        "content_data": null,
+        "image_path": null,
+        "thumbnail_data": null,
+        "image_width": null,
+        "image_height": null,
+        "ocr_text": null,
+        "timestamp": "2026-12-29T12:00:00Z"
+      }]
+    }
+  },
+  "error_response": {"Error": {"message": "test failure"}}
+}

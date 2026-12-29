@@ -74,10 +74,7 @@ pub struct CofreServico {
 }
 
 fn caminho_padrao() -> PathBuf {
-    let mut p = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-    p.push("clippit");
-    p.push("cofre.bin");
-    p
+    clippit_core::paths::data_dir().join("cofre.bin")
 }
 
 impl CofreServico {
@@ -535,14 +532,27 @@ fn listar_candidatos_com(
     candidatos_de(fixados, &recentes)
 }
 
-/// Fecha o processo do daemon para outros programas da mesma conta: sem isto qualquer programa seu poderia
-/// anexar (`ptrace`) ao daemon, ou ler `/proc/<pid>/mem`, e levar a chave e os segredos do cofre aberto.
-/// Também desliga o core dump (que escreveria a memória em disco).
+/// Linux: impede anexação via ptrace e dumps. macOS: desliga core dumps; proteção contra depuração
+/// depende de assinatura com hardened runtime, ainda fora deste incremento.
 pub fn proteger_memoria_do_processo() {
-    // SAFETY: `prctl` com `PR_SET_DUMPABLE` só muda uma flag do próprio processo.
-    let r = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
-    if r != 0 {
-        warn!("Não consegui proteger a memória do daemon contra leitura por outros programas");
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: `prctl` com `PR_SET_DUMPABLE` só muda uma flag do próprio processo.
+        let r = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+        if r != 0 {
+            warn!("Não consegui proteger a memória do daemon contra leitura por outros programas");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // O hardened runtime será habilitado na assinatura; não gerar dumps mesmo em builds de desenvolvimento.
+        let limite = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limite) } != 0 {
+            warn!("Não consegui desativar core dumps do daemon");
+        }
     }
 }
 
@@ -559,7 +569,7 @@ pub fn iniciar_trava_automatica(servico: Arc<CofreServico>) {
     });
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod cli_real;
 #[cfg(test)]
 mod tests;

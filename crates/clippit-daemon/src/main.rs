@@ -1,22 +1,29 @@
+#[cfg(target_os = "linux")]
 mod clipboard_meta;
 mod cofre;
 mod config_cache;
+#[cfg(target_os = "linux")]
 mod hotkey;
+#[cfg(target_os = "linux")]
 mod image_seen;
+#[cfg(target_os = "linux")]
 mod monitor;
+#[cfg(target_os = "linux")]
 mod ocr_processor;
+#[cfg(target_os = "linux")]
 mod privacy_gate;
 mod retention;
+#[cfg(target_os = "linux")]
 mod retry;
+#[cfg(target_os = "linux")]
 mod rules_cache;
+#[cfg(target_os = "linux")]
 mod x11_selection;
 
 use anyhow::Result;
 use clippit_core::HistoryManager;
 use clippit_ipc::{ContentType, HistoryEntry, IpcMessage, IpcResponse, IpcServer};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use tokio::task;
 use tracing::{error, info};
 
 #[tokio::main]
@@ -33,13 +40,10 @@ async fn main() -> Result<()> {
         .with_env_filter("clippit_daemon=info")
         .init();
 
-    // Antes de qualquer segredo entrar na memória: outros programas da conta não podem anexar ao daemon.
+    // Aplica a proteção disponível na plataforma antes de carregar dados sensíveis.
     cofre::proteger_memoria_do_processo();
 
-    info!(
-        "Starting Clippit daemon v{} (Wayland-native)...",
-        env!("CARGO_PKG_VERSION")
-    );
+    info!("Starting Clippit daemon v{}...", env!("CARGO_PKG_VERSION"));
 
     if let Err(e) = retention::aplicar_auto_delete() {
         error!("Retenção na inicialização: {}", e);
@@ -57,7 +61,9 @@ async fn main() -> Result<()> {
     });
 
     let cfg = clippit_core::Config::load()?;
-    let db_path = get_db_path();
+    let data_dir = clippit_core::paths::data_dir();
+    clippit_core::privacy::criar_pasta_privada(&data_dir)?;
+    let db_path = data_dir.join("history.db");
     let history_manager = Arc::new(Mutex::new(HistoryManager::new(
         db_path.clone(),
         cfg.general.max_history_items,
@@ -78,28 +84,10 @@ async fn main() -> Result<()> {
         std::process::exit(0);
     });
 
-    // Clone for clipboard monitor
-    let history_clone = Arc::clone(&history_manager);
-
-    // Start clipboard monitor
-    let monitor_handle = task::spawn(async move {
-        if let Err(e) = monitor::start_monitor(history_clone).await {
-            error!("FATAL: Clipboard monitor failed: {}", e);
-            error!("This is a critical error - daemon cannot function without clipboard monitor");
-            error!("Exiting to allow systemd to restart the service");
-            std::process::exit(1); // Force restart by systemd
-        }
-    });
-
-    // Clone for hotkey handler
-    let history_clone = Arc::clone(&history_manager);
-
-    // Start hotkey handler
-    let hotkey_handle = task::spawn(async move {
-        if let Err(e) = hotkey::start_hotkey_handler(history_clone).await {
-            error!("Hotkey handler error: {}", e);
-        }
-    });
+    #[cfg(target_os = "linux")]
+    iniciar_integracao_linux(&history_manager);
+    #[cfg(target_os = "macos")]
+    info!("macOS: clipboard e atalhos pertencem ao aplicativo nativo");
 
     // Clone for IPC server
     let history_clone = Arc::clone(&history_manager);
@@ -132,10 +120,24 @@ async fn main() -> Result<()> {
         error!("IPC server error: {}", e);
     }
 
-    // Wait for other tasks
-    let _ = tokio::join!(monitor_handle, hotkey_handle);
-
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn iniciar_integracao_linux(history_manager: &Arc<Mutex<HistoryManager>>) {
+    let history = Arc::clone(history_manager);
+    tokio::spawn(async move {
+        if let Err(e) = monitor::start_monitor(history).await {
+            error!("FATAL: Clipboard monitor failed: {}", e);
+            std::process::exit(1);
+        }
+    });
+    let history = Arc::clone(history_manager);
+    tokio::spawn(async move {
+        if let Err(e) = hotkey::start_hotkey_handler(history).await {
+            error!("Hotkey handler error: {}", e);
+        }
+    });
 }
 
 fn handle_ipc_message(
@@ -439,21 +441,6 @@ fn handle_ipc_message(
             message: "vault message not routed".to_string(),
         },
     }
-}
-
-fn get_db_path() -> PathBuf {
-    let mut path = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-    path.push("clippit");
-    // A pasta fecha para o dono antes de o banco nascer: o histórico nunca fica legível por outros usuários.
-    if let Err(e) = clippit_core::privacy::criar_pasta_privada(&path) {
-        error!(
-            "Não consegui criar a pasta de dados {}: {}",
-            path.display(),
-            e
-        );
-    }
-    path.push("history.db");
-    path
 }
 
 /// Fecha o que já existia aberto demais (instalações antigas deixavam a pasta em 0775 e o banco em 0644).

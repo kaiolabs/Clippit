@@ -1,0 +1,39 @@
+name: macOS foundation
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      CLIPPIT_CONFIG_DIR: ${{ runner.temp }}/clippit-test-config
+      CLIPPIT_DATA_DIR: ${{ runner.temp }}/clippit-test-data
+      CLIPPIT_APRENDIZADO: ${{ runner.temp }}/clippit-test-learning
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy (portable packages)
+        run: cargo clippy --locked -p clippit-core -p clippit-ipc -p clippit-daemon --all-targets -- -D warnings
+      - name: Rust tests
+        run: cargo test --locked -p clippit-core -p clippit-ipc -p clippit-daemon
+      - name: Build service
+        run: cargo build --locked -p clippit-daemon
+      - name: Swift tests
+        run: swift test --package-path apps/macos
+      - name: Swift and Rust integration
+        run: python3 scripts/tests/macos-smoke.py --daemon target/debug/clippit-daemon --probe apps/macos/.build/debug/clippit-macos-probe

@@ -7,7 +7,17 @@ pub const SOCKET_PATH: &str = "/tmp/clippit.sock";
 
 /// Caminho do socket IPC (sobrescrevível com `CLIPPIT_IPC_PATH` em testes).
 pub fn socket_path() -> String {
-    std::env::var("CLIPPIT_IPC_PATH").unwrap_or_else(|_| SOCKET_PATH.to_string())
+    std::env::var("CLIPPIT_IPC_PATH").unwrap_or_else(|_| {
+        #[cfg(target_os = "macos")]
+        {
+            // Caminho curto: sockaddr_un no macOS aceita no máximo 103 bytes úteis.
+            format!("/tmp/clippit-{}/ipc.sock", unsafe { libc::geteuid() })
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            SOCKET_PATH.to_string()
+        }
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -385,6 +395,43 @@ pub enum IpcResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swift_and_rust_share_the_wire_contract() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../apps/macos/Tests/ClippitIPCTests/Fixtures/ipc-contract.json"
+        ))
+        .unwrap();
+        for (key, message) in [
+            ("ping_request", IpcMessage::Ping),
+            (
+                "history_request",
+                IpcMessage::QueryHistoryMetadata {
+                    limit: 50,
+                    offset: 0,
+                },
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(message).unwrap(), fixture[key]);
+        }
+        let response: IpcResponse =
+            serde_json::from_value(fixture["history_response"].clone()).unwrap();
+        match response {
+            IpcResponse::HistoryMetadataResponse { entries } => {
+                assert_eq!(entries.len(), 1);
+                assert_eq!(entries[0].id, 7);
+            }
+            _ => panic!("expected history metadata"),
+        }
+        assert_eq!(
+            serde_json::to_value(IpcResponse::Pong).unwrap(),
+            fixture["ping_response"]
+        );
+        assert!(matches!(
+            serde_json::from_value::<IpcResponse>(fixture["error_response"].clone()).unwrap(),
+            IpcResponse::Error { .. }
+        ));
+    }
 
     fn json(m: &IpcMessage) -> String {
         serde_json::to_string(m).unwrap()
