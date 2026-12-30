@@ -48,6 +48,13 @@ explica cada recurso.
 - Para a IA: uns 4 GB de disco. Placa de vídeo com Vulkan (NVIDIA, AMD ou Intel) deixa rápido; também
   roda no processador com o modelo pequeno.
 
+### Prévia nativa para macOS
+
+Histórico experimental em SwiftUI/AppKit disponível em [`apps/macos`](apps/macos/README.md)
+(macOS 14+, Swift 6, desenvolvimento inicial em Apple Silicon). Reutiliza serviço Rust, sem precisar
+de GNOME/Quickshell. IA e recursos avançados ainda não foram portados. Instruções de build, limites
+de privacidade e validações pendentes estão nessa documentação. Instalador abaixo é para Linux.
+
 ## Instalar
 
 ```bash

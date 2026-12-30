@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import socket
-import sqlite3
 import stat
 import subprocess
 import sys
@@ -48,6 +47,13 @@ def main():
                 capture_output=True, timeout=15,
             )
 
+        def request(message):
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(5)
+                client.connect(str(path))
+                client.sendall((json.dumps(message) + "\n").encode())
+                return json.loads(client.makefile("rb").readline())
+
         def start():
             process = subprocess.Popen(
                 [str(daemon)], env=env,
@@ -87,13 +93,30 @@ def main():
             )
             check(second.returncode != 0, "segunda instância ocupou mesmo socket")
             check(run_probe("--ping").returncode == 0, "segunda instância interrompeu primeira")
-            # Fixture sintética em banco temporário; não simula ingestão de clipboard.
-            with sqlite3.connect(data / "history.db") as database:
-                database.execute(
-                    "INSERT INTO clipboard_history (content_type, content_text, timestamp) VALUES (?, ?, ?)",
-                    ("text", "Fixture macOS — não contém dados reais", "2026-12-29T12:00:00Z"),
-                )
+            snapshot = {
+                "text": "Fixture macOS — não contém dados reais",
+                "source_app": "com.example.Editor", "sensitive": False, "own": False,
+            }
+            capture = request({"CaptureClipboard": {"capture": snapshot}})["CaptureResult"]
+            check(capture["status"] == "saved", "ingestão não gravou cópia")
+            duplicate = request({"CaptureClipboard": {"capture": snapshot}})["CaptureResult"]
+            check(duplicate["status"] == "duplicate", "ingestão duplicou cópia")
+            for protected in [
+                dict(snapshot, sensitive=True),
+                dict(snapshot, own=True),
+                dict(snapshot, source_app="com.bitwarden.desktop"),
+                dict(snapshot, text="sk-012345678901234567890123"),
+            ]:
+                ignored = request({"CaptureClipboard": {"capture": protected}})["CaptureResult"]
+                check(ignored["status"] == "ignored", "cópia sensível passou pelos filtros")
+            invalid = request({"CaptureClipboard": {"capture": dict(snapshot, image_path="/private/not-for-capture")}})
+            check(invalid == {"Error": {"message": "invalid request"}}, "caminho arbitrário não foi recusado")
             check(run_probe("--history").stdout.strip() == "items: 1", "Swift não leu fixture real do SQLite")
+            item = request({"GetEntryData": {"id": capture["id"]}})["EntryDataResponse"]["entry"]
+            check(item["content_text"] == snapshot["text"], "conteúdo recuperado divergiu")
+            check(request({"DeleteHistoryItem": {"id": capture["id"]}}) == "Ok", "exclusão falhou")
+            check(run_probe("--history").stdout.strip() == "items: 0", "exclusão não removeu item")
+            check(request({"CaptureClipboard": {"capture": snapshot}})["CaptureResult"]["status"] == "saved", "recaptura explícita falhou")
             process.kill()
             process.wait(timeout=5)
             process = start()
@@ -108,7 +131,7 @@ def main():
                     process.wait(timeout=5)
         check(run_probe("--ping").returncode != 0, "daemon desligado devia ser reportado")
         check(not (config / "corretor.conf").exists(), "backend IA não deveria iniciar")
-    print("macOS smoke: Swift ↔ Rust, permissões, instância única, JSON inválido e reinício OK")
+    print("macOS smoke: Swift ↔ Rust, ingestão/filtros/exclusão, permissões, instância única e reinício OK")
 
 
 if __name__ == "__main__":

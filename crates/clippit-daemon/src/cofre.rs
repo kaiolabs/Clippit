@@ -533,7 +533,7 @@ fn listar_candidatos_com(
 }
 
 /// Linux: impede anexação via ptrace e dumps. macOS: desliga core dumps; proteção contra depuração
-/// depende de assinatura com hardened runtime, ainda fora deste incremento.
+/// depende de assinatura com hardened runtime, habilitada pelo empacotador macOS.
 pub fn proteger_memoria_do_processo() {
     #[cfg(target_os = "linux")]
     {

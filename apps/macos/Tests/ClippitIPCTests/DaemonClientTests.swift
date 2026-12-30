@@ -23,6 +23,21 @@ final class DaemonClientTests: XCTestCase {
             try encoder.encode(Request.history(limit: 50, offset: 0)),
             try fixture("history_request")
         )
+        XCTAssertEqual(
+            try encoder.encode(Request.capture(ClipboardCapture(text: "Native contract fixture", sourceApp: "com.example.Editor"))),
+            try fixture("capture_request")
+        )
+    }
+
+    func testCaptureAndOptionsResponsesMatchRustContract() throws {
+        guard case let .receipt(receipt) = try JSONDecoder().decode(Response.self, from: fixture("capture_response"))
+        else { return XCTFail("Expected capture result") }
+        XCTAssertEqual(receipt.id, 8)
+        XCTAssertEqual(receipt.status, .saved)
+        guard case let .options(options) = try JSONDecoder().decode(Response.self, from: fixture("options_response"))
+        else { return XCTFail("Expected capture options") }
+        XCTAssertEqual(options.maxImageBytes, 2097152)
+        XCTAssertEqual(options.ignoredApps, ["bitwarden"])
     }
 
     func testHistoryResponseMatchesRustContract() throws {

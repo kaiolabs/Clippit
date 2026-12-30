@@ -3,6 +3,33 @@ use serde::{Deserialize, Serialize};
 
 use crate::secret::Secret;
 
+/// Snapshot sem caminhos de arquivo. Conteúdo nunca aparece no Debug.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClipboardCapture {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<Secret>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_png: Option<Secret>,
+    #[serde(default)]
+    pub source_app: String,
+    #[serde(default)]
+    pub sensitive: bool,
+    #[serde(default)]
+    pub own: bool,
+}
+
+impl std::fmt::Debug for ClipboardCapture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClipboardCapture")
+            .field("has_text", &self.text.is_some())
+            .field("has_image", &self.image_png.is_some())
+            .field("sensitive", &self.sensitive)
+            .field("own", &self.own)
+            .finish()
+    }
+}
+
 pub const SOCKET_PATH: &str = "/tmp/clippit.sock";
 
 /// Caminho do socket IPC (sobrescrevível com `CLIPPIT_IPC_PATH` em testes).
@@ -88,6 +115,13 @@ pub enum IpcMessage {
         id: i64,
     },
     Ping,
+    CaptureClipboard {
+        capture: ClipboardCapture,
+    },
+    GetCaptureOptions,
+    DeleteHistoryItem {
+        id: i64,
+    },
 
     // ========== AUTOCOMPLETE GLOBAL ==========
     /// Evento de keystroke do IBus engine
@@ -203,6 +237,9 @@ impl IpcMessage {
             IpcMessage::GetEntryData { .. } => "GetEntryData",
             IpcMessage::SelectItem { .. } => "SelectItem",
             IpcMessage::Ping => "Ping",
+            IpcMessage::CaptureClipboard { .. } => "CaptureClipboard",
+            IpcMessage::GetCaptureOptions => "GetCaptureOptions",
+            IpcMessage::DeleteHistoryItem { .. } => "DeleteHistoryItem",
             IpcMessage::KeystrokeEvent { .. } => "KeystrokeEvent",
             IpcMessage::RequestAutocompleteSuggestions { .. } => "RequestAutocompleteSuggestions",
             IpcMessage::AcceptSuggestion { .. } => "AcceptSuggestion",
@@ -317,6 +354,16 @@ pub mod vault_code {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum IpcResponse {
+    CaptureResult {
+        id: Option<i64>,
+        status: String,
+    },
+    CaptureOptions {
+        max_text_bytes: usize,
+        max_image_bytes: usize,
+        capture_images: bool,
+        ignored_apps: Vec<String>,
+    },
     Ok,
     HistoryResponse {
         entries: Vec<HistoryEntry>,
@@ -397,6 +444,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn capture_rejects_arbitrary_file_paths() {
+        let request = r#"{"CaptureClipboard":{"capture":{"text":"ok","image_path":"/private/not-for-capture"}}}"#;
+        assert!(serde_json::from_str::<IpcMessage>(request).is_err());
+    }
+
+    #[test]
     fn swift_and_rust_share_the_wire_contract() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
             "../../../apps/macos/Tests/ClippitIPCTests/Fixtures/ipc-contract.json"
@@ -430,6 +483,25 @@ mod tests {
         assert!(matches!(
             serde_json::from_value::<IpcResponse>(fixture["error_response"].clone()).unwrap(),
             IpcResponse::Error { .. }
+        ));
+        let capture: IpcMessage =
+            serde_json::from_value(fixture["capture_request"].clone()).unwrap();
+        assert_eq!(capture.kind(), "CaptureClipboard");
+        assert!(!format!("{capture:?}").contains("Native contract fixture"));
+        assert_eq!(
+            serde_json::to_value(capture).unwrap(),
+            fixture["capture_request"]
+        );
+        assert!(matches!(
+            serde_json::from_value::<IpcResponse>(fixture["capture_response"].clone()).unwrap(),
+            IpcResponse::CaptureResult { id: Some(8), .. }
+        ));
+        assert!(matches!(
+            serde_json::from_value::<IpcResponse>(fixture["options_response"].clone()).unwrap(),
+            IpcResponse::CaptureOptions {
+                max_image_bytes: 2097152,
+                ..
+            }
         ));
     }
 

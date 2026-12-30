@@ -23,6 +23,7 @@ image.workspace = true
 chrono.workspace = true
 libc.workspace = true
 zeroize.workspace = true
+base64 = "0.22"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 arboard.workspace = true

@@ -1,3 +1,4 @@
+mod capture;
 #[cfg(target_os = "linux")]
 mod clipboard_meta;
 mod cofre;
@@ -10,12 +11,10 @@ mod image_seen;
 mod monitor;
 #[cfg(target_os = "linux")]
 mod ocr_processor;
-#[cfg(target_os = "linux")]
 mod privacy_gate;
 mod retention;
 #[cfg(target_os = "linux")]
 mod retry;
-#[cfg(target_os = "linux")]
 mod rules_cache;
 #[cfg(target_os = "linux")]
 mod x11_selection;
@@ -95,10 +94,14 @@ async fn main() -> Result<()> {
     // Cofre do histórico: a chave só existe na memória deste processo e some ao travar.
     let cofre = Arc::new(cofre::CofreServico::novo(Arc::clone(&history_manager)));
     cofre::iniciar_trava_automatica(Arc::clone(&cofre));
+    let capture = Mutex::new(capture::CaptureService::new(
+        Arc::clone(&history_manager),
+        data_dir.join("images"),
+    ));
 
     // Start IPC server
     let server = IpcServer::new(Box::new(move |message| {
-        handle_ipc_message(message, &history_clone, &cofre)
+        handle_ipc_message(message, &history_clone, &cofre, &capture)
     }));
 
     // Sem o socket o painel, o cofre e o launcher ficam sem daemon, e quem ocupou o nome (outra instância ou um
@@ -144,11 +147,46 @@ fn handle_ipc_message(
     message: IpcMessage,
     history_manager: &Arc<Mutex<HistoryManager>>,
     cofre: &Arc<cofre::CofreServico>,
+    capture: &Mutex<capture::CaptureService>,
 ) -> IpcResponse {
     match message {
         mensagem if mensagem.is_vault() => cofre.tratar(mensagem),
 
         IpcMessage::Ping => IpcResponse::Pong,
+        IpcMessage::CaptureClipboard { capture: snapshot } => match capture.lock() {
+            Ok(mut service) => service.capture(snapshot),
+            Err(_) => IpcResponse::Error {
+                message: "Serviço de captura indisponível.".into(),
+            },
+        },
+        IpcMessage::GetCaptureOptions => match capture.lock() {
+            Ok(mut service) => service.options(),
+            Err(_) => IpcResponse::Error {
+                message: "Serviço de captura indisponível.".into(),
+            },
+        },
+        IpcMessage::DeleteHistoryItem { id } => {
+            if id <= 0 {
+                return IpcResponse::Error {
+                    message: "Item inválido.".into(),
+                };
+            }
+            let result = history_manager
+                .lock()
+                .map_err(|_| ())
+                .and_then(|history| history.delete_by_id(id).map_err(|_| ()));
+            match result {
+                Ok(_) => {
+                    if retention::reconciliar_vetores_derivados().is_err() {
+                        error!("Não consegui reconciliar índice após exclusão");
+                    }
+                    IpcResponse::Ok
+                }
+                Err(_) => IpcResponse::Error {
+                    message: "Não consegui excluir item.".into(),
+                },
+            }
+        }
 
         IpcMessage::QueryHistory { limit } => {
             let manager = history_manager.lock().unwrap();

@@ -4,7 +4,20 @@ use clippit_core::privacy::{app_deve_ser_ignorado, texto_parece_segredo, FonteCo
 use clippit_core::PrivacyConfig;
 use tracing::info;
 
-use crate::x11_selection::SelectionTargetsProbe;
+/// Avisos de privacidade do clipboard, independentes do protocolo do desktop.
+pub trait SelectionTargetsProbe: Send {
+    fn clipboard_has_password_hint(&self) -> bool;
+}
+
+#[cfg(test)]
+pub struct NoopSelectionTargets;
+
+#[cfg(test)]
+impl SelectionTargetsProbe for NoopSelectionTargets {
+    fn clipboard_has_password_hint(&self) -> bool {
+        false
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MotivoDescarte {
@@ -123,7 +136,6 @@ pub fn registrar_ignorado_por_regra(nomes: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::x11_selection::NoopSelectionTargets;
     use clippit_core::privacy::{default_ignored_apps, FonteCopia};
 
     fn config_sem_nenhuma_protecao() -> PrivacyConfig {

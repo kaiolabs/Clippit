@@ -18,5 +18,24 @@
       }]
     }
   },
-  "error_response": {"Error": {"message": "test failure"}}
+  "error_response": {"Error": {"message": "test failure"}},
+  "capture_request": {
+    "CaptureClipboard": {
+      "capture": {
+        "text": "Native contract fixture",
+        "source_app": "com.example.Editor",
+        "sensitive": false,
+        "own": false
+      }
+    }
+  },
+  "capture_response": {"CaptureResult": {"id": 8, "status": "saved"}},
+  "options_response": {
+    "CaptureOptions": {
+      "max_text_bytes": 262144,
+      "max_image_bytes": 2097152,
+      "capture_images": true,
+      "ignored_apps": ["bitwarden"]
+    }
+  }
 }

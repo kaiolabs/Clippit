@@ -1,4 +1,4 @@
-name: macOS foundation
+name: macOS native
 
 on:
   push:
@@ -16,12 +16,14 @@ jobs:
   native:
     runs-on: macos-15
     timeout-minutes: 25
-    env:
-      CLIPPIT_CONFIG_DIR: ${{ runner.temp }}/clippit-test-config
-      CLIPPIT_DATA_DIR: ${{ runner.temp }}/clippit-test-data
-      CLIPPIT_APRENDIZADO: ${{ runner.temp }}/clippit-test-learning
     steps:
       - uses: actions/checkout@v4
+      - name: Isolate test data
+        run: |
+          printf '%s\n' \
+            "CLIPPIT_CONFIG_DIR=$RUNNER_TEMP/clippit-test-config" \
+            "CLIPPIT_DATA_DIR=$RUNNER_TEMP/clippit-test-data" \
+            "CLIPPIT_APRENDIZADO=$RUNNER_TEMP/clippit-test-learning" >> "$GITHUB_ENV"
       - name: Rust toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@v2
@@ -33,7 +35,15 @@ jobs:
         run: cargo test --locked -p clippit-core -p clippit-ipc -p clippit-daemon
       - name: Build service
         run: cargo build --locked -p clippit-daemon
+      - name: Build native app and checks
+        run: swift build --package-path apps/macos -Xswiftc -warnings-as-errors
       - name: Swift tests
         run: swift test --package-path apps/macos
+      - name: Native clipboard and lifecycle checks (isolated pasteboard)
+        run: apps/macos/.build/debug/clippit-desktop-selftest --daemon target/debug/clippit-daemon
       - name: Swift and Rust integration
         run: python3 scripts/tests/macos-smoke.py --daemon target/debug/clippit-daemon --probe apps/macos/.build/debug/clippit-macos-probe
+      - name: Package and verify local app
+        run: python3 scripts/build-macos.py --configuration debug
+      - name: Check packaged service
+        run: apps/macos/.build/debug/clippit-desktop-selftest --daemon dist/Clippit.app/Contents/MacOS/clippit-daemon

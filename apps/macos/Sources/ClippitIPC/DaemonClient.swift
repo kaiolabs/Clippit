@@ -3,7 +3,7 @@ import Foundation
 
 public enum IPCError: Error, Equatable, LocalizedError {
     case invalidPath, invalidPage, unavailable, untrustedPeer, timedOut
-    case connectionClosed, responseTooLarge, invalidResponse
+    case connectionClosed, responseTooLarge, requestTooLarge, invalidResponse
     case system(Int32)
     case server(String)
 
@@ -16,6 +16,7 @@ public enum IPCError: Error, Equatable, LocalizedError {
         case .timedOut: "Tempo de comunicação com o serviço esgotado."
         case .connectionClosed: "Serviço encerrou conexão sem resposta completa."
         case .responseTooLarge: "Resposta do serviço excedeu limite."
+        case .requestTooLarge: "Cópia acima do limite de tamanho."
         case .invalidResponse: "Resposta inválida do serviço."
         case let .system(code): "Falha de comunicação local (\(code))."
         case let .server(message): message
@@ -49,6 +50,38 @@ public struct DaemonClient: Sendable {
         guard case let .history(entries) = try await request(.history(limit: limit, offset: offset))
         else { throw IPCError.invalidResponse }
         return entries
+    }
+
+    public func search(_ query: String, limit: Int = 50) async throws -> [HistoryEntry] {
+        guard (1...1000).contains(limit), query.utf8.count <= 4096 else { throw IPCError.invalidPage }
+        guard case let .history(entries) = try await request(.search(query: query, limit: limit))
+        else { throw IPCError.invalidResponse }
+        return entries
+    }
+
+    public func entry(id: Int64) async throws -> HistoryEntry {
+        guard id > 0 else { throw IPCError.invalidPage }
+        guard case let .entry(entry) = try await request(.entry(id: id)) else { throw IPCError.invalidResponse }
+        return entry
+    }
+
+    public func delete(id: Int64) async throws {
+        guard id > 0 else { throw IPCError.invalidPage }
+        guard case .ok = try await request(.delete(id: id)) else { throw IPCError.invalidResponse }
+    }
+
+    public func captureOptions() async throws -> CaptureOptions {
+        guard case let .options(options) = try await request(.options) else { throw IPCError.invalidResponse }
+        guard (1...262144).contains(options.maxTextBytes), (0...2097152).contains(options.maxImageBytes)
+        else { throw IPCError.invalidResponse }
+        return options
+    }
+
+    public func capture(_ capture: ClipboardCapture) async throws -> CaptureReceipt {
+        guard (capture.text?.utf8.count ?? 0) <= 262144, (capture.imagePNG?.count ?? 0) <= 2097152
+        else { throw IPCError.requestTooLarge }
+        guard case let .receipt(receipt) = try await request(.capture(capture)) else { throw IPCError.invalidResponse }
+        return receipt
     }
 
     private func request(_ request: Request) async throws -> Response {
@@ -103,6 +136,7 @@ public struct DaemonClient: Sendable {
         }
         var payload = try JSONEncoder().encode(request)
         payload.append(0x0A)
+        guard payload.count <= 4 * 1024 * 1024 else { throw IPCError.requestTooLarge }
         try payload.withUnsafeBytes { buffer in
             var sent = 0
             while sent < buffer.count {
