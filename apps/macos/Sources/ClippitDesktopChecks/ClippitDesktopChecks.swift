@@ -1,6 +1,7 @@
 import AppKit
 import ClippitDesktop
 import ClippitIPC
+import CoreText
 import Darwin
 import ImageIO
 import UniformTypeIdentifiers
@@ -27,13 +28,16 @@ struct ClippitDesktopChecks {
         do {
             try await clipboardChecks()
             try lockChecks()
+            try launcherChecks()
+            try await aiProcessChecks()
+            try imageTextChecks()
             let arguments = Array(CommandLine.arguments.dropFirst())
             if arguments.count == 2, arguments[0] == "--daemon" {
                 try await serviceChecks(executable: URL(fileURLWithPath: arguments[1]))
             } else if !arguments.isEmpty {
                 throw CheckFailure(message: "Uso: clippit-desktop-selftest [--daemon caminho]")
             }
-            print("Native checks: named pasteboard, privacy, pause/session, own copies, images and locks OK")
+            print("Native checks: isolated clipboard, privacy, locks, launcher, AI process and Vision OCR OK")
         } catch {
             FileHandle.standardError.write(Data("Native checks failed: \(error.localizedDescription)\n".utf8))
             exit(1)
@@ -148,6 +152,106 @@ struct ClippitDesktopChecks {
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else { throw CheckFailure(message: "image fixture failed") }
         return data as Data
+    }
+
+    private static func launcherChecks() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("clippit-launcher-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["Editor.app", "Utilities/TextEdit.app", ".Hidden.app", "TextEdit.app/Contents/Nested.app"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        let apps = LauncherCatalog.applications(in: [root, root])
+        try check(apps.count == 3, "launcher included hidden/nested apps or duplicate roots")
+        let matches = LauncherCatalog.matching(apps, query: "TEXT")
+        try check(matches.count == 2 && matches.allSatisfy { $0.name == "TextEdit" }, "launcher case-insensitive matching failed")
+        try check(LauncherCatalog.matching(apps, query: "' OR true").isEmpty, "launcher treated search as expression")
+    }
+
+    private static func imageTextChecks() throws {
+        guard let context = CGContext(
+            data: nil, width: 1000, height: 180, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { throw CheckFailure(message: "OCR fixture context failed") }
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1000, height: 180))
+        let attributes: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica" as CFString, 56, nil),
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 0, alpha: 1),
+        ]
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "CLIPPIT OCR 123", attributes: attributes))
+        context.textPosition = CGPoint(x: 40, y: 65)
+        CTLineDraw(line, context)
+        let data = NSMutableData()
+        guard let image = context.makeImage(),
+              let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
+            throw CheckFailure(message: "OCR fixture image failed")
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        try check(CGImageDestinationFinalize(destination), "OCR fixture encoding failed")
+        let recognized = try ImageText.recognize(data as Data)
+        try check(recognized.contains("CLIPPIT") && recognized.contains("123"), "Vision did not recognize synthetic fixture")
+        do {
+            _ = try ImageText.recognize(Data("not an image".utf8))
+            throw CheckFailure(message: "OCR accepted malformed image")
+        } catch is AIServiceError {}
+        do {
+            _ = try ImageText.recognize(Data(repeating: 0, count: 20 * 1024 * 1024 + 1))
+            throw CheckFailure(message: "OCR accepted oversized image")
+        } catch is AIServiceError {}
+    }
+
+    private static func aiProcessChecks() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("clippit-ai-checks-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let candidates = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"]
+        guard let executable = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+            throw CheckFailure(message: "Python 3.9+ required for AI process checks")
+        }
+        let python = URL(fileURLWithPath: executable)
+        let script = root.appendingPathComponent("fixture.py")
+        try Data("import sys\nsys.stdout.buffer.write(sys.stdin.buffer.read())\n".utf8).write(to: script)
+        let input = Data(repeating: 65, count: 200_000)
+        let output = try await Task.detached {
+            try AIRequestProcess().run(python: python, script: script, request: input, timeout: 5)
+        }.value
+        try check(output == input, "AI pipe truncated large request or response")
+        try Data("import time\ntime.sleep(30)\n".utf8).write(to: script)
+        let cancelled = AIRequestProcess()
+        let running = Task.detached { try cancelled.run(python: python, script: script, request: Data(), timeout: 5) }
+        try await Task.sleep(for: .milliseconds(100))
+        cancelled.cancel()
+        do {
+            _ = try await running.value
+            throw CheckFailure(message: "AI cancellation returned success")
+        } catch is AIServiceError {}
+        let beforeStart = AIRequestProcess()
+        beforeStart.cancel()
+        do {
+            _ = try beforeStart.run(python: python, script: script, request: Data())
+            throw CheckFailure(message: "cancel-before-start was ignored")
+        } catch is CancellationError {}
+        do {
+            _ = try await Task.detached {
+                try AIRequestProcess().run(python: python, script: script, request: Data(), timeout: 0.1)
+            }.value
+            throw CheckFailure(message: "AI timeout returned success")
+        } catch is AIServiceError {}
+        try Data("print('x' * (1024 * 1024 + 1))\n".utf8).write(to: script)
+        do {
+            _ = try await Task.detached {
+                try AIRequestProcess().run(python: python, script: script, request: Data(), timeout: 5)
+            }.value
+            throw CheckFailure(message: "AI accepted oversized output")
+        } catch is AIServiceError {}
+        try Data("raise SystemExit(1)\n".utf8).write(to: script)
+        do {
+            _ = try await Task.detached {
+                try AIRequestProcess().run(python: python, script: script, request: input, timeout: 2)
+            }.value
+            throw CheckFailure(message: "AI failed process returned success")
+        } catch is AIServiceError {}
     }
 
     @MainActor

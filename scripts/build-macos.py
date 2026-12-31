@@ -69,6 +69,11 @@ def main():
         shutil.copy2(swift_bin / "Clippit", binaries / "Clippit")
         shutil.copy2(daemon, binaries / "clippit-daemon")
         shutil.copy2(root / "apps/macos/README.md", resources / "README.md")
+        ai = resources / "ai"
+        ai.mkdir()
+        shutil.copy2(root / "scripts/clippit-macos-ai.py", ai / "clippit-macos-ai.py")
+        shutil.copytree(root / "scripts/clippit_ia", ai / "clippit_ia",
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         info = {
             "CFBundleIdentifier": "com.clippit.macos",
             "CFBundleName": "Clippit",
@@ -91,6 +96,8 @@ def main():
             assert plistlib.load(file)["CFBundleExecutable"] == "Clippit"
         assert os.access(binaries / "Clippit", os.X_OK)
         assert os.access(binaries / "clippit-daemon", os.X_OK)
+        assert (ai / "clippit-macos-ai.py").is_file()
+        assert (ai / "clippit_ia/catalogo.json").is_file()
         backup = Path(staging) / "previous.app"
         if output.exists():
             output.rename(backup)

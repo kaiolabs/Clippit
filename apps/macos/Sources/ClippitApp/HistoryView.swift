@@ -1,6 +1,7 @@
 import AppKit
 import ClippitDesktop
 import ClippitIPC
+import ServiceManagement
 import SwiftUI
 
 struct HistoryView: View {
@@ -141,9 +142,28 @@ struct PreferencesView: View {
     @ObservedObject var model: HistoryModel
     let setShortcut: @MainActor @Sendable (HistoryShortcut) -> Void
     let requestAccessibility: @MainActor @Sendable () -> Void
+    @State private var loginStatus = SMAppService.mainApp.status
+    @State private var loginMessage: String?
 
     var body: some View {
         Form {
+            Section("Inicialização") {
+                Button(loginStatus == .enabled ? "Desativar início no login" : "Iniciar no login") {
+                    do {
+                        if SMAppService.mainApp.status == .enabled {
+                            try SMAppService.mainApp.unregister()
+                        } else {
+                            try SMAppService.mainApp.register()
+                        }
+                        loginStatus = SMAppService.mainApp.status
+                        loginMessage = nil
+                    } catch { loginMessage = error.localizedDescription }
+                }
+                if loginStatus == .requiresApproval {
+                    Button("Autorizar nos Ajustes do Sistema") { SMAppService.openSystemSettingsLoginItems() }
+                }
+                if let loginMessage { Text(loginMessage).font(.caption).foregroundStyle(.secondary) }
+            }
             Section("Histórico") {
                 Toggle("Ativar captura", isOn: Binding(
                     get: { model.captureEnabled }, set: { model.setCaptureEnabled($0) }
@@ -165,7 +185,7 @@ struct PreferencesView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Privacidade e limites") {
-                Text("Até 256 KiB por texto e 2 MiB por PNG, com no máximo 4096 pixels por lado. Sem OCR nesta versão.")
+                Text("Até 256 KiB por texto e 2 MiB por PNG, com no máximo 4096 pixels por lado. OCR manual na janela principal.")
                     .font(.callout)
                 Button("Abrir config.toml") { NSWorkspace.shared.open(model.configurationURL()) }
                 Text("Apps ignorados, retenção e filtros adicionais usam configuração do serviço. Reconecte pelo menu após alterar.")
@@ -177,5 +197,6 @@ struct PreferencesView: View {
         }
         .formStyle(.grouped)
         .frame(width: 480, height: 480)
+        .onAppear { loginStatus = SMAppService.mainApp.status }
     }
 }

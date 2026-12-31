@@ -12,6 +12,10 @@ private final class HistoryPanel: NSPanel {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private let model = HistoryModel()
+    private let launcher = LauncherModel()
+    private let ai = AIModel()
+    private let ocr = OCRModel()
+    private var workspace: NSWindow?
     private var statusItem: NSStatusItem?
     private var panel: HistoryPanel?
     private var preferences: NSWindow?
@@ -37,7 +41,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             return
         }
         makeMenu()
-        model.onSuspend = { [weak self] in self?.hidePanel() }
+        model.onSuspend = { [weak self] in
+            self?.hidePanel()
+            self?.workspace?.orderOut(nil)
+            self?.ai.cancel()
+            self?.ocr.cancel()
+            self?.launcher.stop()
+        }
         observeSession()
         do {
             shortcut = try GlobalHotKey { [weak self] in self?.togglePanel() }
@@ -49,15 +59,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             Task { @MainActor in await self?.model.poll() }
         }
         Task { await model.connect() }
+        openWorkspace()
     }
 
     private func makeMenu() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "Clippit")
-        item.button?.toolTip = "Clippit — histórico local"
+        item.button?.toolTip = "Clippit — aplicativos, texto e histórico"
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
+        let main = NSMenuItem(title: "Abrir Clippit", action: #selector(openWorkspace), keyEquivalent: "")
+        main.target = self
+        menu.addItem(main)
         let history = NSMenuItem(title: "Abrir histórico", action: #selector(openHistory), keyEquivalent: "")
         history.target = self
         menu.addItem(history)
@@ -84,12 +98,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     @objc private func openHistory() { showPanel() }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showPanel()
+        openWorkspace()
         return true
     }
     @objc private func toggleCapture() { model.setCaptureEnabled(!model.captureEnabled) }
     @objc private func reconnect() { Task { await model.connect() } }
     @objc private func quit() { NSApp.terminate(nil) }
+
+    @objc private func openWorkspace() {
+        guard model.allowed else { return }
+        if workspace == nil {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 880, height: 680),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                backing: .buffered, defer: false
+            )
+            window.title = "Clippit"
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: WorkspaceView(
+                launcher: launcher, ai: ai, ocr: ocr, openHistory: { [weak self] in self?.showPanel() }
+            ))
+            window.center()
+            workspace = window
+        }
+        launcher.reload()
+        launcher.searchFiles()
+        NSApp.activate(ignoringOtherApps: true)
+        workspace?.makeKeyAndOrderFront(nil)
+    }
 
     private func togglePanel() {
         if panel?.isVisible == true { hidePanel() } else { showPanel() }
@@ -255,6 +291,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         guard !terminating else { return .terminateLater }
         terminating = true
         timer?.invalidate()
+        ai.cancel()
+        ocr.cancel()
+        launcher.stop()
         shortcut?.stop()
         for (center, observer) in observers { center.removeObserver(observer) }
         Task {

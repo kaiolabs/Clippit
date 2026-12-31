@@ -39,6 +39,8 @@ jobs:
         run: swift build --package-path apps/macos -Xswiftc -warnings-as-errors
       - name: Swift tests
         run: swift test --package-path apps/macos
+      - name: Python AI bridge and shared provider regression (no external requests)
+        run: PYTHONPATH=scripts python3 -m unittest scripts.tests.test_macos_ai scripts.tests.test_cliente scripts.tests.test_registro scripts.tests.test_segredos scripts.tests.test_guarda scripts.tests.test_adaptador_openai scripts.tests.test_adaptador_anthropic
       - name: Native clipboard and lifecycle checks (isolated pasteboard)
         run: apps/macos/.build/debug/clippit-desktop-selftest --daemon target/debug/clippit-daemon
       - name: Swift and Rust integration

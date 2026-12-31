@@ -53,10 +53,13 @@ intelligence**. **Settings → Launcher → Feature guide** explains each featur
 
 ### macOS native preview
 
-An experimental SwiftUI/AppKit history app is available in [`apps/macos`](apps/macos/README.md)
-(macOS 14+, Swift 6, Apple Silicon development target). It reuses the Rust service; GNOME/Quickshell
-are not required. AI and advanced desktop features are not ported yet. Build instructions, privacy
-limits and remaining real-session checks are documented there. The installer below is for Linux.
+An experimental SwiftUI/AppKit app is available in [`apps/macos`](apps/macos/README.md)
+(macOS 14+, Swift 6, Apple Silicon development target). It includes clipboard history, an app/file
+launcher, text chat/actions through the shared Python providers, and local Vision OCR/region capture.
+GNOME/Quickshell are not required. AI needs installed Python 3.9+ and a configured API or running local
+server. This is not full Linux parity: dictation, vault, contextual automation and managed models are
+still pending. Build instructions, privacy limits and remaining real-session checks are documented
+there. The installer below is for Linux.
 
 ## Install
 

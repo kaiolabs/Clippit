@@ -206,9 +206,11 @@ def _ler_json_arquivo(caminho: str, avisos: list, limite: int = _LIMITE_JSON_PRO
         return None
 
 
-def carregar(config_dir: str, url_local: Optional[str] = None, catalogo_path: Optional[str] = None) -> Registro:
+def carregar(config_dir: str, url_local: Optional[str] = None, catalogo_path: Optional[str] = None, *,
+             incluir_personalizados: bool = True) -> Registro:
     """`url_local` é o servidor do modelo local (llama-server). Sem ele o registro só serve para
-    consultar e editar provedores (ids existentes, cadastro, remoção): `local()` recusa."""
+    consultar e editar provedores (ids existentes, cadastro, remoção): `local()` recusa.
+    `incluir_personalizados=False` fixa destinos no catálogo distribuído (interface macOS)."""
     avisos: list = []
     if catalogo_path is None:
         catalogo_path = os.path.join(os.path.dirname(__file__), "catalogo.json")
@@ -230,7 +232,7 @@ def carregar(config_dir: str, url_local: Optional[str] = None, catalogo_path: Op
         avisos.append(f"{catalogo_path}: o catálogo deve ser uma lista de provedores.")
 
     prov_dir = os.path.join(config_dir, "provedores.d")
-    if os.path.isdir(prov_dir):
+    if incluir_personalizados and os.path.isdir(prov_dir):
         for caminho in sorted(glob.glob(os.path.join(prov_dir, "*.json"))):
             conteudo = _ler_json_arquivo(caminho, avisos)
             if conteudo is None:
