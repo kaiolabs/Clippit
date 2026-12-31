@@ -616,10 +616,7 @@ impl Config {
     }
 
     pub fn config_path() -> PathBuf {
-        let mut path = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-        path.push("clippit");
-        path.push("config.toml");
-        path
+        crate::paths::config_dir().join("config.toml")
     }
 }
 

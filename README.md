@@ -51,6 +51,16 @@ intelligence**. **Settings → Launcher → Feature guide** explains each featur
 - For the AI: about 4 GB of disk. A GPU with Vulkan (NVIDIA, AMD or Intel) makes it fast; it also runs on
   the CPU with the small model.
 
+### macOS native preview
+
+An experimental SwiftUI/AppKit app is available in [`apps/macos`](apps/macos/README.md)
+(macOS 14+, Swift 6, Apple Silicon development target). It includes clipboard history, an app/file
+launcher, text chat/actions through the shared Python providers, and local Vision OCR/region capture.
+GNOME/Quickshell are not required. AI needs installed Python 3.9+ and a configured API or running local
+server. This is not full Linux parity: dictation, vault, contextual automation and managed models are
+still pending. Build instructions, privacy limits and remaining real-session checks are documented
+there. The installer below is for Linux.
+
 ## Install
 
 ```bash

@@ -1,8 +1,9 @@
 use anyhow::{Context, Result};
 use interprocess::local_socket::prelude::LocalSocketStream;
 use interprocess::local_socket::traits::{Listener as _, Stream as _, StreamCommon as _};
-use interprocess::local_socket::{GenericNamespaced, Listener, ListenerOptions, ToNsName};
+use interprocess::local_socket::{Listener, ListenerOptions};
 use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(not(target_os = "macos"))]
 use std::path::Path;
 use std::time::Duration;
 use tracing::{debug, error, warn};
@@ -22,6 +23,8 @@ pub struct IpcServer {
     callback: ServerCallback,
     path: Option<String>,
     allowed_uid: u32,
+    #[cfg(target_os = "macos")]
+    socket_lock: std::sync::Mutex<Option<std::fs::File>>,
 }
 
 impl IpcServer {
@@ -31,6 +34,8 @@ impl IpcServer {
             path: None,
             // SAFETY: geteuid não tem pré-condições nem falha.
             allowed_uid: unsafe { libc::geteuid() },
+            #[cfg(target_os = "macos")]
+            socket_lock: std::sync::Mutex::new(None),
         }
     }
 
@@ -56,19 +61,33 @@ impl IpcServer {
     pub fn bind(&self) -> Result<Listener> {
         // Remove um socket em arquivo deixado por versões antigas
         let path = self.path();
-        let socket_file = Path::new(&path);
-        if socket_file.exists() {
-            std::fs::remove_file(socket_file).context("Failed to remove existing socket file")?;
+        #[cfg(not(target_os = "macos"))]
+        {
+            let socket_file = Path::new(&path);
+            if socket_file.exists() {
+                std::fs::remove_file(socket_file)
+                    .context("Failed to remove existing socket file")?;
+            }
         }
+        #[cfg(target_os = "macos")]
+        let lock = crate::transport::lock_socket(&path).context("Failed to lock IPC socket")?;
 
-        let name = path
-            .as_str()
-            .to_ns_name::<GenericNamespaced>()
-            .context("socket path inválido para IPC")?;
-        let listener = ListenerOptions::new()
-            .name(name)
+        let name = crate::transport::socket_name(&path).context("socket path inválido para IPC")?;
+        let options = ListenerOptions::new().name(name);
+        let listener = options
             .create_sync()
             .context("Failed to create socket listener")?;
+        #[cfg(target_os = "macos")]
+        {
+            // Darwin não suporta fchmod no descritor do socket; a pasta 0700 já protege o bind.
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+                .context("Failed to restrict IPC socket permissions")?;
+            *self
+                .socket_lock
+                .lock()
+                .map_err(|_| anyhow::anyhow!("IPC lock poisoned"))? = Some(lock);
+        }
 
         debug!("IPC server listening on {}", path);
         Ok(listener)
@@ -192,11 +211,7 @@ mod tests {
 
     /// Nome único por teste: os testes rodam em paralelo e nunca podem usar o socket de verdade do daemon.
     fn nome_unico() -> String {
-        format!(
-            "/tmp/clippit-teste-ipc-{}-{}.sock",
-            std::process::id(),
-            CONTADOR.fetch_add(1, Ordering::SeqCst)
-        )
+        crate::transport::test_socket_path("servidor", CONTADOR.fetch_add(1, Ordering::SeqCst))
     }
 
     fn subir(server: IpcServer) {
@@ -299,7 +314,7 @@ mod tests {
         subir(IpcServer::new(Box::new(|_| IpcResponse::Pong)).with_path(&nome));
 
         {
-            let name = nome.as_str().to_ns_name::<GenericNamespaced>().unwrap();
+            let name = crate::transport::socket_name(&nome).unwrap();
             let mut s = LocalSocketStream::connect(name).unwrap();
             writeln!(s, "isto nao e json").unwrap();
             let mut resp = String::new();
@@ -330,5 +345,67 @@ mod tests {
 
         let segundo = IpcServer::new(Box::new(|_| IpcResponse::Pong)).with_path(&nome);
         assert!(segundo.bind().is_err(), "o nome já está ocupado");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn socket_macos_e_privado() {
+        use std::os::unix::fs::PermissionsExt;
+        let nome = nome_unico();
+        let server = IpcServer::new(Box::new(|_| IpcResponse::Pong)).with_path(&nome);
+        let _listener = server.bind().unwrap();
+        assert_eq!(
+            std::fs::metadata(&nome).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn bind_macos_nao_apaga_arquivo_comum() {
+        let nome = nome_unico();
+        std::fs::write(&nome, "preservar").unwrap();
+        let server = IpcServer::new(Box::new(|_| IpcResponse::Pong)).with_path(&nome);
+        assert!(server.bind().is_err());
+        assert_eq!(std::fs::read_to_string(&nome).unwrap(), "preservar");
+        std::fs::remove_file(&nome).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn bind_macos_recusa_pasta_publica() {
+        let nome = format!("/tmp/clippit-public-{}.sock", std::process::id());
+        let server = IpcServer::new(Box::new(|_| IpcResponse::Pong)).with_path(nome);
+        assert!(server.bind().is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn bind_macos_recusa_link_sem_alterar_destino() {
+        let nome = nome_unico();
+        let target = format!("{nome}.target");
+        std::fs::write(&target, "preservar").unwrap();
+        std::os::unix::fs::symlink(&target, &nome).unwrap();
+        let server = IpcServer::new(Box::new(|_| IpcResponse::Pong)).with_path(&nome);
+        assert!(server.bind().is_err());
+        assert!(std::fs::symlink_metadata(&nome)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "preservar");
+        std::fs::remove_file(nome).unwrap();
+        std::fs::remove_file(target).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn bind_macos_recupera_socket_abandonado() {
+        let nome = nome_unico();
+        let stale = std::os::unix::net::UnixListener::bind(&nome).unwrap();
+        drop(stale);
+        let server = IpcServer::new(Box::new(|_| IpcResponse::Pong)).with_path(&nome);
+        let _listener = server
+            .bind()
+            .expect("socket abandonado pode ser substituído");
     }
 }

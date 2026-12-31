@@ -7,10 +7,7 @@ use std::time::SystemTime;
 
 /// Caminho padrão `~/.config/clippit/regras.toml` (respeita `XDG_CONFIG_HOME`).
 pub fn arquivo_regras_path() -> PathBuf {
-    let mut path = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-    path.push("clippit");
-    path.push("regras.toml");
-    path
+    crate::paths::config_dir().join("regras.toml")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

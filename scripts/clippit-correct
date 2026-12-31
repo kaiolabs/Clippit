@@ -116,6 +116,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 # caminho real do script (a instalação é por link) ou por CLIPPIT_IA_DIR (o pacote do Nix copia cada script).
 sys.path.insert(0, os.environ.get("CLIPPIT_IA_DIR") or os.path.dirname(os.path.realpath(__file__)))
 from clippit_ia import cliente as ia_cliente, comandos as ia_comandos, erros as ia_erros  # noqa: E402
+from clippit_ia.textos import TRANSFORMS  # noqa: E402
 from clippit_ia import ferramentas_clippit  # noqa: E402
 from clippit_ia import instalador as ia_instalador, oauth as ia_oauth  # noqa: E402
 from clippit_ia.agente import (  # noqa: E402
@@ -4789,19 +4790,6 @@ def limpar_ditado_texto(text):
         return cleaned or text
     except Exception:
         return text
-
-
-TRANSFORMS = {
-    "resumir": "Resuma o texto em português do Brasil, em poucos tópicos curtos. Só o resumo.",
-    "traduzir": "Traduza o texto. Se estiver em português, para inglês; se estiver em outra língua, para "
-                "português do Brasil. Responda só com a tradução, mantendo o formato.",
-    "explicar": "Explique o texto de forma simples e curta, em português do Brasil.",
-    "formal": "Reescreva o texto mais formal e profissional, mesmo idioma, mesmo sentido. Só o texto novo.",
-    "casual": "Reescreva o texto mais leve e casual, mesmo idioma, mesmo sentido. Só o texto novo.",
-    "curto": "Reescreva o texto mais curto e direto, mesmo idioma. Só o texto novo.",
-    "responder": "Escreva uma resposta curta, educada e natural a esta mensagem, em nome do usuário, no mesmo "
-                 "idioma da mensagem. Só a resposta.",
-}
 
 
 def transform_text(d):

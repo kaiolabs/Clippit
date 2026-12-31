@@ -1,5 +1,8 @@
 //! Consulta TARGETS e alvos extras da seleção CLIPBOARD via X11 (Xwayland).
 
+#[cfg(test)]
+use crate::privacy_gate::NoopSelectionTargets;
+use crate::privacy_gate::SelectionTargetsProbe;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -37,27 +40,12 @@ const SKIP_TARGETS: &[&str] = &[
     PASSWORD_MANAGER_HINT,
 ];
 
-/// Abstração injetável (CI sem display usa o noop).
-pub trait SelectionTargetsProbe: Send {
-    fn clipboard_has_password_hint(&self) -> bool;
-}
-
 #[derive(Default, Clone)]
 pub struct ClipboardX11Extras {
     pub formats: Vec<String>,
     pub html: Option<String>,
     pub files: Vec<String>,
     pub has_password_hint: bool,
-}
-
-#[derive(Default)]
-#[allow(dead_code)]
-pub struct NoopSelectionTargets;
-
-impl SelectionTargetsProbe for NoopSelectionTargets {
-    fn clipboard_has_password_hint(&self) -> bool {
-        false
-    }
 }
 
 struct X11Win {

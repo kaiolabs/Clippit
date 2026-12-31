@@ -1,6 +1,7 @@
 pub mod config;
 pub mod history;
 pub mod meta;
+pub mod paths;
 pub mod privacy;
 pub mod rules;
 pub mod storage;

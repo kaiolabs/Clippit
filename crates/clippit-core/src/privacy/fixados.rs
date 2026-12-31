@@ -11,10 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MAX_BYTES_TEXTO_FIXADO: usize = 20_000;
 
 fn fixados_path() -> PathBuf {
-    let mut data = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-    data.push("clippit");
-    data.push("fixados.json");
-    data
+    crate::paths::data_dir().join("fixados.json")
 }
 
 /// Id da linha do SQLite de onde veio o fixado.
@@ -81,10 +78,7 @@ pub fn fixados_de_texto() -> Vec<FixadoTexto> {
 }
 
 fn fixados_dir() -> PathBuf {
-    let mut data = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-    data.push("clippit");
-    data.push("fixados");
-    data
+    crate::paths::data_dir().join("fixados")
 }
 
 /// Corta o texto em no máximo `max` bytes, sempre numa fronteira de caractere (cortar no meio de um `é` ou de

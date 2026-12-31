@@ -1,0 +1,51 @@
+name: macOS native
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Isolate test data
+        run: |
+          printf '%s\n' \
+            "CLIPPIT_CONFIG_DIR=$RUNNER_TEMP/clippit-test-config" \
+            "CLIPPIT_DATA_DIR=$RUNNER_TEMP/clippit-test-data" \
+            "CLIPPIT_APRENDIZADO=$RUNNER_TEMP/clippit-test-learning" >> "$GITHUB_ENV"
+      - name: Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy (portable packages)
+        run: cargo clippy --locked -p clippit-core -p clippit-ipc -p clippit-daemon --all-targets -- -D warnings
+      - name: Rust tests
+        run: cargo test --locked -p clippit-core -p clippit-ipc -p clippit-daemon
+      - name: Build service
+        run: cargo build --locked -p clippit-daemon
+      - name: Build native app and checks
+        run: swift build --package-path apps/macos -Xswiftc -warnings-as-errors
+      - name: Swift tests
+        run: swift test --package-path apps/macos
+      - name: Python AI bridge and shared provider regression (no external requests)
+        run: PYTHONPATH=scripts python3 -m unittest scripts.tests.test_macos_ai scripts.tests.test_cliente scripts.tests.test_registro scripts.tests.test_segredos scripts.tests.test_guarda scripts.tests.test_adaptador_openai scripts.tests.test_adaptador_anthropic
+      - name: Native clipboard and lifecycle checks (isolated pasteboard)
+        run: apps/macos/.build/debug/clippit-desktop-selftest --daemon target/debug/clippit-daemon
+      - name: Swift and Rust integration
+        run: python3 scripts/tests/macos-smoke.py --daemon target/debug/clippit-daemon --probe apps/macos/.build/debug/clippit-macos-probe
+      - name: Package and verify local app
+        run: python3 scripts/build-macos.py --configuration debug
+      - name: Check packaged service
+        run: apps/macos/.build/debug/clippit-desktop-selftest --daemon dist/Clippit.app/Contents/MacOS/clippit-daemon

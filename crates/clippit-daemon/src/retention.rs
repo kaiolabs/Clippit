@@ -15,8 +15,7 @@ pub fn database_path() -> PathBuf {
             return PathBuf::from(p);
         }
     }
-    let mut path = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-    path.push("clippit");
+    let mut path = clippit_core::paths::data_dir();
     // Mesma regra do daemon: a pasta do histórico nasce 0700, nunca com a máscara padrão do sistema.
     clippit_core::privacy::criar_pasta_privada(&path).ok();
     path.push("history.db");
@@ -112,11 +111,11 @@ mod tests {
         let aprend = root.join("aprend");
         fs::create_dir_all(&data).unwrap();
         fs::create_dir_all(&aprend).unwrap();
-        let db = data.join("clippit").join("history.db");
+        let db = data.join("history.db");
         fs::create_dir_all(db.parent().unwrap()).unwrap();
-        let prev_data = std::env::var_os("XDG_DATA_HOME");
+        let prev_data = std::env::var_os("CLIPPIT_DATA_DIR");
         let prev_aprend = std::env::var_os("CLIPPIT_APRENDIZADO");
-        std::env::set_var("XDG_DATA_HOME", &data);
+        std::env::set_var("CLIPPIT_DATA_DIR", &data);
         std::env::set_var("CLIPPIT_APRENDIZADO", &aprend);
         let _rest = RestoreEnv::new(prev_data, prev_aprend);
 
@@ -160,8 +159,8 @@ mod tests {
     impl Drop for RestoreEnv {
         fn drop(&mut self) {
             match &self.data {
-                Some(v) => std::env::set_var("XDG_DATA_HOME", v),
-                None => std::env::remove_var("XDG_DATA_HOME"),
+                Some(v) => std::env::set_var("CLIPPIT_DATA_DIR", v),
+                None => std::env::remove_var("CLIPPIT_DATA_DIR"),
             }
             match &self.aprend {
                 Some(v) => std::env::set_var("CLIPPIT_APRENDIZADO", v),

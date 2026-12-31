@@ -745,6 +745,7 @@ fn arquivo_do_cofre_e_privado() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn proteger_memoria_desliga_o_dumpable() {
     /// A flag é do processo inteiro, e os outros testes rodam nele ao mesmo tempo: devolve o valor de antes ao
     /// sair (inclusive se uma conferência falhar), para ninguém herdar o core dump desligado.
@@ -763,6 +764,40 @@ fn proteger_memoria_desliga_o_dumpable() {
     // SAFETY: só lê a flag do próprio processo.
     let dumpable = unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) };
     assert_eq!(dumpable, 0);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn proteger_memoria_desliga_core_dumps_no_macos() {
+    const CHILD: &str = "CLIPPIT_TEST_CORE_DUMP_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        proteger_memoria_do_processo();
+        let mut limite = libc::rlimit {
+            rlim_cur: libc::RLIM_INFINITY,
+            rlim_max: libc::RLIM_INFINITY,
+        };
+        assert_eq!(
+            unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut limite) },
+            0
+        );
+        assert_eq!(limite.rlim_cur, 0);
+        assert_eq!(limite.rlim_max, 0);
+        return;
+    }
+    // Limite irreversível: só o processo filho muda seus limites, não a suíte de testes.
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "cofre::tests::proteger_memoria_desliga_core_dumps_no_macos",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]
